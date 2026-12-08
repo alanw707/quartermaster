@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { basename } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
@@ -135,6 +136,38 @@ test("a session started from the form streams its reply and shows the turn's usa
 
   await page.getByRole("button", { name: "End session" }).click();
   await page.locator("#live").getByText("session ended (user_exit)").waitFor();
+}, 30_000);
+
+test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "from-page.txt", content: "allowed\n" } } },
+    { chunks: ["File written."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Permissions").selectOption("ask");
+  await page.getByRole("button", { name: "Start" }).click();
+  expect(await page.getByRole("button", { name: "Interrupt" }).isDisabled()).toBe(true);
+
+  await page.getByLabel("Message").fill("write the file");
+  await page.getByRole("button", { name: "Send" }).click();
+  const live = page.locator("#live");
+  await live.getByText("Permission needed to write from-page.txt (8 characters):").waitFor();
+  expect(await page.getByRole("button", { name: "Interrupt" }).isEnabled()).toBe(true);
+  await page.getByRole("button", { name: "Allow" }).click();
+
+  await live.getByText("File written.").waitFor();
+  expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
+  expect(await live.textContent()).toContain("write: allowed (by user)");
+  expect(await page.getByRole("button", { name: "Allow" }).count()).toBe(0);
+  await page.getByRole("button", { name: "Interrupt" }).and(page.locator(":disabled")).waitFor();
+  expect(readFileSync(join(box.work, "from-page.txt"), "utf8")).toBe("allowed\n");
 }, 30_000);
 
 test("a past session repriced against a model picked from another provider's table", async () => {
