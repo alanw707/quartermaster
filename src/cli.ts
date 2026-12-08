@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { printEvent } from "./cli-output.ts";
 import { codexLogin } from "./codex-commands.ts";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
@@ -84,7 +85,7 @@ async function run(args: string[]) {
   const session = new Session({
     connection,
     cwd: process.cwd(),
-    write: (text) => process.stdout.write(text),
+    onEvent: (event) => printEvent(event, (text) => process.stdout.write(text), (text) => process.stderr.write(text)),
     toolOutputCap,
     permissionLevel,
     readAnswer: (signal) => input.next(signal),
