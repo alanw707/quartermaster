@@ -77,6 +77,7 @@ test("a tool call that needs permission reports the call, the question with its 
       description: "Permission needed to write a.txt (2 characters):\n  | hi",
     },
     { type: "permission_decided", toolCallId: "call_1", name: "write", decision: "allowed", by: "user" },
+    { type: "tool_result", toolCallId: "call_1", name: "write", text: "Created a.txt (2 characters).", isError: false },
   ]);
 });
 

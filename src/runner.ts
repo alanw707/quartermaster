@@ -11,6 +11,7 @@ import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
 import type { RunnerEvent, RunnerEventListener } from "./events.ts";
+import { textOf } from "./conversation.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -173,6 +174,7 @@ export class Session {
       } else if (message.role === "toolResult") {
         // Recorded before the loop sends it back to the model in the next request.
         this.record.append("tool_result", { message });
+        this.emit({ type: "tool_result", toolCallId: message.toolCallId, name: message.toolName, text: textOf(message.content), isError: message.isError });
       }
     };
 

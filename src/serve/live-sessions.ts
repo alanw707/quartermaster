@@ -18,23 +18,20 @@ export type StreamEvent = RunnerEvent | { type: "session_ended"; reason: string 
 
 export type StreamListener = (event: StreamEvent) => void;
 
-/**
- * Reads the developer's answer to a permission prompt for one session; see
- * `SessionOptions.readAnswer`. Without one, a call that would ask is denied
- * as having no one to answer (`by: "end_of_input"`).
- */
-export type AnswerReader = (signal?: AbortSignal) => Promise<string | undefined>;
-
 export type StartOptions = {
   connection: Connection;
   cwd: string;
   permissionLevel: PermissionLevel;
-  /** Supplied by whoever answers prompts for this session (ticket 05); called with the live session once it exists. */
-  readAnswer?: (live: LiveSession) => AnswerReader;
 };
 
 /** A refusal that the API answers with 409: the session is not in a state to do this. */
 export class LiveSessionBusy extends Error {}
+
+/** A refusal that the API answers with 404: no such permission prompt was ever asked. */
+export class UnknownPrompt extends Error {}
+
+/** A permission prompt waiting for the developer's answer. */
+export type PendingPrompt = { toolCallId: string; name: string; description: string };
 
 export class LiveSession {
   readonly id: string;
@@ -48,19 +45,29 @@ export class LiveSession {
   /** The running turn; undefined between turns. */
   private running: Promise<void> | undefined;
   private ended: string | undefined;
+  /** The prompt waiting for an answer, and how to give it once the runner reads it. */
+  private prompt: (PendingPrompt & { give?: (answer: string | undefined) => void }) | undefined;
+  /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
+  private readonly asked = new Set<string>();
 
   constructor(options: StartOptions, private readonly onEnded: (live: LiveSession) => void) {
     this.cwd = options.cwd;
     this.permissionLevel = options.permissionLevel;
     this.provider = options.connection.provider;
     this.model = options.connection.model.id;
-    const readAnswer = options.readAnswer?.(this);
     this.session = new Session({
       connection: options.connection,
       cwd: options.cwd,
       permissionLevel: options.permissionLevel,
-      onEvent: (event) => this.broadcast(event),
-      ...(readAnswer ? { readAnswer } : {}),
+      onEvent: (event) => {
+        if (event.type === "permission_asked") {
+          this.asked.add(event.toolCallId);
+          this.prompt = { toolCallId: event.toolCallId, name: event.name, description: event.description };
+        }
+        if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
+        this.broadcast(event);
+      },
+      readAnswer: (signal) => this.readAnswer(signal),
     });
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
@@ -69,6 +76,44 @@ export class LiveSession {
   /** True while a turn runs. */
   get busy(): boolean {
     return this.running !== undefined;
+  }
+
+  /** The permission prompt waiting for an answer, if any. */
+  get pendingPrompt(): PendingPrompt | undefined {
+    if (!this.prompt) return undefined;
+    const { toolCallId, name, description } = this.prompt;
+    return { toolCallId, name, description };
+  }
+
+  /** The runner's `readAnswer`: waits for `answer`, or for an interrupt (undefined). */
+  private readAnswer(signal?: AbortSignal): Promise<string | undefined> {
+    const prompt = this.prompt;
+    if (!prompt || signal?.aborted) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const onAbort = () => give(undefined);
+      const give = (answer: string | undefined) => {
+        signal?.removeEventListener("abort", onAbort);
+        prompt.give = undefined;
+        resolve(answer);
+      };
+      prompt.give = give;
+      signal?.addEventListener("abort", onAbort);
+    });
+  }
+
+  /**
+   * Answer the waiting prompt for `toolCallId`, as typing y or n answers it
+   * on the command line. Refused with `LiveSessionBusy` for a prompt already
+   * decided, and with `UnknownPrompt` for one never asked.
+   */
+  answer(toolCallId: string, allow: boolean): void {
+    const prompt = this.prompt;
+    if (prompt?.toolCallId === toolCallId && prompt.give) {
+      prompt.give(allow ? "y" : "n");
+      return;
+    }
+    if (this.asked.has(toolCallId)) throw new LiveSessionBusy(`the permission prompt for ${toolCallId} has already been decided`);
+    throw new UnknownPrompt(`no permission prompt ${toolCallId} in session ${this.id}`);
   }
 
   /** Hear every event from now on. Returns the function that stops listening. */

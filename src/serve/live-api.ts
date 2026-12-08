@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { formatTurnUsage } from "../cost.ts";
 import { connect, GatewayError, isProvider, PROVIDERS } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "../permissions.ts";
-import { LiveSessionBusy, type LiveSession, type LiveSessions, type StartOptions } from "./live-sessions.ts";
+import { LiveSessionBusy, UnknownPrompt, type LiveSession, type LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -16,13 +16,16 @@ import { ApiError, json, type Router } from "./router.ts";
  *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
+ * Permission prompts and interrupts (ticket 05):
+ *
+ *   POST /api/sessions/:id/permissions/:toolCallId   answer the waiting prompt: { answer: "allow" | "deny" } → 200 { toolCallId, answer };
+ *                                                    404 for a prompt never asked, 409 for one already decided
+ *   POST /api/sessions/:id/interrupt                 stop the running turn, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
+ *
+ * A prompt waiting when a stream opens is in `stream_opened.session.permission`.
+ *
  * No endpoint changes a running session's model (ADR-0008).
  */
-
-export type LiveRoutesOptions = {
-  /** Supplies each new session's permission answers (ticket 05). */
-  readAnswer?: StartOptions["readAnswer"];
-};
 
 /** The `login` command named in a "not logged in" message, e.g. `qm login copilot`. */
 export function loginCommand(message: string): string | undefined {
@@ -50,10 +53,12 @@ export function liveEntry(live: LiveSession) {
     cwd: live.cwd,
     permissionLevel: live.permissionLevel,
     busy: live.busy,
+    // The permission prompt waiting for an answer, if any.
+    ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
   };
 }
 
-export function addLiveRoutes(router: Router, sessions: LiveSessions, options: LiveRoutesOptions = {}): void {
+export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   const running = (id: string): LiveSession => {
     const live = sessions.get(id);
     if (!live) throw new ApiError(404, `no running session "${id}"`);
@@ -78,7 +83,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions, options: L
       const login = loginCommand(error.message);
       throw new ApiError(login ? 409 : 400, error.message, login ? { login } : {});
     }
-    const live = sessions.start({ connection, cwd, permissionLevel, readAnswer: options.readAnswer });
+    const live = sessions.start({ connection, cwd, permissionLevel });
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 
@@ -126,5 +131,24 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions, options: L
     const live = running(params.id!);
     await live.end("user_exit");
     return json({ id: live.id, reason: "user_exit" });
+  });
+
+  router.post("/api/sessions/:id/permissions/:toolCallId", async ({ request, params }) => {
+    const live = running(params.id!);
+    const { answer } = await body(request);
+    if (answer !== "allow" && answer !== "deny") throw new ApiError(400, 'answer "allow" or "deny"');
+    try {
+      live.answer(params.toolCallId!, answer === "allow");
+    } catch (error) {
+      if (error instanceof LiveSessionBusy) throw new ApiError(409, error.message);
+      if (error instanceof UnknownPrompt) throw new ApiError(404, error.message);
+      throw error;
+    }
+    return json({ toolCallId: params.toolCallId, answer });
+  });
+
+  router.post("/api/sessions/:id/interrupt", ({ params }) => {
+    const live = running(params.id!);
+    return json({ outcome: live.interrupt() });
   });
 }
