@@ -4,6 +4,7 @@ import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
 import { Session } from "./runner.ts";
+import { versionLine } from "./version.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -12,6 +13,7 @@ const USAGE = `qm, the Quartermaster command line
   qm logout <provider>                     remove stored credentials (copilot, ${PROVIDERS.join(", ")})
   qm models                                list Copilot's models and their context limits
   qm run --provider <name> --model <id>    start a session in the current folder
+  qm --version                             print the version and the commit it was built from
 `;
 
 function fail(message: string): never {
@@ -87,6 +89,10 @@ switch (command) {
     break;
   case "run":
     await run(rest);
+    break;
+  case "version":
+  case "--version":
+    console.log(versionLine());
     break;
   case undefined:
   case "help":

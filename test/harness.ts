@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { readEvents, type SessionEvent } from "../src/record.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
@@ -21,7 +21,8 @@ export type Sandbox = {
 
 function spawnQm(args: string[], cwd: string, env: Record<string, string>) {
   // QM_CLI lets the same tests drive a compiled executable (ticket 12).
-  const cmd = process.env.QM_CLI ? [process.env.QM_CLI, ...args] : [process.execPath, "run", CLI, ...args];
+  // Made absolute because the child starts in the sandbox's working folder.
+  const cmd = process.env.QM_CLI ? [resolve(process.env.QM_CLI), ...args] : [process.execPath, "run", CLI, ...args];
   return Bun.spawn(cmd, { cwd, env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 }
 
