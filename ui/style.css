@@ -35,3 +35,12 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 0.25rem 0; font-fam
 #cache.warning { color: var(--warn); }
 caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
 #raw { max-height: 30rem; overflow: auto; }
+.context-bar { display: flex; width: 16rem; height: 0.8rem; background: var(--line); }
+.context-bar .seg, .swatch { display: inline-block; height: 100%; }
+.swatch { width: 0.8rem; height: 0.8rem; vertical-align: middle; }
+.system_prompt { background: #64748b; }
+.tool_definitions { background: #a855f7; }
+.user_message { background: #3b82f6; }
+.model_reply { background: #10b981; }
+.tool_result { background: #f59e0b; }
+#largest-parts td:last-child { white-space: normal; max-width: 40rem; }
