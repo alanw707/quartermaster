@@ -12,6 +12,7 @@
     "test:ui": "bun test test/ui.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "build": "bun run scripts/build.ts",
+    "build:app": "bun run scripts/build-app.ts",
     "test:exe": "bun run scripts/build.ts && QM_CLI=dist/qm.exe bun test"
   },
   "dependencies": {
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@opentelemetry/api": "1.9.0",
+    "@tauri-apps/cli": "^2",
     "@types/bun": "^1.4.5",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2"
