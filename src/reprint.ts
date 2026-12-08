@@ -8,7 +8,7 @@ import { rebuildRequest, requestEvents } from "./requests.ts";
 export class ReprintError extends Error {}
 
 /** The record file of a session, named by its id or by a prefix that fits only one session. */
-function findRecord(session: string): string {
+export function findRecord(session: string): string {
   const dir = sessionsDir();
   const exact = join(dir, `${session}.jsonl`);
   if (existsSync(exact)) return exact;
