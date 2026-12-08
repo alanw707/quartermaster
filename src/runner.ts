@@ -2,6 +2,7 @@ import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } f
 import type { Message } from "@mariozechner/pi-ai";
 import { apiKeyFor, resolveModel, type ProviderName } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
+import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -12,6 +13,8 @@ export type SessionOptions = {
   cwd: string;
   /** Where streamed reply text goes. */
   write: (text: string) => void;
+  /** Characters of one tool result let through to the model. */
+  toolOutputCap?: number;
 };
 
 /** The session runner: drives one session's turns and records every event before acting on it. */
@@ -19,9 +22,13 @@ export class Session {
   readonly record: SessionRecord;
   private readonly messages: AgentMessage[] = [];
   private readonly model;
+  private readonly tools;
+  private readonly toolOutputCap: number;
 
   constructor(private readonly options: SessionOptions) {
     this.model = resolveModel(options.provider, options.modelId);
+    this.tools = createTools({ cwd: options.cwd });
+    this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
       sessionId: this.record.sessionId,
@@ -29,19 +36,25 @@ export class Session {
       provider: options.provider,
       model: options.modelId,
       systemPrompt: SYSTEM_PROMPT,
-      tools: [],
+      tools: toolDefinitions(this.tools),
+      toolOutputCap: this.toolOutputCap,
     });
   }
 
   /** Run one turn. Returns false when the provider reported an error. */
   async turn(text: string): Promise<boolean> {
     const prompt: AgentMessage = { role: "user", content: text, timestamp: Date.now() };
-    const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: [] };
+    const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: this.tools };
     let ok = true;
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
         this.options.write(event.assistantMessageEvent.delta);
+      }
+      if (event.type === "tool_execution_start") {
+        // Recorded before the tool runs: the loop awaits this before executing.
+        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, arguments: event.args });
+        this.options.write(`\n[${event.toolName}] ${JSON.stringify(event.args)}\n`);
       }
       if (event.type !== "message_end") return;
       const message = event.message as Message;
@@ -50,6 +63,9 @@ export class Session {
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
+      } else if (message.role === "toolResult") {
+        // Recorded before the loop sends it back to the model in the next request.
+        this.record.append("tool_result", { message });
       }
     };
 
@@ -59,6 +75,9 @@ export class Session {
       getApiKey: () => apiKeyFor(this.options.provider),
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
+      // One tool at a time, so each call's record events sit together and in order.
+      toolExecution: "sequential",
+      afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
     }, emit);
 
     this.messages.push(...newMessages);

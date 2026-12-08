@@ -9,6 +9,8 @@ export type Script = {
   /** Hold the last chunk until `release()` is called. */
   holdLast?: boolean;
   usage?: { input: number; output: number };
+  /** End the reply with a tool call (stop reason `tool_use`). With no chunks, the reply is the tool call alone. */
+  toolUse?: { id?: string; name: string; input: unknown };
 };
 
 export type ReceivedRequest = {
@@ -63,14 +65,22 @@ export function startFakeProvider(): FakeProvider {
               usage: { input_tokens: usage.input, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
             },
           });
-          send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+          const tool = script.toolUse;
+          const hasText = !tool || script.chunks.length > 0;
+          if (hasText) send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
           for (const [i, chunk] of script.chunks.entries()) {
             if (script.holdLast && i === script.chunks.length - 1) await held;
             send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunk } });
           }
           sentLast = true;
-          send("content_block_stop", { type: "content_block_stop", index: 0 });
-          send("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: usage.output } });
+          if (hasText) send("content_block_stop", { type: "content_block_stop", index: 0 });
+          if (tool) {
+            const index = hasText ? 1 : 0;
+            send("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: tool.id ?? `toolu_fake_${requests.length}`, name: tool.name, input: {} } });
+            send("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(tool.input) } });
+            send("content_block_stop", { type: "content_block_stop", index });
+          }
+          send("message_delta", { type: "message_delta", delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: usage.output } });
           send("message_stop", { type: "message_stop" });
           controller.close();
         },

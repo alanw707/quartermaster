@@ -38,8 +38,13 @@ async function login(args: string[]) {
 async function run(args: string[]) {
   const { values } = parseArgs({
     args,
-    options: { provider: { type: "string" }, model: { type: "string" } },
+    options: { provider: { type: "string" }, model: { type: "string" }, "tool-output-cap": { type: "string" } },
   });
+  const capText = values["tool-output-cap"];
+  const toolOutputCap = capText === undefined ? undefined : Number(capText);
+  if (toolOutputCap !== undefined && !(Number.isInteger(toolOutputCap) && toolOutputCap > 0)) {
+    fail("--tool-output-cap takes a whole number of characters above zero");
+  }
   const provider = requireProvider(values.provider);
   if (!values.model) fail("name a model with --model");
   if (!apiKeyFor(provider)) fail(`no credentials for ${provider}. Run: qm login ${provider}`);
@@ -49,6 +54,7 @@ async function run(args: string[]) {
     modelId: values.model,
     cwd: process.cwd(),
     write: (text) => process.stdout.write(text),
+    toolOutputCap,
   });
   console.error(`Session ${session.record.sessionId} (${provider}, ${values.model}) in ${process.cwd()}`);
   console.error(`Record: ${session.record.path}`);
