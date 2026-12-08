@@ -1,7 +1,8 @@
 import { conversation } from "../conversation.ts";
 import { DamagedRecordError, readRecord, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
-import { costReport, listEntry, sessionList, summarise } from "../sessions.ts";
+import { costReport, listEntry, sessionList, summarise, type SessionListEntry } from "../sessions.ts";
+import type { LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -11,15 +12,21 @@ import { ApiError, json, type Router } from "./router.ts";
  *   GET /api/sessions/:id         one session and its conversation
  *   GET /api/sessions/:id/cost    its per-turn cost table, as `qm cost`
  *
- * `:id` is a session id or a prefix that fits only one session.
+ * `:id` is a session id or a prefix that fits only one session. A session
+ * this core is running has `status: "running"` (its record has no end yet).
  */
-export function addSessionRoutes(router: Router): void {
-  router.get("/api/sessions", () => json(sessionList()));
+export function addSessionRoutes(router: Router, live?: LiveSessions): void {
+  const withStatus = (entry: SessionListEntry): SessionListEntry => (live?.get(entry.id) ? { ...entry, status: "running" } : entry);
+
+  router.get("/api/sessions", () => {
+    const list = sessionList();
+    return json({ ...list, sessions: list.sessions.map(withStatus) });
+  });
 
   router.get("/api/sessions/:id", ({ params }) => {
     const record = openRecord(params.id!);
     return json({
-      session: listEntry(record.summary),
+      session: withStatus(listEntry(record.summary)),
       ...(record.notice ? { notice: record.notice } : {}),
       conversation: conversation(record.events),
     });
