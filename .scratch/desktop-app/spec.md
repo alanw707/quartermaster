@@ -1,6 +1,6 @@
 # Milestone two: the desktop app, the inspector and the reports
 
-Status: ready-for-agent
+Status: done (2026-12-08; implemented on `milestone-2-desktop-app`. Ticket 11, the manual check against a real provider including running the installer, is ready-for-human)
 
 ## Problem Statement
 
