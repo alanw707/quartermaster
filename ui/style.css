@@ -44,3 +44,9 @@ caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
 .model_reply { background: #10b981; }
 .tool_result { background: #f59e0b; }
 #largest-parts td:last-child { white-space: normal; max-width: 40rem; }
+
+.suggestions { padding-left: 1.2em; }
+.suggestion { margin-bottom: 1em; }
+.figures { display: grid; grid-template-columns: max-content auto; gap: 0.1em 1em; margin: 0.3em 0; }
+.figures dd { margin: 0; }
+

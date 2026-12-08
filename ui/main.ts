@@ -14,6 +14,7 @@ import { contextView } from "./context.ts";
 import { requestsSection, type Nav } from "./inspector.ts";
 import { showLive, showNewSession } from "./live.ts";
 import { repricingView } from "./reprice.ts";
+import { suggestionsView } from "./suggestions.ts";
 
 const app = document.getElementById("app")!;
 
@@ -145,6 +146,11 @@ document.getElementById("home")!.addEventListener("click", (event) => {
 document.getElementById("new-session")!.addEventListener("click", (event) => {
   event.preventDefault();
   run(showNewSession);
+});
+
+document.getElementById("suggestions-link")!.addEventListener("click", (event) => {
+  event.preventDefault();
+  run(async () => show(...(await suggestionsView(nav.session))));
 });
 
 if (takeToken()) run(showSessions);
