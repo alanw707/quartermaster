@@ -4,6 +4,7 @@ import { addLiveRoutes } from "./live-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
 import { addProviderRoutes } from "./providers-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
+import { addRepriceRoutes } from "./reprice-api.ts";
 import { json, Router } from "./router.ts";
 
 /**
@@ -64,6 +65,7 @@ function apiRouter(live: LiveSessions): Router {
   addSessionRoutes(router, live);
   addLiveRoutes(router, live);
   addProviderRoutes(router);
+  addRepriceRoutes(router);
   return router;
 }
 

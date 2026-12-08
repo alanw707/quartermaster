@@ -72,6 +72,11 @@ const BUILT_IN: Record<string, PriceTable> = {
   codex: codexPrices,
 };
 
+/** The providers that have a built-in price table. */
+export function priceTableProviders(): string[] {
+  return Object.keys(BUILT_IN);
+}
+
 /** Where a user's own table for a provider lives: `<Quartermaster home>/prices/<provider>.json`. */
 export function userPriceTablePath(provider: string): string {
   return join(qmHome(), "prices", `${provider}.json`);
