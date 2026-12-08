@@ -1,5 +1,6 @@
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
+import { formatTurnUsage, UsageMeter } from "./cost.ts";
 import { apiKeyFor, resolveModel, type ProviderName } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
@@ -24,11 +25,14 @@ export class Session {
   private readonly model;
   private readonly tools;
   private readonly toolOutputCap: number;
+  private readonly meter: UsageMeter;
 
   constructor(private readonly options: SessionOptions) {
     this.model = resolveModel(options.provider, options.modelId);
     this.tools = createTools({ cwd: options.cwd });
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
+    // Before the record is created, so a broken price table leaves no empty session behind.
+    this.meter = new UsageMeter({ provider: options.provider, model: options.modelId, systemPrompt: SYSTEM_PROMPT, tools: toolDefinitions(this.tools) });
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
       sessionId: this.record.sessionId,
@@ -46,6 +50,7 @@ export class Session {
     const prompt: AgentMessage = { role: "user", content: text, timestamp: Date.now() };
     const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: this.tools };
     let ok = true;
+    this.meter.startTurn(this.messages);
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -58,6 +63,7 @@ export class Session {
       }
       if (event.type !== "message_end") return;
       const message = event.message as Message;
+      this.meter.observe(message);
       if (message.role === "user") {
         this.record.append("user_message", { message });
       } else if (message.role === "assistant") {
@@ -82,6 +88,10 @@ export class Session {
 
     this.messages.push(...newMessages);
     this.options.write("\n");
+    const usage = this.meter.endTurn();
+    this.record.append("turn_usage", usage);
+    // On stderr, so stdout carries the reply and nothing else.
+    process.stderr.write(formatTurnUsage(usage, this.meter.total()));
     if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
       const reason = last?.role === "assistant" ? last.errorMessage : undefined;

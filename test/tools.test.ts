@@ -84,7 +84,7 @@ test("the tool call and its result are in the session record before the next req
   expect(outcome.message.content[0].text).toBe("recorded content");
 
   expect(box.records()[0]!.map((e) => e.type)).toEqual([
-    "session_start", "user_message", "assistant_message", "tool_call", "tool_result", "assistant_message", "session_end",
+    "session_start", "user_message", "assistant_message", "tool_call", "tool_result", "assistant_message", "turn_usage", "session_end",
   ]);
 });
 

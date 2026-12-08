@@ -8,7 +8,8 @@ export type Script = {
   chunks: string[];
   /** Hold the last chunk until `release()` is called. */
   holdLast?: boolean;
-  usage?: { input: number; output: number };
+  /** Token counts to report. `null` sends a response that carries no usage figures. */
+  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
   /** End the reply with a tool call (stop reason `tool_use`). With no chunks, the reply is the tool call alone. */
   toolUse?: { id?: string; name: string; input: unknown };
 };
@@ -52,7 +53,7 @@ export function startFakeProvider(): FakeProvider {
       if (!script) return Response.json({ type: "error", error: { type: "invalid_request_error", message: "fake provider: no scripted response left" } }, { status: 400 });
 
       sentLast = false;
-      const usage = script.usage ?? { input: 10, output: 5 };
+      const usage = script.usage === null ? undefined : script.usage ?? { input: 10, output: 5 };
       const encoder = new TextEncoder();
       const body = new ReadableStream({
         async start(controller) {
@@ -62,7 +63,7 @@ export function startFakeProvider(): FakeProvider {
             message: {
               id: `msg_fake_${requests.length}`, type: "message", role: "assistant", model: json.model, content: [],
               stop_reason: null, stop_sequence: null,
-              usage: { input_tokens: usage.input, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+              usage: usage ? { input_tokens: usage.input, output_tokens: 0, cache_creation_input_tokens: usage.cacheWrite ?? 0, cache_read_input_tokens: usage.cacheRead ?? 0 } : {},
             },
           });
           const tool = script.toolUse;
@@ -80,7 +81,7 @@ export function startFakeProvider(): FakeProvider {
             send("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(tool.input) } });
             send("content_block_stop", { type: "content_block_stop", index });
           }
-          send("message_delta", { type: "message_delta", delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: usage.output } });
+          send("message_delta", { type: "message_delta", delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null }, usage: usage ? { output_tokens: usage.output } : {} });
           send("message_stop", { type: "message_stop" });
           controller.close();
         },
