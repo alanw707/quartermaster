@@ -76,11 +76,11 @@ test("the tool call and its result are in the session record before the next req
     "session_start", "user_message", "block", "block", "block", "request", "assistant_message", "tool_call", "tool_result",
     "block", "block", "request",
   ]);
-  const call = during[3] as any;
+  const call = during.find((e) => e.type === "tool_call") as any;
   expect(call.toolCallId).toBe("toolu_read_1");
   expect(call.name).toBe("read");
   expect(call.arguments).toEqual({ path: "notes.txt" });
-  const outcome = during[4] as any;
+  const outcome = during.find((e) => e.type === "tool_result") as any;
   expect(outcome.message.role).toBe("toolResult");
   expect(outcome.message.toolCallId).toBe("toolu_read_1");
   expect(outcome.message.isError).toBe(false);
