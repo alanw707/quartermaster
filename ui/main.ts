@@ -1,0 +1,124 @@
+/**
+ * The page served by `qm serve`. It only lays out what the API returns; every
+ * figure comes from the core. The token arrives in the address's fragment
+ * (`#token=...`), is kept in memory, removed from the address bar, and sent
+ * as a bearer header on every API request.
+ *
+ * Views are functions that fill `#app`. To add one, write a `show...`
+ * function that fetches with `api()` and builds elements with `el()`, and
+ * link to it with `link()`.
+ */
+import { api, takeToken } from "./api.ts";
+import { el, link, table } from "./dom.ts";
+
+const app = document.getElementById("app")!;
+
+function show(...children: Node[]): void {
+  app.replaceChildren(...children);
+}
+
+function showError(error: unknown): void {
+  show(el("p", { class: "error", role: "alert" }, String((error as Error).message ?? error)));
+}
+
+/** `2026-12-08T14:30:52.123Z` as `2026-12-08 14:30` (UTC), as `qm sessions` prints it. */
+const when = (iso: string | undefined) => (iso ? iso.replace("T", " ").slice(0, 16) : "?");
+const count = (n: number) => n.toLocaleString("en-US");
+
+async function showSessions(): Promise<void> {
+  const list = await api("/api/sessions");
+  if (list.sessions.length === 0) {
+    show(el("h2", {}, "Sessions"), el("p", {}, `No sessions yet in ${list.dir}.`));
+    return;
+  }
+  const rows = list.sessions.map((s: any) => [
+    when(s.started),
+    link(s.id, () => run(() => showSession(s.id))),
+    s.provider ?? "?",
+    s.model ?? "?",
+    String(s.turns),
+    s.costText,
+    s.status,
+    s.cwd ?? "?",
+  ]);
+  const totals = [...list.totals, ...list.unpriced].map((t: any) => el("li", {}, t.text));
+  show(
+    el("h2", {}, "Sessions"),
+    table(["started (UTC)", "session", "provider", "model", "turns", "cost", "status", "folder"], rows, { id: "sessions" }),
+    el("ul", { class: "totals" }, ...totals),
+  );
+}
+
+function conversationItem(item: any): HTMLElement {
+  switch (item.kind) {
+    case "user":
+      return el("div", { class: "item user" }, el("div", { class: "who" }, "you"), el("pre", {}, item.text));
+    case "reply":
+      return el(
+        "div",
+        { class: "item reply" },
+        el("div", { class: "who" }, `model${item.stopReason === "error" || item.stopReason === "aborted" ? ` (${item.stopReason})` : ""}`),
+        el("pre", {}, item.text),
+        ...(item.errorMessage ? [el("p", { class: "error" }, item.errorMessage)] : []),
+      );
+    case "tool_call":
+      return el("div", { class: "item tool" }, el("div", { class: "who" }, `[${item.name}]`), el("pre", {}, JSON.stringify(item.arguments, null, 2)));
+    case "permission":
+      return el("div", { class: "item meta" }, `${item.name}: ${item.decision} (by ${item.by})`);
+    case "tool_result":
+      return el(
+        "details",
+        { class: `item result${item.isError ? " failed" : ""}` },
+        el("summary", {}, `${item.name} result${item.isError ? " (error)" : ""}: ${count(item.text.length)} characters`),
+        el("pre", {}, item.text),
+      );
+    case "interrupt":
+      return el("div", { class: "item meta" }, `turn ${item.turn} interrupted during ${item.during ?? "?"}`);
+    case "warning":
+      return el("div", { class: "item warning" }, item.text);
+    case "turn_usage": {
+      const t = item.tokens;
+      return el(
+        "div",
+        { class: "item meta" },
+        `turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`,
+      );
+    }
+    case "session_end":
+      return el("div", { class: "item meta" }, `session ended (${item.reason})`);
+    default:
+      return el("div", { class: "item meta" }, JSON.stringify(item));
+  }
+}
+
+async function showSession(id: string): Promise<void> {
+  const [body, cost] = await Promise.all([api(`/api/sessions/${encodeURIComponent(id)}`), api(`/api/sessions/${encodeURIComponent(id)}/cost`)]);
+  const s = body.session;
+  const tokenCells = (t: any) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
+  const costRows = cost.turns.map((turn: any) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
+  costRows.push(["total", ...tokenCells(cost.total.tokens), cost.total.costText]);
+  show(
+    el("p", {}, link("All sessions", () => run(showSessions))),
+    el("h2", {}, `Session ${s.id}`),
+    el("p", { class: "facts" }, `${s.provider ?? "?"}, ${s.model ?? "?"}, started ${when(s.started)} UTC in ${s.cwd ?? "?"}, ${s.status}`),
+    ...(body.notice ? [el("p", { class: "notice", role: "status" }, body.notice)] : []),
+    ...cost.notes.map((note: string) => el("p", { class: "notice" }, `note: ${note}`)),
+    el("h3", {}, "Cost"),
+    table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
+    el("h3", {}, "Conversation"),
+    el("div", { id: "conversation" }, ...body.conversation.map(conversationItem)),
+  );
+}
+
+/** Run a view, showing its error in the page instead of blanking it. */
+function run(view: () => Promise<void>): void {
+  view().catch(showError);
+}
+
+document.getElementById("home")!.addEventListener("click", (event) => {
+  event.preventDefault();
+  run(showSessions);
+});
+
+if (takeToken()) run(showSessions);
+else showError(new Error("This page needs the address qm serve printed, with its token."));

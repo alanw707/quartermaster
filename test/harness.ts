@@ -59,3 +59,64 @@ export function sandbox(): Sandbox {
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+
+/** The line `qm serve` prints on stdout when it is listening. */
+export type ServeAddress = {
+  /** The core's origin, for example `http://127.0.0.1:53117`. */
+  address: string;
+  /** The address the window opens: the page, with the token in its fragment. */
+  open: string;
+};
+
+/** A running `qm serve`, started by `serve()`. */
+export type Served = ServeAddress & {
+  token: string;
+  child: ReturnType<Sandbox["spawn"]>;
+  /** A request to the core with the bearer token, at a path such as `/api/sessions`. */
+  api(path: string, init?: RequestInit): Promise<Response>;
+  /** `api` and the body as JSON, failing on any status other than 200. */
+  json(path: string): Promise<any>;
+  /** Close stdin, as the app does on exit, and wait for the process to end. Returns its exit code. */
+  stop(): Promise<number>;
+};
+
+/**
+ * Start `qm serve` in a sandbox with a known token and read its address line.
+ * Every serve test and the Playwright tests start the core this way.
+ */
+export async function serve(box: Sandbox, env: Record<string, string> = {}, token = "test-token-0123456789"): Promise<Served> {
+  const child = box.spawn(["serve"], { QM_SERVE_TOKEN: token, ...env });
+  const reader = child.stdout.getReader();
+  let buffered = "";
+  while (!buffered.includes("\n")) {
+    const { value, done } = await reader.read();
+    if (done) {
+      const stderr = await new Response(child.stderr).text();
+      throw new Error(`qm serve ended before printing its address: ${buffered}${stderr}`);
+    }
+    buffered += new TextDecoder().decode(value);
+  }
+  reader.releaseLock();
+  const line = JSON.parse(buffered.slice(0, buffered.indexOf("\n"))) as ServeAddress;
+  const api = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    if (!headers.has("authorization")) headers.set("authorization", `Bearer ${token}`);
+    return fetch(line.address + path, { ...init, headers });
+  };
+  return {
+    ...line,
+    token,
+    child,
+    api,
+    async json(path) {
+      const response = await api(path);
+      const body = await response.text();
+      if (response.status !== 200) throw new Error(`${path}: ${response.status} ${body}`);
+      return JSON.parse(body);
+    },
+    async stop() {
+      child.stdin.end();
+      return child.exited;
+    },
+  };
+}

@@ -35,6 +35,18 @@ To install, copy `qm.exe` to any folder on the target Windows machine and add th
 
 For tests, every provider address can be redirected: `QM_ANTHROPIC_BASE_URL`; `QM_GITHUB_BASE_URL`, `QM_GITHUB_API_BASE_URL`, `QM_COPILOT_BASE_URL`; `QM_OPENAI_AUTH_BASE_URL`, `QM_CODEX_BASE_URL` and `QM_CODEX_CALLBACK_PORT` (0 picks a free port). `QM_NO_BROWSER` stops `qm login codex` from opening a browser.
 
+## The core for the desktop app: `qm serve`
+
+`qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:
+
+```
+{"address":"http://127.0.0.1:53117","open":"http://127.0.0.1:53117/#token=..."}
+```
+
+Open the `open` address in a browser to use the page during development; it lists past sessions and opens one (its conversation and its cost table). The token in the fragment is made fresh at each launch and is needed by every API request; requests from any other `Host` or `Origin` are refused (ADR-0010). `qm serve` runs until its stdin closes, so stop it with Ctrl+Z then Enter (Windows) or Ctrl+D, or Ctrl+C. Set `QM_SERVE_TOKEN` to fix the token (the tests do).
+
+From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML and CSS) and is bundled with Bun's bundler when `qm` starts from source, or once at `bun run build`, so `qm.exe` serves it with no files beside it. Restart `qm serve` to see a change to the page.
+
 ## Tests
 
 To run the test suite against the executable instead of the source:
@@ -44,3 +56,5 @@ bun run test:exe
 ```
 
 This rebuilds and then runs `bun test` with `QM_CLI` pointing at `dist/qm.exe`. Set `QM_CLI` yourself to test any other copy.
+
+The page's tests (`test/ui.test.ts`) drive the page that `qm serve` serves in the installed Microsoft Edge, through Playwright's library (`playwright-core`, `channel: "msedge"`); no browser is downloaded. They run with `bun test` like every other test, and `bun run test:ui` runs them alone. They need Edge installed.
