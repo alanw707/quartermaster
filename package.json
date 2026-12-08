@@ -9,7 +9,8 @@
   "scripts": {
     "qm": "bun run src/cli.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
+    "test:ui": "bun test test/ui.test.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "build": "bun run scripts/build.ts",
     "test:exe": "bun run scripts/build.ts && QM_CLI=dist/qm.exe bun test"
   },
@@ -20,6 +21,7 @@
   "devDependencies": {
     "@opentelemetry/api": "1.9.0",
     "@types/bun": "^1.4.5",
+    "playwright-core": "^1.65.2",
     "typescript": "^7.0.2"
   },
   "patchedDependencies": {

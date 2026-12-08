@@ -1,0 +1,119 @@
+import { timingSafeEqual } from "node:crypto";
+import { bundleUi } from "./bundle-ui.ts" with { type: "macro" };
+import { addSessionRoutes } from "./sessions-api.ts";
+import { json, Router } from "./router.ts";
+
+/**
+ * `qm serve`: the core as a local server for the desktop app (ADR-0009),
+ * which accepts only the app that started it (ADR-0010):
+ *
+ *   - it listens on 127.0.0.1 only;
+ *   - every request must name the core's own address as its `Host`, and any
+ *     `Origin` must be the core's own (403 otherwise), which defeats DNS
+ *     rebinding;
+ *   - every API request must carry `Authorization: Bearer <token>` (401
+ *     otherwise). The page's own files carry no data and need no token.
+ *
+ * The token is made at random per launch (or taken from QM_SERVE_TOKEN in
+ * tests). It appears only in the address line printed on stdout, in the
+ * fragment of the page address, and is never written to a record or a log.
+ */
+
+/** The page, bundled when the core is built (see bundle-ui.ts). */
+const PAGE = bundleUi();
+
+const STATIC: Record<string, { body: string; type: string }> = {
+  "/": { body: PAGE.html, type: "text/html; charset=utf-8" },
+  "/index.html": { body: PAGE.html, type: "text/html; charset=utf-8" },
+  "/app.js": { body: PAGE.js, type: "text/javascript; charset=utf-8" },
+  "/style.css": { body: PAGE.css, type: "text/css; charset=utf-8" },
+};
+
+export type ServeOptions = {
+  /** 0, the default, lets the OS pick a free port. */
+  port?: number;
+  token?: string;
+};
+
+export type Core = {
+  /** The core's origin, `http://127.0.0.1:<port>`. */
+  address: string;
+  /** The page's address, with the token in its fragment. */
+  open: string;
+  stop(): Promise<void>;
+};
+
+function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Buffer.from(bytes).toString("base64url");
+}
+
+function sameSecret(given: string, token: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** All API routes. Later endpoints are added here, each module adding its own. */
+function apiRouter(): Router {
+  const router = new Router();
+  addSessionRoutes(router);
+  return router;
+}
+
+export function startCore(options: ServeOptions = {}): Core {
+  const token = options.token || newToken();
+  const router = apiRouter();
+  let host = "";
+  let origin = "";
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port ?? 0,
+    // Streams (later tickets) stay open for as long as a turn runs.
+    idleTimeout: 0,
+    async fetch(request) {
+      if (request.headers.get("host") !== host) return json({ error: "foreign Host" }, 403);
+      const requestOrigin = request.headers.get("origin");
+      if (requestOrigin !== null && requestOrigin !== origin) return json({ error: "foreign Origin" }, 403);
+
+      const url = new URL(request.url);
+      if (!url.pathname.startsWith("/api/")) {
+        const file = request.method === "GET" ? STATIC[url.pathname] : undefined;
+        if (!file) return new Response("Not found", { status: 404 });
+        return new Response(file.body, { headers: { "content-type": file.type, "cache-control": "no-store" } });
+      }
+
+      const authorization = request.headers.get("authorization") ?? "";
+      const given = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
+      if (!sameSecret(given, token)) return json({ error: "missing or wrong token" }, 401);
+
+      try {
+        return (await router.handle(request, url)) ?? json({ error: `no such resource: ${url.pathname}` }, 404);
+      } catch (error) {
+        // The page keeps working and shows the error (story 65). The token is never in it.
+        console.error(`qm serve: ${request.method} ${url.pathname} failed: ${(error as Error).stack ?? error}`);
+        return json({ error: (error as Error).message ?? String(error) }, 500);
+      }
+    },
+  });
+
+  host = `127.0.0.1:${server.port}`;
+  origin = `http://${host}`;
+  return {
+    address: origin,
+    open: `${origin}/#token=${token}`,
+    stop: () => server.stop(true),
+  };
+}
+
+/** `qm serve [--port <n>]`: run until stdin closes, as the app's shell closes it on exit. */
+export async function serve(options: ServeOptions): Promise<void> {
+  const core = startCore({ ...options, token: options.token ?? process.env.QM_SERVE_TOKEN });
+  process.stdout.write(JSON.stringify({ address: core.address, open: core.open }) + "\n");
+  const reader = Bun.stdin.stream().getReader();
+  while (!(await reader.read()).done) {
+    // Input is not used yet; the core only waits for stdin to close.
+  }
+  await core.stop();
+}
