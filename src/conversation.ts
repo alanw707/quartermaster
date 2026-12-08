@@ -22,7 +22,7 @@ export type ConversationItem = { time: string } & (
 );
 
 /** The text parts of a message's content, joined. A bare string is the text itself. */
-function textOf(content: unknown): string {
+export function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
