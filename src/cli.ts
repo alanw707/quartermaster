@@ -2,12 +2,14 @@
 import { parseArgs } from "node:util";
 import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
+import { reprint, ReprintError } from "./reprint.ts";
 import { Session } from "./runner.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
   qm login <provider>                      store an API key (${PROVIDERS.join(", ")})
   qm run --provider <name> --model <id>    start a session in the current folder
+  qm request <session> <number>            print a request a past session sent, verified
 `;
 
 function fail(message: string): never {
@@ -71,6 +73,13 @@ switch (command) {
   case "run":
     await run(rest);
     break;
+  case "request":
+    try {
+      process.exit(await reprint(rest));
+    } catch (error) {
+      if (error instanceof ReprintError) fail(error.message);
+      throw error;
+    }
   case undefined:
   case "help":
   case "--help":

@@ -66,7 +66,9 @@ test("the session writes one append-only record with every event in order", asyn
   const records = box.records();
   expect(records).toHaveLength(1);
   const events = records[0]!;
-  expect(events.map((e) => e.type)).toEqual([
+  // Requests and their blocks are covered in requests.test.ts.
+  const conversation = events.filter((e) => e.type !== "block" && e.type !== "request");
+  expect(conversation.map((e) => e.type)).toEqual([
     "session_start",
     "user_message",
     "assistant_message",
@@ -74,14 +76,14 @@ test("the session writes one append-only record with every event in order", asyn
     "assistant_message",
     "session_end",
   ]);
-  expect(events.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i));
 
   const start = events[0] as any;
   expect(start.provider).toBe("anthropic");
   expect(start.model).toBe("claude-sonnet-4-5");
   expect(start.cwd.toLowerCase()).toContain("work");
 
-  const reply = events[2] as any;
+  const reply = conversation[2] as any;
   expect(reply.message.content[0].text).toBe("One.");
   expect(reply.message.usage.input).toBe(42);
   expect(reply.message.usage.output).toBe(7);
