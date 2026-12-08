@@ -91,14 +91,15 @@ test("the tool call and its result are in the session record before the next req
   ]);
 });
 
-test("every request carries the same fixed tool set, and tools not built yet say so", async () => {
+test("every request carries the same fixed tool set, before and after a tool is used", async () => {
   fake.script(
     { chunks: [], toolUse: { name: "write", input: { path: "new.txt", content: "x" } } },
-    { chunks: ["I cannot write yet."] },
+    { chunks: ["Written."] },
     { chunks: ["Still here."] },
   );
 
-  const result = await box.run(RUN, "write a file\nand again\n", env);
+  // The "y" answers the permission prompt for the write (ticket 04).
+  const result = await box.run(RUN, "write a file\ny\nand again\n", env);
 
   expect(result.code).toBe(0);
   expect(fake.requests).toHaveLength(3);
@@ -108,9 +109,8 @@ test("every request carries the same fixed tool set, and tools not built yet say
   expect(sent[2]).toBe(sent[0]!);
 
   const [outcome] = toolResultsIn(fake.requests[1]!);
-  expect(outcome!.isError).toBe(true);
-  expect(outcome!.text).toContain("not available");
-  expect(existsSync(join(box.work, "new.txt"))).toBe(false);
+  expect(outcome!.isError).toBe(false);
+  expect(existsSync(join(box.work, "new.txt"))).toBe(true);
 
   const start = box.records()[0]![0] as any;
   expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell"]);

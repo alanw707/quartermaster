@@ -5,6 +5,8 @@ import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from
 import { apiKeyFor, resolveModel, watchRequests, type ProviderName } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
+import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } from "./permissions.ts";
+import { shellProgram } from "./tools/index.ts";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -17,6 +19,10 @@ export type SessionOptions = {
   write: (text: string) => void;
   /** Characters of one tool result let through to the model. */
   toolOutputCap?: number;
+  /** Fixed for the session. Defaults to asking before every write, edit and command. */
+  permissionLevel?: PermissionLevel;
+  /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
+  readAnswer?: () => Promise<string | undefined>;
 };
 
 /** The session runner: drives one session's turns and records every event before acting on it. */
@@ -43,10 +49,26 @@ export class Session {
       systemPrompt: SYSTEM_PROMPT,
       tools: toolDefinitions(this.tools),
       toolOutputCap: this.toolOutputCap,
+      permissionLevel: this.permissionLevel,
+      shell: shellProgram(),
     });
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
     watchRequests(options.provider, this.model, (request) => requests.write(request));
+  }
+
+  private get permissionLevel(): PermissionLevel {
+    return this.options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
+  }
+
+  /** The loop's `beforeToolCall`: ask if the level says so, record the decision, block a denied call. */
+  private async checkPermission(toolCallId: string, name: string, args: unknown) {
+    const { write, readAnswer } = this.options;
+    const decision = await decide({ level: this.permissionLevel, write, readAnswer }, name, args);
+    if (!decision) return undefined;
+    // Recorded before the tool runs, or before the denial is sent to the model.
+    this.record.append("permission", { toolCallId, name, ...decision });
+    return decision.decision === "denied" ? { block: true, reason: deniedReason(name) } : undefined;
   }
 
   /** Run one turn. Returns false when the provider reported an error. */
@@ -87,6 +109,7 @@ export class Session {
       maxRetries: 0,
       // One tool at a time, so each call's record events sit together and in order.
       toolExecution: "sequential",
+      beforeToolCall: async ({ toolCall, args }) => this.checkPermission(toolCall.id, toolCall.name, args),
       afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
     }, emit);
 
