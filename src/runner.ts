@@ -9,6 +9,10 @@ import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } 
 import { shellProgram } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
+import type { InterruptOutcome } from "./interrupt.ts";
+
+/** The tool result for a call that Ctrl+C stopped before it ran. */
+const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -24,8 +28,11 @@ export type SessionOptions = {
   /** Fixed for the session. Defaults to asking before every write, edit and command. */
   permissionLevel?: PermissionLevel;
   /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
-  readAnswer?: () => Promise<string | undefined>;
+  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
 };
+
+/** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
+type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
 
 /** The session runner: drives one session's turns and records every event before acting on it. */
 export class Session {
@@ -37,6 +44,10 @@ export class Session {
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
   private readonly attempts: AttemptLog;
+  private turns = 0;
+  /** The running turn's abort controller; undefined between turns. */
+  private current: AbortController | undefined;
+  private phase: TurnPhase = { during: "reply" };
 
   constructor(private readonly options: SessionOptions) {
     this.model = resolveModel(options.provider, options.modelId);
@@ -72,13 +83,32 @@ export class Session {
   }
 
   /** The loop's `beforeToolCall`: ask if the level says so, record the decision, block a denied call. */
-  private async checkPermission(toolCallId: string, name: string, args: unknown) {
+  private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
+    // A call reached after Ctrl+C does not run, and nobody is asked about it.
+    if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
     const { write, readAnswer } = this.options;
-    const decision = await decide({ level: this.permissionLevel, write, readAnswer }, name, args);
+    this.phase = { during: "permission", toolCallId };
+    const decision = await decide({ level: this.permissionLevel, write, readAnswer, signal }, name, args);
+    this.phase = { during: "tool", toolCallId };
     if (!decision) return undefined;
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...decision });
+    if (decision.by === "interrupt") return { block: true, reason: INTERRUPTED_REASON };
     return decision.decision === "denied" ? { block: true, reason: deniedReason(name) } : undefined;
+  }
+
+  /**
+   * Ctrl+C. Stops the running turn: the stream is aborted, a running command
+   * is killed with its child processes, a waiting permission prompt is
+   * denied. The `interrupt` event is recorded before anything is stopped.
+   */
+  interrupt(): InterruptOutcome {
+    const controller = this.current;
+    if (!controller) return "idle";
+    if (controller.signal.aborted) return "already";
+    this.record.append("interrupt", { turn: this.turns, ...this.phase });
+    controller.abort();
+    return "interrupted";
   }
 
   /** Run one turn. Returns false when the provider reported an error. */
@@ -90,6 +120,10 @@ export class Session {
     let ok = true;
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
+    this.turns++;
+    const controller = new AbortController();
+    this.current = controller;
+    this.phase = { during: "reply" };
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -99,7 +133,9 @@ export class Session {
         // Recorded before the tool runs: the loop awaits this before executing.
         this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, arguments: event.args });
         this.options.write(`\n[${event.toolName}] ${JSON.stringify(event.args)}\n`);
+        this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
+      if (event.type === "tool_execution_end") this.phase = { during: "reply" };
       if (event.type !== "message_end") return;
       const message = event.message as Message;
       this.meter.observe(message);
@@ -122,9 +158,13 @@ export class Session {
       maxRetries: 0,
       // One tool at a time, so each call's record events sit together and in order.
       toolExecution: "sequential",
-      beforeToolCall: async ({ toolCall, args }) => this.checkPermission(toolCall.id, toolCall.name, args),
+      beforeToolCall: async ({ toolCall, args }, signal) => this.checkPermission(toolCall.id, toolCall.name, args, signal),
       afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
-    }, emit);
+      // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
+      shouldStopAfterTurn: () => controller.signal.aborted,
+    }, emit, controller.signal);
+    this.current = undefined;
+    const interrupted = controller.signal.aborted;
 
     this.messages.push(...newMessages);
     this.options.write("\n");
@@ -136,7 +176,9 @@ export class Session {
       this.record.append("warning", warning);
       process.stderr.write(warning.text + "\n");
     }
-    if (!ok) {
+    if (interrupted) {
+      console.error("qm: the turn was interrupted.");
+    } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
       console.error(`qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}`);
     }

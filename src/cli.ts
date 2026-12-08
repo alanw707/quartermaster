@@ -5,6 +5,7 @@ import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
 import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
+import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
 import { costTable, listSessions } from "./sessions.ts";
@@ -76,8 +77,9 @@ async function run(args: string[]) {
     write: (text) => process.stdout.write(text),
     toolOutputCap,
     permissionLevel,
-    readAnswer: () => input.next(),
+    readAnswer: (signal) => input.next(signal),
   });
+  handleInterrupts(session, (text) => process.stderr.write(text));
   console.error(`Session ${session.record.sessionId} (${provider}, ${values.model}) in ${process.cwd()}`);
   console.error(`Record: ${session.record.path}`);
 

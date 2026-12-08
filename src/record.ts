@@ -44,9 +44,30 @@ export class SessionRecord {
   }
 }
 
+/**
+ * A session's events. A process that died part-way through an append leaves
+ * an incomplete last line; it is left out and `notice` is told, by default on
+ * stderr. Any other line that cannot be read is a damaged record and throws.
+ */
 export function readEvents(path: string): SessionEvent[] {
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as SessionEvent);
+  return readRecord(path, (text) => console.error(text));
+}
+
+/** `readEvents` with the notice about an incomplete last line sent to `notice`. */
+export function readRecord(path: string, notice: (text: string) => void): SessionEvent[] {
+  const lines = readFileSync(path, "utf8").split("\n");
+  const events: SessionEvent[] = [];
+  for (const [i, line] of lines.entries()) {
+    if (line.length === 0) continue;
+    try {
+      events.push(JSON.parse(line) as SessionEvent);
+    } catch (error) {
+      const last = lines.slice(i + 1).every((rest) => rest.length === 0);
+      if (!last) throw new Error(`the session record ${path} is damaged at line ${i + 1}: ${(error as Error).message}`);
+      notice(
+        `qm: the last line of ${path} is incomplete (${line.length} characters), most likely because qm stopped while writing it; it was ignored.`,
+      );
+    }
+  }
+  return events;
 }
