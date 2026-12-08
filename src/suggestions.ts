@@ -1,12 +1,14 @@
-import type { TurnUsage } from "./cost.ts";
-import type { ContextReport } from "./context-report.ts";
-import type { Repricing } from "./reprice.ts";
+import { contextReport, type ContextReport } from "./context-report.ts";
+import { addCosts, formatCost, loadPriceTable, priceFor, type Cost, type PriceTable, type TurnUsage } from "./cost.ts";
+import { reprice, type Repricing } from "./reprice.ts";
+import type { ReadSession } from "./sessions.ts";
 
 /**
  * Suggestions (GLOSSARY): advice drawn from session records by fixed rules,
  * each with the figures that support it and the sessions it came from. The
- * rules are pure functions over a session's facts; nothing here reads or
- * writes a record, and no suggestion changes anything by itself.
+ * rules are pure functions over sessions' facts; `sessionFacts` gathers those
+ * facts from a record already read. Nothing here writes a record, and no
+ * suggestion changes anything by itself.
  */
 
 // ---------------------------------------------------------------- thresholds
@@ -19,8 +21,16 @@ export const THRESHOLDS = {
   cacheMissTurns: 2,
   /** Share of the last turn's context in tool results above which to suggest smaller tool output. */
   toolResultShare: 0.5,
+  /**
+   * Input tokens per request (input, cache reads and cache writes, averaged
+   * over a turn's requests) below which a turn is not judged for cache
+   * misses: providers do not cache prompts smaller than about this.
+   */
+  minCacheableTokens: 1024,
   /** A same-provider model whose repriced cost is under this share of the session's own cost is suggested. */
   cheaperModelRatio: 0.5,
+  /** ...and only for a session where it would have saved at least this many dollars; smaller savings are noise. */
+  cheaperModelMinSaving: 0.1,
 };
 
 // --------------------------------------------------------------------- types
@@ -56,24 +66,27 @@ export type Suggestion = {
 
 export type RuleId = "repeated_cache_misses" | "tool_results_fill_context" | "context_near_limit" | "cheaper_model";
 
-type Rule = (session: SessionFacts, settings: RuleSettings) => Suggestion[];
+type SessionRule = (session: SessionFacts, settings: RuleSettings) => Suggestion[];
 
 const count = (n: number) => n.toLocaleString("en-US");
 
 /**
  * Repeated cache misses: turns after the first that got a response but read
- * nothing from cache. A turn counted locally, or whose provider gave no
- * cached-token count, says nothing about the cache and is not judged.
+ * nothing from cache. A turn counted locally, whose provider gave no
+ * cached-token count, or whose requests were too small to be cached
+ * (`THRESHOLDS.minCacheableTokens`) says nothing about the cache and is not
+ * judged.
  */
 export function repeatedCacheMisses(session: SessionFacts): Suggestion[] {
-  const judged = session.turns.filter((t) => t.turn > 1 && t.requests > 0 && !t.countedLocally && t.cacheReported !== false);
+  const cacheable = (t: TurnUsage) => (t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite) / t.requests >= THRESHOLDS.minCacheableTokens;
+  const judged = session.turns.filter((t) => t.turn > 1 && t.requests > 0 && !t.countedLocally && t.cacheReported !== false && cacheable(t));
   const misses = judged.filter((t) => t.tokens.cacheRead === 0).map((t) => t.turn);
   if (misses.length < THRESHOLDS.cacheMissTurns) return [];
   return [
     {
       rule: "repeated_cache_misses",
       advice:
-        `${misses.length} of ${judged.length} turns after the first read nothing from the prompt cache, so they paid full input price for the whole history: ` +
+        `${misses.length} of ${judged.length} turns after the first read nothing from the prompt cache, so they paid full input price for their whole prompt: ` +
         `look for what changes the start of the request between turns (tool definitions, the system prompt, an edited earlier message) or long pauses that let the cache expire.`,
       figures: [
         { name: "turns_without_cache_reads", label: "turns that read nothing from cache", value: misses.join(", ") },
@@ -131,7 +144,7 @@ export function contextNearLimit(session: SessionFacts, settings: RuleSettings):
       rule: "context_near_limit",
       advice:
         `Turn ${fullest.turn} used ${percent(fullest.share)} of the ${count(limit)}-token context, past the ${percent(threshold)} warning: ` +
-        `start a new session sooner, before the context fills, so each request carries less history.`,
+        `start a new session sooner, before the context fills, so each request carries less context.`,
       figures: [
         { name: "turn", label: "fullest turn", value: fullest.turn },
         { name: "context_tokens", label: "context tokens", value: fullest.total },
@@ -144,14 +157,16 @@ export function contextNearLimit(session: SessionFacts, settings: RuleSettings):
   ];
 }
 
-/**
- * A priced model of the session's own provider that would have cost under a
- * share of the session's cost for the same tokens, by repricing. A model whose
- * context limit some turn exceeded could not have taken the session and is
- * left out; of the rest, the cheapest is named. The advice points to a new
- * session on that model, never a switch mid-session (ADR-0008).
- */
-export function cheaperModel(session: SessionFacts): Suggestion[] {
+/** The session's cost in dollars, from its unit or another unit its table gives (Copilot credits are also in USD); null if neither. */
+function dollars(cost: Cost): number | null {
+  if (cost.unit === "USD") return cost.amount;
+  return cost.alsoIn?.find((x) => x.unit === "USD")?.amount ?? null;
+}
+
+const negate = (cost: Cost): Cost => ({ ...cost, amount: -cost.amount, ...(cost.alsoIn ? { alsoIn: cost.alsoIn.map((x) => ({ unit: x.unit, amount: -x.amount })) } : {}) });
+
+/** The cheapest model one session could have run on for under the share and the floor, or undefined. */
+function cheaperFor(session: SessionFacts): Repricing | undefined {
   let best: Repricing | undefined;
   for (const r of session.repricings) {
     const own = r.total.own.cost;
@@ -161,33 +176,111 @@ export function cheaperModel(session: SessionFacts): Suggestion[] {
     if (cost.amount >= own.amount * THRESHOLDS.cheaperModelRatio) continue;
     if (!best || cost.amount < best.total.cost!.amount) best = r;
   }
-  if (!best) return [];
-  const ratio = best.total.cost!.amount / best.total.own.cost!.amount;
-  const model = best.target.model;
-  return [
-    {
-      rule: "cheaper_model",
-      advice:
-        `The same tokens on ${model} would have cost ${best.total.costText} against ${best.total.own.costText} on ${session.model ?? "the session's model"} ` +
-        `(${percent(ratio)}): for similar work, start a new session on ${model}, not by switching a running session, which would discard its prompt cache.`,
-      figures: [
-        { name: "model", label: "session's model", value: session.model ?? null },
-        { name: "cost", label: "session's cost", value: best.total.own.costText },
-        { name: "cheaper_model", label: "cheaper model", value: model },
-        { name: "cheaper_cost", label: "cost on the cheaper model", value: best.total.costText },
-        { name: "cost_ratio", label: "cost ratio", value: ratio },
-      ],
-      sessionIds: [session.id],
-      notice: best.notice,
-    },
-  ];
+  if (!best) return undefined;
+  const own = dollars(best.total.own.cost!);
+  const cheaper = dollars(best.total.cost!);
+  if (own === null || cheaper === null || own - cheaper < THRESHOLDS.cheaperModelMinSaving) return undefined;
+  return best;
 }
 
-const RULES: Rule[] = [repeatedCacheMisses, toolResultsFillContext, contextNearLimit, cheaperModel];
+/**
+ * A priced model of the session's own provider that would have cost under a
+ * share of the session's cost for the same tokens, by repricing, and saved
+ * at least the floor in that session. A model whose context limit some turn
+ * exceeded could not have taken the session and is left out; of the rest,
+ * the cheapest is named. Sessions are gathered by their model and the
+ * cheaper one: one suggestion per pair, with the sessions' totals. The
+ * advice points to a new session on that model, never a switch mid-session
+ * (ADR-0008).
+ */
+export function cheaperModel(sessions: readonly SessionFacts[]): Suggestion[] {
+  const pairs = new Map<string, { model: string | undefined; best: Repricing; own: Cost; cost: Cost; sessionIds: string[] }>();
+  for (const session of sessions) {
+    const best = cheaperFor(session);
+    if (!best) continue;
+    const key = `${session.provider}\u0000${session.model}\u0000${best.target.model}`;
+    const pair = pairs.get(key);
+    if (!pair) {
+      pairs.set(key, { model: session.model, best, own: best.total.own.cost!, cost: best.total.cost!, sessionIds: [session.id] });
+      continue;
+    }
+    // Same provider, unit and notional-ness, so these add.
+    pair.own = addCosts(pair.own, best.total.own.cost!)!;
+    pair.cost = addCosts(pair.cost, best.total.cost!)!;
+    pair.sessionIds.push(session.id);
+  }
+  return [...pairs.values()].map(({ model: sessionModel, best, ...pair }) => {
+    const ratio = pair.cost.amount / pair.own.amount;
+    const model = best.target.model;
+    // Adding the cheaper cost negated takes it away, in every unit both carry.
+    const saving = addCosts(pair.own, negate(pair.cost))!;
+    const n = pair.sessionIds.length;
+    const across = n === 1 ? "In 1 session" : `Across ${n} sessions`;
+    return {
+      rule: "cheaper_model" as const,
+      advice:
+        `${across}, the same tokens on ${model} would have cost ${formatCost(pair.cost)} against ${formatCost(pair.own)} on ${sessionModel ?? "the sessions' model"} ` +
+        `(${percent(ratio)}): for similar work, start a new session on ${model}, not by switching a running session, which would discard its prompt cache.`,
+      figures: [
+        { name: "model", label: "sessions' model", value: sessionModel ?? null },
+        { name: "cheaper_model", label: "cheaper model", value: model },
+        { name: "sessions", label: "sessions", value: n },
+        { name: "cost", label: "cost of those sessions", value: formatCost(pair.own) },
+        { name: "cheaper_cost", label: "cost on the cheaper model", value: formatCost(pair.cost) },
+        { name: "saving", label: "saving", value: formatCost(saving) },
+        { name: "cost_ratio", label: "cost ratio", value: ratio },
+      ],
+      sessionIds: pair.sessionIds,
+      notice: best.notice,
+    };
+  });
+}
 
-/** Every suggestion the rules draw from the sessions, session by session, rule by rule. */
+const SESSION_RULES: SessionRule[] = [repeatedCacheMisses, toolResultsFillContext, contextNearLimit];
+
+/** Every suggestion the rules draw from the sessions: session by session, rule by rule; then the rules over all sessions. */
 export function suggest(sessions: readonly SessionFacts[], settings: RuleSettings): Suggestion[] {
-  return sessions.flatMap((session) => RULES.flatMap((rule) => rule(session, settings)));
+  return [...sessions.flatMap((session) => SESSION_RULES.flatMap((rule) => rule(session, settings))), ...cheaperModel(sessions)];
 }
 
 export const NOTHING_TO_SUGGEST = "Nothing to suggest: no rule found anything in these sessions.";
+
+// --------------------------------------------------------------------- facts
+
+/** Price tables by provider, each loaded once; null for a provider whose table cannot be read. */
+export function priceTables(): (provider: string | undefined) => PriceTable | null {
+  const tables = new Map<string, PriceTable | null>();
+  return (provider) => {
+    if (!provider) return null;
+    if (!tables.has(provider)) {
+      try {
+        tables.set(provider, loadPriceTable(provider));
+      } catch {
+        tables.set(provider, null);
+      }
+    }
+    return tables.get(provider)!;
+  };
+}
+
+/** What the rules know of a session read from its record: its turns, its context usage report, and its repricing against every other priced model of its provider. */
+export function sessionFacts({ events, summary }: ReadSession, tableFor: (provider: string | undefined) => PriceTable | null): SessionFacts {
+  const table = tableFor(summary.provider);
+  const repricings: Repricing[] = [];
+  if (table && summary.provider) {
+    for (const model of Object.keys(table.models)) {
+      if (model === summary.model || !priceFor(table, model)) continue;
+      const result = reprice(events, { provider: summary.provider, model }, table);
+      if (result.kind === "repriced") repricings.push(result);
+    }
+  }
+  return {
+    id: summary.id,
+    provider: summary.provider,
+    model: summary.model,
+    turns: summary.turns,
+    // An unreadable price table leaves the limit to the record alone.
+    context: contextReport(events, table),
+    repricings,
+  };
+}

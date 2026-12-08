@@ -12,13 +12,21 @@ export function takeToken(): boolean {
   return token.length > 0;
 }
 
-/** GET a resource as text, with its response headers. An error response throws with the core's message. */
-export async function apiText(path: string): Promise<{ text: string; headers: Headers }> {
-  const response = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+/** A request to the core with the token; an error response throws with the core's message (its `error`), else its status. */
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${token}`);
+  const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error ?? `${response.status} ${response.statusText}`);
   }
+  return response;
+}
+
+/** GET a resource as text, with its response headers. An error response throws with the core's message. */
+export async function apiText(path: string): Promise<{ text: string; headers: Headers }> {
+  const response = await request(path);
   return { text: await response.text(), headers: response.headers };
 }
 
@@ -33,11 +41,8 @@ export function post(path: string, body: unknown): Promise<any> {
  * fetch, not EventSource, so the bearer header goes with it.
  */
 export async function stream(path: string, onEvent: (event: any) => void, signal: AbortSignal): Promise<void> {
-  const response = await fetch(path, { headers: { authorization: `Bearer ${token}` }, signal });
-  if (!response.ok || !response.body) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error ?? `${response.status} ${response.statusText}`);
-  }
+  const response = await request(path, { signal });
+  if (!response.body) throw new Error("the core sent no event stream");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffered = "";
   try {
@@ -56,12 +61,8 @@ export async function stream(path: string, onEvent: (event: any) => void, signal
   }
 }
 
-/** GET a resource as JSON. An error response throws with the core's message. */
+/** A resource as JSON (GET unless `init` says otherwise). An error response throws with the core's message. */
 export async function api(path: string, init: RequestInit = {}): Promise<any> {
-  const headers = new Headers(init.headers);
-  headers.set("authorization", `Bearer ${token}`);
-  const response = await fetch(path, { ...init, headers });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error ?? `${response.status} ${response.statusText}`);
-  return body;
+  const response = await request(path, init);
+  return response.json().catch(() => ({}));
 }

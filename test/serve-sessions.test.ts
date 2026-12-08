@@ -5,7 +5,7 @@ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
- * Past sessions through `qm serve`: the list, one session's conversation and
+ * Past sessions through `qm serve`: the list, one session's exchange and
  * its cost table, on records made by real `qm run` sessions against the fake
  * provider. Figures must equal what `qm sessions` and `qm cost` print.
  */
@@ -99,7 +99,7 @@ test("with no sessions the list is empty", async () => {
   expect(list.totals).toEqual([]);
 });
 
-test("a session's conversation has its messages, replies, tool calls and results and permissions, in order", async () => {
+test("a session's exchange has its messages, replies, tool calls and results and permissions, in order", async () => {
   fake.script(
     { chunks: ["Making it."], toolUse: { id: "toolu_w1", name: "write", input: { path: "new.txt", content: "fresh\n" } }, usage: { input: 1000, output: 200 } },
     { chunks: ["Written."], usage: { input: 1300, output: 20 } },
@@ -111,7 +111,7 @@ test("a session's conversation has its messages, replies, tool calls and results
 
   expect(body.session).toMatchObject({ id, provider: "anthropic", model: "claude-sonnet-4-5", turns: 1, status: "ended" });
   expect(body.notice).toBeUndefined();
-  const items = body.conversation;
+  const items = body.exchange;
   expect(items.map((i: any) => i.kind)).toEqual([
     "user", "reply", "tool_call", "permission", "tool_result", "reply", "turn_usage", "session_end",
   ]);
@@ -165,13 +165,13 @@ test("a record whose last line is incomplete opens with a notice", async () => {
   const body = await core.json(`/api/sessions/${id}`);
   expect(body.notice).toContain("last line");
   expect(body.notice).toContain("incomplete");
-  expect(body.conversation.map((i: any) => i.kind)).toContain("reply");
+  expect(body.exchange.map((i: any) => i.kind)).toContain("reply");
   const table = await core.json(`/api/sessions/${id}/cost`);
   expect(table.total.costText).toBe("$0.006000 (anthropic, USD)");
   expect(table.notes.join(" ")).toContain("unreadable line");
 }, 30_000);
 
-test("a damaged record is an error naming the damaged line, with no conversation", async () => {
+test("a damaged record is an error naming the damaged line, with no exchange", async () => {
   fake.script({ chunks: ["One."], usage: { input: 1000, output: 200 } }, { chunks: ["Two."], usage: { input: 1000, output: 200 } });
   const id = await session(SONNET, "alpha\nbeta\n");
   const lines = readFileSync(fileOf(id), "utf8").split("\n");
@@ -185,14 +185,14 @@ test("a damaged record is an error naming the damaged line, with no conversation
     const body = (await response.json()) as any;
     expect(body.line).toBe(3);
     expect(body.error).toContain("damaged at line 3");
-    expect(body.conversation).toBeUndefined();
+    expect(body.exchange).toBeUndefined();
     expect(body.turns).toBeUndefined();
   }
   // It is still listed, so it can be found.
   expect((await core.json("/api/sessions")).sessions.map((s: any) => s.id)).toEqual([id]);
 }, 30_000);
 
-test("interrupts and warnings in a record are in the conversation", async () => {
+test("interrupts and warnings in a record are in the exchange", async () => {
   const dir = join(box.home, "sessions");
   mkdirSync(dir, { recursive: true });
   const id = "20261208-120000-abcdef";
@@ -208,7 +208,7 @@ test("interrupts and warnings in a record are in the conversation", async () => 
   core = await serve(box);
   const body = await core.json(`/api/sessions/${id}`);
   expect(body.session.status).toBe("interrupted");
-  expect(body.conversation).toMatchObject([
+  expect(body.exchange).toMatchObject([
     { kind: "user", text: "a bare string prompt, as older records have" },
     { kind: "interrupt", turn: 1, during: "reply" },
     { kind: "reply", text: "Par", stopReason: "aborted" },

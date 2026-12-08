@@ -44,7 +44,7 @@ function cacheLine(cache: any, parts: any[]): string {
     cache.parts === 0
       ? "nothing read from cache"
       : `the cached prefix covers parts 0 to ${cache.endsAfter} (${parts[cache.endsAfter]?.category})`;
-  const broke = cache.shorterThanBefore ? `; shorter than the request before's (${cache.partsBefore} parts): the cache broke here` : "";
+  const broke = cache.shorterThanBefore ? `; fewer tokens read from cache than the request before's ${count(cache.cachedReadTokensBefore)}: the cache broke here` : "";
   return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${broke}`;
 }
 

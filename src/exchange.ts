@@ -1,13 +1,14 @@
 import type { Tokens, TurnUsage } from "./cost.ts";
 import type { SessionEvent } from "./record.ts";
+import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
 
 /**
- * A session's conversation as the app shows it: what was said and done, in
+ * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
  * record order. A pure function of the record's events (ADR-0003); requests,
  * blocks and other bookkeeping events are left out.
  */
-export type ConversationItem = { time: string } & (
+export type ExchangeItem = { time: string } & (
   | { kind: "user"; text: string }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
@@ -21,20 +22,11 @@ export type ConversationItem = { time: string } & (
   | { kind: "session_end"; reason: string }
 );
 
-/** The text parts of a message's content, joined. A bare string is the text itself. */
-export function textOf(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((part) => part && typeof part === "object" && part.type === "text" && typeof part.text === "string")
-    .map((part) => part.text as string)
-    .join("");
-}
 
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-export function conversation(events: readonly SessionEvent[]): ConversationItem[] {
-  const items: ConversationItem[] = [];
+export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
+  const items: ExchangeItem[] = [];
   for (const event of events) {
     const time = event.time;
     const message = (event.message ?? {}) as Record<string, unknown>;

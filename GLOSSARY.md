@@ -12,6 +12,10 @@ _Avoid_: Chat, thread, conversation
 The append-only log of everything that happened in a session, from which any request the session sent can be rebuilt exactly. It is the source of truth; every report and view is derived from it.
 _Avoid_: Transcript, history, trajectory
 
+**Exchange**:
+What was said and done in a session, in record order, as a person reads it: the user's messages, the model's replies, tool calls and their results, permission decisions, interrupts, warnings and each turn's usage. Derived from the **Session Record**, leaving out requests and other bookkeeping.
+_Avoid_: Conversation, chat log, transcript
+
 **Chief**:
 The session the user talks to, which may delegate jobs to **Workers** and combines their reports.
 _Avoid_: Orchestrator, main agent, parent agent

@@ -1,7 +1,7 @@
 import { getModels } from "@mariozechner/pi-ai";
 import { CODEX, CodexError, listCodexModels } from "../codex.ts";
 import { COPILOT, CopilotError, listCopilotModels } from "../copilot.ts";
-import { apiKeyFor, isProvider, PROVIDERS, type ContextLimit, type ProviderName } from "../gateway.ts";
+import { apiKeyFor, isProvider, listedContextLimit, PROVIDERS, type ContextLimit, type ProviderName } from "../gateway.ts";
 import { loginCommand } from "./live-api.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
@@ -25,12 +25,7 @@ async function modelsOf(provider: ProviderName): Promise<ListedModel[]> {
     return (await listCopilotModels()).map((m) => ({
       id: m.id,
       name: m.name,
-      // As `connect` chooses it: Copilot refuses a prompt over max_prompt_tokens.
-      contextLimit: m.maxPromptTokens
-        ? { tokens: m.maxPromptTokens, source: "Copilot model listing: max_prompt_tokens" }
-        : m.contextWindow
-          ? { tokens: m.contextWindow, source: "Copilot model listing: max_context_window_tokens" }
-          : null,
+      contextLimit: listedContextLimit(COPILOT, m) ?? null,
     }));
   }
   if (provider === CODEX) {
@@ -39,7 +34,7 @@ async function modelsOf(provider: ProviderName): Promise<ListedModel[]> {
       .map((m) => ({
         id: m.id,
         name: m.name,
-        contextLimit: m.contextWindow ? { tokens: m.contextWindow, source: "Codex model listing: context_window" } : null,
+        contextLimit: listedContextLimit(CODEX, m) ?? null,
       }));
   }
   if (!apiKeyFor(provider)) throw new ApiError(409, `no credentials for ${provider}. Run: qm login ${provider}`, { login: `qm login ${provider}` });

@@ -10,8 +10,8 @@ import { shellProgram } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
-import type { RunnerEvent, RunnerEventListener } from "./events.ts";
-import { textOf } from "./conversation.ts";
+import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
+import { textOf } from "./message-text.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -216,7 +216,7 @@ export class Session {
     return ok;
   }
 
-  end(reason: string): void {
+  end(reason: EndReason): void {
     this.record.append("session_end", { reason });
   }
 }

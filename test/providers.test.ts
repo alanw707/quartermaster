@@ -96,7 +96,7 @@ const callId = (toolCallId: string) => toolCallId.split("|")[0];
 
 const sha256 = (bytes: Uint8Array | string) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 
-/** The conversation a request carried: `messages`, or `input` in the responses format. */
+/** The messages a request carried: `messages`, or `input` in the responses format. */
 const history = (request: { json: any }): any[] => request.json.messages ?? request.json.input;
 
 /** The tool results a request carried, whichever wire format it is in. */

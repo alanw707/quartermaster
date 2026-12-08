@@ -43,7 +43,7 @@ For tests, every provider address can be redirected: `QM_ANTHROPIC_BASE_URL`; `Q
 {"address":"http://127.0.0.1:53117","open":"http://127.0.0.1:53117/#token=..."}
 ```
 
-Open the `open` address in a browser to use the page during development; it lists past sessions and opens one (its conversation and its cost table). The token in the fragment is made fresh at each launch and is needed by every API request; requests from any other `Host` or `Origin` are refused (ADR-0010). `qm serve` runs until its stdin closes, so stop it with Ctrl+Z then Enter (Windows) or Ctrl+D, or Ctrl+C. Set `QM_SERVE_TOKEN` to fix the token (the tests do).
+Open the `open` address in a browser to use the page during development; it lists past sessions and opens one (its exchange and its cost table). The token in the fragment is made fresh at each launch and is needed by every API request; requests from any other `Host` or `Origin` are refused (ADR-0010). `qm serve` runs until its stdin closes, so stop it with Ctrl+Z then Enter (Windows) or Ctrl+D, or Ctrl+C. Set `QM_SERVE_TOKEN` to fix the token (the tests do).
 
 From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML and CSS) and is bundled with Bun's bundler when `qm` starts from source, or once at `bun run build`, so `qm.exe` serves it with no files beside it. Restart `qm serve` to see a change to the page.
 

@@ -33,6 +33,25 @@ export class GatewayError extends Error {}
 /** A context limit the provider stated at runtime, and where it came from. */
 export type ContextLimit = { tokens: number; source: string };
 
+/**
+ * The context limit a session on a model of the account's listing measures
+ * its context share against, from that listing; undefined when it gives
+ * none. Copilot refuses a prompt over max_prompt_tokens even when the model's
+ * window is larger, so that comes first; the window only when no prompt
+ * limit is given. Used by `connect` and the new-session form alike.
+ */
+export function listedContextLimit(
+  provider: typeof COPILOT | typeof CODEX,
+  listed: { maxPromptTokens?: number; contextWindow?: number | null },
+): ContextLimit | undefined {
+  if (provider === COPILOT) {
+    if (listed.maxPromptTokens) return { tokens: listed.maxPromptTokens, source: "Copilot model listing: max_prompt_tokens" };
+    if (listed.contextWindow) return { tokens: listed.contextWindow, source: "Copilot model listing: max_context_window_tokens" };
+    return undefined;
+  }
+  return listed.contextWindow ? { tokens: listed.contextWindow, source: "Codex model listing: context_window" } : undefined;
+}
+
 /** What a session holds of its provider. */
 export type Connection = {
   provider: ProviderName;
@@ -204,11 +223,7 @@ async function connectCodex(modelId: string): Promise<Connection> {
   const known = getModels("openai-codex").some((m) => m.id === modelId);
   const model = codexModel(modelId);
   if (listed?.contextWindow) model.contextWindow = listed.contextWindow;
-  const contextLimit: ContextLimit | undefined = listed?.contextWindow
-    ? { tokens: listed.contextWindow, source: "Codex model listing: context_window" }
-    : known
-      ? { tokens: model.contextWindow, source: "Pi's Codex model table" }
-      : undefined;
+  const contextLimit = (listed && listedContextLimit(CODEX, listed)) ?? (known ? { tokens: model.contextWindow, source: "Pi's Codex model table" } : undefined);
   return connection(
     CODEX,
     model,
@@ -310,14 +325,7 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
     if (!listed) {
       throw new GatewayError(`Copilot does not offer the model "${modelId}" to this account. Run: qm models`);
     }
-    // The context share is measured against the most a request may carry:
-    // Copilot refuses a prompt over max_prompt_tokens even when the model's
-    // window is larger. The window is used only when no prompt limit is given.
-    const contextLimit: ContextLimit | undefined = listed.maxPromptTokens
-      ? { tokens: listed.maxPromptTokens, source: "Copilot model listing: max_prompt_tokens" }
-      : listed.contextWindow
-        ? { tokens: listed.contextWindow, source: "Copilot model listing: max_context_window_tokens" }
-        : undefined;
+    const contextLimit = listedContextLimit(COPILOT, listed);
     return connection(
       provider,
       copilotModel(modelId, first.baseUrl, listed),

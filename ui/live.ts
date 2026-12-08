@@ -1,6 +1,6 @@
 /**
  * Running sessions in the page: the new-session form and the live session
- * view. The live view shows the conversation so far (from the record), then
+ * view. The live view shows the exchange so far (from the record), then
  * follows the session's event stream: reply text as it streams, tool calls
  * and their results, permission prompts (with allow and deny buttons) and
  * decisions, the usage lines, warnings and failure lines in the command
@@ -8,7 +8,7 @@
  */
 import { api, post, stream } from "./api.ts";
 import { el } from "./dom.ts";
-import { conversationItem, onLeave, run, show } from "./main.ts";
+import { exchangeItem, onLeave, run, show } from "./main.ts";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
@@ -17,6 +17,19 @@ function field(label: string, control: HTMLElement): HTMLElement {
   control.id = id;
   return el("p", { class: "field" }, el("label", { for: id }, label), control);
 }
+
+/** A paragraph for problems, hidden while empty, and the function that shows one (or clears it with undefined). */
+function problemLine(): { problem: HTMLElement; say: (text: string | undefined) => void } {
+  const problem = el("p", { class: "error", role: "alert", hidden: "" });
+  const say = (text: string | undefined) => {
+    problem.textContent = text ?? "";
+    problem.hidden = !text;
+  };
+  return { problem, say };
+}
+
+/** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
+const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
 
 export async function showNewSession(): Promise<void> {
   const { providers } = await api("/api/providers");
@@ -29,11 +42,7 @@ export async function showNewSession(): Promise<void> {
     el("option", { value: "ask" }, "ask: before every write, edit and command"),
     el("option", { value: "allow-edits" }, "allow-edits: writes and edits go ahead, commands still ask"),
   );
-  const problem = el("p", { class: "error", role: "alert", hidden: "" });
-  const say = (text: string | undefined) => {
-    problem.textContent = text ?? "";
-    problem.hidden = !text;
-  };
+  const { problem, say } = problemLine();
 
   provider.addEventListener("change", async () => {
     model.replaceChildren();
@@ -79,16 +88,12 @@ export async function showNewSession(): Promise<void> {
 export async function showLive(id: string): Promise<void> {
   const body = await api(`/api/sessions/${encodeURIComponent(id)}`);
   const s = body.session;
-  const log = el("div", { id: "live" }, ...body.conversation.map(conversationItem));
+  const log = el("div", { id: "live" }, ...body.exchange.map(exchangeItem));
   const message = el("textarea", { name: "text", rows: "3", cols: "80" });
   const send = el("button", { type: "submit" }, "Send");
   const interrupt = el("button", { type: "button", disabled: "" }, "Interrupt");
   const end = el("button", { type: "button" }, "End session");
-  const problem = el("p", { class: "error", role: "alert", hidden: "" });
-  const say = (text: string | undefined) => {
-    problem.textContent = text ?? "";
-    problem.hidden = !text;
-  };
+  const { problem, say } = problemLine();
   const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", interrupt, " ", end), problem);
   const base = `/api/sessions/${encodeURIComponent(id)}`;
 
@@ -147,21 +152,19 @@ export async function showLive(id: string): Promise<void> {
       case "permission_asked":
         return ask(event);
       case "tool_result":
-        return add(conversationItem({ ...event, kind: "tool_result" }));
+        return add(exchangeItem({ ...event, kind: "tool_result" }));
       case "permission_decided":
-        if (event.by === "end_of_input") return line("meta", "(no answer: denied)");
-        if (event.by === "interrupt") return line("meta", "(interrupted: denied)");
-        return line("meta", `${event.name}: ${event.decision} (by ${event.by})`);
+        // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
+        return line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.by})`);
       case "retry":
-        return line("meta", event.text);
+        return line("meta", cliLine(event));
       case "turn_usage":
-        return line("meta usage", event.text.trimEnd());
+        return line("meta usage", cliLine(event));
       case "warning":
-        return line("warning", event.warning.text);
       case "interrupted":
-        return line("warning", "qm: the turn was interrupted.");
+        return line("warning", cliLine(event));
       case "failure":
-        return line("failure", event.text);
+        return line("failure", cliLine(event));
       case "turn_ended":
         return setBusy(false);
       case "session_ended":

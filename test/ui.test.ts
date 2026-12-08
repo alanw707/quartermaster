@@ -53,7 +53,7 @@ async function session(input: string): Promise<string> {
   return basename(box.recordFiles().find((f) => !before.has(f))!, ".jsonl");
 }
 
-test("the page opened with the token lists a past session, and opens its conversation and cost table", async () => {
+test("the page opened with the token lists a past session, and opens its exchange and cost table", async () => {
   fake.script({ chunks: ["Hello from the fake."], usage: { input: 1000, output: 200, cacheRead: 5100, cacheWrite: 300 } });
   const id = await session("say hello\n");
   core = await serve(box);
@@ -67,8 +67,8 @@ test("the page opened with the token lists a past session, and opens its convers
   expect(page.url()).not.toContain(core.token);
 
   await row.getByRole("link", { name: id }).click();
-  await page.locator("#conversation").getByText("Hello from the fake.").waitFor();
-  expect(await page.locator("#conversation").textContent()).toContain("say hello");
+  await page.locator("#exchange").getByText("Hello from the fake.").waitFor();
+  expect(await page.locator("#exchange").textContent()).toContain("say hello");
   const total = page.locator("#cost tbody tr", { hasText: "total" });
   expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
 }, 30_000);
@@ -218,8 +218,8 @@ test("a past session's context usage report: per-turn table and bars by category
 }, 30_000);
 
 test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {
-  // Sonnet at $0.006 for these tokens; claude-3-haiku-20240307 at $0.0005.
-  fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
+  // Sonnet at $0.33 for these tokens; claude-3-haiku-20240307 at $0.0275.
+  fake.script({ chunks: ["Done."], usage: { input: 100000, output: 2000 } });
   const id = await session("do it\n");
   core = await serve(box);
   await page.goto(core.open);
@@ -229,10 +229,10 @@ test("suggestions are shown with their figures and a link to the session they ca
   const suggestion = page.locator(".suggestion").first();
   await suggestion.waitFor();
   expect(await suggestion.textContent()).toContain("new session on claude-3-haiku-20240307");
-  expect(await suggestion.locator(".figures").textContent()).toContain("$0.000500 (anthropic, USD)");
+  expect(await suggestion.locator(".figures").textContent()).toContain("$0.027500 (anthropic, USD)");
   expect(await suggestion.getByRole("note").textContent()).toContain("cannot tell whether");
   await suggestion.getByRole("link", { name: id }).click();
-  await page.locator("#conversation").waitFor();
+  await page.locator("#exchange").waitFor();
 
   // A later session on the cheapest model trips nothing: over the one most recent session, nothing to suggest.
   await Bun.sleep(1100);

@@ -75,7 +75,7 @@ const LABEL = "estimated split: each request's reported input total shared out o
  * The context limit: the one the provider stated at session start, else the
  * price table's for the session's model.
  */
-function contextLimit(events: readonly SessionEvent[], table: PriceTable | undefined): ContextReport["limit"] {
+function contextLimit(events: readonly SessionEvent[], table: PriceTable | null | undefined): ContextReport["limit"] {
   const start = events.find((e) => e.type === "session_start");
   const stated = Number((start?.contextLimit as { tokens?: unknown } | undefined)?.tokens);
   if (stated > 0) return { tokens: stated, source: "session_start" };
@@ -93,9 +93,10 @@ function defaultTable(events: readonly SessionEvent[]): PriceTable | undefined {
 /**
  * A session's Context Usage Report. `table` is the session's provider's price
  * table, used only for the context limit when the record states none; it is
- * loaded as the meter loads it unless given.
+ * loaded as the meter loads it unless given. Null: no table, so the limit
+ * comes from the record alone.
  */
-export function contextReport(events: SessionEvent[], table: PriceTable | undefined = defaultTable(events)): ContextReport {
+export function contextReport(events: SessionEvent[], table: PriceTable | null | undefined = defaultTable(events)): ContextReport {
   const limit = contextLimit(events, table);
   const requests = listRequests(events);
   const turnCount = Math.max(0, ...events.filter((e) => e.type === "turn_usage").map((e) => Number(e.turn)), ...requests.map((r) => r.turn));

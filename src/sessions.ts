@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
-import type { SessionEvent } from "./record.ts";
+import { readRecord, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 
 /**
@@ -177,15 +177,36 @@ export function listEntry(s: SessionSummary): SessionListEntry {
   };
 }
 
-/** Every past session, newest first, with totals per provider and unit. */
-export function sessionList(): SessionList {
+/** The path of every session record, newest first. */
+export function recordPaths(): string[] {
   const dir = sessionsDir();
   const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".jsonl")) : [];
   // Session ids start with the UTC start time, so names sort by start time.
-  const sessions = files
+  return files
     .sort()
     .reverse()
-    .map((name) => summariseFile(join(dir, name)));
+    .map((name) => join(dir, name));
+}
+
+/** A session record read strictly, with its summary. */
+export type ReadSession = { events: SessionEvent[]; summary: SessionSummary; notice?: string };
+
+/**
+ * A session's record, read strictly: an incomplete last line is left out
+ * with a notice; any other unreadable line throws `DamagedRecordError`.
+ */
+export function readSession(path: string): ReadSession {
+  let notice: string | undefined;
+  const events = readRecord(path, (text) => {
+    notice = text.replace(/^qm: /, "");
+  });
+  return { events, summary: summarise(path, events, notice ? 1 : 0), ...(notice ? { notice } : {}) };
+}
+
+/** Every past session, newest first, with totals per provider and unit. */
+export function sessionList(): SessionList {
+  const dir = sessionsDir();
+  const sessions = recordPaths().map(summariseFile);
 
   // Totals are kept apart by provider and unit: Copilot's costs and Anthropic's
   // dollars are never added, even where both are in dollars. Notional costs

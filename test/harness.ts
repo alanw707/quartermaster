@@ -26,6 +26,23 @@ function spawnQm(args: string[], cwd: string, env: Record<string, string>) {
   return Bun.spawn(cmd, { cwd, env: { ...process.env, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 }
 
+/**
+ * Remove a folder, trying again for a short while when Windows says it is
+ * busy: a process that has just ended can hold a file in it for a moment.
+ */
+function removeFolder(path: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+      Bun.sleepSync(100);
+    }
+  }
+}
+
 export function sandbox(): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "qm-test-"));
   const home = join(root, "home");
@@ -56,7 +73,7 @@ export function sandbox(): Sandbox {
     },
     recordFiles,
     records: () => recordFiles().map(readEvents),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
+    cleanup: () => removeFolder(root),
   };
 }
 
