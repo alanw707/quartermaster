@@ -1,0 +1,33 @@
+import type { SessionTotal, TurnUsage } from "./cost.ts";
+import type { PermissionDecision } from "./permissions.ts";
+import type { Warning } from "./warnings.ts";
+
+/**
+ * What the session runner has to say while a turn runs. The runner prints
+ * nothing itself: it hands each of these to its client's listener. The
+ * command line turns them into text (`printEvent` in cli-output.ts); `qm serve`
+ * sends them to the app as they are, so every field is plain JSON.
+ */
+export type RunnerEvent =
+  /** A piece of the reply as it streams. */
+  | { type: "text_delta"; text: string }
+  /** The model called a tool. Sent after the call is recorded and before it is checked or run. */
+  | { type: "tool_call"; toolCallId: string; name: string; arguments: unknown }
+  /** The developer is being asked about a call. `description` is the whole of what will be written or run. The answer comes through the client's `readAnswer`. */
+  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string }
+  /** How a call that needed permission was decided, as written to the record. */
+  | ({ type: "permission_decided"; toolCallId: string; name: string } & PermissionDecision)
+  /** A failed request is being sent again. `text` is the line the command line prints. */
+  | { type: "retry"; text: string }
+  /** The turn's tokens and cost (the record's `turn_usage`), and the session's total so far. */
+  | { type: "turn_usage"; usage: TurnUsage; total: SessionTotal }
+  /** A warning about the turn, as written to the record; `warning.text` is the line printed. */
+  | { type: "warning"; warning: Warning }
+  /** The turn was stopped by an interrupt. */
+  | { type: "interrupted"; turn: number }
+  /** The turn ended in an error. `text` is the line the command line prints, "qm: " included. */
+  | { type: "failure"; text: string }
+  /** The turn is over; always the turn's last event. */
+  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean };
+
+export type RunnerEventListener = (event: RunnerEvent) => void;
