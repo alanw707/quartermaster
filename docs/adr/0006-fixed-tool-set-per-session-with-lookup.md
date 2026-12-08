@@ -1,0 +1,9 @@
+# Tool set fixed per session, with other tools behind a lookup
+
+Only a small core of tools has its full definition sent to the model. Every other tool, including all MCP and extension tools, is reached through one lookup tool: the model searches by description, reads the schema as a result, then calls it. The tool set is chosen when a session starts (by mode and job type) and never changes during it.
+
+Tool definitions sit at the front of every request, so sending them all is the costliest form of waste, and changing them mid-session discards the prompt cache for the whole conversation.
+
+## Consequences
+
+The first use of a non-core tool costs an extra round trip. A tool used in most sessions can be promoted to the core by explicit configuration only. Enabling an MCP server or extension mid-session takes effect in the next session.

@@ -1,0 +1,52 @@
+# Quartermaster
+
+A coding-agent harness built for control over, and visibility into, what is sent to the model and what it costs.
+
+## Language
+
+**Session**:
+One continuous conversation between a user and a model, with everything exchanged in it. A session is never rewritten; when it ends it stays intact.
+_Avoid_: Chat, thread, conversation
+
+**Session Record**:
+The append-only log of everything that happened in a session, from which any request the session sent can be rebuilt exactly. It is the source of truth; every report and view is derived from it.
+_Avoid_: Transcript, history, trajectory
+
+**Chief**:
+The session the user talks to, which may delegate jobs to **Workers** and combines their reports.
+_Avoid_: Orchestrator, main agent, parent agent
+
+**Worker**:
+A session started by a **Chief** to do one job and return a report, after which it ends. It has its own session record and its own cost.
+_Avoid_: Sub-agent, child agent, teammate
+
+**Session Tree**:
+A chief together with every worker it started, directly or indirectly. Cost is reported per session and per tree.
+
+**Notional Cost**:
+A cost figure worked out from published per-token prices for usage that was not billed per token, such as usage under a subscription. Always shown apart from real cost.
+_Avoid_: Estimated cost, equivalent cost
+
+**Skill**:
+A named set of written instructions that a session loads only when it is invoked. A skill advises the model; it cannot stop it doing anything.
+_Avoid_: Prompt, command, recipe
+
+**Mode**:
+A restriction the harness enforces on a session by limiting which tools it has, paired with a **Skill**. Plan mode is the read-only mode.
+_Avoid_: Profile, persona
+
+**Memory**:
+A size-capped set of short facts that outlives any one session. User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it.
+_Avoid_: Notes, knowledge base, context
+
+**Improvement Proposal**:
+A change to **Memory** or to a **Skill** that the harness drafts from a finished session and that takes effect only after the user approves it.
+_Avoid_: Self-edit, learning, auto-update
+
+**Handoff**:
+A document drafted at the end of a session that holds what a fresh session needs to continue the same work. A new session is created from it.
+_Avoid_: Summary, compaction, checkpoint
+
+**Compaction**:
+Replacing older turns of a live session with a summary so the session can continue. The harness does not do this; it uses a **Handoff** instead.
+_Avoid_: Auto-compact, summarisation
