@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SessionEvent, SessionRecord } from "./record.ts";
+import type { Fetch } from "./request-routing.ts";
 
 /**
  * Requests in the session record (ADR-0003): capturing the bytes sent to the
@@ -63,14 +64,14 @@ function bodyBytes(body: unknown): Uint8Array | undefined {
 }
 
 /**
- * Wrap the global `fetch` so that every request whose URL starts with
- * `baseUrl` is reported to `listener` before it is sent. Pi's providers build
- * their SDK clients on the global `fetch`, so this sees the bytes that go on
- * the wire. `secrets` returns values that must never be reported.
+ * Wrap `real` so that every request whose URL starts with `baseUrl` is
+ * reported to `listener` before it is sent. Pi's providers build their SDK
+ * clients on the global `fetch`, which hands a session's requests to this
+ * (see request-routing.ts), so this sees the bytes that go on the wire.
+ * `secrets` returns values that must never be reported.
  */
-export function captureRequests(baseUrl: string, secrets: () => string[], listener: (request: SentRequest) => void): void {
-  const real = globalThis.fetch;
-  const wrapped = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+export function captureRequests(real: Fetch, baseUrl: string, secrets: () => string[], listener: (request: SentRequest) => void): Fetch {
+  return async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith(baseUrl)) {
       const request = typeof input === "object" && !(input instanceof URL) ? input : undefined;
@@ -84,7 +85,6 @@ export function captureRequests(baseUrl: string, secrets: () => string[], listen
     }
     return real(input, init);
   };
-  globalThis.fetch = Object.assign(wrapped, real) as typeof fetch;
 }
 
 // ----------------------------------------------------------------- encode

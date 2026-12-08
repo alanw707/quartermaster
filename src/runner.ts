@@ -44,7 +44,7 @@ export class Session {
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
   private readonly attempts: AttemptLog;
-  private readonly responses: { settled(): Promise<void> };
+  private readonly responses: { settled(): Promise<void>; within<T>(work: () => T): T };
   private turns = 0;
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
@@ -170,7 +170,8 @@ export class Session {
       }
     };
 
-    const newMessages = await runAgentLoop([prompt], context, {
+    // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
+    const newMessages = await this.responses.within(() => runAgentLoop([prompt], context, {
       model: this.model,
       convertToLlm: (messages) => messages as Message[],
       // Hidden retries would send requests the record never sees (ADR-0003).
@@ -183,7 +184,7 @@ export class Session {
       afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
       shouldStopAfterTurn: () => controller.signal.aborted,
-    }, emit, controller.signal, this.options.connection.stream);
+    }, emit, controller.signal, this.options.connection.stream));
     this.current = undefined;
     const interrupted = controller.signal.aborted;
 

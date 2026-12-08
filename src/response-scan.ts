@@ -1,3 +1,5 @@
+import type { Fetch } from "./request-routing.ts";
+
 /**
  * What a provider's response said about usage, read from the wire. Part of
  * the provider gateway.
@@ -41,15 +43,14 @@ async function scan(body: ReadableStream<Uint8Array>): Promise<ResponseScan> {
 }
 
 /**
- * Wrap the global `fetch` so that every successful response from `baseUrl`
- * is read, on a copy, for what it says about usage. Install it outside the
- * retry wrapper, so only the response the provider layer receives is read.
- * `settled` resolves once every response seen so far has been read.
+ * Wrap `inner` so that every successful response from `baseUrl` is read, on
+ * a copy, for what it says about usage. Wrap it around the retry wrapper, so
+ * only the response the provider layer receives is read. `settled` resolves
+ * once every response seen so far has been read.
  */
-export function scanResponses(baseUrl: string, listener: (scan: ResponseScan) => void): { settled(): Promise<void> } {
-  const inner = globalThis.fetch;
+export function scanResponses(inner: Fetch, baseUrl: string, listener: (scan: ResponseScan) => void): { fetch: Fetch; settled(): Promise<void> } {
   const pending = new Set<Promise<void>>();
-  const wrapped = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  const wrapped: Fetch = async (input, init) => {
     const response = await inner(input, init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(baseUrl) || !response.ok || !response.body) return response;
@@ -62,6 +63,5 @@ export function scanResponses(baseUrl: string, listener: (scan: ResponseScan) =>
     pending.add(job);
     return new Response(forCaller, { status: response.status, statusText: response.statusText, headers: response.headers });
   };
-  globalThis.fetch = Object.assign(wrapped, inner) as typeof fetch;
-  return { settled: async () => void (await Promise.all([...pending])) };
+  return { fetch: wrapped, settled: async () => void (await Promise.all([...pending])) };
 }
