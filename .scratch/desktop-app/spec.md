@@ -157,3 +157,16 @@ Everything shown is derived from the session record, which stays the source of t
 
 - Seams were chosen without a separate check-in, by the user's instruction to run the workflow end to end: one new seam (`qm serve` over HTTP), plus a thin Playwright layer for the page.
 - The Rust toolchain is not installed on the development machine. The shell ticket cannot be built until it is.
+
+### Review fixes
+
+From the two-axis review of milestone two (spec and standards):
+
+- **Suggestions** (story 62; ticket 09). `cheaper_model` fires only when a session would have saved at least `THRESHOLDS.cheaperModelMinSaving` ($0.10, judged in dollars: the cost's unit or its `alsoIn` USD), and is now one suggestion per (session model → cheaper model) pair, listing its sessions, with figures `model`, `cheaper_model`, `sessions`, `cost`, `cheaper_cost`, `saving` (totals) and `cost_ratio`. Session rules run first, session by session; `cheaper_model` runs over all sessions after. `repeated_cache_misses` no longer judges a turn whose requests averaged under `THRESHOLDS.minCacheableTokens` (1,024 input tokens). Advice no longer says "history". Gathering a session's facts (price tables loaded once per provider, repricing against every priced model) moved from `suggestions-api.ts` to `sessionFacts`/`priceTables` in `src/suggestions.ts`; the route reads records through `recordPaths`/`readSession` in `src/sessions.ts`, which `openRecord` also uses. `contextReport` takes `null` for "no price table".
+- **Inspector**: `cache.shorterThanBefore` compares the provider's cached-read tokens with the request before's (`cachedReadTokensBefore`, replacing `partsBefore`), so two estimated splits can no longer flag a break.
+- **Exchange** (GLOSSARY, new): `src/conversation.ts` → `src/exchange.ts` (`exchange()`, `ExchangeItem`); `GET /api/sessions/:id` returns `exchange` instead of `conversation`; the page's heading and element id are "Exchange"/`#exchange`. `textOf` moved to `src/message-text.ts`, so the runner no longer imports a view module.
+- **Streamed events** carry `cli: { out, err }`, what `qm run` prints for them, from `cliText` in `src/cli-output.ts`, which `printEvent` also uses (CLI output unchanged); the page shows those words rather than repeating the literals. `turn_usage.text` stays.
+- `LiveSessionBusy` split into `SessionEnded`, `TurnRunning` and `PromptAlreadyDecided` (all still 409). End reasons are the `EndReason` union in `src/events.ts`.
+- Copilot/Codex context limits from a listing: `listedContextLimit` in `src/gateway.ts`, used by `connect` and the models route. One error-unwrapping `request` in `ui/api.ts`; one `problemLine` in `ui/live.ts`.
+- The app buffers the core's stdout (raw) until the first newline before reading the address line.
+- Tests: security checks (no token, wrong token, foreign Origin, foreign Host) on the event stream, sending a message and answering a prompt; the token never in a record of a live session. A 30-second default test timeout (`test/setup.ts`, preloaded by `bunfig.toml`), and sandbox removal retries briefly on EBUSY.

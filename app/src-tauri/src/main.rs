@@ -62,16 +62,24 @@ fn main() {
                 .on_navigation(allowed)
                 .build()?;
 
-            let (mut events, child) = app.shell().sidecar("qm")?.args(["serve"]).spawn()?;
+            // Raw output: stdout arrives in whatever pieces the pipe gives, and is
+            // buffered here until the address line is whole.
+            let (mut events, child) = app.shell().sidecar("qm")?.args(["serve"]).set_raw_out(true).spawn()?;
             let (exited_tx, exited_rx) = mpsc::channel();
             app.manage(Core { child: Mutex::new(Some(child)), exited: Mutex::new(exited_rx) });
 
             std::thread::spawn(move || {
                 let mut stderr = String::new();
+                // stdout up to the first newline: the address line, however it was split.
+                let mut first_line: Vec<u8> = Vec::new();
+                let mut first_line_read = false;
                 while let Some(event) = events.blocking_recv() {
                     match event {
-                        CommandEvent::Stdout(bytes) if CORE_ORIGIN.get().is_none() => {
-                            let line = String::from_utf8_lossy(&bytes);
+                        CommandEvent::Stdout(bytes) if !first_line_read => {
+                            first_line.extend_from_slice(&bytes);
+                            let Some(end) = first_line.iter().position(|&b| b == b'\n') else { continue };
+                            first_line_read = true;
+                            let line = String::from_utf8_lossy(&first_line[..end]);
                             match open_address(&line) {
                                 Some(url) => {
                                     let _ = CORE_ORIGIN.set(url.origin().ascii_serialization());

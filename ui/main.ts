@@ -63,7 +63,7 @@ async function showSessions(): Promise<void> {
   );
 }
 
-export function conversationItem(item: any): HTMLElement {
+export function exchangeItem(item: any): HTMLElement {
   switch (item.kind) {
     case "user":
       return el("div", { class: "item user" }, el("div", { class: "who" }, "you"), el("pre", {}, item.text));
@@ -126,8 +126,8 @@ async function showSession(id: string): Promise<void> {
     table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
     el("p", {}, link("Context usage", () => run(async () => show(...(await contextView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     ...requests,
-    el("h3", {}, "Conversation"),
-    el("div", { id: "conversation" }, ...body.conversation.map(conversationItem)),
+    el("h3", {}, "Exchange"),
+    el("div", { id: "exchange" }, ...body.exchange.map(exchangeItem)),
   );
 }
 

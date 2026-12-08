@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
@@ -110,7 +111,10 @@ test("a session started from the app streams its reply as text deltas, then the 
   // With the lines `qm run` prints after a turn: (1000*3 + 200*15) / 1e6.
   expect(usage.text).toContain("turn 1 tokens: 1,000 input, 200 output, 0 cached-read, 0 cache-write\n");
   expect(usage.text).toContain("turn 1 cost: $0.006000 (anthropic, USD)\nsession cost: $0.006000 (anthropic, USD) over 1 turn\n");
-  expect(events.events.at(-1)).toEqual({ type: "turn_ended", turn: 1, ok: true, interrupted: false });
+  expect(events.events.at(-1)).toEqual({ type: "turn_ended", turn: 1, ok: true, interrupted: false, cli: { out: "", err: "" } });
+  // Each event carries what `qm run` prints for it.
+  expect(usage.cli).toEqual({ out: "\n", err: usage.text });
+  expect(events.events.find((e) => e.type === "text_delta").cli).toEqual({ out: "Hello ", err: "" });
 
   // The record is the session's own, with the folder and level chosen.
   const start_ = recordOf(id)[0];
@@ -132,8 +136,11 @@ test("a tool call at allow-edits writes the file, with the call and the level's 
   expect(readFileSync(join(box.work, "new.txt"), "utf8")).toBe("fresh\n");
   const shown = events.events.filter((e) => ["tool_call", "permission_asked", "permission_decided"].includes(e.type));
   expect(shown).toEqual([
-    { type: "tool_call", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" } },
-    { type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "level" },
+    {
+      type: "tool_call", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
+      cli: { out: '\n[write] {"path":"new.txt","content":"fresh\\n"}\n', err: "" },
+    },
+    { type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "level", cli: { out: "", err: "" } },
   ]);
   expect(events.events.filter((e) => e.type === "text_delta").map((e) => e.text).join("")).toBe("Making it.Written.");
 }, 30_000);
@@ -156,7 +163,7 @@ test("a command denied from the app does not run, and the model is told it was d
 
   expect(existsSync(join(box.work, "ran.txt"))).toBe(false);
   expect(events.events.find((e) => e.type === "permission_decided")).toEqual({
-    type: "permission_decided", toolCallId: "toolu_s1", name: "shell", decision: "denied", by: "user",
+    type: "permission_decided", toolCallId: "toolu_s1", name: "shell", decision: "denied", by: "user", cli: { out: "", err: "" },
   });
   expect(recordOf(id).find((e) => e.type === "permission")).toMatchObject({ toolCallId: "toolu_s1", decision: "denied", by: "user" });
   const result = recordOf(id).find((e) => e.type === "tool_result");
@@ -310,7 +317,7 @@ test("when stdin closes, qm serve ends each running session as app_closed, a run
   expect(busyStream.events.at(-1)).toEqual({ type: "session_ended", reason: "app_closed" });
 }, 30_000);
 
-test("running sessions are in the session list as running, and open with their conversation so far", async () => {
+test("running sessions are in the session list as running, and open with their exchange so far", async () => {
   fake.script({ chunks: ["Hi there."], usage: { input: 1000, output: 200 } });
   await startCore();
   const { id } = await start();
@@ -322,7 +329,7 @@ test("running sessions are in the session list as running, and open with their c
   expect(list.sessions.find((s: any) => s.id === id)).toMatchObject({ id, status: "running", turns: 1, costText: "$0.006000 (anthropic, USD)" });
   const one = await core!.json(`/api/sessions/${id}`);
   expect(one.session.status).toBe("running");
-  expect(one.conversation.map((i: any) => i.kind)).toEqual(["user", "reply", "turn_usage"]);
+  expect(one.exchange.map((i: any) => i.kind)).toEqual(["user", "reply", "turn_usage"]);
 }, 30_000);
 
 test("a session cannot start in a folder that does not exist, or with an unknown provider or level", async () => {
@@ -382,6 +389,7 @@ test("a write asked about is allowed from the app: the prompt carries the CLI's 
   expect(asked).toEqual({
     type: "permission_asked", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
     description: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | ",
+    cli: { out: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | \nAllow? [y/n] ", err: "" },
   });
   // A prompt waiting is part of the session as it stands, for a page opened after it was asked.
   const reopened = await (await stream(id)).until((e) => e.type === "stream_opened");
@@ -394,11 +402,11 @@ test("a write asked about is allowed from the app: the prompt carries the CLI's 
 
   expect(readFileSync(join(box.work, "new.txt"), "utf8")).toBe("fresh\n");
   expect(events.events.find((e) => e.type === "permission_decided")).toEqual({
-    type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user",
+    type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user", cli: { out: "", err: "" },
   });
   expect(timeless(recordOf(id).find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user" });
   expect(events.events.find((e) => e.type === "tool_result")).toEqual({
-    type: "tool_result", toolCallId: "toolu_w1", name: "write", text: "Created new.txt (6 characters).", isError: false,
+    type: "tool_result", toolCallId: "toolu_w1", name: "write", text: "Created new.txt (6 characters).", isError: false, cli: { out: "", err: "" },
   });
 
   // Answered once: a second answer, or an answer to an id never asked, is refused.
@@ -422,7 +430,8 @@ test("an interrupt during a streamed reply stops the turn, recorded before it st
   await post(`/api/sessions/${id}/messages`, { text: "go" });
   await events.until((e) => e.type === "text_delta");
   expect(await interrupt(id)).toBe("interrupted");
-  expect(await events.until(turnEnded(1))).toEqual({ type: "turn_ended", turn: 1, ok: false, interrupted: true });
+  expect(await events.until(turnEnded(1))).toEqual({ type: "turn_ended", turn: 1, ok: false, interrupted: true, cli: { out: "", err: "" } });
+  expect(events.events.find((e) => e.type === "interrupted").cli).toEqual({ out: "", err: "qm: the turn was interrupted.\n" });
   expect(events.events.some((e) => e.type === "interrupted" && e.turn === 1)).toBe(true);
 
   const record = recordOf(id);
@@ -452,7 +461,7 @@ test("an interrupt while a prompt waits denies the call as interrupted, and the 
   await events.until(turnEnded(1));
 
   expect(existsSync(join(box.work, "never.txt"))).toBe(false);
-  expect(events.events.find((e) => e.type === "permission_decided")).toMatchObject({ decision: "denied", by: "interrupt" });
+  expect(events.events.find((e) => e.type === "permission_decided")).toMatchObject({ decision: "denied", by: "interrupt", cli: { out: "\n(interrupted: denied)\n", err: "" } });
   const record = recordOf(id);
   expect(timeless(record.find((e) => e.type === "interrupt"))).toEqual({ type: "interrupt", turn: 1, during: "permission", toolCallId: "toolu_w1" });
   expect(timeless(record.find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "denied", by: "interrupt" });
@@ -503,3 +512,74 @@ test("an interrupt during a long shell command kills it and the processes it sta
   expect(result.message.content[0].text).toContain("interrupted");
   expect(fake.requests).toHaveLength(1);
 }, 40_000);
+
+// The security checks of ADR-0010, through the live routes: the event stream and the POST routes
+// that act on a session refuse a request with no token, a wrong token, a foreign Origin or a foreign Host.
+
+/** A raw request, so the `Host` header can be anything (fetch sets its own). Resolves with the status. */
+function raw(url: string, method: string, headers: Record<string, string>, body?: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method, headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+test("the event stream, sending a message and answering a permission prompt refuse no token, a wrong token, a foreign Origin and a foreign Host", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "new.txt", content: "fresh\n" } } },
+    { chunks: ["Written."] },
+  );
+  await startCore();
+  const { id } = await start({ permissionLevel: "ask" });
+  const events = await stream(id);
+  await post(`/api/sessions/${id}/messages`, { text: "make the file" });
+  await events.until((e) => e.type === "permission_asked");
+  const requestsBefore = fake.requests.length;
+
+  const port = new URL(core!.address).port;
+  const json = { "content-type": "application/json" };
+  const auth = { authorization: `Bearer ${core!.token}` };
+  const routes = [
+    { method: "GET", path: `/api/sessions/${id}/events` },
+    { method: "POST", path: `/api/sessions/${id}/messages`, body: JSON.stringify({ text: "sneak in" }) },
+    { method: "POST", path: `/api/sessions/${id}/permissions/toolu_w1`, body: JSON.stringify({ answer: "allow" }) },
+  ];
+  for (const { method, path, body } of routes) {
+    const url = core!.address + path;
+    expect([path, await raw(url, method, { ...json }, body)]).toEqual([path, 401]);
+    expect([path, await raw(url, method, { ...json, authorization: "Bearer not-the-token" }, body)]).toEqual([path, 401]);
+    expect([path, await raw(url, method, { ...json, ...auth, origin: "http://evil.example" }, body)]).toEqual([path, 403]);
+    expect([path, await raw(url, method, { ...json, ...auth, host: `evil.example:${port}` }, body)]).toEqual([path, 403]);
+  }
+
+  // Nothing refused reached the session: the prompt still waits, no message was sent, the file is not written.
+  await Bun.sleep(200);
+  expect(fake.requests.length).toBe(requestsBefore);
+  expect(existsSync(join(box.work, "new.txt"))).toBe(false);
+  expect(recordOf(id).some((e) => e.type === "permission")).toBe(false);
+  expect((await answer(id, "toolu_w1", "deny")).status).toBe(200);
+  await events.until(turnEnded(1));
+}, 30_000);
+
+test("the token is never written to a session record", async () => {
+  fake.script(
+    { chunks: ["Making it."], toolUse: { id: "toolu_w1", name: "write", input: { path: "new.txt", content: "fresh\n" } }, usage: { input: 1000, output: 200 } },
+    { chunks: ["Written."], usage: { input: 1300, output: 20 } },
+  );
+  await startCore();
+  const { id, record } = await start({ permissionLevel: "ask" });
+  const events = await stream(id);
+  await post(`/api/sessions/${id}/messages`, { text: "make the file" });
+  await events.until((e) => e.type === "permission_asked");
+  expect((await answer(id, "toolu_w1", "allow")).status).toBe(200);
+  await events.until(turnEnded(1));
+  expect((await post(`/api/sessions/${id}/end`, {})).status).toBe(200);
+
+  const written = readFileSync(record, "utf8");
+  expect(written).toContain("session_end");
+  expect(written).not.toContain(core!.token);
+}, 30_000);

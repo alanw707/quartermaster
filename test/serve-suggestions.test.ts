@@ -156,10 +156,30 @@ test("context above the configured warning share gets a suggestion to start a ne
   expect(figure(byRule(stricter, "context_near_limit")[0], "warning_share")).toBe(0.7);
 }, 30_000);
 
-test("a priced model of the same provider at under half the cost points to a new session on it, with the repricing notice; a session no cheaper model could have taken gets none", async () => {
-  // Sonnet: 1000 * $3 + 200 * $15 = $0.006. claude-3-haiku-20240307: 1000 * $0.25 + 200 * $1.25 = $0.0005.
-  fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
-  const sonnet = await session(SONNET, "do it\n");
+/** A Sonnet session big enough that a cheaper model saves a material amount: $0.33 on Sonnet, $0.0275 on claude-3-haiku-20240307. */
+async function expensiveSonnetSession(): Promise<string> {
+  // Sonnet: 100,000 * $3 + 2,000 * $15 per million = $0.33. claude-3-haiku-20240307: 100,000 * $0.25 + 2,000 * $1.25 = $0.0275.
+  fake.script({ chunks: ["Done."], usage: { input: 100000, output: 2000 } });
+  return session(SONNET, "do it\n");
+}
+
+test("ordinary small sessions on a model that is not the cheapest get no cheaper-model suggestion: the saving is not material", async () => {
+  // Each: 1,000 * $3 + 200 * $15 per million = $0.006 on Sonnet, $0.0005 on claude-3-haiku-20240307: under half, but saves well under the floor.
+  for (let i = 0; i < 3; i++) {
+    fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
+    await session(SONNET, "do it\n");
+  }
+  core = await serve(box);
+
+  const body = await core.json("/api/suggestions");
+
+  expect(body.sessions).toHaveLength(3);
+  expect(body.suggestions).toEqual([]);
+}, 30_000);
+
+test("expensive sessions on one model that a priced model of the same provider would take for under half get one suggestion between them, with totals and the repricing notice; a session no cheaper model could have taken gets none", async () => {
+  const first = await expensiveSonnetSession();
+  const second = await expensiveSonnetSession();
   // 300,000 tokens of context: only the 1,000,000-token models could take it, and the others are dearer.
   fake.script({ chunks: ["Done."], usage: { input: 300000, output: 200 } });
   await session(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-6"], "do it\n");
@@ -169,20 +189,36 @@ test("a priced model of the same provider at under half the cost points to a new
 
   expect(body.suggestions).toHaveLength(1);
   const [s] = byRule(body, "cheaper_model");
-  expect(s.sessionIds).toEqual([sonnet]);
+  expect(s.sessionIds).toEqual([second, first]);
   expect(s.advice).toContain("new session on claude-3-haiku-20240307");
   expect(s.advice).toContain("not by switching");
   expect(s.notice).toContain("cannot tell whether claude-3-haiku-20240307 would have done the work as well");
   expect(figure(s, "model")).toBe("claude-sonnet-4-5");
   expect(figure(s, "cheaper_model")).toBe("claude-3-haiku-20240307");
-  expect(figure(s, "cost")).toBe("$0.006000 (anthropic, USD)");
-  expect(figure(s, "cheaper_cost")).toBe("$0.000500 (anthropic, USD)");
-  expect(figure(s, "cost_ratio")).toBeCloseTo(0.0005 / 0.006, 9);
+  expect(figure(s, "sessions")).toBe(2);
+  expect(figure(s, "cost")).toBe("$0.660000 (anthropic, USD)");
+  expect(figure(s, "cheaper_cost")).toBe("$0.055000 (anthropic, USD)");
+  expect(figure(s, "saving")).toBe("$0.605000 (anthropic, USD)");
+  expect(figure(s, "cost_ratio")).toBeCloseTo(0.0275 / 0.33, 9);
+}, 30_000);
+
+test("repeated cache misses on requests too small to be cached get no suggestion", async () => {
+  // Every request is under the smallest prompt a provider caches, so reading nothing from cache is expected.
+  fake.script(
+    { chunks: ["One."], usage: { input: 300, output: 20 } },
+    { chunks: ["Two."], usage: { input: 400, output: 20 } },
+    { chunks: ["Three."], usage: { input: 500, output: 20 } },
+  );
+  await session(CHEAPEST, "one\ntwo\nthree\n");
+  core = await serve(box);
+
+  const body = await core.json("/api/suggestions");
+
+  expect(body.suggestions).toEqual([]);
 }, 30_000);
 
 test("the number of recent sessions is settable per request, and suggestions leave the records as they were", async () => {
-  fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
-  const oldest = await session(SONNET, "do it\n");
+  const oldest = await expensiveSonnetSession();
   const middle = await cleanSession();
   const newest = await cleanSession();
   const before = box.recordFiles().map((f) => readFileSync(f, "utf8"));

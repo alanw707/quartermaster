@@ -23,7 +23,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .notice { color: var(--warn); }
 .error { color: var(--bad); }
 pre { white-space: pre-wrap; word-break: break-word; margin: 0.25rem 0; font-family: ui-monospace, Consolas, monospace; }
-#conversation { display: flex; flex-direction: column; gap: 0.5rem; max-width: 60rem; }
+#exchange { display: flex; flex-direction: column; gap: 0.5rem; max-width: 60rem; }
 .item { border-left: 3px solid var(--line); padding: 0.25rem 0.6rem; }
 .item .who { color: var(--muted); font-size: 0.85em; }
 .item.user { border-color: #3b82f6; }

@@ -33,3 +33,11 @@ export type RunnerEvent =
   | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean };
 
 export type RunnerEventListener = (event: RunnerEvent) => void;
+
+/**
+ * Why a session ended, as its record's `session_end` gives it: the user typed
+ * /exit or ended it from the app (`user_exit`), the app closed with it running
+ * (`app_closed`), Ctrl+C at the prompt twice (`interrupt`), or Ctrl+C again
+ * while a turn would not stop (`interrupted_twice`).
+ */
+export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice";

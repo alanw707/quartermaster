@@ -227,10 +227,14 @@ export type CachedPrefix =
       parts: number;
       /** Position of the last part in the prefix, or null when it is empty. */
       endsAfter: number | null;
-      /** The request before had a longer prefix: something broke the cache. */
+      /**
+       * This request read fewer tokens from cache than the request before:
+       * something broke the cache. Judged on the provider's cached-token
+       * counts, never on the parts of two estimated splits.
+       */
       shorterThanBefore: boolean;
-      /** The request before's prefix length, when it reported its cache. */
-      partsBefore?: number;
+      /** The request before's cached-read tokens, when it reported its cache. */
+      cachedReadTokensBefore?: number;
     }
   | { reported: false; label: string };
 
@@ -393,14 +397,14 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   if (!analysis.cacheReported) {
     cache = { reported: false, label: "cached tokens not reported" };
   } else {
-    const partsBefore = before?.ok && before.cacheReported ? before.prefix : undefined;
+    const cachedReadTokensBefore = before?.ok && before.cacheReported ? before.cachedReadTokens : undefined;
     cache = {
       reported: true,
       cachedReadTokens: analysis.cachedReadTokens,
       parts: analysis.prefix,
       endsAfter: analysis.prefix > 0 ? analysis.prefix - 1 : null,
-      shorterThanBefore: partsBefore !== undefined && analysis.prefix < partsBefore,
-      ...(partsBefore !== undefined ? { partsBefore } : {}),
+      shorterThanBefore: cachedReadTokensBefore !== undefined && analysis.cachedReadTokens < cachedReadTokensBefore,
+      ...(cachedReadTokensBefore !== undefined ? { cachedReadTokensBefore } : {}),
     };
   }
   const { hash, wire, split, response } = analysis;

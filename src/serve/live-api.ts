@@ -1,9 +1,10 @@
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { formatTurnUsage } from "../cost.ts";
+import { cliText } from "../cli-output.ts";
+import type { EndReason } from "../events.ts";
 import { connect, GatewayError, isProvider, PROVIDERS } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "../permissions.ts";
-import { LiveSessionBusy, UnknownPrompt, type LiveSession, type LiveSessions } from "./live-sessions.ts";
+import { PromptAlreadyDecided, SessionEnded, TurnRunning, UnknownPrompt, type LiveSession, type LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -12,7 +13,8 @@ import { ApiError, json, type Router } from "./router.ts";
  *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel } → 201 { id, record, session }
  *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session }`,
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
- *                                        `turn_usage` also carries `text`, the lines `qm run` prints after a turn
+ *                                        each runner event also carries `cli: { out, err }`, what `qm run` prints for it
+ *                                        (`cliText`), and `turn_usage` carries `text`, the usage lines alone
  *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
@@ -99,8 +101,12 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         // the turn's first event.
         send({ type: "stream_opened", session: liveEntry(live) });
         stop = live.subscribe((event) => {
-          // The usage lines as the command line prints them, so the page shows the same words.
-          send(event.type === "turn_usage" ? { ...event, text: formatTurnUsage(event.usage, event.total) } : event);
+          if (event.type === "session_ended") send(event);
+          else {
+            // What the command line prints for the event, so the page shows the same words.
+            const cli = cliText(event);
+            send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
+          }
           if (event.type === "session_ended") controller.close();
         });
       },
@@ -121,7 +127,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     try {
       live.send(text.trim());
     } catch (error) {
-      if (error instanceof LiveSessionBusy) throw new ApiError(409, error.message);
+      if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);
       throw error;
     }
     return json({ turn: "started" }, 202);
@@ -129,8 +135,9 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/end", async ({ params }) => {
     const live = running(params.id!);
-    await live.end("user_exit");
-    return json({ id: live.id, reason: "user_exit" });
+    const reason: EndReason = "user_exit";
+    await live.end(reason);
+    return json({ id: live.id, reason });
   });
 
   router.post("/api/sessions/:id/permissions/:toolCallId", async ({ request, params }) => {
@@ -140,7 +147,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     try {
       live.answer(params.toolCallId!, answer === "allow");
     } catch (error) {
-      if (error instanceof LiveSessionBusy) throw new ApiError(409, error.message);
+      if (error instanceof PromptAlreadyDecided) throw new ApiError(409, error.message);
       if (error instanceof UnknownPrompt) throw new ApiError(404, error.message);
       throw error;
     }

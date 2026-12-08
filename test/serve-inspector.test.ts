@@ -152,7 +152,24 @@ test("the cached prefix ends at the last leading part that fits in the cached-re
   expect(covered + second.parts.at(-1).estimatedTokens).toBeGreaterThan(4100);
 
   // The next request read nothing from cache: the prefix broke.
-  expect(third.cache).toMatchObject({ reported: true, cachedReadTokens: 0, parts: 0, shorterThanBefore: true, partsBefore: second.parts.length - 1 });
+  expect(third.cache).toMatchObject({ reported: true, cachedReadTokens: 0, parts: 0, shorterThanBefore: true, cachedReadTokensBefore: 4100 });
+}, 30_000);
+
+test("a request that read as many cached tokens as the request before is not flagged, however the two estimated splits fall", async () => {
+  fake.script(
+    { chunks: ["One."], usage: { input: 100, output: 5, cacheWrite: 4000 } },
+    { chunks: ["Two."], usage: { input: 10, output: 5, cacheRead: 4100 } },
+    // More cached tokens than before, but a far larger reported total: the split gives every part
+    // several times the tokens it had, so fewer leading parts fit in the cached tokens.
+    { chunks: ["Three."], usage: { input: 20000, output: 5, cacheRead: 4105 } },
+  );
+  const id = await session(SONNET, "alpha\nbeta\ngamma\n");
+
+  core = await serve(box);
+  const [second, third] = await Promise.all([2, 3].map((n) => core!.json(`/api/sessions/${id}/requests/${n}`)));
+
+  expect(third.cache.parts).toBeLessThan(second.cache.parts);
+  expect(third.cache).toMatchObject({ reported: true, cachedReadTokens: 4105, shorterThanBefore: false, cachedReadTokensBefore: 4100 });
 }, 30_000);
 
 test("a request's raw bytes are the bytes sent, verified against their hash, with the statement qm request prints", async () => {

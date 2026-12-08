@@ -81,8 +81,8 @@ test("two sessions on one provider with overlapping turns each record only their
   // A second turn each, started together.
   fake.script({ chunks: ["Again."] }, { chunks: ["Again."] });
   await Promise.all([alpha.turn("alpha again"), bravo.turn("bravo again")]);
-  alpha.end("test");
-  bravo.end("test");
+  alpha.end("user_exit");
+  bravo.end("user_exit");
 
   const alphaSent = sentTexts(alpha);
   const bravoSent = sentTexts(bravo);

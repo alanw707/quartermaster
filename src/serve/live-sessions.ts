@@ -1,4 +1,4 @@
-import type { RunnerEvent } from "../events.ts";
+import type { EndReason, RunnerEvent } from "../events.ts";
 import type { Connection } from "../gateway.ts";
 import type { PermissionLevel } from "../permissions.ts";
 import { Session } from "../runner.ts";
@@ -9,12 +9,12 @@ import { Session } from "../runner.ts";
  * requests) and broadcasts the runner's events to every open stream.
  *
  * A stream hears events from the moment it subscribes; nothing is replayed
- * (the conversation so far is in the record). After the session ends, a
+ * (the exchange so far is in the record). After the session ends, a
  * `session_ended` event is sent and every stream is closed.
  */
 
 /** What a live session's stream carries: the runner's events, and the end of the session. */
-export type StreamEvent = RunnerEvent | { type: "session_ended"; reason: string };
+export type StreamEvent = RunnerEvent | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -24,8 +24,14 @@ export type StartOptions = {
   permissionLevel: PermissionLevel;
 };
 
-/** A refusal that the API answers with 409: the session is not in a state to do this. */
-export class LiveSessionBusy extends Error {}
+/** A message sent to a session that has ended. The API answers 409. */
+export class SessionEnded extends Error {}
+
+/** A message sent while a turn runs. The API answers 409. */
+export class TurnRunning extends Error {}
+
+/** An answer to a permission prompt already decided. The API answers 409. */
+export class PromptAlreadyDecided extends Error {}
 
 /** A refusal that the API answers with 404: no such permission prompt was ever asked. */
 export class UnknownPrompt extends Error {}
@@ -44,7 +50,7 @@ export class LiveSession {
   private readonly listeners = new Set<StreamListener>();
   /** The running turn; undefined between turns. */
   private running: Promise<void> | undefined;
-  private ended: string | undefined;
+  private ended: EndReason | undefined;
   /** The prompt waiting for an answer, and how to give it once the runner reads it. */
   private prompt: (PendingPrompt & { give?: (answer: string | undefined) => void }) | undefined;
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
@@ -103,7 +109,7 @@ export class LiveSession {
 
   /**
    * Answer the waiting prompt for `toolCallId`, as typing y or n answers it
-   * on the command line. Refused with `LiveSessionBusy` for a prompt already
+   * on the command line. Refused with `PromptAlreadyDecided` for a prompt already
    * decided, and with `UnknownPrompt` for one never asked.
    */
   answer(toolCallId: string, allow: boolean): void {
@@ -112,7 +118,7 @@ export class LiveSession {
       prompt.give(allow ? "y" : "n");
       return;
     }
-    if (this.asked.has(toolCallId)) throw new LiveSessionBusy(`the permission prompt for ${toolCallId} has already been decided`);
+    if (this.asked.has(toolCallId)) throw new PromptAlreadyDecided(`the permission prompt for ${toolCallId} has already been decided`);
     throw new UnknownPrompt(`no permission prompt ${toolCallId} in session ${this.id}`);
   }
 
@@ -128,8 +134,8 @@ export class LiveSession {
 
   /** Start a turn with the developer's message; refused while one runs. Resolves when the turn has started, not ended. */
   send(text: string): { turn: Promise<void> } {
-    if (this.ended) throw new LiveSessionBusy(`session ${this.id} has ended`);
-    if (this.running) throw new LiveSessionBusy(`a turn is running in session ${this.id}; wait for it to end`);
+    if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
+    if (this.running) throw new TurnRunning(`a turn is running in session ${this.id}; wait for it to end`);
     const turn = this.session
       .turn(text)
       .then(
@@ -157,7 +163,7 @@ export class LiveSession {
    * recorded as such) and waited for, then `session_end` is recorded, every
    * stream hears `session_ended` and is closed.
    */
-  async end(reason: string): Promise<void> {
+  async end(reason: EndReason): Promise<void> {
     if (this.ended) return;
     this.ended = reason;
     if (this.running) {
@@ -191,7 +197,7 @@ export class LiveSessions {
   }
 
   /** End every running session with `reason`, as when the app closes. */
-  async endAll(reason: string): Promise<void> {
+  async endAll(reason: EndReason): Promise<void> {
     await Promise.all(this.list().map((live) => live.end(reason)));
   }
 }
