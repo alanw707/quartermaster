@@ -4,13 +4,13 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent (five of six criteria done; the bundled-data criterion waits on ticket 07, see Comments)
+**Status:** done
 
 **Covers stories:** 38
 
 - [x] One build command produces a single `qm.exe` with `bun build --compile`.
 - [x] The executable runs on a Windows machine that has neither Bun nor Node installed.
-- [ ] The price tables and any other bundled data are inside the executable, and a file beside it or in the user's config folder can override them.
+- [x] The price tables and any other bundled data are inside the executable, and a file beside it or in the user's config folder can override them.
 - [x] `qm --version` prints the version and the commit it was built from.
 - [x] The test suite can run against the compiled executable as well as from source.
 - [x] A short README section says how to build and how to install.
@@ -27,3 +27,5 @@
 - **No Bun or Node (ticked, with a caveat).** There was no second machine to try it on. The check made: the executable was copied to an unrelated folder and run with an empty environment (only `SystemRoot`, with `PATH` set to `System32`), so neither `bun` nor `node` could be found, and it ran correctly. A run on a teammate's real machine is still worth doing during ticket 13.
 - **Bundled data (not ticked).** There is no price table in the repo yet; ticket 07 adds it, in parallel with this ticket. The mechanism is ready in `src/bundled-data.ts`: import the data file as text so it is embedded, and pass it to `loadData(name, bundled)`, which prefers a file of that name in the Quartermaster home folder, then one beside the executable, then the bundled copy. A throwaway compiled probe confirmed all three cases, but nothing in the product uses it yet. To close this criterion, ticket 07's price file must be loaded through `loadData` (reading it from disk by a path relative to the source would not survive the compile), and a test should cover the override.
 - The executable is not code-signed, so Windows SmartScreen may warn when a teammate first runs a downloaded copy.
+
+**2026-12-08, bundled data closed after merging ticket 07.** `prices/anthropic.json` is imported by `src/cost.ts`, so it is embedded in the executable. A file at `prices/<provider>.json` in the Quartermaster home folder, or (for the compiled executable) beside it, replaces rows model by model. All 36 tests pass against `dist/qm.exe`, including the home-folder override test. The override beside the executable has no test of its own.

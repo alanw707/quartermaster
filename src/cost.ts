@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import anthropicPrices from "../prices/anthropic.json" with { type: "json" };
+import { dataOverridePaths } from "./bundled-data.ts";
 import { qmHome } from "./paths.ts";
 
 /**
@@ -66,8 +67,9 @@ export function loadPriceTable(provider: string): PriceTable {
     ? { ...builtIn, models: { ...builtIn.models } }
     : { provider, unit: "USD", perTokens: 1_000_000, models: {} };
 
-  const path = userPriceTablePath(provider);
-  if (!existsSync(path)) return table;
+  // The Quartermaster home folder first, then (compiled) the folder the executable is in.
+  const path = dataOverridePaths(`prices/${provider}.json`).find((candidate) => existsSync(candidate));
+  if (!path) return table;
   let user: Partial<PriceTable>;
   try {
     user = JSON.parse(readFileSync(path, "utf8")) as Partial<PriceTable>;
