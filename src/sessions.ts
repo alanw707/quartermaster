@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { formatCost, sessionTotal, type Cost, type SessionTotal, type TurnUsage } from "./cost.ts";
+import { addCosts, formatCost, sessionTotal, type Cost, type SessionTotal, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
 import type { SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
@@ -83,9 +83,13 @@ function table(columns: Column[], rows: string[][]): string {
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** A cost cell: the labelled amount, or why there is none. Counted-locally figures stay marked. */
-function costCell(cost: Cost | null, countedLocally: boolean, provider: string | undefined, turns: number): string {
-  if (cost) return formatCost(cost, countedLocally);
+/**
+ * A cost cell: the labelled amount (and the same cost in any other unit the
+ * provider's table gives, such as Copilot credits and dollars), or why there
+ * is none. Counted-locally figures and unreported cache figures stay marked.
+ */
+function costCell(cost: Cost | null, countedLocally: boolean, provider: string | undefined, turns: number, cacheUnreported = false): string {
+  if (cost) return formatCost(cost, countedLocally, cacheUnreported);
   if (turns === 0) return "no turns";
   return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
 }
@@ -115,7 +119,7 @@ export function listSessions(): string {
     s.provider ?? "?",
     s.model ?? "?",
     String(s.total.turns),
-    costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns),
+    costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.cacheUnreported),
     s.endReason ? "ended" : "interrupted",
     s.cwd ?? "?",
   ]);
@@ -130,8 +134,9 @@ export function listSessions(): string {
     { title: "folder", align: "left" },
   ];
 
-  // Totals are kept apart by provider and unit: credits and dollars are never added.
-  const groups = new Map<string, { cost: Cost; sessions: number; countedLocally: boolean }>();
+  // Totals are kept apart by provider and unit: Copilot's costs and Anthropic's
+  // dollars are never added, even where both are in dollars.
+  const groups = new Map<string, { cost: Cost; sessions: number; countedLocally: boolean; cacheUnreported: boolean }>();
   const unpriced = new Map<string, number>();
   for (const s of sessions) {
     const cost = s.total.cost;
@@ -140,14 +145,21 @@ export function listSessions(): string {
       continue;
     }
     const key = `${cost.provider}\u0000${cost.unit}`;
-    const group = groups.get(key) ?? { cost: { ...cost, amount: 0 }, sessions: 0, countedLocally: false };
-    group.cost.amount += cost.amount;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { cost, sessions: 1, countedLocally: s.total.countedLocally, cacheUnreported: s.total.cacheUnreported });
+      continue;
+    }
+    // Same provider and unit, so this cannot be null.
+    group.cost = addCosts(group.cost, cost)!;
     group.sessions += 1;
     group.countedLocally ||= s.total.countedLocally;
-    groups.set(key, group);
+    group.cacheUnreported ||= s.total.cacheUnreported;
   }
   const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
-  const totals = [...groups.values()].map((g) => `total: ${formatCost(g.cost, g.countedLocally)} over ${plural(g.sessions)}`);
+  const totals = [...groups.values()].map(
+    (g) => `total: ${formatCost(g.cost, g.countedLocally, g.cacheUnreported)} over ${plural(g.sessions)}`,
+  );
   for (const [provider, n] of unpriced) totals.push(`price unknown (${provider}) for ${plural(n)}, not in any total`);
 
   return table(columns, rows) + (totals.length > 0 ? "\n" + totals.join("\n") + "\n" : "");
@@ -172,9 +184,9 @@ export function costTable(session: string): { output: string; notes: string[] } 
   const rows = s.turns.map((turn) => [
     String(turn.turn),
     ...tokenCells(turn.tokens),
-    costCell(turn.cost, turn.countedLocally, turn.provider, 1),
+    costCell(turn.cost, turn.countedLocally, turn.provider, 1, turn.cacheReported === false),
   ]);
-  rows.push(["total", ...tokenCells(s.total.tokens), costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns)]);
+  rows.push(["total", ...tokenCells(s.total.tokens), costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.cacheUnreported)]);
 
   const heading =
     `Session ${s.id} (${s.provider ?? "?"}, ${s.model ?? "?"}) started ${startedCell(s.started)} UTC in ${s.cwd ?? "?"}\n\n`;

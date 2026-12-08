@@ -26,7 +26,8 @@ export type WarningSettings = {
   contextShare: number | null;
 };
 
-export const DEFAULT_WARNINGS: WarningSettings = { turnCost: { USD: 0.5 }, contextShare: 0.8 };
+/** Copilot's 50 credits are $0.50 at $0.01 a credit, the same line as the dollar default. */
+export const DEFAULT_WARNINGS: WarningSettings = { turnCost: { USD: 0.5, credits: 50 }, contextShare: 0.8 };
 
 /** The user's config file: `<Quartermaster home>/config.json`. */
 export function configPath(): string {
@@ -153,14 +154,20 @@ export class TurnWarnings {
     const warnings: Warning[] = [];
     const { turn } = usage;
 
-    const threshold = usage.cost ? this.settings.turnCost[usage.cost.unit] : undefined;
-    if (usage.cost && threshold !== undefined && usage.cost.amount > threshold) {
+    // The cost's own unit is judged first; failing a threshold for it, any other
+    // unit the same cost is given in (a Copilot cost in credits is also in USD).
+    const cost = usage.cost;
+    const judged = cost
+      ? [{ unit: cost.unit, amount: cost.amount }, ...(cost.alsoIn ?? [])].find((x) => this.settings.turnCost[x.unit] !== undefined)
+      : undefined;
+    const threshold = judged ? this.settings.turnCost[judged.unit]! : undefined;
+    if (cost && judged && threshold !== undefined && judged.amount > threshold) {
       warnings.push({
         kind: "turn_cost",
         turn,
-        cost: usage.cost,
+        cost,
         threshold,
-        text: `warning: turn ${turn} cost ${formatCost(usage.cost, usage.countedLocally)}, over the per-turn threshold of ${formatThreshold(threshold, usage.cost.unit)}`,
+        text: `warning: turn ${turn} cost ${formatCost(cost, usage.countedLocally, usage.cacheReported === false)}, over the per-turn threshold of ${formatThreshold(threshold, judged.unit)}`,
       });
     }
 
@@ -178,8 +185,10 @@ export class TurnWarnings {
       });
     }
 
-    // The first turn has nothing cached to read, and a turn counted locally has no figures to judge.
-    if (turn > 1 && usage.requests > 0 && !usage.countedLocally && usage.tokens.cacheRead === 0) {
+    // The first turn has nothing cached to read, a turn counted locally has no
+    // figures to judge, and a turn whose responses gave no cached-token count
+    // says nothing about the cache: its zero is "not reported", not "no hits".
+    if (turn > 1 && usage.requests > 0 && !usage.countedLocally && usage.cacheReported !== false && usage.tokens.cacheRead === 0) {
       const why = this.change
         ? `The request prefix changed at ${this.change}, which discards the cache from there on.`
         : "The request prefix was unchanged, so the cache may have expired or the prefix may be shorter than the model will cache.";

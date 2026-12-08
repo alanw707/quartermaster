@@ -52,10 +52,19 @@ async function describe(response: Response): Promise<string> {
   return typeof detail === "string" && detail ? `${response.status} (${detail})` : `${response.status}`;
 }
 
+/**
+ * The `fetch` as it was when this module loaded, before a session wraps the
+ * global one to record and retry its requests to the provider. Login, token
+ * exchange and model listing are not requests to the model, so they never go
+ * into a session record, even when (as in tests) they share its host.
+ */
+const baseFetch = globalThis.fetch;
+
 async function request(url: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(url, init);
-  } catch {
+    return await baseFetch(url, init);
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
     throw new CopilotError(`could not reach ${new URL(url).host}`);
   }
 }
@@ -91,9 +100,10 @@ function baseUrlFromToken(token: string): string | undefined {
 type Exchanged = Pick<CopilotCredential, "copilotToken" | "copilotTokenExpiresAt" | "apiBaseUrl">;
 
 /** Swap the long-lived GitHub login for a short-lived Copilot token. */
-async function exchange(githubToken: string, domain: string | undefined): Promise<Exchanged> {
+async function exchange(githubToken: string, domain: string | undefined, signal?: AbortSignal): Promise<Exchanged> {
   const response = await request(`${githubApiUrl(domain)}/copilot_internal/v2/token`, {
     headers: { Accept: "application/json", Authorization: `Bearer ${githubToken}`, ...COPILOT_HEADERS },
+    signal,
   });
   if (response.status === 401) {
     throw new CopilotError(`GitHub no longer accepts the stored Copilot login. Run: qm login ${COPILOT}`);
@@ -186,11 +196,11 @@ export type CopilotAccess = {
  * asking the developer. Call this before every request, not once per session:
  * tokens last about half an hour.
  */
-export async function copilotAccess(options: { forceRenew?: boolean } = {}): Promise<CopilotAccess> {
+export async function copilotAccess(options: { forceRenew?: boolean; signal?: AbortSignal } = {}): Promise<CopilotAccess> {
   let credential = getCredential(COPILOT);
   if (credential?.kind !== "copilot") throw new CopilotError(NOT_LOGGED_IN);
   if (options.forceRenew || Date.now() >= credential.copilotTokenExpiresAt - RENEW_MARGIN_MS) {
-    credential = { ...credential, ...(await exchange(credential.githubToken, credential.enterpriseDomain)) };
+    credential = { ...credential, ...(await exchange(credential.githubToken, credential.enterpriseDomain, options.signal)) };
     setCredential(COPILOT, credential);
   }
   return { token: credential.copilotToken, baseUrl: process.env.QM_COPILOT_BASE_URL ?? credential.apiBaseUrl };

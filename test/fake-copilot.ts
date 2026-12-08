@@ -1,8 +1,13 @@
+import { scriptedProvider, type ScriptedProvider } from "./fake-provider.ts";
+
 /**
- * A local fake of the GitHub and Copilot endpoints that login and model
- * listing use, so tests never contact the real services. One server plays
- * three hosts: github.com (device flow), api.github.com (Copilot token
- * exchange) and the Copilot API (model listing).
+ * A local fake of the GitHub and Copilot endpoints, so tests never contact the
+ * real services. One server plays three hosts: github.com (device flow),
+ * api.github.com (Copilot token exchange) and the Copilot API (model listing,
+ * and chat in both wire formats Pi uses for Copilot: chat completions and, for
+ * Claude models, Anthropic messages). Chat replies are scripted on
+ * `fake.chat`, exactly as on the plain fake provider; a chat request whose
+ * token is not current is answered 401 before it reaches the script.
  */
 export type FakeCopilotRequest = {
   method: string;
@@ -42,6 +47,10 @@ export type FakeCopilot = {
   /** When false, the account has no Copilot access and the exchange is refused. */
   hasCopilot: boolean;
   models: FakeCopilotModel[];
+  /** The scripted chat replies; `chat.requests` holds every chat request that got past the token check. */
+  chat: ScriptedProvider;
+  /** Make every Copilot token issued so far answer 401, as if Copilot had dropped them early. */
+  revokeTokens(): void;
   stop(): Promise<void>;
 };
 
@@ -49,6 +58,10 @@ export const DEFAULT_MODELS: FakeCopilotModel[] = [
   // Deliberately lower than the native providers' limits (ADR-0004).
   { id: "claude-sonnet-4.5", contextWindow: 144000, maxPrompt: 128000, maxOutput: 16000 },
   { id: "gpt-5", contextWindow: 264000, maxPrompt: 128000, maxOutput: 64000 },
+  // Chat completions through Pi. Pi's own table says 128,000.
+  { id: "gpt-4.1", contextWindow: 128000, maxPrompt: 64000, maxOutput: 16384 },
+  // Anthropic messages through Pi. Pi's own table says 1,000,000.
+  { id: "claude-sonnet-4.6", contextWindow: 200000, maxPrompt: 128000, maxOutput: 32000 },
   { id: "text-embedding-3-small", type: "embeddings" },
 ];
 
@@ -56,11 +69,24 @@ export function startFakeCopilot(): FakeCopilot {
   const requests: FakeCopilotRequest[] = [];
   const expiry = new Map<string, number>();
   let polls = 0;
+  const chat = scriptedProvider();
+  const tokenIsGood = (bearer: string) => {
+    const expiresAt = expiry.get(bearer);
+    return expiresAt !== undefined && expiresAt > Date.now() / 1000;
+  };
 
   const server = Bun.serve({
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
+      if (request.method === "POST" && (url.pathname === "/chat/completions" || url.pathname === "/v1/messages")) {
+        const headers = Object.fromEntries(request.headers);
+        requests.push({ method: request.method, path: url.pathname, headers, body: "" });
+        if (!tokenIsGood((headers.authorization ?? "").replace(/^Bearer /, ""))) {
+          return new Response("unauthorized: token expired", { status: 401 });
+        }
+        return (await chat.handle(request))!;
+      }
       const headers = Object.fromEntries(request.headers);
       const body = await request.text();
       requests.push({ method: request.method, path: url.pathname, headers, body });
@@ -97,8 +123,7 @@ export function startFakeCopilot(): FakeCopilot {
       }
 
       if (request.method === "GET" && url.pathname === "/models") {
-        const expiresAt = expiry.get(bearer);
-        if (expiresAt === undefined || expiresAt <= Date.now() / 1000) return new Response("unauthorized: token expired", { status: 401 });
+        if (!tokenIsGood(bearer)) return new Response("unauthorized: token expired", { status: 401 });
         return Response.json({
           object: "list",
           data: fake.models.map((m) => ({
@@ -138,6 +163,10 @@ export function startFakeCopilot(): FakeCopilot {
     tokenLifetimeSeconds: 1800,
     hasCopilot: true,
     models: [...DEFAULT_MODELS],
+    chat,
+    revokeTokens: () => {
+      for (const token of expiry.keys()) expiry.set(token, 0);
+    },
     stop: () => server.stop(true),
   };
   return fake;

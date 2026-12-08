@@ -1,0 +1,19 @@
+{
+  "provider": "copilot",
+  "unit": "credits",
+  "perTokens": 1000000,
+  "alsoIn": { "USD": 0.01 },
+  "notes": [
+    "GitHub Copilot bills usage in AI Credits, by token. One AI credit is $0.01 (alsoIn.USD), so each cost is shown in credits and in dollars from this one table.",
+    "Prices are credits per million tokens: GitHub's published USD price per million tokens times 100. Source: docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing, read 2026-12-08.",
+    "Keys are Copilot's model ids as its model listing gives them (qm models). The mapping from GitHub's display names to ids is assumed and must be checked against the real listing.",
+    "A cache write the price page marks N/A is priced at 0 here.",
+    "Not modelled: the higher tier some models charge above a prompt-size threshold, and the monthly credits a plan includes. A model missing here prints 'price unknown'; add a row (or put one in <QM_HOME>/prices/copilot.json) to price it."
+  ],
+  "models": {
+    "claude-haiku-4.5": { "input": 100, "output": 500, "cacheRead": 10, "cacheWrite": 125 },
+    "claude-sonnet-4": { "input": 300, "output": 1500, "cacheRead": 30, "cacheWrite": 375 },
+    "claude-sonnet-4.6": { "input": 300, "output": 1500, "cacheRead": 30, "cacheWrite": 375 },
+    "gpt-5.3-codex": { "input": 175, "output": 1400, "cacheRead": 17.5, "cacheWrite": 0 }
+  }
+}

@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { COPILOT, CopilotError, formatCopilotModels, listCopilotModels, loginCopilot, logoutCopilot } from "./copilot.ts";
 import { removeCredential } from "./credentials.ts";
-import { isProvider, PROVIDERS } from "./gateway.ts";
+import { API_KEY_PROVIDERS, isApiKeyProvider } from "./gateway.ts";
 
 /** The command line's Copilot commands: login, logout and model listing. */
 
@@ -46,11 +46,11 @@ export async function copilotLogin(args: string[]): Promise<void> {
 /** `qm logout <provider>` */
 export function logout(args: string[]): void {
   const provider = args[0];
-  const known = [COPILOT, ...PROVIDERS];
+  const known = [COPILOT, ...API_KEY_PROVIDERS];
   if (!provider) fail(`name a provider: ${known.join(", ")}`);
   if (provider === COPILOT) {
     console.log(logoutCopilot() ? "Logged out of Copilot. The stored credentials are removed." : "Not logged in to Copilot.");
-  } else if (isProvider(provider)) {
+  } else if (isApiKeyProvider(provider)) {
     console.log(removeCredential(provider) ? `Removed the ${provider} API key.` : `No ${provider} API key is stored.`);
   } else {
     fail(`unknown provider "${provider}". Known: ${known.join(", ")}`);

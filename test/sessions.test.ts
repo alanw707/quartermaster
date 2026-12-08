@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { startFakeCopilot } from "./fake-copilot.ts";
+import { startFakeProvider, type FakeProvider, type Script } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
@@ -39,16 +40,21 @@ async function session(args: string[], input: string): Promise<string> {
 const fileOf = (id: string) => join(box.home, "sessions", `${id}.jsonl`);
 const rowOf = (output: string, id: string) => output.split("\n").find((line) => line.includes(id)) ?? "";
 
-/**
- * Copy a real record under a new id as if it came from another provider. Ticket 10
- * brings Copilot sessions; until then this stands in for a session billed in credits.
- */
-function asOtherProvider(id: string, newId: string): void {
-  const text = readFileSync(fileOf(id), "utf8")
-    .replaceAll(id, newId)
-    .replaceAll('"provider":"anthropic"', '"provider":"copilot"')
-    .replaceAll('"unit":"USD"', '"unit":"credits"');
-  writeFileSync(fileOf(newId), text);
+/** Run a whole Copilot session against a fake Copilot, sharing this test's Quartermaster home, and return its id. */
+async function copilotSession(model: string, scripts: Script[], input: string): Promise<string> {
+  const copilot = startFakeCopilot();
+  try {
+    await box.run(["login", "copilot"], "", copilot.env);
+    copilot.chat.script(...scripts);
+    const before = new Set(box.recordFiles());
+    await Bun.sleep(1100);
+    const result = await box.run(["run", "--provider", "copilot", "--model", model], input, copilot.env);
+    expect(result.stderr).not.toContain("qm: ");
+    expect(result.code).toBe(0);
+    return basename(box.recordFiles().find((f) => !before.has(f))!, ".jsonl");
+  } finally {
+    await copilot.stop();
+  }
 }
 
 test("qm sessions lists past sessions newest first with date, folder, provider, model, turns and cost", async () => {
@@ -90,8 +96,10 @@ test("costs in the list keep their provider and unit, and different providers ar
   fake.script({ chunks: ["One."], usage: { input: 1000, output: 200 } }, { chunks: ["Two."], usage: { input: 2000, output: 120 } });
   const a = await session(SONNET, "alpha\n");
   const b = await session(SONNET, "beta\n");
-  const other = "29991231-235959-c0p1l0";
-  asOtherProvider(a, other);
+  // Real Copilot sessions, priced from prices/copilot.json (claude-sonnet-4.6:
+  // 300 input and 1,500 output credits per million tokens, $0.01 a credit).
+  const c = await copilotSession("claude-sonnet-4.6", [{ chunks: ["One."], usage: { input: 1000, output: 200 } }], "gamma\n");
+  const d = await copilotSession("claude-sonnet-4.6", [{ chunks: ["Two."], usage: { input: 2000, output: 120 } }], "delta\n");
 
   const result = await box.run(["sessions"]);
 
@@ -99,12 +107,20 @@ test("costs in the list keep their provider and unit, and different providers ar
   // (1000*3 + 200*15) / 1e6 = 0.006 ; (2000*3 + 120*15) / 1e6 = 0.0078
   expect(rowOf(result.stdout, a)).toContain("$0.006000 (anthropic, USD)");
   expect(rowOf(result.stdout, b)).toContain("$0.007800 (anthropic, USD)");
-  expect(rowOf(result.stdout, other)).toContain("0.006000 (copilot, credits)");
-  // Totals are given per provider and unit, never across them.
+  // (1000*300 + 200*1500) / 1e6 = 0.6 credits ; (2000*300 + 120*1500) / 1e6 = 0.78 credits
+  expect(rowOf(result.stdout, c)).toContain("copilot");
+  expect(rowOf(result.stdout, c)).toContain("0.600000 (copilot, credits) = $0.006000 (copilot, USD)");
+  expect(rowOf(result.stdout, d)).toContain("0.780000 (copilot, credits) = $0.007800 (copilot, USD)");
+  // Totals are given per provider and unit, never across them, even where both are in dollars.
   expect(result.stdout).toContain("total: $0.013800 (anthropic, USD) over 2 sessions");
-  expect(result.stdout).toContain("total: 0.006000 (copilot, credits) over 1 session");
-  expect(result.stdout).not.toContain("0.019800");
-});
+  expect(result.stdout).toContain("total: 1.380000 (copilot, credits) = $0.013800 (copilot, USD) over 2 sessions");
+  expect(result.stdout).not.toContain("0.027600");
+
+  // The per-turn table of a Copilot session shows both units too.
+  const table = await box.run(["cost", c]);
+  expect(table.stdout).toContain("(copilot, claude-sonnet-4.6)");
+  expect(table.stdout.split("\n").find((l) => /^\s*total\s/.test(l))).toContain("0.600000 (copilot, credits) = $0.006000 (copilot, USD)");
+}, 30_000);
 
 test("qm cost prints one row per turn with its tokens and cost, and a total row", async () => {
   fake.script(

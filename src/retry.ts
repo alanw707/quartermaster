@@ -23,6 +23,10 @@ import type { SessionRecord } from "./record.ts";
  *                   The failed request will be sent again after `waitMs`.
  *                   `waitFrom` is "retry-after" when the provider asked for the
  *                   wait (`retryAfterMs` is what it asked for), else "backoff".
+ *                   After a 401 from a provider whose access token can be
+ *                   renewed (Copilot), `waitFrom` is "renewed-token", `retry`
+ *                   is null and `waitMs` 0: the token was renewed and the
+ *                   request sent again at once, once, not counted as a retry.
  *
  * Which failures are retried:
  *   - Passing: 408, 409, 429, any 5xx (529 is Anthropic's "overloaded"), a
@@ -74,7 +78,24 @@ export type Failure = {
   retryAfterMs: number | null;
 };
 
-export type RetryDecision = { retry: number; of: number; waitMs: number; waitFrom: "retry-after" | "backoff" };
+/**
+ * `retry` counts the retries a passing failure has used, from 1. A resend with
+ * a renewed access token (`waitFrom: "renewed-token"`) is not a retry: its
+ * `retry` is null and it uses up none of them.
+ */
+export type RetryDecision = {
+  retry: number | null;
+  of: number;
+  waitMs: number;
+  waitFrom: "retry-after" | "backoff" | "renewed-token";
+};
+
+/**
+ * Asked once per request when the provider answers 401: fresh auth headers
+ * to send the same request again with, or undefined when there is nothing to
+ * renew. It may throw when renewing is refused; the 401 then stands.
+ */
+export type Renew = (signal: AbortSignal | undefined) => Promise<Record<string, string> | undefined>;
 
 /** Told about every failed attempt, before any retry is sent. */
 export interface AttemptReporter {
@@ -178,12 +199,18 @@ function replayable(input: Parameters<typeof fetch>[0], init: Parameters<typeof 
  * are retried after a passing failure. Install it after the wrapper that
  * records requests, so that every attempt passes through that one.
  */
-export function retryRequests(baseUrl: string, reporter: AttemptReporter, policy: RetryPolicy = retryPolicy()): void {
+export function retryRequests(
+  baseUrl: string,
+  reporter: AttemptReporter,
+  options: { policy?: RetryPolicy; renew?: Renew } = {},
+): void {
+  const policy = options.policy ?? retryPolicy();
   const inner = globalThis.fetch;
   const wrapped = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(baseUrl) || !replayable(input, init)) return inner(input, init);
     const host = new URL(url).host;
+    let renewed = false;
     for (let retry = 1; ; retry++) {
       let response: Response | undefined;
       let thrown: unknown;
@@ -196,6 +223,28 @@ export function retryRequests(baseUrl: string, reporter: AttemptReporter, policy
         if (init?.signal?.aborted) throw error;
         thrown = error;
         failure = fromError(error, host);
+      }
+
+      // A refused access token is renewed once and the request sent again at
+      // once. That is not a retry: the request was never going to pass with it.
+      if (failure.status === 401 && options.renew && !renewed) {
+        renewed = true;
+        let fresh: Record<string, string> | undefined;
+        try {
+          fresh = await options.renew(init?.signal ?? undefined);
+        } catch (error) {
+          if (init?.signal?.aborted) throw error;
+          failure = { ...failure, message: `${failure.message}; renewing the access token failed: ${oneLine(error instanceof Error ? error.message : String(error))}` };
+        }
+        if (fresh) {
+          reporter.failed(failure, retry, { retry: null, of: policy.maxRetries, waitMs: 0, waitFrom: "renewed-token" });
+          await response?.body?.cancel().catch(() => {});
+          const headers = new Headers(init?.headers);
+          for (const [name, value] of Object.entries(fresh)) headers.set(name, value);
+          init = { ...init, headers };
+          retry--;
+          continue;
+        }
       }
 
       const again = failure.retryable && retry <= policy.maxRetries;
@@ -263,6 +312,13 @@ function rejectionAdvice(failure: Failure): string {
  */
 export class AttemptLog implements AttemptReporter {
   private finalFailure: { index: number; failure: Failure; attempts: number } | undefined;
+  /** Why the last request could not be sent at all (no usable credentials). */
+  private refusal: string | undefined;
+
+  /** The gateway could not get credentials for a request, so it was never sent. */
+  refused(reason: string): void {
+    this.refusal = reason;
+  }
 
   /** `currentRequest` returns the number of the request most recently recorded. */
   constructor(
@@ -285,6 +341,10 @@ export class AttemptLog implements AttemptReporter {
     });
     if (next) {
       this.record.append("request_retry", { request: index, ...next, retryAfterMs: failure.retryAfterMs });
+      if (next.waitFrom === "renewed-token") {
+        this.print(`qm: request ${index} failed: ${describe(failure)}. The provider refused the access token; renewed it and sending again (not counted as a retry).`);
+        return;
+      }
       const seconds = (next.waitMs / 1000).toFixed(next.waitMs < 1000 ? 2 : 1);
       this.print(`qm: request ${index} failed: ${describe(failure)}. This is ${kind(failure)}, which may pass; retrying in ${seconds}s (retry ${next.retry} of ${next.of}).`);
       return;
@@ -300,6 +360,9 @@ export class AttemptLog implements AttemptReporter {
   explain(message: AssistantMessage | undefined): string {
     const final = this.finalFailure;
     this.finalFailure = undefined;
+    const refusal = this.refusal;
+    this.refusal = undefined;
+    if (refusal) return `the provider request was not sent: ${refusal}`;
     if (final && final.index === this.currentRequest()) {
       const { failure, index, attempts } = final;
       if (!failure.retryable) {

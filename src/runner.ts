@@ -2,7 +2,7 @@ import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } f
 import type { Message } from "@mariozechner/pi-ai";
 import { formatTurnUsage, UsageMeter } from "./cost.ts";
 import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
-import { apiKeyFor, resolveModel, watchRequests, type ProviderName } from "./gateway.ts";
+import type { Connection } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } from "./permissions.ts";
@@ -18,8 +18,8 @@ export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
 
 export type SessionOptions = {
-  provider: ProviderName;
-  modelId: string;
+  /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
+  connection: Connection;
   cwd: string;
   /** Where streamed reply text goes. */
   write: (text: string) => void;
@@ -44,24 +44,35 @@ export class Session {
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
   private readonly attempts: AttemptLog;
+  private readonly responses: { settled(): Promise<void> };
   private turns = 0;
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
   private phase: TurnPhase = { during: "reply" };
 
   constructor(private readonly options: SessionOptions) {
-    this.model = resolveModel(options.provider, options.modelId);
+    const { connection } = options;
+    this.model = connection.model;
     this.tools = createTools({ cwd: options.cwd });
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
     // Before the record is created, so a broken price table leaves no empty session behind.
-    this.meter = new UsageMeter({ provider: options.provider, model: options.modelId, systemPrompt: SYSTEM_PROMPT, tools: toolDefinitions(this.tools) });
+    this.meter = new UsageMeter({
+      provider: connection.provider,
+      model: connection.model.id,
+      systemPrompt: SYSTEM_PROMPT,
+      tools: toolDefinitions(this.tools),
+      contextLimit: connection.contextLimit?.tokens,
+    });
     this.warnings = new TurnWarnings();
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
       sessionId: this.record.sessionId,
       cwd: options.cwd,
-      provider: options.provider,
-      model: options.modelId,
+      provider: connection.provider,
+      model: connection.model.id,
+      // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
+      wire: connection.model.api,
+      ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
       systemPrompt: SYSTEM_PROMPT,
       tools: toolDefinitions(this.tools),
       toolOutputCap: this.toolOutputCap,
@@ -72,10 +83,14 @@ export class Session {
     const requests = new RequestLog(this.record);
     // Failed attempts and retries are recorded too, each retry as a request of its own.
     this.attempts = new AttemptLog(this.record, () => requests.lastIndex);
-    watchRequests(options.provider, this.model, (request) => {
-      requests.write(request);
-      this.warnings.observeRequest(request);
-    }, this.attempts);
+    this.responses = connection.watch(
+      (request) => {
+        requests.write(request);
+        this.warnings.observeRequest(request);
+      },
+      this.attempts,
+      (scan) => this.meter.noteResponse(scan),
+    );
   }
 
   private get permissionLevel(): PermissionLevel {
@@ -153,7 +168,6 @@ export class Session {
     const newMessages = await runAgentLoop([prompt], context, {
       model: this.model,
       convertToLlm: (messages) => messages as Message[],
-      getApiKey: () => apiKeyFor(this.options.provider),
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
       // One tool at a time, so each call's record events sit together and in order.
@@ -162,12 +176,14 @@ export class Session {
       afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
       shouldStopAfterTurn: () => controller.signal.aborted,
-    }, emit, controller.signal);
+    }, emit, controller.signal, this.options.connection.stream);
     this.current = undefined;
     const interrupted = controller.signal.aborted;
 
     this.messages.push(...newMessages);
     this.options.write("\n");
+    // Every response of the turn has been read for what it said about usage.
+    await this.responses.settled();
     const usage = this.meter.endTurn();
     this.record.append("turn_usage", usage);
     // On stderr, so stdout carries the reply and nothing else.

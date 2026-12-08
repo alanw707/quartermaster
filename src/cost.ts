@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import anthropicPrices from "../prices/anthropic.json" with { type: "json" };
+import copilotPrices from "../prices/copilot.json" with { type: "json" };
 import { dataOverridePaths } from "./bundled-data.ts";
 import { qmHome } from "./paths.ts";
 
@@ -33,6 +34,12 @@ export type PriceTable = {
   unit: string;
   /** How many tokens a price buys, normally 1,000,000. */
   perTokens: number;
+  /**
+   * Other units the same cost is also shown in, with the value of one `unit`
+   * in each. Copilot's table is in credits with `{ "USD": 0.01 }`, so every
+   * Copilot cost is shown in credits and in dollars.
+   */
+  alsoIn?: Record<string, number>;
   notes?: string[];
   models: Record<string, ModelPrice>;
 };
@@ -45,11 +52,14 @@ export type AppliedPrice = {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** As in the price table; absent when the table has none. */
+  alsoIn?: Record<string, number>;
 };
 
 /** The tables shipped with Quartermaster, one per provider. Imported so a compiled executable carries them. */
 const BUILT_IN: Record<string, PriceTable> = {
   anthropic: anthropicPrices,
+  copilot: copilotPrices,
 };
 
 /** Where a user's own table for a provider lives: `<Quartermaster home>/prices/<provider>.json`. */
@@ -78,6 +88,7 @@ export function loadPriceTable(provider: string): PriceTable {
   }
   if (user.unit) table.unit = user.unit;
   if (user.perTokens) table.perTokens = user.perTokens;
+  if (user.alsoIn) table.alsoIn = user.alsoIn;
   Object.assign(table.models, user.models ?? {});
   return table;
 }
@@ -88,7 +99,15 @@ export function priceFor(table: PriceTable, model: string): AppliedPrice | undef
   if (!row) return undefined;
   const { input, output, cacheRead, cacheWrite } = row;
   if (input === undefined || output === undefined || cacheRead === undefined || cacheWrite === undefined) return undefined;
-  return { unit: table.unit, perTokens: table.perTokens, input, output, cacheRead, cacheWrite };
+  return {
+    unit: table.unit,
+    perTokens: table.perTokens,
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    ...(table.alsoIn && Object.keys(table.alsoIn).length > 0 ? { alsoIn: { ...table.alsoIn } } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -97,8 +116,13 @@ export function priceFor(table: PriceTable, model: string): AppliedPrice | undef
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-/** A cost figure. It never travels without its provider and unit. */
-export type Cost = { provider: string; unit: string; amount: number };
+/**
+ * A cost figure. It never travels without its provider and unit. `alsoIn`
+ * gives the same cost in other units from the same provider's table (a
+ * Copilot cost in credits, also in dollars); it is the same money shown
+ * twice, never an amount to add. Records written before it existed lack it.
+ */
+export type Cost = { provider: string; unit: string; amount: number; alsoIn?: { unit: string; amount: number }[] };
 
 /** The `turn_usage` event of the session record: everything printed after a turn. */
 export type TurnUsage = {
@@ -110,6 +134,13 @@ export type TurnUsage = {
   requests: number;
   /** True when at least one response carried no usage and was counted locally. */
   countedLocally: boolean;
+  /**
+   * Present, and false, only when a response carried token counts but no
+   * cached-token count: its cached reads (if any) are inside `input`, and the
+   * cost prices them as input. Absent means the cache figures were reported,
+   * or (in records before this field) were assumed to be.
+   */
+  cacheReported?: false;
   /** Summed over all requests in the turn. */
   tokens: Tokens;
   /** The price applied, or null when the model is not in the price table. */
@@ -126,13 +157,29 @@ export type SessionTotal = {
   /** Null when any turn's price is unknown, or when there are no turns. */
   cost: Cost | null;
   countedLocally: boolean;
+  /** True when any turn's cache figures were not reported. */
+  cacheUnreported: boolean;
 };
 
 export function costOf(tokens: Tokens, price: AppliedPrice, provider: string): Cost {
   const amount =
     (tokens.input * price.input + tokens.output * price.output + tokens.cacheRead * price.cacheRead + tokens.cacheWrite * price.cacheWrite) /
     price.perTokens;
-  return { provider, unit: price.unit, amount };
+  const alsoIn = Object.entries(price.alsoIn ?? {}).map(([unit, rate]) => ({ unit, amount: amount * rate }));
+  return { provider, unit: price.unit, amount, ...(alsoIn.length > 0 ? { alsoIn } : {}) };
+}
+
+/**
+ * Two costs added, or null when they cannot be: a different provider or unit.
+ * Each `alsoIn` unit is added too, and kept only when both costs carry it.
+ */
+export function addCosts(a: Cost, b: Cost): Cost | null {
+  if (a.provider !== b.provider || a.unit !== b.unit) return null;
+  const alsoIn = (a.alsoIn ?? []).flatMap((x) => {
+    const y = b.alsoIn?.find((other) => other.unit === x.unit);
+    return y ? [{ unit: x.unit, amount: x.amount + y.amount }] : [];
+  });
+  return { provider: a.provider, unit: a.unit, amount: a.amount + b.amount, ...(alsoIn.length > 0 ? { alsoIn } : {}) };
 }
 
 /**
@@ -141,16 +188,18 @@ export function costOf(tokens: Tokens, price: AppliedPrice, provider: string): C
  */
 export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
   const tokens: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  const first = turns[0]?.cost;
-  let priced = Boolean(first);
-  let amount = 0;
+  let cost: Cost | null = turns[0]?.cost ? { ...turns[0].cost, amount: 0, alsoIn: turns[0].cost.alsoIn?.map((x) => ({ ...x, amount: 0 })) } : null;
   for (const turn of turns) {
     addTokens(tokens, turn.tokens);
-    if (!first || !turn.cost || turn.cost.provider !== first.provider || turn.cost.unit !== first.unit) priced = false;
-    else amount += turn.cost.amount;
+    cost = cost && turn.cost ? addCosts(cost, turn.cost) : null;
   }
-  const cost: Cost | null = first && priced ? { provider: first.provider, unit: first.unit, amount } : null;
-  return { turns: turns.length, tokens, cost, countedLocally: turns.some((t) => t.countedLocally) };
+  return {
+    turns: turns.length,
+    tokens,
+    cost,
+    countedLocally: turns.some((t) => t.countedLocally),
+    cacheUnreported: turns.some((t) => t.cacheReported === false),
+  };
 }
 
 function addTokens(total: Tokens, more: Tokens): void {
@@ -226,7 +275,7 @@ export class UsageMeter {
   /** Characters of every message that the next request would carry. */
   private contextCharacters = 0;
   private context = { tokens: 0, countedLocally: false };
-  private current: { tokens: Tokens; requests: number; countedLocally: boolean } | undefined;
+  private current: { tokens: Tokens; requests: number; countedLocally: boolean; cacheUnreported: boolean } | undefined;
 
   constructor(private readonly options: MeterOptions) {
     const table = loadPriceTable(options.provider);
@@ -238,7 +287,17 @@ export class UsageMeter {
   /** Begin a turn. `history` is every message already in the session before it. */
   startTurn(history: readonly unknown[]): void {
     this.contextCharacters = history.reduce((sum: number, message) => sum + messageCharacters(message), 0);
-    this.current = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false };
+    this.current = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };
+  }
+
+  /**
+   * What a response of the turn said about usage, read from the wire. A
+   * response with token counts but no cached-token count marks the turn's
+   * cache figures as not reported. One with no counts at all is counted
+   * locally already (see `observe`).
+   */
+  noteResponse(scan: { usage: boolean; cachedTokens: boolean }): void {
+    if (this.current && scan.usage && !scan.cachedTokens) this.current.cacheUnreported = true;
   }
 
   /** Show the meter one completed message of the turn, in order: user, assistant or tool result. */
@@ -278,7 +337,7 @@ export class UsageMeter {
 
   /** Close the turn and return its figures, ready to be recorded and printed. */
   endTurn(): TurnUsage {
-    const turn = this.current ?? { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false };
+    const turn = this.current ?? { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };
     this.current = undefined;
     const usage: TurnUsage = {
       turn: this.turns.length + 1,
@@ -286,6 +345,7 @@ export class UsageMeter {
       model: this.options.model,
       requests: turn.requests,
       countedLocally: turn.countedLocally,
+      ...(turn.cacheUnreported ? { cacheReported: false as const } : {}),
       tokens: turn.tokens,
       price: this.price ?? null,
       cost: this.price ? costOf(turn.tokens, this.price, this.options.provider) : null,
@@ -306,21 +366,33 @@ export class UsageMeter {
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** A cost with its provider and unit, for example `$0.008655 (anthropic, USD)`. */
-export function formatCost(cost: Cost, countedLocally = false): string {
-  const amount = cost.unit === "USD" ? `$${cost.amount.toFixed(6)}` : `${cost.amount.toFixed(6)}`;
-  return `${amount} (${cost.provider}, ${cost.unit}${countedLocally ? ", counted locally" : ""})`;
+/**
+ * A cost with its provider and unit, for example `$0.008655 (anthropic, USD)`,
+ * or `0.865500 (copilot, credits) = $0.008655 (copilot, USD)` when the same
+ * cost is also given in another unit. Marks go inside every label.
+ */
+export function formatCost(cost: Cost, countedLocally = false, cacheUnreported = false): string {
+  const marks = `${countedLocally ? ", counted locally" : ""}${cacheUnreported ? ", cached tokens not reported" : ""}`;
+  const one = (unit: string, amount: number) =>
+    `${unit === "USD" ? `$${amount.toFixed(6)}` : amount.toFixed(6)} (${cost.provider}, ${unit}${marks})`;
+  return [one(cost.unit, cost.amount), ...(cost.alsoIn ?? []).map((x) => one(x.unit, x.amount))].join(" = ");
 }
 
 /** The lines printed after a turn. Built only from the recorded figures. */
 export function formatTurnUsage(turn: TurnUsage, total: SessionTotal): string {
   const t = turn.tokens;
+  const unreported = turn.cacheReported === false;
+  const tokenNotes = [
+    ...(turn.countedLocally ? ["counted locally"] : []),
+    ...(unreported ? ["cached tokens not reported, so any are counted as input"] : []),
+  ];
   const lines = [
     `turn ${turn.turn} tokens: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write` +
-      (turn.countedLocally ? " (counted locally)" : ""),
-    `turn ${turn.turn} cost: ` + (turn.cost ? formatCost(turn.cost, turn.countedLocally) : `price unknown for ${turn.model} (${turn.provider})`),
+      (tokenNotes.length > 0 ? ` (${tokenNotes.join("; ")})` : ""),
+    `turn ${turn.turn} cost: ` +
+      (turn.cost ? formatCost(turn.cost, turn.countedLocally, unreported) : `price unknown for ${turn.model} (${turn.provider})`),
     `session cost: ` +
-      (total.cost ? formatCost(total.cost, total.countedLocally) : `price unknown (${turn.provider})`) +
+      (total.cost ? formatCost(total.cost, total.countedLocally, total.cacheUnreported) : `price unknown (${turn.provider})`) +
       ` over ${total.turns} ${total.turns === 1 ? "turn" : "turns"}`,
   ];
   const { tokens, limit, countedLocally } = turn.context;
