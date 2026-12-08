@@ -7,7 +7,9 @@
  *   - the Anthropic Messages format (`POST /v1/messages`), used by the
  *     Anthropic API and, through Pi, by Copilot's Claude models;
  *   - the OpenAI chat completions format (`POST /chat/completions`), Copilot's
- *     chat format, used through Pi by Copilot's GPT, Gemini and Grok models.
+ *     chat format, used through Pi by Copilot's GPT, Gemini and Grok models;
+ *   - the OpenAI responses format as the Codex backend streams it over SSE
+ *     (`POST /codex/responses`), used through Pi by the `codex` provider.
  */
 export type Script = {
   /** Text pieces, each sent as its own streaming delta. */
@@ -17,8 +19,9 @@ export type Script = {
   /** Token counts to report. `null` sends a response that carries no usage figures. */
   usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
   /**
-   * Chat completions only: report usage without `prompt_tokens_details`, so the
-   * response says nothing about cached tokens.
+   * Chat completions and responses only: report usage without
+   * `prompt_tokens_details` / `input_tokens_details`, so the response says
+   * nothing about cached tokens.
    */
   noCachedCounts?: boolean;
   /** End the reply with a tool call (stop reason `tool_use`). With no chunks, the reply is the tool call alone. */
@@ -64,6 +67,8 @@ export type FakeProvider = Omit<ScriptedProvider, "handle"> & {
 
 export const ANTHROPIC_PATH = "/v1/messages";
 export const CHAT_COMPLETIONS_PATH = "/chat/completions";
+/** Where Pi's Codex provider posts, below the Codex base address. */
+export const CODEX_RESPONSES_PATH = "/codex/responses";
 
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 const dataLine = (data: unknown) => `data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
@@ -77,14 +82,15 @@ export function scriptedProvider(): ScriptedProvider {
 
   async function handle(request: Request): Promise<Response | undefined> {
     const url = new URL(request.url);
-    if (url.pathname !== ANTHROPIC_PATH && url.pathname !== CHAT_COMPLETIONS_PATH) return undefined;
+    if (url.pathname !== ANTHROPIC_PATH && url.pathname !== CHAT_COMPLETIONS_PATH && url.pathname !== CODEX_RESPONSES_PATH) return undefined;
     const chat = url.pathname === CHAT_COMPLETIONS_PATH;
+    const responses = url.pathname === CODEX_RESPONSES_PATH;
     const bytes = new Uint8Array(await request.arrayBuffer());
     const json = JSON.parse(new TextDecoder().decode(bytes));
     requests.push({ path: url.pathname, headers: Object.fromEntries(request.headers), bytes, json });
 
     const errorBody = (type: string, message: string) =>
-      chat ? { error: { message, type, code: null } } : { type: "error", error: { type, message } };
+      chat || responses ? { error: { message, type, code: null } } : { type: "error", error: { type, message } };
     const script = queue.shift();
     if (!script) return Response.json(errorBody("invalid_request_error", "fake provider: no scripted response left"), { status: 400 });
 
@@ -116,6 +122,56 @@ export function scriptedProvider(): ScriptedProvider {
           await Bun.sleep(50);
           controller.error(new Error("fake provider: dropped mid-stream"));
         };
+
+        if (responses) {
+          // The responses format as Pi's Codex provider reads it: typed events, `data:` lines only.
+          const event = (data: Record<string, unknown>) => send(dataLine(data));
+          const responseId = `resp_fake_${n}`;
+          event({ type: "response.created", response: { id: responseId, status: "in_progress" } });
+          let output = 0;
+          const hasText = !tool || script.chunks.length > 0;
+          if (hasText) {
+            const itemId = `msg_fake_${n}`;
+            event({ type: "response.output_item.added", output_index: output, item: { type: "message", id: itemId, role: "assistant", status: "in_progress", content: [] } });
+            event({ type: "response.content_part.added", item_id: itemId, output_index: output, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
+            await chunks((text) => event({ type: "response.output_text.delta", item_id: itemId, output_index: output, content_index: 0, delta: text }));
+            if (script.dropMidStream) return dropNow();
+            const text = script.chunks.join("");
+            event({ type: "response.output_item.done", output_index: output, item: { type: "message", id: itemId, role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] } });
+            output++;
+          } else {
+            await chunks(() => {});
+          }
+          if (tool) {
+            const itemId = `fc_fake_${n}`;
+            const args = JSON.stringify(tool.input);
+            const item = { type: "function_call", id: itemId, call_id: tool.id ?? `call_fake_${n}`, name: tool.name };
+            event({ type: "response.output_item.added", output_index: output, item: { ...item, arguments: "", status: "in_progress" } });
+            event({ type: "response.function_call_arguments.delta", item_id: itemId, output_index: output, delta: args });
+            event({ type: "response.function_call_arguments.done", item_id: itemId, output_index: output, arguments: args });
+            event({ type: "response.output_item.done", output_index: output, item: { ...item, arguments: args, status: "completed" } });
+          }
+          const inputTokens = usage ? usage.input + (usage.cacheRead ?? 0) : 0;
+          event({
+            type: "response.completed",
+            response: {
+              id: responseId,
+              status: "completed",
+              ...(usage
+                ? {
+                    usage: {
+                      input_tokens: inputTokens,
+                      output_tokens: usage.output,
+                      total_tokens: inputTokens + usage.output,
+                      ...(script.noCachedCounts ? {} : { input_tokens_details: { cached_tokens: usage.cacheRead ?? 0 } }),
+                    },
+                  }
+                : {}),
+            },
+          });
+          controller.close();
+          return;
+        }
 
         if (chat) {
           const id = `chatcmpl-fake-${n}`;

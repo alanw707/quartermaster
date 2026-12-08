@@ -1,0 +1,24 @@
+{
+  "provider": "codex",
+  "unit": "USD",
+  "perTokens": 1000000,
+  "notional": true,
+  "notes": [
+    "Codex through a ChatGPT sign-in (ADR-0007) is used under the ChatGPT plan, not billed per token. Every cost from this table is notional: what the usage would cost at OpenAI's per-token API prices. It is labelled notional and never added to a real cost.",
+    "Prices are USD per million tokens, copied from Pi 0.73.1's openai-codex model table on 2026-12-08, not checked against OpenAI's price page. The responses format reports no cache writes, so cacheWrite is 0.",
+    "gpt-5.3-codex-spark has a price of 0 in Pi's table, so it has no price here (it prints 'price unknown'), only its context limit.",
+    "Not modelled: the flex and priority service tiers (Pi multiplies by 0.5 or 2 to 2.5). Add or change a row here, or in <QM_HOME>/prices/codex.json."
+  ],
+  "models": {
+    "gpt-5.1": { "input": 1.25, "output": 10, "cacheRead": 0.125, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.1-codex-max": { "input": 1.25, "output": 10, "cacheRead": 0.125, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.1-codex-mini": { "input": 0.25, "output": 2, "cacheRead": 0.025, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.2": { "input": 1.75, "output": 14, "cacheRead": 0.175, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.2-codex": { "input": 1.75, "output": 14, "cacheRead": 0.175, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.3-codex": { "input": 1.75, "output": 14, "cacheRead": 0.175, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.3-codex-spark": { "contextLimit": 128000 },
+    "gpt-5.4": { "input": 2.5, "output": 15, "cacheRead": 0.25, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.4-mini": { "input": 0.75, "output": 4.5, "cacheRead": 0.075, "cacheWrite": 0, "contextLimit": 272000 },
+    "gpt-5.5": { "input": 5, "output": 30, "cacheRead": 0.5, "cacheWrite": 0, "contextLimit": 272000 }
+  }
+}

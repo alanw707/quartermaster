@@ -1,17 +1,18 @@
 import type { StreamFn } from "@mariozechner/pi-agent-core";
 import { createAssistantMessageEventStream, getModels, streamSimple, type Api, type AssistantMessage, type Model } from "@mariozechner/pi-ai";
 import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels } from "./copilot.ts";
+import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets } from "./codex.ts";
 import { getCredential } from "./credentials.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
 import { scanResponses, type ResponseScan } from "./response-scan.ts";
-import { retryRequests, type AttemptReporter, type Renew } from "./retry.ts";
+import { retryRequests, type AttemptReporter, type ProviderRetries, type Renew } from "./retry.ts";
 
 /**
  * The provider gateway: the only module that knows which provider is in use.
  * It wraps Pi's provider layer (ADR-0001). Everything above it gets a
  * `Connection` and never asks which provider is behind it.
  */
-export const PROVIDERS = ["anthropic", COPILOT] as const;
+export const PROVIDERS = ["anthropic", COPILOT, CODEX] as const;
 export type ProviderName = (typeof PROVIDERS)[number];
 
 /** Providers that are logged in to by storing an API key (`qm login <provider>` reads one). */
@@ -37,7 +38,11 @@ export type Connection = {
   model: Model<Api>;
   /** From the provider at runtime; when absent the price table's limit applies. */
   contextLimit?: ContextLimit;
-  /** For Pi's agent loop: gets current credentials before every request, then streams. */
+  /**
+   * For Pi's agent loop: gets current credentials before every request, then
+   * streams. The loop's `sessionId` option (the qm session id) is passed on
+   * only to a provider that keys its prompt cache on it (Codex).
+   */
   stream: StreamFn;
   /**
    * Report every request before it is sent (with credentials left out), every
@@ -108,6 +113,73 @@ function copilotModel(modelId: string, baseUrl: string, listed: { contextWindow?
   return { ...model, baseUrl, headers: { ...COPILOT_HEADERS } };
 }
 
+/**
+ * A Codex model as Pi knows it, sent to `QM_CODEX_BASE_URL` (default
+ * chatgpt.com/backend-api) by Pi's Codex responses provider. There is no
+ * listing to check against, so an id Pi does not know is passed through with
+ * Pi's usual Codex limits, as for the Anthropic API.
+ */
+function codexModel(modelId: string): Model<Api> {
+  const known = getModels("openai-codex").find((m) => m.id === modelId) as Model<Api> | undefined;
+  const model: Model<Api> = known
+    ? { ...known }
+    : {
+        id: modelId,
+        name: modelId,
+        api: "openai-codex-responses",
+        provider: "openai-codex",
+        baseUrl: "",
+        reasoning: true,
+        input: ["text"],
+        cost: NO_COST,
+        contextWindow: 272_000,
+        maxTokens: 128_000,
+      };
+  return { ...model, baseUrl: codexBaseUrl() };
+}
+
+/** Pi's Codex provider retries 3 times, waiting 1s, 2s and 4s. Neither can be changed. */
+const PI_CODEX_RETRIES: ProviderRetries = {
+  by: "pi",
+  maxRetries: 3,
+  baseDelayMs: 1000,
+  // Pi retries 429, 500, 502, 503, 504 and errors whose text sounds passing
+  // outright. Any other failure it retries only if the error does not name a
+  // usage limit; one that does (e.g. a 529 with `usage_limit_reached`) ends it.
+  final: (failure) => {
+    const text = `${failure.errorType ?? ""} ${failure.errorCode ?? ""} ${failure.message}`;
+    const piRetries = [429, 500, 502, 503, 504].includes(failure.status ?? 0) || /rate.?limit|overloaded|service.?unavailable|upstream.?connect|connection.?refused/i.test(text);
+    return failure.status !== null && !piRetries && /usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(text);
+  },
+};
+
+async function connectCodex(modelId: string): Promise<Connection> {
+  try {
+    // Checks there is a login, and renews the token now if it has lapsed.
+    await codexAccess();
+  } catch (error) {
+    if (error instanceof CodexError) throw new GatewayError(error.message);
+    throw error;
+  }
+  const known = getModels("openai-codex").some((m) => m.id === modelId);
+  const model = codexModel(modelId);
+  return connection(
+    CODEX,
+    model,
+    {
+      // Called before every request: the access token is renewed near its expiry.
+      key: async (signal) => (await codexAccess({ signal })).token,
+      secrets: codexSecrets,
+      renew: async (signal) => ({ authorization: `Bearer ${(await codexAccess({ forceRenew: true, signal })).token}` }),
+      // Plain HTTP, never Pi's default WebSocket, so every request passes the
+      // recording wrapper; and the qm session id as the prompt cache key.
+      streamOptions: (options) => ({ transport: "sse", sessionId: options?.sessionId }),
+      providerRetries: PI_CODEX_RETRIES,
+    },
+    known ? { tokens: model.contextWindow, source: "Pi's Codex model table" } : undefined,
+  );
+}
+
 /** An assistant message for a request that was never sent, so the loop records the failure like any other. */
 function notSent(model: Model<Api>, reason: string, aborted: boolean) {
   const stream = createAssistantMessageEventStream();
@@ -133,6 +205,10 @@ type Access = {
   /** Values that must never be written to the record. */
   secrets(): string[];
   renew?: Renew;
+  /** Stream options this provider needs from Pi, given the loop's own options. */
+  streamOptions?(options: { sessionId?: string } | undefined): Record<string, unknown>;
+  /** Set when Pi's provider retries on its own: qm then records its attempts and retries nothing itself. */
+  providerRetries?: ProviderRetries;
 };
 
 function connection(provider: ProviderName, model: Model<Api>, access: Access, contextLimit?: ContextLimit): Connection {
@@ -150,13 +226,14 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
         if (!options?.signal?.aborted) attemptLog?.refused?.(reason);
         return notSent(m, reason, Boolean(options?.signal?.aborted));
       }
-      return streamSimple(m, context, { ...options, apiKey: key });
+      // The session id changes the bytes sent, so only a provider that asks for it gets it.
+      return streamSimple(m, context, { ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key });
     },
     watch(listener, attempts, responses) {
       attemptLog = attempts;
       captureRequests(model.baseUrl, access.secrets, listener);
       // Installed outside the capture, so each retry is recorded as its own request.
-      retryRequests(model.baseUrl, attempts, { renew: access.renew });
+      retryRequests(model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
       // Outside the retries, so only the response handed to Pi is read.
       return scanResponses(model.baseUrl, responses);
     },
@@ -177,6 +254,8 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
       secrets: () => [key],
     });
   }
+
+  if (provider === CODEX) return connectCodex(modelId);
 
   try {
     const first = await copilotAccess();

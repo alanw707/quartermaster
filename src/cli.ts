@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { codexLogin } from "./codex-commands.ts";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
 import { API_KEY_PROVIDERS, connect, GatewayError, isApiKeyProvider, isProvider, PROVIDERS } from "./gateway.ts";
@@ -15,8 +16,9 @@ const USAGE = `qm, the Quartermaster command line
 
   qm login <provider>                      store an API key (${API_KEY_PROVIDERS.join(", ")})
   qm login copilot                         log in to Copilot with a device code
-  qm logout <provider>                     remove stored credentials (copilot, ${API_KEY_PROVIDERS.join(", ")})
-  qm models                                list Copilot's models and their context limits
+  qm login codex                           sign in with ChatGPT in the browser, for OpenAI's Codex models
+  qm logout <provider>                     remove stored credentials (copilot, codex, ${API_KEY_PROVIDERS.join(", ")})
+  qm models [copilot | codex]              list a provider's models and their context limits (default copilot)
   qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")})
       --permissions <level>                ask (default): ask before every write, edit and command;
                                            allow-edits: writes and edits go ahead, commands still ask
@@ -45,9 +47,10 @@ async function readLine(prompt: string): Promise<string | undefined> {
 
 async function login(args: string[]) {
   if (args[0] === "copilot") return copilotLogin(args.slice(1));
+  if (args[0] === "codex") return codexLogin(args.slice(1));
   const provider = args[0];
-  if (!provider) fail(`name a provider: copilot, ${API_KEY_PROVIDERS.join(", ")}`);
-  if (!isApiKeyProvider(provider)) fail(`unknown provider "${provider}". Known: copilot, ${API_KEY_PROVIDERS.join(", ")}`);
+  if (!provider) fail(`name a provider: copilot, codex, ${API_KEY_PROVIDERS.join(", ")}`);
+  if (!isApiKeyProvider(provider)) fail(`unknown provider "${provider}". Known: copilot, codex, ${API_KEY_PROVIDERS.join(", ")}`);
   const key = (await readLine(`API key for ${provider}: `))?.trim();
   if (!key) fail("no key given");
   setCredential(provider, { kind: "api-key", key });

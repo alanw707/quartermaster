@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { loginToFakeCodex, startFakeCodex } from "./fake-codex.ts";
 import { startFakeCopilot } from "./fake-copilot.ts";
 import { failure, startFakeProvider, type ScriptedProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
@@ -9,8 +10,9 @@ import { sandbox, type Sandbox } from "./harness.ts";
 /**
  * The core scenarios, run against each provider and wire format: the Anthropic
  * API (Anthropic messages), Copilot with a model Pi reaches by chat
- * completions, and Copilot with a Claude model Pi reaches by Anthropic
- * messages. The scenarios are written once; nothing in them knows which
+ * completions, Copilot with a Claude model Pi reaches by Anthropic
+ * messages, and Codex through a ChatGPT sign-in (the responses format over
+ * SSE, retried by Pi's own provider, not by qm). The scenarios are written once; nothing in them knows which
  * provider is in use beyond how to start it.
  */
 
@@ -66,15 +68,43 @@ const VARIANTS: Variant[] = [
     limit,
     path,
   })),
+  {
+    name: "codex gpt-5.4 (Codex responses over SSE)",
+    async start(box) {
+      const fake = startFakeCodex();
+      const login = await loginToFakeCodex(box, fake);
+      if (login.code !== 0) throw new Error(`codex login failed: ${login.stderr}`);
+      return {
+        chat: fake.chat,
+        env: fake.env,
+        secrets: () => [fake.accountId, ...fake.accessTokens, ...fake.refreshTokens, ...fake.codes],
+        stop: async () => {
+          // Every request went over plain HTTP: no WebSocket was ever opened.
+          expect(fake.websocketUpgrades).toBe(0);
+          await fake.stop();
+        },
+      };
+    },
+    run: ["run", "--provider", "codex", "--model", "gpt-5.4"],
+    limit: "272,000",
+    path: "/codex/responses",
+  },
 ];
 
+/** A responses-format tool call id is `<call id>|<item id>`; the others are the call id alone. */
+const callId = (toolCallId: string) => toolCallId.split("|")[0];
+
 const sha256 = (bytes: Uint8Array | string) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
+
+/** The conversation a request carried: `messages`, or `input` in the responses format. */
+const history = (request: { json: any }): any[] => request.json.messages ?? request.json.input;
 
 /** The tool results a request carried, whichever wire format it is in. */
 function toolResultsIn(request: { json: any }): { id: string; text: string }[] {
   const results: { id: string; text: string }[] = [];
-  for (const message of request.json.messages) {
+  for (const message of history(request)) {
     if (message.role === "tool") results.push({ id: message.tool_call_id, text: String(message.content) });
+    if (message.type === "function_call_output") results.push({ id: message.call_id, text: String(message.output) });
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
       if (block.type !== "tool_result") continue;
@@ -191,7 +221,8 @@ for (const variant of VARIANTS) {
       const [outcome] = toolResultsIn(chat.requests[1]!);
       expect(outcome!.id).toBe("call_w1");
       expect(outcome!.text).not.toContain("denied");
-      expect(events("permission")[0]).toMatchObject({ toolCallId: "call_w1", decision: "allowed", by: "user" });
+      expect(events("permission")[0]).toMatchObject({ decision: "allowed", by: "user" });
+      expect(callId(events("permission")[0].toolCallId)).toBe("call_w1");
       await expectFaithfulRecord(result.stdout, result.stderr);
     });
 
@@ -210,7 +241,8 @@ for (const variant of VARIANTS) {
       const [outcome] = toolResultsIn(chat.requests[1]!);
       expect(outcome!.id).toBe("call_w1");
       expect(outcome!.text).toContain("denied by user");
-      expect(events("permission")[0]).toMatchObject({ toolCallId: "call_w1", decision: "denied", by: "user" });
+      expect(events("permission")[0]).toMatchObject({ decision: "denied", by: "user" });
+      expect(callId(events("permission")[0].toolCallId)).toBe("call_w1");
       await expectFaithfulRecord(result.stdout, result.stderr);
     });
 
@@ -253,7 +285,7 @@ for (const variant of VARIANTS) {
       const partial = events("assistant_message")[0];
       expect(partial.message.stopReason).toBe("aborted");
       expect(partial.message.content[0].text).toBe("Partial ");
-      expect(JSON.stringify(chat.requests[1]!.json.messages)).toContain("second question");
+      expect(JSON.stringify(history(chat.requests[1]!))).toContain("second question");
       await expectFaithfulRecord(out.text, err.text);
     });
 

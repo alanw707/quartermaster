@@ -19,6 +19,17 @@ export type Credential =
       /** The Copilot API address for this account. */
       apiBaseUrl: string;
       enterpriseDomain?: string;
+    }
+  | {
+      kind: "codex";
+      /** Short-lived OAuth access token from the ChatGPT sign-in (a JWT). */
+      accessToken: string;
+      /** Renews the access token; OpenAI may hand out a new one with each renewal. */
+      refreshToken: string;
+      /** When the access token stops working, in milliseconds since the epoch. */
+      expiresAt: number;
+      /** The ChatGPT account the token is for, read from the token itself. */
+      accountId: string;
     };
 
 type Store = Record<string, Credential>;

@@ -135,7 +135,8 @@ export function listSessions(): string {
   ];
 
   // Totals are kept apart by provider and unit: Copilot's costs and Anthropic's
-  // dollars are never added, even where both are in dollars.
+  // dollars are never added, even where both are in dollars. Notional costs
+  // (Codex) are kept apart from real ones even within one provider and unit.
   const groups = new Map<string, { cost: Cost; sessions: number; countedLocally: boolean; cacheUnreported: boolean }>();
   const unpriced = new Map<string, number>();
   for (const s of sessions) {
@@ -144,7 +145,7 @@ export function listSessions(): string {
       if (s.total.turns > 0) unpriced.set(s.provider ?? "?", (unpriced.get(s.provider ?? "?") ?? 0) + 1);
       continue;
     }
-    const key = `${cost.provider}\u0000${cost.unit}`;
+    const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
     const group = groups.get(key);
     if (!group) {
       groups.set(key, { cost, sessions: 1, countedLocally: s.total.countedLocally, cacheUnreported: s.total.cacheUnreported });
