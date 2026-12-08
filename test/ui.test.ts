@@ -72,6 +72,36 @@ test("the page opened with the token lists a past session, and opens its convers
   expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
 }, 30_000);
 
+test("the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes", async () => {
+  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+  fake.script(
+    { chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } }, usage: { input: 1000, output: 20 } },
+    { chunks: ["Read it."], usage: { input: 1100, output: 10, cacheRead: 900 } },
+  );
+  const id = await session("read the notes\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
+  await request.getByRole("link").click();
+
+  const parts = page.locator("#parts tbody tr");
+  await parts.first().waitFor();
+  expect(await parts.count()).toBe(5);
+  expect(await page.locator("#parts").textContent()).toContain("tool_result");
+  expect(await page.locator("#parts").textContent()).toContain("estimated");
+  expect(await page.locator("#cache").textContent()).toContain("900");
+  expect(await page.locator("#usage").textContent()).toContain("1,100");
+
+  await parts.filter({ hasText: "tool_result" }).getByRole("link").click();
+  await page.locator("#part").getByText("second line").waitFor();
+
+  await page.getByRole("link", { name: "raw bytes" }).click();
+  await page.locator("#verification").getByText("Verified: request 2 of 2").waitFor();
+  expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
+}, 30_000);
+
 test("the page without the token shows no sessions and says why", async () => {
   fake.script({ chunks: ["Hi."], usage: { input: 10, output: 2 } });
   const id = await session("hi\n");

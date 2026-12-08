@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { bundleUi } from "./bundle-ui.ts" with { type: "macro" };
+import { addInspectorRoutes } from "./inspector-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { json, Router } from "./router.ts";
 
@@ -58,6 +59,7 @@ function sameSecret(given: string, token: string): boolean {
 function apiRouter(): Router {
   const router = new Router();
   addSessionRoutes(router);
+  addInspectorRoutes(router);
   return router;
 }
 

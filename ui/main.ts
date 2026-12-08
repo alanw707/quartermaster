@@ -10,6 +10,7 @@
  */
 import { api, takeToken } from "./api.ts";
 import { el, link, table } from "./dom.ts";
+import { requestsSection, type Nav } from "./inspector.ts";
 
 const app = document.getElementById("app")!;
 
@@ -92,7 +93,11 @@ function conversationItem(item: any): HTMLElement {
 }
 
 async function showSession(id: string): Promise<void> {
-  const [body, cost] = await Promise.all([api(`/api/sessions/${encodeURIComponent(id)}`), api(`/api/sessions/${encodeURIComponent(id)}/cost`)]);
+  const [body, cost, requests] = await Promise.all([
+    api(`/api/sessions/${encodeURIComponent(id)}`),
+    api(`/api/sessions/${encodeURIComponent(id)}/cost`),
+    requestsSection(id, nav),
+  ]);
   const s = body.session;
   const tokenCells = (t: any) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
   const costRows = cost.turns.map((turn: any) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
@@ -105,6 +110,7 @@ async function showSession(id: string): Promise<void> {
     ...cost.notes.map((note: string) => el("p", { class: "notice" }, `note: ${note}`)),
     el("h3", {}, "Cost"),
     table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
+    ...requests,
     el("h3", {}, "Conversation"),
     el("div", { id: "conversation" }, ...body.conversation.map(conversationItem)),
   );
@@ -114,6 +120,9 @@ async function showSession(id: string): Promise<void> {
 function run(view: () => Promise<void>): void {
   view().catch(showError);
 }
+
+/** What the views in other modules need to navigate. */
+const nav: Nav = { show, run, session: (id) => run(() => showSession(id)) };
 
 document.getElementById("home")!.addEventListener("click", (event) => {
   event.preventDefault();

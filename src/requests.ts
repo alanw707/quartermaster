@@ -230,6 +230,19 @@ export type Rebuilt =
   | { ok: true; bytes: Uint8Array; hash: string }
   | { ok: false; reason: string; expected?: string; actual?: string };
 
+/** The statement `qm request` prints when a rebuilt request matches the hash of the bytes sent. */
+export function verifiedStatement(index: number, count: number, sessionId: string, hash: string, byteLength: number): string {
+  return (
+    `Verified: request ${index} of ${count} of session ${sessionId}, rebuilt from the record, ` +
+    `matches the hash of the bytes sent (${hash}, ${byteLength} bytes).`
+  );
+}
+
+/** The first line `qm request` prints when verification fails, without its `qm: ` prefix. */
+export function failedStatement(index: number, sessionId: string, reason: string): string {
+  return `VERIFICATION FAILED for request ${index} of session ${sessionId}: ${reason}.`;
+}
+
 export function requestEvents(events: SessionEvent[]): SessionEvent[] {
   return events.filter((event) => event.type === "request");
 }

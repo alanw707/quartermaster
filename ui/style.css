@@ -27,3 +27,6 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 0.25rem 0; font-fam
 .item.result.failed { border-color: var(--bad); }
 .item.meta { color: var(--muted); font-size: 0.9em; }
 .item.warning { color: var(--warn); border-color: var(--warn); }
+#cache.warning { color: var(--warn); }
+caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
+#raw { max-height: 30rem; overflow: auto; }
