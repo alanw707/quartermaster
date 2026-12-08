@@ -7,6 +7,7 @@ import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
+import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
 
 const USAGE = `qm, the Quartermaster command line
@@ -20,6 +21,8 @@ const USAGE = `qm, the Quartermaster command line
                                            allow-edits: writes and edits go ahead, commands still ask
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
+  qm sessions                              list past sessions, newest first, with their cost
+  qm cost <session>                        print a past session's tokens and cost, turn by turn
 `;
 
 function fail(message: string): never {
@@ -113,6 +116,20 @@ switch (command) {
       if (error instanceof ReprintError) fail(error.message);
       throw error;
     }
+  case "sessions":
+    process.stdout.write(listSessions());
+    break;
+  case "cost":
+    try {
+      if (!rest[0]) fail("usage: qm cost <session>");
+      const { output, notes } = costTable(rest[0]);
+      process.stdout.write(output);
+      for (const note of notes) console.error(`qm: note: ${note}`);
+    } catch (error) {
+      if (error instanceof ReprintError) fail(error.message);
+      throw error;
+    }
+    break;
   case undefined:
   case "help":
   case "--help":
