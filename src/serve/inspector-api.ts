@@ -1,0 +1,46 @@
+import { inspectRequest, listRequests, rawRequest } from "../inspect.ts";
+import { ApiError, json, type Router } from "./router.ts";
+import { openRecord } from "./sessions-api.ts";
+
+/**
+ * The Inspector:
+ *
+ *   GET /api/sessions/:id/requests          the requests the session sent
+ *   GET /api/sessions/:id/requests/:n       request n taken apart (see inspect.ts)
+ *   GET /api/sessions/:id/requests/:n/raw   its bytes as sent, verified; the
+ *                                           statement in `x-qm-verification`.
+ *                                           422 when verification fails.
+ */
+export function addInspectorRoutes(router: Router): void {
+  router.get("/api/sessions/:id/requests", ({ params }) => {
+    const record = openRecord(params.id!);
+    return json({ requests: listRequests(record.events) });
+  });
+
+  router.get("/api/sessions/:id/requests/:n", ({ params }) => {
+    const record = openRecord(params.id!);
+    const inspection = inspectRequest(record.events, requestNumber(params.n!));
+    if (!inspection) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);
+    return json(inspection);
+  });
+
+  router.get("/api/sessions/:id/requests/:n/raw", ({ params }) => {
+    const record = openRecord(params.id!);
+    const raw = rawRequest(record.events, requestNumber(params.n!));
+    if (!raw) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);
+    if (!raw.ok) {
+      const { ok: _, statement, ...hashes } = raw;
+      throw new ApiError(422, statement, { verified: false, ...hashes });
+    }
+    return new Response(raw.bytes, {
+      headers: { "content-type": "application/octet-stream", "x-qm-verification": raw.statement },
+    });
+  });
+}
+
+/** A request number from the path; anything but a whole number from 1 is no request. */
+function requestNumber(text: string): number {
+  const n = Number(text);
+  if (!/^\d+$/.test(text) || n < 1) throw new ApiError(404, `"${text}" is not a request number; requests count from 1`);
+  return n;
+}

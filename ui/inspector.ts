@@ -1,0 +1,105 @@
+/**
+ * The Inspector's views: a session's request list (a section of the session
+ * view) and one request taken apart. Every figure comes from the core
+ * (src/inspect.ts); this only lays it out.
+ */
+import { api, apiText } from "./api.ts";
+import { el, link, table } from "./dom.ts";
+
+/** What the views need from the page: how to show a view, run one, and go back to the session. */
+export type Nav = {
+  show(...children: Node[]): void;
+  run(view: () => Promise<void>): void;
+  session(id: string): void;
+};
+
+const count = (n: number) => n.toLocaleString("en-US");
+const path = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
+
+/** The session's requests, each linking to the inspector. */
+export async function requestsSection(id: string, nav: Nav): Promise<HTMLElement[]> {
+  const { requests } = await api(path(id));
+  const rows = requests.map((r: any) => [
+    link(String(r.index), () => nav.run(() => showInspector(id, r.index, nav))),
+    String(r.turn),
+    r.byteLength === null ? "?" : count(r.byteLength),
+    [r.failed ? "failed" : "", r.retry ? "retry" : ""].filter(Boolean).join(", "),
+  ]);
+  return [el("h3", {}, "Requests"), table(["request", "turn", "bytes", "notes"], rows, { id: "requests", numeric: [0, 1, 2] })];
+}
+
+function usageLine(response: any): string {
+  if (!response) return "response: none (nothing answered this request)";
+  const t = response.tokens;
+  return (
+    `response usage: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write` +
+    (response.stopReason ? ` (stop: ${response.stopReason})` : "") +
+    (response.errorMessage ? `; ${response.errorMessage}` : "")
+  );
+}
+
+function cacheLine(cache: any, parts: any[]): string {
+  if (!cache.reported) return `cached prefix: ${cache.label}`;
+  const where =
+    cache.parts === 0
+      ? "nothing read from cache"
+      : `the cached prefix covers parts 0 to ${cache.endsAfter} (${parts[cache.endsAfter]?.category})`;
+  const broke = cache.shorterThanBefore ? `; shorter than the request before's (${cache.partsBefore} parts): the cache broke here` : "";
+  return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${broke}`;
+}
+
+/** One request taken apart. */
+export async function showInspector(id: string, n: number, nav: Nav): Promise<void> {
+  const r = await api(path(id, n));
+  const header = [
+    el("p", {}, link(`Session ${id}`, () => nav.session(id))),
+    el("h2", {}, `Request ${r.index} of session ${id}`),
+    el(
+      "p",
+      { class: "facts" },
+      `turn ${r.turn}, ${r.byteLength === null ? "?" : count(r.byteLength)} bytes${r.failed ? ", failed" : ""}${r.retry ? ", a retry" : ""}`,
+    ),
+  ];
+  if (!r.verified) {
+    nav.show(
+      ...header,
+      el("p", { class: "error", role: "alert", id: "verification" }, `Verification failed: ${r.reason}. Nothing from this request is shown, because the record cannot be trusted to show what was sent.`),
+      ...(r.expected ? [el("p", {}, `hash of the bytes sent: ${r.expected}`)] : []),
+      ...(r.actual ? [el("p", {}, `hash of the rebuilt bytes: ${r.actual}`)] : []),
+    );
+    return;
+  }
+
+  const total = r.split.total;
+  const part = el("div", { id: "part" });
+  const raw = el("div", {});
+  const rows = r.parts.map((p: any) => [
+    String(p.position),
+    link(p.category, () => part.replaceChildren(el("h3", {}, `Part ${p.position}: ${p.category}`), el("pre", {}, p.text))),
+    count(p.characters),
+    count(p.estimatedTokens),
+    total > 0 ? `${((p.estimatedTokens / total) * 100).toFixed(1)}%` : "-",
+    p.change,
+    p.cached ? "cached" : "",
+  ]);
+  const parts = table(["#", "part", "characters", "tokens (estimated)", "share", "change", "cache"], rows, { id: "parts", numeric: [0, 2, 3, 4] });
+  parts.prepend(el("caption", {}, `${r.split.label}: ${count(total)} tokens`));
+
+  const showRaw = link("raw bytes", () =>
+    nav.run(async () => {
+      const { text, headers } = await apiText(`${path(id, n)}/raw`);
+      raw.replaceChildren(el("p", { id: "verification", role: "status" }, headers.get("x-qm-verification") ?? ""), el("pre", { id: "raw" }, text));
+    }),
+  );
+
+  nav.show(
+    ...header,
+    el("p", { class: "facts" }, `${r.wire}; ${r.verification}`),
+    el("p", { id: "usage" }, usageLine(r.response)),
+    el("p", { id: "cache", class: r.cache.shorterThanBefore ? "warning" : "" }, cacheLine(r.cache, r.parts)),
+    parts,
+    part,
+    el("p", {}, showRaw),
+    raw,
+  );
+}

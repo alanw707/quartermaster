@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sessionsDir } from "./paths.ts";
 import { readEvents } from "./record.ts";
-import { rebuildRequest, requestEvents } from "./requests.ts";
+import { failedStatement, rebuildRequest, requestEvents, verifiedStatement } from "./requests.ts";
 
 /** Thrown for mistakes in how the command was called; the CLI prints the message. */
 export class ReprintError extends Error {}
@@ -42,7 +42,7 @@ export async function reprint(args: string[]): Promise<number> {
 
   const rebuilt = rebuildRequest(events, index);
   if (!rebuilt.ok) {
-    console.error(`qm: VERIFICATION FAILED for request ${index} of session ${sessionId}: ${rebuilt.reason}.`);
+    console.error(`qm: ${failedStatement(index, sessionId, rebuilt.reason)}`);
     if (rebuilt.expected) console.error(`  hash of the bytes sent:   ${rebuilt.expected}`);
     if (rebuilt.actual) console.error(`  hash of the rebuilt bytes: ${rebuilt.actual}`);
     console.error(`  Nothing was printed, because the record cannot be trusted to show what was sent: ${path}`);
@@ -51,9 +51,6 @@ export async function reprint(args: string[]): Promise<number> {
 
   await Bun.write(Bun.stdout, rebuilt.bytes);
   if (process.stdout.isTTY) process.stdout.write("\n");
-  console.error(
-    `Verified: request ${index} of ${count} of session ${sessionId}, rebuilt from the record, ` +
-      `matches the hash of the bytes sent (${rebuilt.hash}, ${rebuilt.bytes.length} bytes).`,
-  );
+  console.error(verifiedStatement(index, count, sessionId, rebuilt.hash, rebuilt.bytes.length));
   return 0;
 }
