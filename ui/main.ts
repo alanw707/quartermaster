@@ -10,6 +10,7 @@
  */
 import { api, takeToken } from "./api.ts";
 import { el, link, table } from "./dom.ts";
+import { contextView } from "./context.ts";
 import { requestsSection, type Nav } from "./inspector.ts";
 import { repricingView } from "./reprice.ts";
 
@@ -112,6 +113,7 @@ async function showSession(id: string): Promise<void> {
     el("h3", {}, "Cost"),
     el("p", {}, link("Reprice", () => run(async () => show(...(await repricingView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
+    el("p", {}, link("Context usage", () => run(async () => show(...(await contextView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     ...requests,
     el("h3", {}, "Conversation"),
     el("div", { id: "conversation" }, ...body.conversation.map(conversationItem)),

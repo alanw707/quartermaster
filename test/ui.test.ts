@@ -124,6 +124,31 @@ test("a past session repriced against a model picked from another provider's tab
   expect(await page.getByLabel("Model").locator("option", { hasText: "gpt-5.3-codex-spark" }).count()).toBe(0);
 }, 30_000);
 
+test("a past session's context usage report: per-turn table and bars by category, and the largest parts, all labelled estimated", async () => {
+  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+  fake.script(
+    { chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } }, usage: { input: 1000, output: 20 } },
+    { chunks: ["Read it."], usage: { input: 1100, output: 10, cacheRead: 900 } },
+  );
+  const id = await session("read the notes\n");
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+
+  await page.getByRole("link", { name: "Context usage" }).click();
+
+  const turn = page.locator("#context-turns tbody tr").first();
+  await turn.waitFor();
+  // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000.
+  expect(await turn.textContent()).toContain("2,000");
+  expect(await turn.textContent()).toContain("1.0%");
+  expect(await page.locator("#context-turns").textContent()).toContain("tool results");
+  expect(await page.locator(".context-bar").count()).toBe(1);
+  expect(await page.locator("#largest-parts tbody tr").count()).toBe(5);
+  expect(await page.locator("#largest-parts").textContent()).toContain("first line");
+  expect(await page.getByRole("note").first().textContent()).toContain("estimated");
+}, 30_000);
+
 test("the page without the token shows no sessions and says why", async () => {
   fake.script({ chunks: ["Hi."], usage: { input: 10, output: 2 } });
   const id = await session("hi\n");

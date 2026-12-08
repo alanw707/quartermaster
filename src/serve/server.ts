@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { bundleUi } from "./bundle-ui.ts" with { type: "macro" };
+import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
@@ -62,6 +63,7 @@ function apiRouter(): Router {
   addSessionRoutes(router);
   addInspectorRoutes(router);
   addRepriceRoutes(router);
+  addContextRoutes(router);
   return router;
 }
 
