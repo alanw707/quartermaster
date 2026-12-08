@@ -66,8 +66,8 @@ test("the session writes one append-only record with every event in order", asyn
   const records = box.records();
   expect(records).toHaveLength(1);
   const events = records[0]!;
-  // Requests and their blocks are covered in requests.test.ts.
-  const conversation = events.filter((e) => e.type !== "block" && e.type !== "request");
+  // Requests and their blocks are covered in requests.test.ts, warnings in warnings.test.ts.
+  const conversation = events.filter((e) => e.type !== "block" && e.type !== "request" && e.type !== "warning");
   expect(conversation.map((e) => e.type)).toEqual([
     "session_start",
     "user_message",

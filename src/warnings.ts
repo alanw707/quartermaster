@@ -1,0 +1,195 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { formatCost, type Cost, type TurnUsage } from "./cost.ts";
+import { qmHome } from "./paths.ts";
+import type { SentRequest } from "./requests.ts";
+
+/**
+ * Warnings printed after a turn, from its `turn_usage` figures: a turn that
+ * cost more than a threshold, a context past a share of the window, and a
+ * turn that got nothing from the provider's prompt cache. None of them stops
+ * the session.
+ *
+ * Each warning printed is also recorded as a `warning` event:
+ *
+ *   { kind: "turn_cost",     turn, text, cost, threshold }
+ *   { kind: "context_share", turn, text, context, threshold }
+ *   { kind: "no_cache",      turn, text, prefixChange }
+ */
+
+// ---------------------------------------------------------------- settings
+
+export type WarningSettings = {
+  /** Per-turn cost threshold by unit, for example `{ USD: 0.5 }`. A unit with no entry is never warned about. */
+  turnCost: Record<string, number>;
+  /** Share of the context window, from 0 to 1, past which to warn. Null turns the warning off. */
+  contextShare: number | null;
+};
+
+export const DEFAULT_WARNINGS: WarningSettings = { turnCost: { USD: 0.5 }, contextShare: 0.8 };
+
+/** The user's config file: `<Quartermaster home>/config.json`. */
+export function configPath(): string {
+  return join(qmHome(), "config.json");
+}
+
+/**
+ * The warning thresholds: the defaults, with any set under `warnings` in the
+ * config file replacing them. Throws, naming the file, when the file cannot be used.
+ */
+export function loadWarningSettings(): WarningSettings {
+  const path = configPath();
+  const settings: WarningSettings = { turnCost: { ...DEFAULT_WARNINGS.turnCost }, contextShare: DEFAULT_WARNINGS.contextShare };
+  if (!existsSync(path)) return settings;
+  const bad = (what: string) => new Error(`the config file ${path} ${what}`);
+
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw bad(`is not valid JSON: ${(error as Error).message}`);
+  }
+  const warnings = (config as { warnings?: unknown } | null)?.warnings;
+  if (warnings === undefined) return settings;
+  if (typeof warnings !== "object" || warnings === null) throw bad(`has a "warnings" that is not an object`);
+  const { turnCost, contextShare } = warnings as Record<string, unknown>;
+
+  if (turnCost !== undefined) {
+    if (typeof turnCost !== "object" || turnCost === null || Array.isArray(turnCost)) {
+      throw bad(`has a "warnings.turnCost" that is not an object of amounts by unit, such as { "USD": 0.5 }`);
+    }
+    for (const [unit, amount] of Object.entries(turnCost)) {
+      if (typeof amount !== "number" || !(amount >= 0)) throw bad(`has a "warnings.turnCost.${unit}" that is not an amount of zero or more`);
+    }
+    settings.turnCost = turnCost as Record<string, number>;
+  }
+  if (contextShare !== undefined) {
+    if (contextShare !== null && (typeof contextShare !== "number" || !(contextShare > 0 && contextShare <= 1))) {
+      throw bad(`has a "warnings.contextShare" that is not a share above 0 and at most 1, such as 0.8 for 80%, or null for none`);
+    }
+    settings.contextShare = contextShare;
+  }
+  return settings;
+}
+
+// ------------------------------------------------------------ prefix watch
+
+type Json = any;
+
+/** A message with the provider's cache marker taken off its content parts, since the marker moves on each request. */
+function unmarked(message: Json): Json {
+  if (!message || !Array.isArray(message.content)) return message;
+  return { ...message, content: message.content.map((part: Json) => {
+    if (!part || typeof part !== "object") return part;
+    const { cache_control: _, ...rest } = part;
+    return rest;
+  }) };
+}
+
+/**
+ * Where a request's cacheable prefix first differs from the request before
+ * it, in the order the provider caches: tools, system, then messages. Null
+ * when the new request repeats all of the earlier one.
+ */
+export function prefixChange(before: Json, after: Json): string | null {
+  if (before.model !== after.model) return "the model";
+  if (JSON.stringify(before.tools) !== JSON.stringify(after.tools)) return "the tool definitions";
+  if (JSON.stringify(before.system) !== JSON.stringify(after.system)) return "the system prompt";
+  const earlier: Json[] = Array.isArray(before.messages) ? before.messages : [];
+  const later: Json[] = Array.isArray(after.messages) ? after.messages : [];
+  for (let k = 0; k < earlier.length; k++) {
+    if (k >= later.length) return `message ${k + 1} (no longer sent)`;
+    if (JSON.stringify(unmarked(earlier[k])) !== JSON.stringify(unmarked(later[k]))) return `message ${k + 1}`;
+  }
+  return null;
+}
+
+// ----------------------------------------------------------------- warnings
+
+export type Warning =
+  | { kind: "turn_cost"; turn: number; text: string; cost: Cost; threshold: number }
+  | { kind: "context_share"; turn: number; text: string; context: TurnUsage["context"]; threshold: number }
+  | { kind: "no_cache"; turn: number; text: string; prefixChange: string | null };
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+function formatThreshold(amount: number, unit: string): string {
+  if (unit !== "USD") return `${amount} ${unit}`;
+  return "$" + (Number.isInteger(Math.round(amount * 1e6) / 1e4) ? amount.toFixed(2) : String(amount));
+}
+
+/**
+ * Watches one session's requests and judges each turn's usage. The runner
+ * shows it every request sent, tells it when a turn starts, and asks for the
+ * turn's warnings once the turn's usage is known.
+ */
+export class TurnWarnings {
+  private last: Json | undefined;
+  /** The first change to the prefix seen in the current turn's requests. */
+  private change: string | null = null;
+
+  constructor(readonly settings: WarningSettings = loadWarningSettings()) {}
+
+  startTurn(): void {
+    this.change = null;
+  }
+
+  /** Show it a request as it is sent. */
+  observeRequest(request: SentRequest): void {
+    if (!request.bytes) return;
+    let body: Json;
+    try {
+      body = JSON.parse(new TextDecoder().decode(request.bytes));
+    } catch {
+      return;
+    }
+    if (!body || typeof body !== "object") return;
+    if (this.last && this.change === null) this.change = prefixChange(this.last, body);
+    this.last = body;
+  }
+
+  /** The warnings for a finished turn, in the order they are printed. */
+  endTurn(usage: TurnUsage): Warning[] {
+    const warnings: Warning[] = [];
+    const { turn } = usage;
+
+    const threshold = usage.cost ? this.settings.turnCost[usage.cost.unit] : undefined;
+    if (usage.cost && threshold !== undefined && usage.cost.amount > threshold) {
+      warnings.push({
+        kind: "turn_cost",
+        turn,
+        cost: usage.cost,
+        threshold,
+        text: `warning: turn ${turn} cost ${formatCost(usage.cost, usage.countedLocally)}, over the per-turn threshold of ${formatThreshold(threshold, usage.cost.unit)}`,
+      });
+    }
+
+    const share = this.settings.contextShare;
+    const { tokens, limit } = usage.context;
+    if (share !== null && limit && tokens / limit > share) {
+      warnings.push({
+        kind: "context_share",
+        turn,
+        context: usage.context,
+        threshold: share,
+        text:
+          `warning: turn ${turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%` +
+          `${usage.context.countedLocally ? ", counted locally" : ""}), past the ${+(share * 100).toFixed(2)}% threshold. Time to wrap up this session.`,
+      });
+    }
+
+    // The first turn has nothing cached to read, and a turn counted locally has no figures to judge.
+    if (turn > 1 && usage.requests > 0 && !usage.countedLocally && usage.tokens.cacheRead === 0) {
+      const why = this.change
+        ? `The request prefix changed at ${this.change}, which discards the cache from there on.`
+        : "The request prefix was unchanged, so the cache may have expired or the prefix may be shorter than the model will cache.";
+      warnings.push({
+        kind: "no_cache",
+        turn,
+        prefixChange: this.change,
+        text: `notice: turn ${turn} got no cache benefit (0 cached-read tokens). ${why}`,
+      });
+    }
+    return warnings;
+  }
+}

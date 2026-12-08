@@ -39,7 +39,7 @@ function toolResultsIn(request: { json: any }): { id: string; text: string; isEr
 }
 
 const permissions = () => box.records()[0]!.filter((e) => e.type === "permission") as any[];
-const userTexts = () => box.records()[0]!.filter((e) => e.type === "user_message").map((e: any) => e.message.content);
+const userTexts = () => box.records()[0]!.filter((e) => e.type === "user_message").map((e: any) => typeof e.message.content === "string" ? e.message.content : e.message.content.map((p: any) => p.text).join(""));
 
 test("an approved write shows what will be written, creates the file and is recorded as allowed", async () => {
   fake.script(
