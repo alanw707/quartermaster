@@ -50,3 +50,27 @@ _Avoid_: Summary, compaction, checkpoint
 **Compaction**:
 Replacing older turns of a live session with a summary so the session can continue. The harness does not do this; it uses a **Handoff** instead.
 _Avoid_: Auto-compact, summarisation
+
+**Inspector**:
+The view of one request of a session: the request split into its parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash.
+_Avoid_: Debugger, request viewer
+
+**Context Usage Report**:
+How a session's context window was filled, by category (system prompt, tool definitions, user messages, model replies, tool results), at each turn and as it grew across the session, with the largest parts listed by size.
+_Avoid_: Context meter, token breakdown
+
+**Estimated Split**:
+A per-part token count made by sharing a request's reported token total out in proportion to each part's characters. The total is the provider's figure; only the split is approximate, and it is always labelled as estimated.
+_Avoid_: Token estimate, approximate count
+
+**Core**:
+The `qm` process that owns sessions, tools, session records and cost. The CLI runs it directly; the desktop app runs it as `qm serve` and is only a client of it.
+_Avoid_: Backend, server, daemon
+
+**Suggestion**:
+Advice the harness draws from session records by fixed rules, about how models and sessions are used, with the figures that support it. It changes nothing by itself.
+_Avoid_: Insight, tip, recommendation
+
+**Repricing**:
+Running a session's recorded token counts through another model's price table to show what the same usage would have cost there. It cannot say whether the other model would have done the work as well, and says so.
+_Avoid_: What-if cost, simulated cost
