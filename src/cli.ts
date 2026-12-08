@@ -3,6 +3,8 @@ import { parseArgs } from "node:util";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
+import { LineReader } from "./input.ts";
+import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
 import { versionLine } from "./version.ts";
 
@@ -13,6 +15,8 @@ const USAGE = `qm, the Quartermaster command line
   qm logout <provider>                     remove stored credentials (copilot, ${PROVIDERS.join(", ")})
   qm models                                list Copilot's models and their context limits
   qm run --provider <name> --model <id>    start a session in the current folder
+      --permissions <level>                ask (default): ask before every write, edit and command;
+                                           allow-edits: writes and edits go ahead, commands still ask
   qm --version                             print the version and the commit it was built from
 `;
 
@@ -45,8 +49,10 @@ async function login(args: string[]) {
 async function run(args: string[]) {
   const { values } = parseArgs({
     args,
-    options: { provider: { type: "string" }, model: { type: "string" }, "tool-output-cap": { type: "string" } },
+    options: { provider: { type: "string" }, model: { type: "string" }, "tool-output-cap": { type: "string" }, permissions: { type: "string" } },
   });
+  const permissionLevel = values.permissions ?? DEFAULT_PERMISSION_LEVEL;
+  if (!isPermissionLevel(permissionLevel)) fail(`unknown permission level "${permissionLevel}". Known: ${PERMISSION_LEVELS.join(", ")}`);
   const capText = values["tool-output-cap"];
   const toolOutputCap = capText === undefined ? undefined : Number(capText);
   if (toolOutputCap !== undefined && !(Number.isInteger(toolOutputCap) && toolOutputCap > 0)) {
@@ -56,18 +62,22 @@ async function run(args: string[]) {
   if (!values.model) fail("name a model with --model");
   if (!apiKeyFor(provider)) fail(`no credentials for ${provider}. Run: qm login ${provider}`);
 
+  // One reader for turns and permission answers, so neither takes the other's line.
+  const input = new LineReader();
   const session = new Session({
     provider,
     modelId: values.model,
     cwd: process.cwd(),
     write: (text) => process.stdout.write(text),
     toolOutputCap,
+    permissionLevel,
+    readAnswer: () => input.next(),
   });
   console.error(`Session ${session.record.sessionId} (${provider}, ${values.model}) in ${process.cwd()}`);
   console.error(`Record: ${session.record.path}`);
 
   if (process.stdin.isTTY) process.stdout.write("> ");
-  for await (const line of console) {
+  for (let line = await input.next(); line !== undefined; line = await input.next()) {
     const text = line.trim();
     if (text === "/exit") break;
     if (text) await session.turn(text);
