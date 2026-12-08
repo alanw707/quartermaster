@@ -1,5 +1,6 @@
 import { getModels, type Api, type Model } from "@mariozechner/pi-ai";
 import { getCredential } from "./credentials.ts";
+import { captureRequests, type SentRequest } from "./requests.ts";
 
 /**
  * The provider gateway: the only module that knows which provider is in use.
@@ -38,4 +39,12 @@ export function resolveModel(provider: ProviderName, modelId: string): Model<Api
 export function apiKeyFor(provider: ProviderName): string | undefined {
   const credential = getCredential(provider);
   return credential?.kind === "api-key" ? credential.key : undefined;
+}
+
+/**
+ * Report every HTTP request sent to the model's provider, before it is sent,
+ * with the exact body bytes and with credentials left out (ADR-0003).
+ */
+export function watchRequests(provider: ProviderName, model: Model<Api>, listener: (request: SentRequest) => void): void {
+  captureRequests(model.baseUrl, () => [apiKeyFor(provider) ?? ""], listener);
 }

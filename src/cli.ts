@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
+import { reprint, ReprintError } from "./reprint.ts";
 import { Session } from "./runner.ts";
 import { versionLine } from "./version.ts";
 
@@ -14,6 +15,7 @@ const USAGE = `qm, the Quartermaster command line
   qm models                                list Copilot's models and their context limits
   qm run --provider <name> --model <id>    start a session in the current folder
   qm --version                             print the version and the commit it was built from
+  qm request <session> <number>            print a request a past session sent, verified
 `;
 
 function fail(message: string): never {
@@ -94,6 +96,13 @@ switch (command) {
   case "--version":
     console.log(versionLine());
     break;
+  case "request":
+    try {
+      process.exit(await reprint(rest));
+    } catch (error) {
+      if (error instanceof ReprintError) fail(error.message);
+      throw error;
+    }
   case undefined:
   case "help":
   case "--help":

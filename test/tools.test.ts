@@ -72,7 +72,10 @@ test("the tool call and its result are in the session record before the next req
   fake.release();
   expect(await child.exited).toBe(0);
 
-  expect(during.map((e) => e.type)).toEqual(["session_start", "user_message", "assistant_message", "tool_call", "tool_result"]);
+  expect(during.map((e) => e.type)).toEqual([
+    "session_start", "user_message", "block", "block", "block", "request", "assistant_message", "tool_call", "tool_result",
+    "block", "block", "request",
+  ]);
   const call = during[3] as any;
   expect(call.toolCallId).toBe("toolu_read_1");
   expect(call.name).toBe("read");
@@ -83,7 +86,7 @@ test("the tool call and its result are in the session record before the next req
   expect(outcome.message.isError).toBe(false);
   expect(outcome.message.content[0].text).toBe("recorded content");
 
-  expect(box.records()[0]!.map((e) => e.type)).toEqual([
+  expect(box.records()[0]!.map((e) => e.type).filter((t) => t !== "block" && t !== "request")).toEqual([
     "session_start", "user_message", "assistant_message", "tool_call", "tool_result", "assistant_message", "turn_usage", "session_end",
   ]);
 });

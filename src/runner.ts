@@ -1,9 +1,10 @@
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
 import { formatTurnUsage, UsageMeter } from "./cost.ts";
-import { apiKeyFor, resolveModel, type ProviderName } from "./gateway.ts";
-import { newSessionId, SessionRecord } from "./record.ts";
 import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
+import { apiKeyFor, resolveModel, watchRequests, type ProviderName } from "./gateway.ts";
+import { newSessionId, SessionRecord } from "./record.ts";
+import { RequestLog } from "./requests.ts";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -43,6 +44,9 @@ export class Session {
       tools: toolDefinitions(this.tools),
       toolOutputCap: this.toolOutputCap,
     });
+    // Every request is written to the record, with its hash, before it is sent.
+    const requests = new RequestLog(this.record);
+    watchRequests(options.provider, this.model, (request) => requests.write(request));
   }
 
   /** Run one turn. Returns false when the provider reported an error. */
