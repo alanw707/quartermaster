@@ -373,6 +373,11 @@ function describe(failure: Failure): string {
   return `the connection dropped before a response came (${failure.code ?? failure.message})`;
 }
 
+
+/** Text as a sentence: a full stop added unless the provider's message already ends one. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
 function kind(failure: Failure): string {
   if (failure.status === 429) return "a rate limit";
   if (failure.status === 529) return "the provider being overloaded";
@@ -409,9 +414,21 @@ export class AttemptLog implements AttemptReporter {
   /** Why the last request could not be sent at all (no usable credentials). */
   private refusal: string | undefined;
 
+  /** The last request recorded before the turn's current step: one above it was sent in this step. */
+  private stepBase = 0;
+
   /** The gateway could not get credentials for a request, so it was never sent. */
   refused(reason: string): void {
     this.refusal = reason;
+  }
+
+  /**
+   * The runner calls this before each request of a turn is made (at the start
+   * of the turn, and after each tool call). A failure with no request recorded
+   * since then failed before anything was sent.
+   */
+  startStep(): void {
+    this.stepBase = this.currentRequest();
   }
 
   /** `currentRequest` returns the number of the request most recently recorded. */
@@ -436,12 +453,12 @@ export class AttemptLog implements AttemptReporter {
     if (next) {
       this.record.append("request_retry", { request: index, ...next, retryAfterMs: failure.retryAfterMs });
       if (next.waitFrom === "renewed-token") {
-        this.print(`qm: request ${index} failed: ${describe(failure)}. The provider refused the access token; renewed it and sending again (not counted as a retry).`);
+        this.print(`qm: request ${index} failed: ${sentence(describe(failure))} The provider refused the access token; renewed it and sending again (not counted as a retry).`);
         return;
       }
       const seconds = (next.waitMs / 1000).toFixed(next.waitMs < 1000 ? 2 : 1);
       const who = next.by ? `the provider layer (${next.by}) retries` : "retrying";
-      this.print(`qm: request ${index} failed: ${describe(failure)}. This is ${kind(failure)}, which may pass; ${who} in ${seconds}s (retry ${next.retry} of ${next.of}).`);
+      this.print(`qm: request ${index} failed: ${sentence(describe(failure))} This is ${kind(failure)}, which may pass; ${who} in ${seconds}s (retry ${next.retry} of ${next.of}).`);
       return;
     }
     this.finalFailure = { index, failure, attempts: attempt };
@@ -461,17 +478,27 @@ export class AttemptLog implements AttemptReporter {
     if (final && final.index === this.currentRequest()) {
       const { failure, index, attempts } = final;
       if (!failure.retryable) {
-        return `the provider request failed: request ${index} was rejected: ${describe(failure)}. ${rejectionAdvice(failure)} It was not retried, since retrying would not help.`;
+        return `the provider request failed: request ${index} was rejected: ${sentence(describe(failure))} ${rejectionAdvice(failure)} It was not retried, since retrying would not help.`;
       }
       return (
-        `the provider request failed: request ${index} failed: ${describe(failure)}. This is ${kind(failure)}, ` +
+        `the provider request failed: request ${index} failed: ${sentence(describe(failure))} This is ${kind(failure)}, ` +
         `and it gave up after ${attempts} attempt${attempts === 1 ? "" : "s"}. Sending the message again may work later.`
       );
     }
     const reason = message?.errorMessage ?? "unknown error";
+    if (message?.stopReason === "error" && this.currentRequest() === this.stepBase) {
+      return `the provider request was not sent: ${sentence(oneLine(reason))} Nothing reached the provider.`;
+    }
+    const replied = (message?.content ?? []).some((block) => block.type === "text" && block.text.length > 0);
+    if (message?.stopReason === "error" && !replied) {
+      return (
+        `the provider request failed before the reply began: ${sentence(oneLine(reason))} It was not retried. ` +
+        `To try again, send the message again.`
+      );
+    }
     if (message?.stopReason === "error") {
       return (
-        `the provider request failed partway through the reply: ${oneLine(reason)}. It was not retried, because part ` +
+        `the provider request failed partway through the reply: ${sentence(oneLine(reason))} It was not retried, because part ` +
         `of the reply had already arrived; the partial reply is in the record. To try again, send the message again.`
       );
     }

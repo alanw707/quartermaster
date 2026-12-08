@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
@@ -131,6 +132,39 @@ test("a rejected request prints the provider's reason and is not retried", async
   expect(JSON.stringify(box.records()[0])).not.toContain(KEY);
 });
 
+test("a rejected turn says it had no response instead of a zero cost, and its sentence ends once", async () => {
+  // Real providers end their messages with a full stop (Copilot's and Codex's 400s did).
+  fake.script(failure({ status: 400, errorType: "invalid_request_error", errorMessage: "The model is not supported." }), { chunks: ["Fine."] });
+
+  const result = await box.run(RUN, "hello\nagain\n", env);
+
+  expect(result.stderr).toContain("400 invalid_request_error: The model is not supported. ");
+  expect(result.stderr).not.toContain("..");
+  expect(result.stderr).toContain("turn 1 cost: none (no response)");
+  expect(result.stderr).not.toContain("turn 1 cost: $0.000000");
+  const [rejected, answered] = events("turn_usage");
+  expect([rejected.requests, rejected.cost]).toEqual([0, null]);
+  expect(answered.cost).not.toBeNull();
+  // The rejected turn neither prices nor unprices the session.
+  expect(result.stderr).toMatch(/session cost: \$\d+\.\d+ \(anthropic, USD\) over 2 turns/);
+
+  const listing = await box.run(["sessions"]);
+  expect(listing.stdout).not.toContain("price unknown");
+  const table = await box.run(["cost", sessionId()]);
+  expect(table.stdout).toMatch(/^\s*1\s+0\s+0\s+0\s+0\s+none \(no response\)$/m);
+});
+
+test("a session whose only turn was rejected shows no usage in qm sessions", async () => {
+  fake.script(failure({ status: 400, errorType: "invalid_request_error", errorMessage: "nope" }));
+
+  await box.run(RUN, "hello\n", env);
+
+  const listing = await box.run(["sessions"]);
+  expect(listing.stdout).toContain("no usage");
+  expect(listing.stdout).not.toContain("0.000000");
+  expect(listing.stdout).not.toContain("total:");
+});
+
 test("an unknown model is a rejection and names the model as the likely cause", async () => {
   fake.script(failure({ status: 404, errorType: "not_found_error", errorMessage: "model: claude-nope" }));
 
@@ -199,4 +233,40 @@ test("a reply cut off partway is reported as such, not retried, and the session 
   expect(result.stderr).toContain("partway through the reply");
   expect(result.stderr).toContain("send the message again");
   expect(events("request_retry")).toHaveLength(0);
+});
+
+test("a stream that ends before any reply text says the request failed before the reply began", async () => {
+  // Anthropic's message_start arrives (with its usage), then the connection drops before any text.
+  fake.script({ chunks: [], dropMidStream: true }, { chunks: ["Whole."] });
+
+  const result = await box.run(RUN, "first\nsecond\n", env);
+
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("the provider request failed before the reply began");
+  expect(result.stderr).not.toContain("partway");
+  expect(result.stderr).not.toContain("was not sent");
+  expect(result.stdout).toContain("Whole.");
+});
+
+test("an older record whose rejected turn carries a zero cost reads as having no response", async () => {
+  fake.script(failure({ status: 400, errorType: "invalid_request_error", errorMessage: "nope" }), { chunks: ["Fine."] });
+  await box.run(RUN, "hello\nagain\n", env);
+  const sessions = (await box.run(["sessions"])).stdout;
+  const costs = (await box.run(["cost", sessionId()])).stdout;
+
+  // Before ticket 15, a turn with no response was recorded with a zero cost rather than null.
+  const file = box.recordFiles()[0]!;
+  const lines = readFileSync(file, "utf8").split("\n").map((line) => {
+    if (!line.trim()) return line;
+    const event = JSON.parse(line);
+    if (event.type === "turn_usage" && event.requests === 0) event.cost = { provider: "anthropic", unit: "USD", amount: 0 };
+    return JSON.stringify(event);
+  });
+  writeFileSync(file, lines.join("\n"));
+  expect(events("turn_usage")[0].cost).toEqual({ provider: "anthropic", unit: "USD", amount: 0 });
+
+  expect((await box.run(["sessions"])).stdout).toBe(sessions);
+  const oldCosts = (await box.run(["cost", sessionId()])).stdout;
+  expect(oldCosts).toBe(costs);
+  expect(oldCosts).toMatch(/^\s*1\s+0\s+0\s+0\s+0\s+none \(no response\)$/m);
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { follow, loginToFakeCodex, startFakeCodex, type FakeCodex } from "./fake-codex.ts";
 import { failure, startFakeProvider } from "./fake-provider.ts";
@@ -131,16 +131,63 @@ test("logout codex removes the login, and says so when there is none", async () 
   expect(second.stdout).toContain("Not logged in to Codex");
 });
 
-test("models codex lists Pi's Codex models with their context limits, without a login", async () => {
+test("models codex reads the backend's listing for the account, leaves out hidden models, and gives each context limit", async () => {
+  await login();
+
   const result = await qm(["models", "codex"]);
 
   expect(result.code).toBe(0);
-  expect(result.stdout).toContain("Pi's model table");
-  expect(result.stdout).toMatch(/gpt-5\.1\s+272000\s+128000/);
-  expect(result.stdout).toMatch(/gpt-5\.3-codex-spark\s+128000\s+128000/);
-  expect(result.stdout).toMatch(/gpt-5\.5\s+272000\s+128000/);
-  expect(result.stdout.trim().split("\n").filter((line) => line.startsWith("gpt-"))).toHaveLength(10);
+  expect(result.stdout).toContain("Codex backend's listing");
+  expect(result.stdout).toMatch(/gpt-6\.2-sol\s+500000/);
+  expect(result.stdout).toMatch(/gpt-6-luna\s+272000/);
+  expect(result.stdout).toMatch(/gpt-5\.6-luna\s+272000/);
+  // Hidden entries are left out; Pi's stale table plays no part.
+  for (const absent of ["gpt-reserve", "codex-auto-review", "gpt-5.4", "gpt-5.1"]) expect(result.stdout).not.toContain(absent);
+  // In the backend's priority order.
+  expect(result.stdout.indexOf("gpt-6.2-sol")).toBeLessThan(result.stdout.indexOf("gpt-5.6-luna"));
+
+  const [listing] = fake.hits("/codex/models");
+  expect(listing!.method).toBe("GET");
+  const version = new URLSearchParams(listing!.search).get("client_version")!;
+  expect(version.split(".").map(Number)[1]).toBeGreaterThanOrEqual(200);
+  expect(listing!.headers.originator).toBe("pi");
+  expect(listing!.headers.authorization).toBe(`Bearer ${fake.accessTokens.at(-1)}`);
+  expect(listing!.headers["chatgpt-account-id"]).toBe(fake.accountId);
+  expectNoSecrets(result.stdout, result.stderr);
+});
+
+test("models codex before logging in says how to log in and contacts nothing", async () => {
+  const result = await qm(["models", "codex"]);
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("not logged in to Codex. Run: qm login codex");
   expect(fake.requests).toHaveLength(0);
+});
+
+test("a session takes the model's context limit from the listing, and the listing call stays out of the record", async () => {
+  await login();
+  fake.chat.script({ chunks: ["Hi."], usage: { input: 1000, output: 200 } });
+
+  // gpt-6.2-sol is not in Pi's table: before, its limit was Pi's guess of 272,000.
+  const result = await qm(["run", "--provider", "codex", "--model", "gpt-6.2-sol"], "hi\n");
+
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("context: 1,200 of 500,000 tokens");
+  expect(events("session_start")[0].contextLimit).toEqual({ tokens: 500000, source: "Codex model listing: context_window" });
+  expect(fake.hits("/codex/models")).toHaveLength(1);
+  expect(events("request")).toHaveLength(1);
+  expect(JSON.stringify(box.records()[0])).not.toContain("/codex/models");
+});
+
+test("a model the listing does not have is still passed through, with its limit unknown to the listing", async () => {
+  await login();
+  fake.chat.script({ chunks: ["Hi."] });
+
+  const result = await qm(["run", "--provider", "codex", "--model", "gpt-unlisted"], "hi\n");
+
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain("Hi.");
+  expect(events("session_start")[0].contextLimit).toBeUndefined();
 });
 
 test("help names the Codex commands", async () => {
@@ -253,19 +300,29 @@ test("an access token near its expiry is renewed with the refresh token before t
 
 test("an access token refused mid-session is renewed once and the request sent again, not counted as a retry", async () => {
   await login();
+  fake.chat.script({ chunks: ["Before."] }, { chunks: ["After renewal."] });
+
+  // Revoked between turns, after the session has read the model listing.
+  const child = box.spawn(RUN, fake.env);
+  const out = follow(child.stdout);
+  const stderr = new Response(child.stderr).text();
+  child.stdin.write("first\n");
+  child.stdin.flush();
+  await out.match(/Before./);
   fake.revokeTokens();
-  fake.chat.script({ chunks: ["After renewal."] });
+  child.stdin.write("second\n");
+  child.stdin.end();
+  expect(await child.exited).toBe(0);
+  await out.finished;
+  const err = await stderr;
 
-  const result = await qm(RUN, "hi\n");
-
-  expect(result.code).toBe(0);
-  expect(result.stdout).toContain("After renewal.");
-  expect(result.stderr).toContain("request 1 failed: 401");
-  expect(result.stderr).toContain("renewed it and sending again (not counted as a retry)");
-  expect(events("request_failed").map((e) => [e.request, e.status])).toEqual([[1, 401]]);
-  expect(events("request_retry").map((e) => [e.request, e.retry, e.waitFrom])).toEqual([[1, null, "renewed-token"]]);
-  expect(events("request")).toHaveLength(2);
-  expectNoSecrets(readFileSync(box.recordFiles()[0]!, "utf8"), result.stderr);
+  expect(out.text).toContain("After renewal.");
+  expect(err).toContain("request 2 failed: 401");
+  expect(err).toContain("renewed it and sending again (not counted as a retry)");
+  expect(events("request_failed").map((e) => [e.request, e.status])).toEqual([[2, 401]]);
+  expect(events("request_retry").map((e) => [e.request, e.retry, e.waitFrom])).toEqual([[2, null, "renewed-token"]]);
+  expect(events("request")).toHaveLength(3);
+  expectNoSecrets(readFileSync(box.recordFiles()[0]!, "utf8"), err);
 });
 
 test("a login OpenAI no longer accepts ends the turn with advice, and Pi does not send it again", async () => {
@@ -331,4 +388,46 @@ test("a failure Pi gives up on by itself (a named usage limit) is recorded as fi
   expect(result.stderr).not.toContain("retries in");
   expect(events("request_failed")[0]).toMatchObject({ status: 529, retryable: false });
   expect(events("request_retry")).toHaveLength(0);
+});
+
+test("a request that fails before it is sent says so, not that the reply was cut off", async () => {
+  await login();
+  // A stored access token without the account id claim: Pi refuses it before
+  // sending anything (as it did with base64url tokens before the patch).
+  const credentials = store();
+  const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
+  credentials.codex.accessToken = `e30.${payload}.sig`;
+  // The backend would take it (the model listing is read with it); only Pi cannot.
+  fake.trustToken(credentials.codex.accessToken, Math.floor(Date.now() / 1000) + 3600);
+  writeFileSync(join(box.home, "credentials.json"), JSON.stringify(credentials));
+
+  const result = await qm(RUN, "hi\n");
+
+  expect(fake.hits(RESPONSES)).toHaveLength(0);
+  expect(events("request")).toHaveLength(0);
+  expect(result.stderr).toContain("the provider request was not sent");
+  expect(result.stderr).toContain("accountId");
+  expect(result.stderr).not.toContain("partway");
+});
+
+test("a request that fails before it is sent, on the step after a tool call, says it was not sent", async () => {
+  await login();
+  // The tool call lets the stored access token lapse, and OpenAI refuses to
+  // renew it, so the second request of the turn is never made.
+  fake.refuseRefresh = true;
+  const credentials = join(box.home, "credentials.json");
+  const command =
+    `$c = Get-Content -Raw -Path '${credentials}' | ConvertFrom-Json; $c.codex.expiresAt = 0; ` +
+    `$c | ConvertTo-Json -Depth 10 | Set-Content -Path '${credentials}'`;
+  fake.chat.script({ chunks: [], toolUse: { id: "call_s1", name: "shell", input: { command } } }, { chunks: ["never"] });
+
+  const result = await qm(RUN, "lapse the token\ny\n");
+
+  expect(store().codex.expiresAt).toBe(0);
+  expect(fake.hits(RESPONSES)).toHaveLength(1);
+  expect(events("request")).toHaveLength(1);
+  expect(result.stderr).toContain("the provider request was not sent");
+  expect(result.stderr).toContain("OpenAI no longer accepts the stored Codex login");
+  expect(result.stderr).not.toContain("partway");
+  expect(result.stderr).not.toContain("before the reply began");
 });

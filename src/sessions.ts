@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { addCosts, formatCost, sessionTotal, type Cost, type SessionTotal, type TurnUsage } from "./cost.ts";
+import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type SessionTotal, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
 import type { SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
@@ -88,9 +88,18 @@ const count = (n: number) => n.toLocaleString("en-US");
  * provider's table gives, such as Copilot credits and dollars), or why there
  * is none. Counted-locally figures and unreported cache figures stay marked.
  */
-function costCell(cost: Cost | null, countedLocally: boolean, provider: string | undefined, turns: number, cacheUnreported = false): string {
+function costCell(
+  cost: Cost | null,
+  countedLocally: boolean,
+  provider: string | undefined,
+  turns: number,
+  responded: number,
+  cacheUnreported = false,
+  noResponse = "no usage",
+): string {
   if (cost) return formatCost(cost, countedLocally, cacheUnreported);
   if (turns === 0) return "no turns";
+  if (responded === 0) return noResponse;
   return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
 }
 
@@ -119,7 +128,7 @@ export function listSessions(): string {
     s.provider ?? "?",
     s.model ?? "?",
     String(s.total.turns),
-    costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.cacheUnreported),
+    costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
     s.endReason ? "ended" : "interrupted",
     s.cwd ?? "?",
   ]);
@@ -142,7 +151,7 @@ export function listSessions(): string {
   for (const s of sessions) {
     const cost = s.total.cost;
     if (!cost) {
-      if (s.total.turns > 0) unpriced.set(s.provider ?? "?", (unpriced.get(s.provider ?? "?") ?? 0) + 1);
+      if (s.total.responded > 0) unpriced.set(s.provider ?? "?", (unpriced.get(s.provider ?? "?") ?? 0) + 1);
       continue;
     }
     const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
@@ -185,9 +194,9 @@ export function costTable(session: string): { output: string; notes: string[] } 
   const rows = s.turns.map((turn) => [
     String(turn.turn),
     ...tokenCells(turn.tokens),
-    costCell(turn.cost, turn.countedLocally, turn.provider, 1, turn.cacheReported === false),
+    costCell(respondedTo(turn) ? turn.cost : null, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, turn.cacheReported === false, "none (no response)"),
   ]);
-  rows.push(["total", ...tokenCells(s.total.tokens), costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.cacheUnreported)]);
+  rows.push(["total", ...tokenCells(s.total.tokens), costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported)]);
 
   const heading =
     `Session ${s.id} (${s.provider ?? "?"}, ${s.model ?? "?"}) started ${startedCell(s.started)} UTC in ${s.cwd ?? "?"}\n\n`;

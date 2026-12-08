@@ -149,6 +149,7 @@ test("a turn whose request failed prints no made-up tokens and adds nothing to t
 
   expect(result.stderr).toContain("the provider request failed");
   expect(result.stderr).toContain("turn 1 tokens: 0 input, 0 output, 0 cached-read, 0 cache-write\n");
-  expect(result.stderr).toContain("turn 1 cost: $0.000000 (anthropic, USD)\n");
+  expect(result.stderr).toContain("turn 1 cost: none (no response)\n");
+  expect(result.stderr).toContain("session cost: no usage over 1 turn");
   expect(result.stderr).not.toContain("counted locally");
 });

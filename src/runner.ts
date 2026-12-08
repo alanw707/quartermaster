@@ -135,6 +135,7 @@ export class Session {
     let ok = true;
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
+    this.attempts.startStep();
     this.turns++;
     const controller = new AbortController();
     this.current = controller;
@@ -150,7 +151,11 @@ export class Session {
         this.options.write(`\n[${event.toolName}] ${JSON.stringify(event.args)}\n`);
         this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
-      if (event.type === "tool_execution_end") this.phase = { during: "reply" };
+      if (event.type === "tool_execution_end") {
+        this.phase = { during: "reply" };
+        // The loop's next request comes after this.
+        this.attempts.startStep();
+      }
       if (event.type !== "message_end") return;
       const message = event.message as Message;
       this.meter.observe(message);

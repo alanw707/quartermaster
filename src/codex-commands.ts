@@ -56,7 +56,15 @@ export async function codexLogin(args: string[]): Promise<void> {
 }
 
 /** `qm models codex` */
-export function codexModels(): void {
-  console.log("Codex models, from Pi's model table (the Codex backend has no listing to read). Limits are in tokens.\n");
-  console.log(formatCodexModels(listCodexModels()));
+export async function codexModels(): Promise<void> {
+  let models;
+  try {
+    models = (await listCodexModels()).filter((m) => !m.hidden);
+  } catch (error) {
+    if (error instanceof CodexError) fail(error.message);
+    throw error;
+  }
+  if (models.length === 0) fail("the Codex backend lists no models for this account");
+  console.log("Codex models, from the Codex backend's listing for this account. Limits are in tokens.\n");
+  console.log(formatCodexModels(models));
 }

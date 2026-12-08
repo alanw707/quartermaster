@@ -89,12 +89,13 @@ async function run(args: string[]) {
     permissionLevel,
     readAnswer: (signal) => input.next(signal),
   });
-  handleInterrupts(session, (text) => process.stderr.write(text));
+  const interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
   console.error(`Session ${session.record.sessionId} (${provider}, ${values.model}) in ${process.cwd()}`);
   console.error(`Record: ${session.record.path}`);
 
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await input.next(); line !== undefined; line = await input.next()) {
+    interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
     if (text) await session.turn(text);

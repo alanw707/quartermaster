@@ -26,6 +26,8 @@ export type FakeCopilotModel = {
   pickerEnabled?: boolean;
   /** `policy.state` as Copilot reports it ("enabled", "disabled"); left out when undefined, as for many real entries. */
   policy?: string;
+  /** `supported_endpoints` as Copilot lists them; left out when undefined, as for `gpt-4.1`. The fake refuses a chat request on any other. */
+  endpoints?: string[];
 };
 
 export type FakeCopilot = {
@@ -56,14 +58,17 @@ export type FakeCopilot = {
   stop(): Promise<void>;
 };
 
+const CHAT_PATHS = ["/chat/completions", "/v1/messages", "/responses"];
+
 export const DEFAULT_MODELS: FakeCopilotModel[] = [
   // Deliberately lower than the native providers' limits (ADR-0004).
-  { id: "claude-sonnet-4.5", contextWindow: 144000, maxPrompt: 128000, maxOutput: 16000 },
-  { id: "gpt-5", contextWindow: 264000, maxPrompt: 128000, maxOutput: 64000 },
-  // Chat completions through Pi. Pi's own table says 128,000.
+  // Endpoints as the real listing gave them for these families on 2026-12-08.
+  { id: "claude-sonnet-4.5", contextWindow: 144000, maxPrompt: 128000, maxOutput: 16000, endpoints: ["/v1/messages", "/chat/completions"] },
+  { id: "gpt-5", contextWindow: 264000, maxPrompt: 128000, maxOutput: 64000, endpoints: ["/responses", "ws:/responses"] },
+  // Chat completions through Pi. Pi's own table says 128,000. The real entry names no endpoints.
   { id: "gpt-4.1", contextWindow: 128000, maxPrompt: 64000, maxOutput: 16384 },
   // Anthropic messages through Pi. Pi's own table says 1,000,000.
-  { id: "claude-sonnet-4.6", contextWindow: 200000, maxPrompt: 128000, maxOutput: 32000 },
+  { id: "claude-sonnet-4.6", contextWindow: 200000, maxPrompt: 128000, maxOutput: 32000, endpoints: ["/v1/messages", "/chat/completions"] },
   { id: "text-embedding-3-small", type: "embeddings" },
 ];
 
@@ -81,11 +86,20 @@ export function startFakeCopilot(): FakeCopilot {
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
-      if (request.method === "POST" && (url.pathname === "/chat/completions" || url.pathname === "/v1/messages")) {
+      if (request.method === "POST" && CHAT_PATHS.includes(url.pathname)) {
         const headers = Object.fromEntries(request.headers);
         requests.push({ method: request.method, path: url.pathname, headers, body: "" });
         if (!tokenIsGood((headers.authorization ?? "").replace(/^Bearer /, ""))) {
           return new Response("unauthorized: token expired", { status: 401 });
+        }
+        // A model is served only on the endpoints its listing entry names (when it names any).
+        const { model } = (await request.clone().json()) as { model?: string };
+        const listed = fake.models.find((m) => m.id === model);
+        if (listed?.endpoints && !listed.endpoints.includes(url.pathname)) {
+          return Response.json(
+            { error: { message: `model ${model} is not supported via ${url.pathname}`, code: "unsupported_api_for_model" } },
+            { status: 400 },
+          );
         }
         return (await chat.handle(request))!;
       }
@@ -136,6 +150,7 @@ export function startFakeCopilot(): FakeCopilot {
             // The real listing (checked 2026-12-08) marks every entry false for this client.
             model_picker_enabled: m.pickerEnabled ?? false,
             ...(m.policy ? { policy: { state: m.policy } } : {}),
+            ...(m.endpoints ? { supported_endpoints: m.endpoints } : {}),
             capabilities: {
               type: m.type ?? "chat",
               family: m.id,

@@ -1,7 +1,7 @@
 import type { StreamFn } from "@mariozechner/pi-agent-core";
 import { createAssistantMessageEventStream, getModels, streamSimple, type Api, type AssistantMessage, type Model } from "@mariozechner/pi-ai";
-import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels } from "./copilot.ts";
-import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets } from "./codex.ts";
+import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels, type CopilotModel } from "./copilot.ts";
+import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexModels, type CodexModel } from "./codex.ts";
 import { getCredential } from "./credentials.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
 import { scanResponses, type ResponseScan } from "./response-scan.ts";
@@ -87,28 +87,59 @@ function anthropicModel(modelId: string): Model<Api> {
 }
 
 /**
- * A Copilot model as Pi knows it. Pi picks the wire format per model: Claude
- * models go by Anthropic messages, GPT-5 models by OpenAI responses, the rest
- * by chat completions. A model Pi does not know is sent by chat completions,
- * Copilot's chat format, with its limits from Copilot's listing.
+ * Copilot's endpoints and the wire Pi speaks on each, in order of preference.
+ * Anthropic messages first: on Claude models it reports cache writes and
+ * takes cache markers, which completions does not. Completions before
+ * responses: it is the one known to work on real accounts, and needs no
+ * reasoning settings. `ws:` endpoints are never used (every request must be
+ * recordable plain HTTP).
  */
-function copilotModel(modelId: string, baseUrl: string, listed: { contextWindow?: number; maxOutputTokens?: number }): Model<Api> {
+const COPILOT_WIRES: [endpoint: string, api: Api][] = [
+  ["/v1/messages", "anthropic-messages"],
+  ["/chat/completions", "openai-completions"],
+  ["/responses", "openai-responses"],
+];
+
+/** The wire for a model from its listed endpoints; undefined when none of them is one qm speaks. */
+export function copilotWire(endpoints: readonly string[] | undefined): Api | undefined {
+  return COPILOT_WIRES.find(([endpoint]) => endpoints?.includes(endpoint))?.[1];
+}
+
+/** Pi's per-wire settings for Copilot models, as in its own Copilot table. */
+const WIRE_COMPAT: Partial<Record<Api, Model<Api>["compat"]>> = {
+  "openai-completions": { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false },
+  "anthropic-messages": { supportsEagerToolInputStreaming: false },
+};
+
+/**
+ * A Copilot model for Pi, on the wire its listing entry names (see
+ * `copilotWire`), with its limits from the listing. Pi's own entry is used as
+ * it is when it agrees on the wire; an entry that names no endpoint keeps
+ * Pi's choice (Claude by messages, GPT-5 by responses, the rest by
+ * completions).
+ */
+function copilotModel(modelId: string, baseUrl: string, listed: CopilotModel): Model<Api> {
   const known = getModels("github-copilot").find((m) => m.id === modelId) as Model<Api> | undefined;
-  const model: Model<Api> = known
-    ? { ...known }
-    : {
-        id: modelId,
-        name: modelId,
-        api: "openai-completions",
-        provider: "github-copilot",
-        baseUrl,
-        reasoning: false,
-        input: ["text"],
-        cost: NO_COST,
-        contextWindow: listed.contextWindow ?? 128_000,
-        maxTokens: listed.maxOutputTokens ?? 8192,
-        compat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: false },
-      };
+  // The listing says which endpoints serve the model; Pi's table only guesses
+  // from the name, and lags behind (ticket 13). The table decides only when
+  // the listing names no endpoint.
+  const api = copilotWire(listed.endpoints) ?? known?.api ?? "openai-completions";
+  const model: Model<Api> =
+    known && known.api === api
+      ? { ...known }
+      : {
+          id: modelId,
+          name: known?.name ?? modelId,
+          api,
+          provider: "github-copilot",
+          baseUrl,
+          reasoning: known?.reasoning ?? false,
+          input: known?.input ?? ["text"],
+          cost: NO_COST,
+          contextWindow: listed.contextWindow ?? known?.contextWindow ?? 128_000,
+          maxTokens: listed.maxOutputTokens ?? known?.maxTokens ?? 8192,
+          ...(WIRE_COMPAT[api] ? { compat: WIRE_COMPAT[api] } : {}),
+        };
   // `provider: "github-copilot"` makes Pi add Copilot's per-request headers (X-Initiator, Openai-Intent).
   return { ...model, baseUrl, headers: { ...COPILOT_HEADERS } };
 }
@@ -154,15 +185,27 @@ const PI_CODEX_RETRIES: ProviderRetries = {
 };
 
 async function connectCodex(modelId: string): Promise<Connection> {
+  let listed: CodexModel | undefined;
   try {
-    // Checks there is a login, and renews the token now if it has lapsed.
-    await codexAccess();
+    // Checks there is a login (renewing a lapsed token), and reads the
+    // account's model listing for the context limit.
+    listed = (await listCodexModels()).find((m) => m.id === modelId);
   } catch (error) {
-    if (error instanceof CodexError) throw new GatewayError(error.message);
-    throw error;
+    if (!(error instanceof CodexError)) throw error;
+    // No login is fatal; a listing that cannot be read is not (Pi's table stands in).
+    await codexAccess().catch((login) => {
+      throw login instanceof CodexError ? new GatewayError(login.message) : login;
+    });
+    console.error(`qm: could not read the Codex model listing (${error.message}); context limits come from Pi's table.`);
   }
   const known = getModels("openai-codex").some((m) => m.id === modelId);
   const model = codexModel(modelId);
+  if (listed?.contextWindow) model.contextWindow = listed.contextWindow;
+  const contextLimit: ContextLimit | undefined = listed?.contextWindow
+    ? { tokens: listed.contextWindow, source: "Codex model listing: context_window" }
+    : known
+      ? { tokens: model.contextWindow, source: "Pi's Codex model table" }
+      : undefined;
   return connection(
     CODEX,
     model,
@@ -176,7 +219,7 @@ async function connectCodex(modelId: string): Promise<Connection> {
       streamOptions: (options) => ({ transport: "sse", sessionId: options?.sessionId }),
       providerRetries: PI_CODEX_RETRIES,
     },
-    known ? { tokens: model.contextWindow, source: "Pi's Codex model table" } : undefined,
+    contextLimit,
   );
 }
 

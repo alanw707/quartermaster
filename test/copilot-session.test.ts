@@ -278,3 +278,39 @@ test("a dollar threshold applies to a Copilot turn's dollar figure", async () =>
 
   expect(result.stderr).toContain("over the per-turn threshold of $0.005");
 });
+
+// ------------------------------------------------- wire from the listing
+
+/** Run one turn on `model` and return the path the chat request went to, and the recorded wire. */
+async function wireFor(model: string, endpoints?: string[]) {
+  fake.models.push({ id: model, contextWindow: 200000, maxPrompt: 128000, maxOutput: 16000, ...(endpoints ? { endpoints } : {}) });
+  await login();
+  fake.chat.script({ chunks: ["Hello."] });
+  const result = await run(["run", "--provider", "copilot", "--model", model], "hi\n");
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain("Hello.");
+  const paths = fake.requests.filter((r) => r.method === "POST" && ["/chat/completions", "/v1/messages", "/responses"].includes(r.path)).map((r) => r.path);
+  return { paths, wire: events("session_start")[0].wire };
+}
+
+test("a model that lists only /responses (and a WebSocket form) is sent by the responses wire, over plain HTTP", async () => {
+  // gpt-6-luna is not in Pi's table; before, it went by chat completions and was refused.
+  expect(await wireFor("gpt-6-luna", ["/responses", "ws:/responses"])).toEqual({ paths: ["/responses"], wire: "openai-responses" });
+});
+
+test("a model listing Anthropic messages goes by messages, whichever order the listing gives", async () => {
+  expect(await wireFor("claude-haiku-9", ["/chat/completions", "/v1/messages"])).toEqual({ paths: ["/v1/messages"], wire: "anthropic-messages" });
+});
+
+test("a model listing completions and responses goes by completions", async () => {
+  expect(await wireFor("hawk-goshawk", ["/chat/completions", "/responses"])).toEqual({ paths: ["/chat/completions"], wire: "openai-completions" });
+});
+
+test("the listing overrides Pi's table: a model Pi sends by responses that lists only completions goes by completions", async () => {
+  fake.models = fake.models.filter((m) => m.id !== "gpt-5");
+  expect(await wireFor("gpt-5", ["/chat/completions"])).toEqual({ paths: ["/chat/completions"], wire: "openai-completions" });
+});
+
+test("a model whose entry names no endpoints keeps Pi's choice", async () => {
+  expect(await wireFor("gpt-4.1")).toEqual({ paths: ["/chat/completions"], wire: "openai-completions" });
+});

@@ -107,6 +107,15 @@ test("Ctrl+C during a streaming reply stops the turn, records it with the partia
   expect(partial.message.content[0].text).toBe("Partial ");
   expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "user_exit" });
 
+  // The usage chunk never came, but the provider read the prompt and wrote part
+  // of a reply: that turn is counted locally and says so, not left at zero.
+  const [cut] = events.filter((e) => e.type === "turn_usage");
+  expect(cut.requests).toBe(1);
+  expect(cut.countedLocally).toBe(true);
+  expect(cut.tokens.input).toBeGreaterThan(0);
+  expect(cut.tokens.output).toBe(2); // "Partial " is 8 characters
+  expect(err.text).toMatch(/turn 1 tokens: [\d,]+ input, 2 output, 0 cached-read, 0 cache-write \(counted locally\)/);
+
   // The request after the interruption was a valid one and rebuilds from the record.
   const second = fake.requests[1]!;
   const sent = JSON.stringify(second.json.messages);
@@ -235,3 +244,44 @@ function isRunning(pid: number): boolean {
   const result = Bun.spawnSync(["tasklist", "/FI", `PID eq ${pid}`, "/NH", "/FO", "CSV"], { stdout: "pipe", stderr: "ignore" });
   return result.stdout.toString().includes(`"${pid}"`);
 }
+
+test("Ctrl+C twice at the prompt ends the session, however long the pause between the presses", async () => {
+  const child = box.spawn(RUN, env);
+  const err = watch(child.stderr);
+  await err.until("Record:");
+
+  await interrupt();
+  await err.until("Press Ctrl+C again");
+  // Longer than a person might take to read the hint; the old two-second window printed it again here.
+  await Bun.sleep(2_500);
+  // This press ends qm, which exits before it can delete the trigger file.
+  writeFileSync(trigger, "");
+
+  expect(await child.exited).toBe(130);
+  await err.finished;
+  expect(err.text.split("Press Ctrl+C again")).toHaveLength(2);
+  expect((box.records()[0] as any[]).at(-1)).toMatchObject({ type: "session_end", reason: "interrupt" });
+}, 15_000);
+
+test("a line entered between two presses at the prompt starts over: the second press only shows the hint again", async () => {
+  fake.script({ chunks: ["Reply."] });
+  const child = box.spawn(RUN, env);
+  const out = watch(child.stdout);
+  const err = watch(child.stderr);
+  await err.until("Record:");
+
+  await interrupt();
+  await err.until("Press Ctrl+C again");
+  child.stdin.write("a question\n");
+  child.stdin.flush();
+  await out.until("Reply.");
+  await err.until("turn 1 cost");
+  await interrupt();
+  await Bun.sleep(100);
+  child.stdin.end();
+
+  expect(await child.exited).toBe(0);
+  await err.finished;
+  expect(err.text.split("Press Ctrl+C again")).toHaveLength(3);
+  expect((box.records()[0] as any[]).at(-1)).toMatchObject({ type: "session_end", reason: "user_exit" });
+}, 15_000);

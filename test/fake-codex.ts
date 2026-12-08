@@ -12,7 +12,10 @@ import type { Sandbox } from "./harness.ts";
  * current, or whose account id does not match, is answered 401 first. It
  * also accepts WebSocket upgrades, only to count them: qm must never open one.
  */
-export type FakeCodexRequest = { method: string; path: string; headers: Record<string, string>; body: string };
+export type FakeCodexRequest = { method: string; path: string; search?: string; headers: Record<string, string>; body: string };
+
+/** One entry of the backend's model listing, as far as qm reads it. The fake adds the rest. */
+export type FakeCodexModel = { slug: string; display_name: string; visibility: "list" | "hide"; context_window: number; minimal_client_version: string };
 
 export type FakeCodex = {
   url: string;
@@ -36,6 +39,10 @@ export type FakeCodex = {
   /** WebSocket upgrade requests received. Must stay 0. */
   websocketUpgrades: number;
   chat: ScriptedProvider;
+  /** What `GET /codex/models` lists, in priority order (before the version filter). */
+  models: FakeCodexModel[];
+  /** Accept an access token qm did not get from this fake (a test that forges one), until it expires. */
+  trustToken(token: string, expiresAtSeconds: number): void;
   /** Make every access token issued so far answer 401, as if OpenAI had revoked them early. */
   revokeTokens(): void;
   stop(): Promise<void>;
@@ -44,6 +51,37 @@ export type FakeCodex = {
 const CLAIM = "https://api.openai.com/auth";
 /** Base64url without padding, as a real JWT is encoded. */
 const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
+
+/** `0.200.0` as a comparable number; null when it is not a version. */
+function versionNumber(text: string): number | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  return match ? Number(match[1]) * 1e6 + Number(match[2]) * 1e3 + Number(match[3]) : null;
+}
+
+/** Fields of a real entry that qm does not read, so a reader that trips over them fails here first. */
+const MODEL_ENTRY_NOISE = {
+  prefer_websockets: true,
+  supported_in_api: true,
+  available_in_plans: ["plus", "pro", "prolite"],
+  default_reasoning_level: "medium",
+  supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }],
+  base_instructions: "You are Codex.",
+};
+
+/**
+ * The listing as the real backend gave it on 2026-12-08 (ticket 13), cut
+ * down: newer models need newer clients, hidden ones are marked `hide`.
+ * `gpt-5.4` is kept for the tests' price table; it is hidden, as the real
+ * backend no longer lists it.
+ */
+export const DEFAULT_CODEX_MODELS: FakeCodexModel[] = [
+  { slug: "gpt-6.2-sol", display_name: "GPT-6.2-Sol", visibility: "list", context_window: 500000, minimal_client_version: "0.199.0" },
+  { slug: "gpt-6-luna", display_name: "GPT-6-Luna", visibility: "list", context_window: 272000, minimal_client_version: "0.199.0" },
+  { slug: "gpt-reserve", display_name: "GPT-Reserve", visibility: "hide", context_window: 272000, minimal_client_version: "0.150.0" },
+  { slug: "gpt-5.6-luna", display_name: "GPT-5.6-Luna", visibility: "list", context_window: 272000, minimal_client_version: "0.150.0" },
+  { slug: "gpt-5.4", display_name: "GPT-5.4", visibility: "hide", context_window: 272000, minimal_client_version: "0.100.0" },
+  { slug: "codex-auto-review", display_name: "Codex Auto Review", visibility: "hide", context_window: 272000, minimal_client_version: "0.99.0" },
+];
 
 export function startFakeCodex(): FakeCodex {
   const requests: FakeCodexRequest[] = [];
@@ -76,6 +114,22 @@ export function startFakeCodex(): FakeCodex {
         fake.websocketUpgrades++;
         if (srv.upgrade(request)) return undefined;
         return new Response("upgrade failed", { status: 400 });
+      }
+
+      if (request.method === "GET" && url.pathname === "/codex/models") {
+        requests.push({ method: request.method, path: url.pathname, search: url.search, headers, body: "" });
+        const bearer = (headers.authorization ?? "").replace(/^Bearer /, "");
+        const expiresAt = expiry.get(bearer);
+        if (expiresAt === undefined || expiresAt <= Date.now() / 1000 || headers["chatgpt-account-id"] !== fake.accountId) {
+          return Response.json({ error: { message: "Your authentication token has expired.", code: "token_expired" } }, { status: 401 });
+        }
+        // As the real backend does: each model is listed only to clients at or
+        // above its `minimal_client_version`; a missing version lists nothing.
+        const client = versionNumber(url.searchParams.get("client_version") ?? "");
+        const listed = fake.models
+          .filter((m) => client !== null && client >= versionNumber(m.minimal_client_version)!)
+          .map((m, i) => ({ ...MODEL_ENTRY_NOISE, priority: i + 1, max_context_window: 872000, ...m }));
+        return Response.json({ models: listed });
       }
 
       if (request.method === "POST" && url.pathname === "/codex/responses") {
@@ -155,6 +209,8 @@ export function startFakeCodex(): FakeCodex {
     refuseRefresh: false,
     websocketUpgrades: 0,
     chat,
+    models: DEFAULT_CODEX_MODELS.map((m) => ({ ...m })),
+    trustToken: (token, exp) => void expiry.set(token, exp),
     revokeTokens: () => {
       for (const token of expiry.keys()) expiry.set(token, 0);
     },

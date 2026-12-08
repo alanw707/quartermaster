@@ -47,18 +47,26 @@ export type Interruptible = {
   end(reason: string): void;
 };
 
-/** How long a second Ctrl+C at the prompt has to follow the first to end the session. */
-const DOUBLE_PRESS_MS = 2_000;
+/** What `handleInterrupts` hands back to the command loop. */
+export type InterruptHandling = {
+  /** Stop listening for Ctrl+C. */
+  stop(): void;
+  /** A line was entered at the prompt: a Ctrl+C after it starts over with the hint. */
+  lineEntered(): void;
+};
 
 /**
  * Wire Ctrl+C to a session. During a turn it stops the turn and the session
  * carries on. If the turn does not stop and Ctrl+C is pressed again, the
- * session ends at once. At the prompt, Ctrl+C twice within two seconds ends
- * the session. Every way out is written to the record as `session_end`.
+ * session ends at once. At the prompt, the first Ctrl+C prints a hint and the
+ * next one ends the session, however long after it comes, unless a line was
+ * entered in between (as Node's REPL does). A time window was tried first;
+ * a person reading the hint can take longer than it (ticket 13's hand run).
+ * Every way out is written to the record as `session_end`.
  */
-export function handleInterrupts(session: Interruptible, say: (text: string) => void): () => void {
-  let lastIdlePress = 0;
-  return onInterrupt(() => {
+export function handleInterrupts(session: Interruptible, say: (text: string) => void): InterruptHandling {
+  let armed = false;
+  const stop = onInterrupt(() => {
     const outcome = session.interrupt();
     if (outcome === "interrupted") return;
     if (outcome === "already") {
@@ -66,12 +74,12 @@ export function handleInterrupts(session: Interruptible, say: (text: string) => 
       session.end("interrupted_twice");
       process.exit(130);
     }
-    const now = Date.now();
-    if (now - lastIdlePress < DOUBLE_PRESS_MS) {
+    if (armed) {
       session.end("interrupt");
       process.exit(130);
     }
-    lastIdlePress = now;
+    armed = true;
     say("\n(Press Ctrl+C again to end the session, or type /exit.)\n");
   });
+  return { stop, lineEntered: () => void (armed = false) };
 }

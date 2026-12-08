@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { getModels } from "@mariozechner/pi-ai";
 import { getCredential, removeCredential, setCredential, type Credential } from "./credentials.ts";
 
 /**
@@ -309,16 +308,50 @@ export function codexSecrets(): string[] {
 
 // ---------------------------------------------------------------- models
 
-export type CodexModel = { id: string; name: string; contextWindow: number; maxOutputTokens: number };
+/**
+ * The client version qm gives the model listing. The backend lists each model
+ * only to clients at or above its `minimal_client_version`: on 2026-12-08,
+ * 0.99.0 got one hidden model, 0.150.0 five, 0.199.0 and up all twelve.
+ * Raise it if newer models stop appearing.
+ */
+const LISTING_CLIENT_VERSION = "0.200.0";
 
-/** The Codex models, from Pi's table: the backend offers no listing to read. */
-export function listCodexModels(): CodexModel[] {
-  return getModels("openai-codex").map((m) => ({ id: m.id, name: m.name, contextWindow: m.contextWindow, maxOutputTokens: m.maxTokens }));
+export type CodexModel = { id: string; name: string; contextWindow: number | null; hidden: boolean };
+
+type ListingEntry = { slug?: unknown; display_name?: unknown; visibility?: unknown; context_window?: unknown };
+
+/**
+ * The models the Codex backend offers this account, in its priority order,
+ * hidden ones included and marked. Read with the pre-session `fetch`, so the
+ * call never enters a record. A refused access token is renewed once.
+ */
+export async function listCodexModels(options: { signal?: AbortSignal } = {}): Promise<CodexModel[]> {
+  const url = `${codexBaseUrl()}/codex/models?client_version=${LISTING_CLIENT_VERSION}`;
+  const get = async (access: CodexAccess) =>
+    request(url, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${access.token}`, "chatgpt-account-id": access.accountId, originator: ORIGINATOR },
+      signal: options.signal,
+    });
+  let response = await get(await codexAccess(options));
+  if (response.status === 401) response = await get(await codexAccess({ ...options, forceRenew: true }));
+  if (!response.ok) throw new CodexError(`the Codex model listing answered ${response.status} ${response.statusText}`.trimEnd());
+  const body = (await response.json()) as { models?: unknown };
+  if (!Array.isArray(body.models)) throw new CodexError("the Codex model listing did not hold a list of models");
+  return (body.models as ListingEntry[]).flatMap((entry) => {
+    if (typeof entry.slug !== "string") return [];
+    const window = entry.context_window;
+    return [{
+      id: entry.slug,
+      name: typeof entry.display_name === "string" ? entry.display_name : entry.slug,
+      contextWindow: typeof window === "number" && window > 0 ? window : null,
+      hidden: entry.visibility === "hide",
+    }];
+  });
 }
 
 /** The model table as plain text, one model per line. */
 export function formatCodexModels(models: CodexModel[]): string {
-  const rows = [["model", "context", "max output"], ...models.map((m) => [m.id, String(m.contextWindow), String(m.maxOutputTokens)])];
+  const rows = [["model", "context"], ...models.map((m) => [m.id, m.contextWindow === null ? "?" : String(m.contextWindow)])];
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
   return rows.map((row) => row.map((text, column) => text.padEnd(widths[column]!)).join("  ").trimEnd()).join("\n");
 }

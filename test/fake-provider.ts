@@ -69,6 +69,8 @@ export const ANTHROPIC_PATH = "/v1/messages";
 export const CHAT_COMPLETIONS_PATH = "/chat/completions";
 /** Where Pi's Codex provider posts, below the Codex base address. */
 export const CODEX_RESPONSES_PATH = "/codex/responses";
+/** Where Pi's OpenAI responses provider posts (Copilot's `/responses` models): the same format. */
+export const RESPONSES_PATH = "/responses";
 
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 const dataLine = (data: unknown) => `data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
@@ -82,9 +84,9 @@ export function scriptedProvider(): ScriptedProvider {
 
   async function handle(request: Request): Promise<Response | undefined> {
     const url = new URL(request.url);
-    if (url.pathname !== ANTHROPIC_PATH && url.pathname !== CHAT_COMPLETIONS_PATH && url.pathname !== CODEX_RESPONSES_PATH) return undefined;
+    if (![ANTHROPIC_PATH, CHAT_COMPLETIONS_PATH, CODEX_RESPONSES_PATH, RESPONSES_PATH].includes(url.pathname)) return undefined;
     const chat = url.pathname === CHAT_COMPLETIONS_PATH;
-    const responses = url.pathname === CODEX_RESPONSES_PATH;
+    const responses = url.pathname === CODEX_RESPONSES_PATH || url.pathname === RESPONSES_PATH;
     const bytes = new Uint8Array(await request.arrayBuffer());
     const json = JSON.parse(new TextDecoder().decode(bytes));
     requests.push({ path: url.pathname, headers: Object.fromEntries(request.headers), bytes, json });

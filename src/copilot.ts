@@ -215,6 +215,8 @@ export type CopilotModel = {
   maxOutputTokens?: number;
   /** The account's policy for the model ("enabled", "disabled"); undefined when Copilot states none. A disabled model is enabled in the account's Copilot settings. */
   policy?: string;
+  /** `supported_endpoints` as Copilot lists them (`/chat/completions`, `/v1/messages`, `/responses`, `ws:/responses`); undefined when it names none. */
+  endpoints?: string[];
 };
 
 /** The chat models Copilot offers this account, read from its listing now. */
@@ -237,6 +239,7 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
     .filter((m) => (m.capabilities?.type ?? "chat") === "chat")
     .map((m) => ({
       policy: typeof m.policy?.state === "string" ? m.policy.state : undefined,
+      endpoints: Array.isArray(m.supported_endpoints) ? (m.supported_endpoints as unknown[]).filter((e): e is string => typeof e === "string") : undefined,
       id: m.id as string,
       name: typeof m.name === "string" ? m.name : (m.id as string),
       contextWindow: limit(m.capabilities?.limits?.max_context_window_tokens),

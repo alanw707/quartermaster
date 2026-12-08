@@ -171,7 +171,9 @@ export type TurnUsage = {
 export type SessionTotal = {
   turns: number;
   tokens: Tokens;
-  /** Null when any turn's price is unknown, or when there are no turns. */
+  /** Turns in which at least one request got a response. Only these are priced. */
+  responded: number;
+  /** Null when any responding turn's price is unknown, or when no turn got a response. */
   cost: Cost | null;
   countedLocally: boolean;
   /** True when any turn's cache figures were not reported. */
@@ -212,18 +214,33 @@ export function addCosts(a: Cost, b: Cost): Cost | null {
  */
 export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
   const tokens: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  let cost: Cost | null = turns[0]?.cost ? { ...turns[0].cost, amount: 0, alsoIn: turns[0].cost.alsoIn?.map((x) => ({ ...x, amount: 0 })) } : null;
-  for (const turn of turns) {
-    addTokens(tokens, turn.tokens);
-    cost = cost && turn.cost ? addCosts(cost, turn.cost) : null;
+  for (const turn of turns) addTokens(tokens, turn.tokens);
+  // A turn with no response (a rejection) has nothing to price: it neither
+  // prices nor unprices the session. Older records gave such turns a zero
+  // cost, so they are judged by their request count, not their cost.
+  const responding = turns.filter(respondedTo);
+  let cost: Cost | null = null;
+  for (const [i, turn] of responding.entries()) {
+    if (!turn.cost) {
+      cost = null;
+      break;
+    }
+    cost = i === 0 ? { ...turn.cost } : cost && addCosts(cost, turn.cost);
+    if (!cost) break;
   }
   return {
     turns: turns.length,
+    responded: responding.length,
     tokens,
     cost,
     countedLocally: turns.some((t) => t.countedLocally),
     cacheUnreported: turns.some((t) => t.cacheReported === false),
   };
+}
+
+/** True when at least one request of the turn got a response. */
+export function respondedTo(turn: TurnUsage): boolean {
+  return turn.requests > 0;
 }
 
 function addTokens(total: Tokens, more: Tokens): void {
@@ -259,6 +276,34 @@ export function messageCharacters(message: unknown): number {
     else characters += JSON.stringify(block).length;
   }
   return characters;
+}
+
+/**
+ * The tokens to count for one response, from what the provider reported and
+ * a local count of the same request (`local`: its prompt and the reply text
+ * that arrived). `failed` is true when the reply was cut off (Ctrl+C or a
+ * dropped stream) or ended in an error; such a response has some content,
+ * or it would not get here.
+ *
+ * The cases seen on real providers:
+ *   - A complete reply always carries usage: trust it as reported.
+ *   - Copilot and Codex send usage only in the last chunk, so a cut-off reply
+ *     reports nothing at all (all four fields 0).
+ *   - Anthropic sends input and cache figures in `message_start` and the
+ *     output count only at the end, so a cut-off reply reports real input
+ *     and cache figures but 0 output, although reply text arrived.
+ *
+ * `countedLocally` must be true whenever any figure came from `local`: it
+ * marks the turn, the session total and the context share.
+ */
+export function fillInUsage(reported: Tokens, local: Tokens, failed: boolean): { tokens: Tokens; countedLocally: boolean } {
+  const hasUsage = reported.input + reported.output + reported.cacheRead + reported.cacheWrite > 0;
+  if (!hasUsage) return { tokens: local, countedLocally: true };
+  // A reported 0 output is only suspect when the reply was cut off and text arrived.
+  if (failed && reported.output === 0 && local.output > 0) {
+    return { tokens: { ...reported, output: local.output }, countedLocally: true };
+  }
+  return { tokens: reported, countedLocally: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -340,23 +385,24 @@ export class UsageMeter {
     };
     const hasUsage = reported.input + reported.output + reported.cacheRead + reported.cacheWrite > 0;
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
-    // A failed request with no usage got no response worth counting; nothing is made up for it.
-    if (!hasUsage && failed) return;
+    // A failed request with no usage and no content got no response worth
+    // counting; nothing is made up for it. One cut off after content began
+    // (Ctrl+C, a dropped stream) was read and partly answered by the
+    // provider, whose usage chunk never came: it is counted locally below.
+    if (!hasUsage && failed && this.contextCharacters === before) return;
 
-    let tokens = reported;
-    if (!hasUsage) {
-      tokens = {
-        input: countTokensLocally(this.fixedCharacters + before),
-        output: countTokensLocally(this.contextCharacters - before),
-        cacheRead: 0,
-        cacheWrite: 0,
-      };
-      turn.countedLocally = true;
-    }
+    const local: Tokens = {
+      input: countTokensLocally(this.fixedCharacters + before),
+      output: countTokensLocally(this.contextCharacters - before),
+      cacheRead: 0,
+      cacheWrite: 0,
+    };
+    const { tokens, countedLocally } = fillInUsage(reported, local, failed);
+    if (countedLocally) turn.countedLocally = true;
     addTokens(turn.tokens, tokens);
     turn.requests += 1;
     // What the next request will carry: everything this one read, plus its reply.
-    this.context = { tokens: tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output, countedLocally: !hasUsage };
+    this.context = { tokens: tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output, countedLocally };
   }
 
   /** Close the turn and return its figures, ready to be recorded and printed. */
@@ -372,7 +418,8 @@ export class UsageMeter {
       ...(turn.cacheUnreported ? { cacheReported: false as const } : {}),
       tokens: turn.tokens,
       price: this.price ?? null,
-      cost: this.price ? costOf(turn.tokens, this.price, this.options.provider) : null,
+      // A turn with no response has no cost, not a zero one.
+      cost: this.price && turn.requests > 0 ? costOf(turn.tokens, this.price, this.options.provider) : null,
       ...(this.price?.notional ? { notional: true as const } : {}),
       context: { tokens: this.context.tokens, limit: this.contextLimit, ...(this.context.countedLocally ? { countedLocally: true } : {}) },
     };
@@ -416,9 +463,17 @@ export function formatTurnUsage(turn: TurnUsage, total: SessionTotal): string {
     `turn ${turn.turn} tokens: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write` +
       (tokenNotes.length > 0 ? ` (${tokenNotes.join("; ")})` : ""),
     `turn ${turn.turn} cost: ` +
-      (turn.cost ? formatCost(turn.cost, turn.countedLocally, unreported) : `price unknown for ${turn.model} (${turn.provider})`),
+      (!respondedTo(turn)
+        ? "none (no response)"
+        : turn.cost
+          ? formatCost(turn.cost, turn.countedLocally, unreported)
+          : `price unknown for ${turn.model} (${turn.provider})`),
     `session cost: ` +
-      (total.cost ? formatCost(total.cost, total.countedLocally, total.cacheUnreported) : `price unknown (${turn.provider})`) +
+      (total.cost
+        ? formatCost(total.cost, total.countedLocally, total.cacheUnreported)
+        : total.responded === 0
+          ? "no usage"
+          : `price unknown (${turn.provider})`) +
       ` over ${total.turns} ${total.turns === 1 ? "turn" : "turns"}`,
   ];
   const { tokens, limit, countedLocally } = turn.context;

@@ -23,7 +23,7 @@ To install, copy `qm.exe` to any folder on the target Windows machine and add th
 | --- | --- | --- | --- |
 | `anthropic` (the Anthropic API) | `qm login anthropic`, then paste an API key | any Anthropic model id | US dollars, billed per token |
 | `copilot` (GitHub Copilot) | `qm login copilot [--enterprise <domain>]`: enter the printed code at the printed GitHub address | `qm models` (or `qm models copilot`), read from Copilot's own listing | AI Credits and the same cost in dollars, billed per token |
-| `codex` (OpenAI's Codex models, through your ChatGPT plan) | `qm login codex`: sign in with ChatGPT in the browser | `qm models codex`, from Pi's model table (the Codex backend has no listing) | notional dollars, labelled `notional` |
+| `codex` (OpenAI's Codex models, through your ChatGPT plan) | `qm login codex`: sign in with ChatGPT in the browser | `qm models codex`, read from the Codex backend's own listing for your account (it also sets each model's context limit) | notional dollars, labelled `notional` |
 
 `qm logout <provider>` removes the stored login. Logins are kept in `credentials.json` under the Quartermaster home folder, never in a session record.
 
