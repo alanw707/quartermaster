@@ -213,6 +213,8 @@ export type CopilotModel = {
   contextWindow?: number;
   maxPromptTokens?: number;
   maxOutputTokens?: number;
+  /** The account's policy for the model ("enabled", "disabled"); undefined when Copilot states none. A disabled model is enabled in the account's Copilot settings. */
+  policy?: string;
 };
 
 /** The chat models Copilot offers this account, read from its listing now. */
@@ -231,8 +233,10 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
   const limit = (value: unknown) => (typeof value === "number" && value > 0 ? value : undefined);
   return entries
     .filter((m) => typeof m?.id === "string")
-    .filter((m) => (m.capabilities?.type ?? "chat") === "chat" && m.model_picker_enabled !== false)
+    // Not filtered on model_picker_enabled: the real listing marks every entry false for this client.
+    .filter((m) => (m.capabilities?.type ?? "chat") === "chat")
     .map((m) => ({
+      policy: typeof m.policy?.state === "string" ? m.policy.state : undefined,
       id: m.id as string,
       name: typeof m.name === "string" ? m.name : (m.id as string),
       contextWindow: limit(m.capabilities?.limits?.max_context_window_tokens),
@@ -245,8 +249,8 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
 export function formatCopilotModels(models: CopilotModel[]): string {
   const cell = (value: number | undefined) => (value === undefined ? "unknown" : String(value));
   const rows = [
-    ["model", "context", "max prompt", "max output"],
-    ...models.map((m) => [m.id, cell(m.contextWindow), cell(m.maxPromptTokens), cell(m.maxOutputTokens)]),
+    ["model", "context", "max prompt", "max output", "policy"],
+    ...models.map((m) => [m.id, cell(m.contextWindow), cell(m.maxPromptTokens), cell(m.maxOutputTokens), m.policy ?? ""]),
   ];
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
   return rows.map((row) => row.map((text, column) => text.padEnd(widths[column]!)).join("  ").trimEnd()).join("\n");

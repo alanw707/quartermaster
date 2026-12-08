@@ -61,6 +61,7 @@ A command-line harness, `qm`, that runs one coding session against Copilot, or a
 ## Implementation Decisions
 
 - Two providers in this milestone: Copilot, and the Anthropic API by API key. The second exists so that nothing above the provider gateway can depend on Copilot's behaviour, and so the cost model is tested against two billing styles before the record format hardens. Anthropic was chosen because it reports cached-read and cache-write tokens separately and prices them explicitly, which is the sharpest test of the cost maths.
+- Added 2026-12-08: a third provider, OpenAI Codex by ChatGPT sign-in (ticket 14, ADR-0007). It is a third billing style, a subscription with no per-token bill, so its cost is shown as notional dollars.
 - Each provider has its own price table, and each cost figure carries its provider and unit.
 
 - TypeScript on Bun, Windows first. Distributed as a single compiled executable.
@@ -87,7 +88,7 @@ A command-line harness, `qm`, that runs one coding session against Copilot, or a
 - Because the fake provider receives real HTTP requests, tests compare the bytes it received with the request rebuilt from the session record. This is the same check the product makes, proven from outside.
 - The fake server speaks both providers' wire formats, and the core scenarios run against each.
 - Covered through that seam: a plain reply; a tool call with approval and with denial; a retry after a provider error; an interrupted turn; missing usage; cost and warning output; credential absence from the record; a cache-stable prefix across turns.
-- A short manual check against the real Copilot service and the real Anthropic API closes the milestone, and answers the open facts listed below. It is not automated, since it spends real credits.
+- A short manual check against the real Copilot service, the real Anthropic API and the real Codex backend closes the milestone, and answers the open facts listed below. It is not automated, since it spends real credits.
 - There is no prior art in this repo; these tests set the pattern.
 
 ## Out of Scope
@@ -98,12 +99,12 @@ A command-line harness, `qm`, that runs one coding session against Copilot, or a
 - Skills, modes (including plan mode) and the spec-driven flow.
 - Extensions, MCP and the tool lookup.
 - The SQLite index and search across sessions.
-- Subscription logins other than Copilot, and API-key providers other than Anthropic.
+- Subscription logins other than Copilot and Codex (ChatGPT sign-in), and API-key providers other than Anthropic.
 - macOS and Linux support beyond whatever works by accident.
 
 ## Further Notes
 
 Open facts this milestone must settle:
 
-- Whether Copilot's responses include token usage, including cached tokens. If not, cost is counted locally and marked as such.
+- Whether Copilot's responses include token usage, including cached tokens. If not, cost is counted locally and marked as such. **Settled 2026-12-08 (ticket 13):** yes on chat completions (`gpt-4.1`): usage and `cached_tokens` are reported, and a second turn read 7,424 tokens from cache. The Anthropic-messages and responses wires on Copilot are not yet confirmed, because no model on that wire was usable on the test account.
 - Whether Pi's provider packages run cleanly on Bun on Windows. If not, the fallback is to run the core on Node, or to write the Copilot provider ourselves.

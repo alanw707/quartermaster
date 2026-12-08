@@ -24,6 +24,8 @@ export type FakeCopilotModel = {
   maxPrompt?: number;
   maxOutput?: number;
   pickerEnabled?: boolean;
+  /** `policy.state` as Copilot reports it ("enabled", "disabled"); left out when undefined, as for many real entries. */
+  policy?: string;
 };
 
 export type FakeCopilot = {
@@ -131,7 +133,9 @@ export function startFakeCopilot(): FakeCopilot {
             name: m.id,
             object: "model",
             vendor: "fake",
-            model_picker_enabled: m.pickerEnabled ?? true,
+            // The real listing (checked 2026-12-08) marks every entry false for this client.
+            model_picker_enabled: m.pickerEnabled ?? false,
+            ...(m.policy ? { policy: { state: m.policy } } : {}),
             capabilities: {
               type: m.type ?? "chat",
               family: m.id,

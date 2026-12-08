@@ -85,6 +85,25 @@ test("models lists each chat model with the limits Copilot reports", async () =>
   expect(later.stdout).not.toContain("claude-sonnet-4.5");
 });
 
+test("models lists what the picker hides, with each model's policy", async () => {
+  // Shaped like the real listing: every entry has model_picker_enabled false,
+  // and a model may need enabling in the account's Copilot settings first.
+  fake.models = [
+    { id: "claude-haiku-4.5", contextWindow: 200000, maxPrompt: 128000, maxOutput: 32000, policy: "enabled" },
+    { id: "claude-opus-5.5", contextWindow: 328000, maxPrompt: 200000, maxOutput: 128000, policy: "disabled" },
+    { id: "gpt-4.1", contextWindow: 128000, maxPrompt: 128000, maxOutput: 16384 },
+    { id: "text-embedding-3-small", type: "embeddings" },
+  ];
+  await qm("login", "copilot");
+  const result = await qm("models");
+
+  expect(result.code).toBe(0);
+  expect(result.stdout).toMatch(/claude-haiku-4\.5\s+200000\s+128000\s+32000\s+enabled/);
+  expect(result.stdout).toMatch(/claude-opus-5\.5\s+328000\s+200000\s+128000\s+disabled/);
+  expect(result.stdout).toMatch(/gpt-4\.1\s+128000\s+128000\s+16384\s*$/m);
+  expect(result.stdout).not.toContain("text-embedding-3-small");
+});
+
 test("an expired short-lived token is renewed without asking the developer", async () => {
   fake.tokenLifetimeSeconds = -60;
   await qm("login", "copilot");
