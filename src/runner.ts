@@ -8,6 +8,7 @@ import { RequestLog } from "./requests.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } from "./permissions.ts";
 import { shellProgram } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
+import { AttemptLog } from "./retry.ts";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -35,6 +36,7 @@ export class Session {
   private readonly toolOutputCap: number;
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
+  private readonly attempts: AttemptLog;
 
   constructor(private readonly options: SessionOptions) {
     this.model = resolveModel(options.provider, options.modelId);
@@ -57,10 +59,12 @@ export class Session {
     });
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
+    // Failed attempts and retries are recorded too, each retry as a request of its own.
+    this.attempts = new AttemptLog(this.record, () => requests.lastIndex);
     watchRequests(options.provider, this.model, (request) => {
       requests.write(request);
       this.warnings.observeRequest(request);
-    });
+    }, this.attempts);
   }
 
   private get permissionLevel(): PermissionLevel {
@@ -134,8 +138,7 @@ export class Session {
     }
     if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
-      const reason = last?.role === "assistant" ? last.errorMessage : undefined;
-      console.error(`qm: the provider request failed: ${reason ?? "unknown error"}`);
+      console.error(`qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}`);
     }
     return ok;
   }

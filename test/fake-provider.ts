@@ -12,7 +12,21 @@ export type Script = {
   usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
   /** End the reply with a tool call (stop reason `tool_use`). With no chunks, the reply is the tool call alone. */
   toolUse?: { id?: string; name: string; input: unknown };
+  /** Answer with this HTTP error status and an Anthropic error body instead of a reply. See `failure`. */
+  status?: number;
+  /** The error body's `error.type` and `error.message`, with `status`. */
+  errorType?: string;
+  errorMessage?: string;
+  /** A `retry-after` header to send with `status`. */
+  retryAfter?: string;
+  /** Close the connection without sending any response. */
+  drop?: boolean;
+  /** Close the connection after the chunks have been sent, before the reply ends. */
+  dropMidStream?: boolean;
 };
+
+/** A script that fails instead of replying. */
+export const failure = (fields: Omit<Script, "chunks">): Script => ({ chunks: [], ...fields });
 
 export type ReceivedRequest = {
   path: string;
@@ -52,6 +66,13 @@ export function startFakeProvider(): FakeProvider {
       const script = queue.shift();
       if (!script) return Response.json({ type: "error", error: { type: "invalid_request_error", message: "fake provider: no scripted response left" } }, { status: 400 });
 
+      if (script.status) {
+        const error = { type: script.errorType ?? "api_error", message: script.errorMessage ?? "fake provider error" };
+        const headers: Record<string, string> = script.retryAfter ? { "retry-after": script.retryAfter } : {};
+        return Response.json({ type: "error", error }, { status: script.status, headers });
+      }
+      if (script.drop) return new Response(new ReadableStream({ start: (controller) => controller.error(new Error("fake provider: dropped")) }));
+
       sentLast = false;
       const usage = script.usage === null ? undefined : script.usage ?? { input: 10, output: 5 };
       const encoder = new TextEncoder();
@@ -74,6 +95,11 @@ export function startFakeProvider(): FakeProvider {
             send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunk } });
           }
           sentLast = true;
+          // The pause lets the chunks reach the client before the connection goes.
+          if (script.dropMidStream) {
+            await Bun.sleep(50);
+            return controller.error(new Error("fake provider: dropped mid-stream"));
+          }
           if (hasText) send("content_block_stop", { type: "content_block_stop", index: 0 });
           if (tool) {
             const index = hasText ? 1 : 0;
