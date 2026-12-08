@@ -3,6 +3,7 @@ import { createAssistantMessageEventStream, getModels, streamSimple, type Api, t
 import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels, type CopilotModel } from "./copilot.ts";
 import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexModels, type CodexModel } from "./codex.ts";
 import { getCredential } from "./credentials.ts";
+import { routeRequests, withSessionFetch } from "./request-routing.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
 import { scanResponses, type ResponseScan } from "./response-scan.ts";
 import { retryRequests, type AttemptReporter, type ProviderRetries, type Renew } from "./retry.ts";
@@ -46,14 +47,16 @@ export type Connection = {
   stream: StreamFn;
   /**
    * Report every request before it is sent (with credentials left out), every
-   * failed attempt, and what each response said about usage. `settled`
-   * resolves once every response so far has been read.
+   * failed attempt, and what each response said about usage, for requests
+   * made inside `within` (a session's turn). Requests made anywhere else,
+   * another session's turns included, are not reported. `settled` resolves
+   * once every response so far has been read.
    */
   watch(
     listener: (request: SentRequest) => void,
     attempts: AttemptReporter & { refused?(reason: string): void },
     responses: (scan: ResponseScan) => void,
-  ): { settled(): Promise<void> };
+  ): { settled(): Promise<void>; within<T>(work: () => T): T };
 };
 
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -274,11 +277,12 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
     },
     watch(listener, attempts, responses) {
       attemptLog = attempts;
-      captureRequests(model.baseUrl, access.secrets, listener);
-      // Installed outside the capture, so each retry is recorded as its own request.
-      retryRequests(model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
+      const captured = captureRequests(routeRequests(), model.baseUrl, access.secrets, listener);
+      // Outside the capture, so each retry is recorded as its own request.
+      const retried = retryRequests(captured, model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
       // Outside the retries, so only the response handed to Pi is read.
-      return scanResponses(model.baseUrl, responses);
+      const scanned = scanResponses(retried, model.baseUrl, responses);
+      return { settled: scanned.settled, within: (work) => withSessionFetch(scanned.fetch, work) };
     },
   };
 }

@@ -1,0 +1,37 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/**
+ * Routes each provider request to the session whose turn sent it. Part of the
+ * provider gateway.
+ *
+ * Pi's providers call the global `fetch`, so the wrappers that record
+ * requests, retry failed attempts and read responses for usage must sit on
+ * it. Several sessions can run in one process (`qm serve`), so they cannot
+ * each wrap the global `fetch`: every session would then see every other
+ * session's requests. Instead the global `fetch` is replaced once, by one
+ * that looks up the fetch of the running turn in an async context and hands
+ * the request to it. A request made outside any turn (model listings,
+ * logins, token renewal before a session starts) goes to the real `fetch`
+ * untouched, as it did before any session wrapped it.
+ */
+
+export type Fetch = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => Promise<Response>;
+
+const turnFetch = new AsyncLocalStorage<Fetch>();
+let realFetch: Fetch | undefined;
+
+/** Install the routing `fetch` (once per process) and return the real one beneath it. */
+export function routeRequests(): Fetch {
+  if (!realFetch) {
+    const real = globalThis.fetch;
+    realFetch = real;
+    const routed: Fetch = (input, init) => (turnFetch.getStore() ?? real)(input, init);
+    globalThis.fetch = Object.assign(routed, real) as typeof fetch;
+  }
+  return realFetch;
+}
+
+/** Run `work` so that every `fetch` it makes, however deep, goes through `sessionFetch`. */
+export function withSessionFetch<T>(sessionFetch: Fetch, work: () => T): T {
+  return turnFetch.run(sessionFetch, work);
+}

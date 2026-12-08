@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@mariozechner/pi-ai";
 import type { SessionRecord } from "./record.ts";
+import type { Fetch } from "./request-routing.ts";
 
 /**
  * Provider errors and retries, part of the provider gateway.
@@ -232,21 +233,21 @@ function replayable(input: Parameters<typeof fetch>[0], init: Parameters<typeof 
 }
 
 /**
- * Wrap the global `fetch` so that requests whose URL starts with `baseUrl`
- * are retried after a passing failure. Install it after the wrapper that
- * records requests, so that every attempt passes through that one.
+ * Wrap `inner` so that requests whose URL starts with `baseUrl` are retried
+ * after a passing failure. Wrap it around the wrapper that records requests,
+ * so that every attempt passes through that one.
  */
 export function retryRequests(
+  inner: Fetch,
   baseUrl: string,
   reporter: AttemptReporter,
   options: { policy?: RetryPolicy; renew?: Renew; providerRetries?: ProviderRetries } = {},
-): void {
+): Fetch {
   const policy = options.policy ?? retryPolicy();
   const byProvider = options.providerRetries;
-  const inner = globalThis.fetch;
   /** The body of the last request that failed, and how many times in a row it has: the provider layer's next attempt repeats it. */
   let lastFailed: { body: unknown; attempts: number } | undefined;
-  const wrapped = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  return async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(baseUrl) || !replayable(input, init)) return inner(input, init);
     const host = new URL(url).host;
@@ -360,7 +361,6 @@ export function retryRequests(
       await sleep(next.waitMs, init?.signal);
     }
   };
-  globalThis.fetch = Object.assign(wrapped, inner) as typeof fetch;
 }
 
 // ---------------------------------------------------------------- reporting
