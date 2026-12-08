@@ -1,0 +1,182 @@
+/**
+ * Running sessions in the page: the new-session form and the live session
+ * view. The live view shows the conversation so far (from the record), then
+ * follows the session's event stream: reply text as it streams, tool calls,
+ * permission decisions, the usage lines, warnings and failure lines in the
+ * command line's words.
+ */
+import { api, post, stream } from "./api.ts";
+import { el } from "./dom.ts";
+import { conversationItem, onLeave, run, show } from "./main.ts";
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+function field(label: string, control: HTMLElement): HTMLElement {
+  const id = `field-${label.toLowerCase().replace(/\W+/g, "-")}`;
+  control.id = id;
+  return el("p", { class: "field" }, el("label", { for: id }, label), control);
+}
+
+export async function showNewSession(): Promise<void> {
+  const { providers } = await api("/api/providers");
+  const provider = el("select", { name: "provider" }, el("option", { value: "" }, "choose a provider"), ...providers.map((p: any) => el("option", { value: p.name }, p.name)));
+  const model = el("select", { name: "model", required: "" });
+  const folder = el("input", { name: "cwd", type: "text", required: "", placeholder: "C:\\path\\to\\project", size: "60" });
+  const level = el(
+    "select",
+    { name: "permissionLevel" },
+    el("option", { value: "ask" }, "ask: before every write, edit and command"),
+    el("option", { value: "allow-edits" }, "allow-edits: writes and edits go ahead, commands still ask"),
+  );
+  const problem = el("p", { class: "error", role: "alert", hidden: "" });
+  const say = (text: string | undefined) => {
+    problem.textContent = text ?? "";
+    problem.hidden = !text;
+  };
+
+  provider.addEventListener("change", async () => {
+    model.replaceChildren();
+    say(undefined);
+    if (!provider.value) return;
+    try {
+      const listed = await api(`/api/providers/${encodeURIComponent(provider.value)}/models`);
+      model.replaceChildren(
+        ...listed.models.map((m: any) =>
+          el("option", { value: m.id }, m.contextLimit ? `${m.id} (${count(m.contextLimit.tokens)} tokens)` : `${m.id} (limit unknown)`),
+        ),
+      );
+    } catch (error) {
+      // A missing login names the command that logs in.
+      say((error as Error).message);
+    }
+  });
+
+  const form = el(
+    "form",
+    { id: "new-session-form" },
+    field("Provider", provider),
+    field("Model", model),
+    field("Project folder", folder),
+    field("Permissions", level),
+    el("p", {}, el("button", { type: "submit" }, "Start")),
+    problem,
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    say(undefined);
+    try {
+      const started = await post("/api/sessions", { provider: provider.value, model: model.value, cwd: folder.value.trim(), permissionLevel: level.value });
+      run(() => showLive(started.id));
+    } catch (error) {
+      say((error as Error).message);
+    }
+  });
+  show(el("h2", {}, "New session"), el("p", { class: "facts" }, "The model is fixed for the whole session."), form);
+}
+
+/** A running session: what it has said so far, then its events as they come. */
+export async function showLive(id: string): Promise<void> {
+  const body = await api(`/api/sessions/${encodeURIComponent(id)}`);
+  const s = body.session;
+  const log = el("div", { id: "live" }, ...body.conversation.map(conversationItem));
+  const message = el("textarea", { name: "text", rows: "3", cols: "80" });
+  const send = el("button", { type: "submit" }, "Send");
+  const end = el("button", { type: "button" }, "End session");
+  const problem = el("p", { class: "error", role: "alert", hidden: "" });
+  const say = (text: string | undefined) => {
+    problem.textContent = text ?? "";
+    problem.hidden = !text;
+  };
+  const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", end), problem);
+
+  /** The reply being streamed, if any. */
+  let reply: HTMLPreElement | undefined;
+  const add = (node: HTMLElement) => {
+    log.append(node);
+    node.scrollIntoView({ block: "end" });
+  };
+  const line = (cls: string, text: string) => add(el("div", { class: `item ${cls}` }, el("pre", {}, text)));
+  const setBusy = (busy: boolean) => {
+    send.disabled = busy;
+  };
+
+  const onEvent = (event: any) => {
+    if (event.type !== "text_delta") reply = undefined;
+    switch (event.type) {
+      case "stream_opened":
+        return setBusy(event.session.busy);
+      case "text_delta":
+        if (!reply) {
+          reply = el("pre", {});
+          add(el("div", { class: "item reply" }, el("div", { class: "who" }, "model"), reply));
+        }
+        reply.textContent += event.text;
+        return;
+      case "tool_call":
+        return add(el("div", { class: "item tool" }, el("div", { class: "who" }, `[${event.name}]`), el("pre", {}, JSON.stringify(event.arguments))));
+      case "permission_asked":
+        return line("meta", event.description);
+      case "permission_decided":
+        if (event.by === "end_of_input") return line("meta", "(no answer: denied)");
+        if (event.by === "interrupt") return line("meta", "(interrupted: denied)");
+        return line("meta", `${event.name}: ${event.decision} (by ${event.by})`);
+      case "retry":
+        return line("meta", event.text);
+      case "turn_usage":
+        return line("meta usage", event.text.trimEnd());
+      case "warning":
+        return line("warning", event.warning.text);
+      case "interrupted":
+        return line("warning", "qm: the turn was interrupted.");
+      case "failure":
+        return line("failure", event.text);
+      case "turn_ended":
+        return setBusy(false);
+      case "session_ended":
+        composer.remove();
+        return line("meta", `session ended (${event.reason})`);
+    }
+  };
+
+  composer.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = message.value.trim();
+    if (!text) return;
+    say(undefined);
+    setBusy(true);
+    // Shown before it is sent, so the reply's first text lands after it.
+    reply = undefined;
+    const mine = el("div", { class: "item user" }, el("div", { class: "who" }, "you"), el("pre", {}, text));
+    add(mine);
+    try {
+      await post(`/api/sessions/${encodeURIComponent(id)}/messages`, { text });
+      message.value = "";
+    } catch (error) {
+      mine.remove();
+      setBusy(false);
+      say((error as Error).message);
+    }
+  });
+  end.addEventListener("click", async () => {
+    try {
+      await post(`/api/sessions/${encodeURIComponent(id)}/end`, {});
+    } catch (error) {
+      say((error as Error).message);
+    }
+  });
+
+  show(
+    el("h2", {}, `Session ${s.id}`),
+    el("p", { class: "facts" }, `${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${s.status}`),
+    log,
+    composer,
+  );
+
+  if (s.status !== "running") {
+    composer.remove();
+    return;
+  }
+  const stop = new AbortController();
+  onLeave(() => stop.abort());
+  stream(`/api/sessions/${encodeURIComponent(id)}/events`, onEvent, stop.signal).catch((error) => say((error as Error).message));
+}

@@ -11,11 +11,21 @@
 import { api, takeToken } from "./api.ts";
 import { el, link, table } from "./dom.ts";
 import { requestsSection, type Nav } from "./inspector.ts";
+import { showLive, showNewSession } from "./live.ts";
 import { repricingView } from "./reprice.ts";
 
 const app = document.getElementById("app")!;
 
-function show(...children: Node[]): void {
+/** What to do when the current view is replaced, such as closing its event stream. */
+let leaving: (() => void)[] = [];
+
+export function onLeave(action: () => void): void {
+  leaving.push(action);
+}
+
+export function show(...children: Node[]): void {
+  for (const action of leaving) action();
+  leaving = [];
   app.replaceChildren(...children);
 }
 
@@ -35,7 +45,7 @@ async function showSessions(): Promise<void> {
   }
   const rows = list.sessions.map((s: any) => [
     when(s.started),
-    link(s.id, () => run(() => showSession(s.id))),
+    link(s.id, () => run(() => (s.status === "running" ? showLive(s.id) : showSession(s.id)))),
     s.provider ?? "?",
     s.model ?? "?",
     String(s.turns),
@@ -51,7 +61,7 @@ async function showSessions(): Promise<void> {
   );
 }
 
-function conversationItem(item: any): HTMLElement {
+export function conversationItem(item: any): HTMLElement {
   switch (item.kind) {
     case "user":
       return el("div", { class: "item user" }, el("div", { class: "who" }, "you"), el("pre", {}, item.text));
@@ -119,7 +129,7 @@ async function showSession(id: string): Promise<void> {
 }
 
 /** Run a view, showing its error in the page instead of blanking it. */
-function run(view: () => Promise<void>): void {
+export function run(view: () => Promise<void>): void {
   view().catch(showError);
 }
 
@@ -129,6 +139,10 @@ const nav: Nav = { show, run, session: (id) => run(() => showSession(id)) };
 document.getElementById("home")!.addEventListener("click", (event) => {
   event.preventDefault();
   run(showSessions);
+});
+document.getElementById("new-session")!.addEventListener("click", (event) => {
+  event.preventDefault();
+  run(showNewSession);
 });
 
 if (takeToken()) run(showSessions);

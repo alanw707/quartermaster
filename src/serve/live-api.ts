@@ -1,0 +1,130 @@
+import { existsSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { formatTurnUsage } from "../cost.ts";
+import { connect, GatewayError, isProvider, PROVIDERS } from "../gateway.ts";
+import { isPermissionLevel, PERMISSION_LEVELS } from "../permissions.ts";
+import { LiveSessionBusy, type LiveSession, type LiveSessions, type StartOptions } from "./live-sessions.ts";
+import { ApiError, json, type Router } from "./router.ts";
+
+/**
+ * Running sessions (ticket 04):
+ *
+ *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel } → 201 { id, record, session }
+ *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session }`,
+ *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
+ *                                        `turn_usage` also carries `text`, the lines `qm run` prints after a turn
+ *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
+ *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
+ *
+ * No endpoint changes a running session's model (ADR-0008).
+ */
+
+export type LiveRoutesOptions = {
+  /** Supplies each new session's permission answers (ticket 05). */
+  readAnswer?: StartOptions["readAnswer"];
+};
+
+/** The `login` command named in a "not logged in" message, e.g. `qm login copilot`. */
+export function loginCommand(message: string): string | undefined {
+  return /Run: (qm login \S+)/.exec(message)?.[1];
+}
+
+async function body(request: Request): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = await request.json();
+  } catch {
+    throw new ApiError(400, "the request body is not JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new ApiError(400, "the request body is not a JSON object");
+  return parsed as Record<string, unknown>;
+}
+
+/** What the API says about a running session. */
+export function liveEntry(live: LiveSession) {
+  return {
+    id: live.id,
+    record: live.record,
+    provider: live.provider,
+    model: live.model,
+    cwd: live.cwd,
+    permissionLevel: live.permissionLevel,
+    busy: live.busy,
+  };
+}
+
+export function addLiveRoutes(router: Router, sessions: LiveSessions, options: LiveRoutesOptions = {}): void {
+  const running = (id: string): LiveSession => {
+    const live = sessions.get(id);
+    if (!live) throw new ApiError(404, `no running session "${id}"`);
+    return live;
+  };
+
+  router.post("/api/sessions", async ({ request }) => {
+    const { provider, model, cwd, permissionLevel } = await body(request);
+    if (typeof provider !== "string" || !isProvider(provider)) throw new ApiError(400, `name a provider: ${PROVIDERS.join(", ")}`);
+    if (typeof model !== "string" || model.length === 0) throw new ApiError(400, "name a model");
+    if (typeof permissionLevel !== "string" || !isPermissionLevel(permissionLevel)) {
+      throw new ApiError(400, `name a permission level: ${PERMISSION_LEVELS.join(", ")}`);
+    }
+    if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new ApiError(400, "name the project folder by its full path");
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new ApiError(400, `the folder ${cwd} does not exist`);
+
+    let connection;
+    try {
+      connection = await connect(provider, model);
+    } catch (error) {
+      if (!(error instanceof GatewayError)) throw error;
+      const login = loginCommand(error.message);
+      throw new ApiError(login ? 409 : 400, error.message, login ? { login } : {});
+    }
+    const live = sessions.start({ connection, cwd, permissionLevel, readAnswer: options.readAnswer });
+    return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
+  });
+
+  router.get("/api/sessions/:id/events", ({ params }) => {
+    const live = running(params.id!);
+    const encoder = new TextEncoder();
+    let stop = () => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (event: unknown) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        // First, the session as it stands: the client learns whether a turn
+        // is running, and the response's headers go out now rather than with
+        // the turn's first event.
+        send({ type: "stream_opened", session: liveEntry(live) });
+        stop = live.subscribe((event) => {
+          // The usage lines as the command line prints them, so the page shows the same words.
+          send(event.type === "turn_usage" ? { ...event, text: formatTurnUsage(event.usage, event.total) } : event);
+          if (event.type === "session_ended") controller.close();
+        });
+      },
+      cancel() {
+        stop();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+  });
+
+  router.post("/api/sessions/:id/messages", async ({ request, params }) => {
+    const live = running(params.id!);
+    const { text, ...rest } = await body(request);
+    if ("model" in rest || "provider" in rest) {
+      throw new ApiError(400, "a session keeps its provider and model from start to end (ADR-0008); start a new session for another model");
+    }
+    if (typeof text !== "string" || text.trim().length === 0) throw new ApiError(400, "the message has no text");
+    try {
+      live.send(text.trim());
+    } catch (error) {
+      if (error instanceof LiveSessionBusy) throw new ApiError(409, error.message);
+      throw error;
+    }
+    return json({ turn: "started" }, 202);
+  });
+
+  router.post("/api/sessions/:id/end", async ({ params }) => {
+    const live = running(params.id!);
+    await live.end("user_exit");
+    return json({ id: live.id, reason: "user_exit" });
+  });
+}
