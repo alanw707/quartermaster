@@ -21,6 +21,9 @@ export function printEvent(event: RunnerEvent, out: Write, err: Write): void {
       if (event.by === "interrupt") return out("\n(interrupted: denied)\n");
       if (event.by === "end_of_input") return out("\n(no answer: denied)\n");
       return;
+    case "tool_result":
+      // The command line shows the call, not its result.
+      return;
     case "retry":
       return err(event.text + "\n");
     case "turn_usage":

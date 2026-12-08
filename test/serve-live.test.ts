@@ -138,9 +138,9 @@ test("a tool call at allow-edits writes the file, with the call and the level's 
   expect(events.events.filter((e) => e.type === "text_delta").map((e) => e.text).join("")).toBe("Making it.Written.");
 }, 30_000);
 
-test("a call that would ask is denied, as no one can be asked yet, and the model is told", async () => {
+test("a command denied from the app does not run, and the model is told it was denied", async () => {
   fake.script(
-    { chunks: [], toolUse: { id: "toolu_s1", name: "shell", input: { command: "echo hi" } } },
+    { chunks: [], toolUse: { id: "toolu_s1", name: "shell", input: { command: "Set-Content -Path ran.txt -Value yes" } } },
     { chunks: ["Understood."] },
   );
   await startCore();
@@ -148,13 +148,24 @@ test("a call that would ask is denied, as no one can be asked yet, and the model
   const events = await stream(id);
 
   await post(`/api/sessions/${id}/messages`, { text: "run it" });
+  const asked = await events.until((e) => e.type === "permission_asked");
+  expect(asked.description).toBe("Permission needed to run a command:\n  | Set-Content -Path ran.txt -Value yes");
+  expect((await post(`/api/sessions/${id}/permissions/toolu_s1`, { answer: "maybe" })).status).toBe(400);
+  expect((await post(`/api/sessions/${id}/permissions/toolu_s1`, { answer: "deny" })).status).toBe(200);
   await events.until(turnEnded(1));
 
+  expect(existsSync(join(box.work, "ran.txt"))).toBe(false);
   expect(events.events.find((e) => e.type === "permission_decided")).toEqual({
-    type: "permission_decided", toolCallId: "toolu_s1", name: "shell", decision: "denied", by: "end_of_input",
+    type: "permission_decided", toolCallId: "toolu_s1", name: "shell", decision: "denied", by: "user",
   });
+  expect(recordOf(id).find((e) => e.type === "permission")).toMatchObject({ toolCallId: "toolu_s1", decision: "denied", by: "user" });
   const result = recordOf(id).find((e) => e.type === "tool_result");
-  expect(JSON.stringify(result.message.content)).toContain("denied");
+  expect(result.message.content[0].text).toBe(
+    "The shell call was denied by user. It did not run and nothing was changed. Do not repeat it unchanged; try another way or ask the user what they want.",
+  );
+  // The denial went back to the model in the next request.
+  expect(fake.requests).toHaveLength(2);
+  expect(new TextDecoder().decode(fake.requests[1]!.bytes)).toContain("denied by user");
 }, 30_000);
 
 test("a turn that costs more than the threshold is warned about, as an event after its usage", async () => {
@@ -350,3 +361,145 @@ test("no endpoint changes a running session's model (ADR-0008)", async () => {
   expect(events.events.find((e) => e.type === "turn_usage").usage.model).toBe("claude-sonnet-4-5");
   expect(fake.requests.map((r) => r.json.model)).toEqual(["claude-sonnet-4-5"]);
 }, 30_000);
+
+// Ticket 05: permission prompts and interrupts.
+
+const answer = (id: string, toolCallId: string, decision: string) => post(`/api/sessions/${id}/permissions/${toolCallId}`, { answer: decision });
+/** A record event without its time and sequence number, to compare its shape with what the command line writes. */
+const timeless = ({ time: _time, seq: _seq, ...rest }: any) => rest;
+
+test("a write asked about is allowed from the app: the prompt carries the CLI's description, the file is written, the decision recorded as the CLI records it", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "new.txt", content: "fresh\n" } } },
+    { chunks: ["Written."] },
+  );
+  await startCore();
+  const { id } = await start({ permissionLevel: "ask" });
+  const events = await stream(id);
+
+  await post(`/api/sessions/${id}/messages`, { text: "make the file" });
+  const asked = await events.until((e) => e.type === "permission_asked");
+  expect(asked).toEqual({
+    type: "permission_asked", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
+    description: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | ",
+  });
+  // A prompt waiting is part of the session as it stands, for a page opened after it was asked.
+  const reopened = await (await stream(id)).until((e) => e.type === "stream_opened");
+  expect(reopened.session.permission).toEqual({ toolCallId: "toolu_w1", name: "write", description: asked.description });
+
+  const answered = await answer(id, "toolu_w1", "allow");
+  expect(answered.status).toBe(200);
+  expect(await answered.json()).toEqual({ toolCallId: "toolu_w1", answer: "allow" });
+  await events.until(turnEnded(1));
+
+  expect(readFileSync(join(box.work, "new.txt"), "utf8")).toBe("fresh\n");
+  expect(events.events.find((e) => e.type === "permission_decided")).toEqual({
+    type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user",
+  });
+  expect(timeless(recordOf(id).find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user" });
+  expect(events.events.find((e) => e.type === "tool_result")).toEqual({
+    type: "tool_result", toolCallId: "toolu_w1", name: "write", text: "Created new.txt (6 characters).", isError: false,
+  });
+
+  // Answered once: a second answer, or an answer to an id never asked, is refused.
+  expect((await answer(id, "toolu_w1", "deny")).status).toBe(409);
+  expect((await answer(id, "toolu_nope", "allow")).status).toBe(404);
+}, 30_000);
+
+const interrupt = async (id: string) => {
+  const response = await post(`/api/sessions/${id}/interrupt`, {});
+  expect(response.status).toBe(200);
+  return ((await response.json()) as any).outcome;
+};
+
+test("an interrupt during a streamed reply stops the turn, recorded before it stops; idle between turns", async () => {
+  fake.script({ chunks: ["Partial ", "never sent."], holdLast: true }, { chunks: ["Next."] });
+  await startCore();
+  const { id } = await start();
+  const events = await stream(id);
+
+  expect(await interrupt(id)).toBe("idle");
+  await post(`/api/sessions/${id}/messages`, { text: "go" });
+  await events.until((e) => e.type === "text_delta");
+  expect(await interrupt(id)).toBe("interrupted");
+  expect(await events.until(turnEnded(1))).toEqual({ type: "turn_ended", turn: 1, ok: false, interrupted: true });
+  expect(events.events.some((e) => e.type === "interrupted" && e.turn === 1)).toBe(true);
+
+  const record = recordOf(id);
+  expect(timeless(record.find((e) => e.type === "interrupt"))).toEqual({ type: "interrupt", turn: 1, during: "reply" });
+  // Recorded before the stream was stopped, so before the partial reply.
+  expect(record.findIndex((e) => e.type === "interrupt")).toBeLessThan(record.findIndex((e) => e.type === "assistant_message"));
+  expect(await interrupt(id)).toBe("idle");
+
+  // The session carries on.
+  await post(`/api/sessions/${id}/messages`, { text: "again" });
+  await events.until(turnEnded(2));
+  expect(events.events.filter((e) => e.type === "text_delta").map((e) => e.text).join("")).toEndWith("Next.");
+}, 30_000);
+
+test("an interrupt while a prompt waits denies the call as interrupted, and the prompt can no longer be answered", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "never.txt", content: "no" } } },
+    { chunks: ["Next turn."] },
+  );
+  await startCore();
+  const { id } = await start();
+  const events = await stream(id);
+
+  await post(`/api/sessions/${id}/messages`, { text: "write a file" });
+  await events.until((e) => e.type === "permission_asked");
+  expect(await interrupt(id)).toBe("interrupted");
+  await events.until(turnEnded(1));
+
+  expect(existsSync(join(box.work, "never.txt"))).toBe(false);
+  expect(events.events.find((e) => e.type === "permission_decided")).toMatchObject({ decision: "denied", by: "interrupt" });
+  const record = recordOf(id);
+  expect(timeless(record.find((e) => e.type === "interrupt"))).toEqual({ type: "interrupt", turn: 1, during: "permission", toolCallId: "toolu_w1" });
+  expect(timeless(record.find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "denied", by: "interrupt" });
+  expect((await answer(id, "toolu_w1", "allow")).status).toBe(409);
+  expect(fake.requests).toHaveLength(1);
+}, 30_000);
+
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("an interrupt during a long shell command kills it and the processes it started", async () => {
+  // The command starts a grandchild process and waits on it, so killing only the shell would leave it running.
+  const command =
+    "$p = Start-Process -FilePath ping -ArgumentList '-n','120','127.0.0.1' -PassThru -WindowStyle Hidden; " +
+    "Set-Content -Path child.pid -Value $p.Id; $p.WaitForExit()";
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_s1", name: "shell", input: { command } } },
+    { chunks: ["After the interruption."] },
+  );
+  await startCore();
+  const { id } = await start();
+  const events = await stream(id);
+
+  await post(`/api/sessions/${id}/messages`, { text: "run something long" });
+  await events.until((e) => e.type === "permission_asked");
+  await answer(id, "toolu_s1", "allow");
+  const pidFile = join(box.work, "child.pid");
+  for (const deadline = Date.now() + 20_000; !existsSync(pidFile) || !readFileSync(pidFile, "utf8").trim(); await Bun.sleep(50)) {
+    if (Date.now() > deadline) throw new Error(`the command never started: ${JSON.stringify(events.events)}`);
+  }
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  expect(isRunning(pid)).toBe(true);
+
+  expect(await interrupt(id)).toBe("interrupted");
+  await events.until(turnEnded(1));
+  expect(isRunning(pid)).toBe(false);
+
+  const record = recordOf(id);
+  expect(timeless(record.find((e) => e.type === "interrupt"))).toEqual({ type: "interrupt", turn: 1, during: "tool", toolCallId: "toolu_s1" });
+  const result = record.find((e) => e.type === "tool_result");
+  expect(result.message.isError).toBe(true);
+  expect(result.message.content[0].text).toContain("interrupted");
+  expect(fake.requests).toHaveLength(1);
+}, 40_000);

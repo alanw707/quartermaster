@@ -1,9 +1,10 @@
 /**
  * Running sessions in the page: the new-session form and the live session
  * view. The live view shows the conversation so far (from the record), then
- * follows the session's event stream: reply text as it streams, tool calls,
- * permission decisions, the usage lines, warnings and failure lines in the
- * command line's words.
+ * follows the session's event stream: reply text as it streams, tool calls
+ * and their results, permission prompts (with allow and deny buttons) and
+ * decisions, the usage lines, warnings and failure lines in the command
+ * line's words. An interrupt button stops the running turn.
  */
 import { api, post, stream } from "./api.ts";
 import { el } from "./dom.ts";
@@ -81,13 +82,35 @@ export async function showLive(id: string): Promise<void> {
   const log = el("div", { id: "live" }, ...body.conversation.map(conversationItem));
   const message = el("textarea", { name: "text", rows: "3", cols: "80" });
   const send = el("button", { type: "submit" }, "Send");
+  const interrupt = el("button", { type: "button", disabled: "" }, "Interrupt");
   const end = el("button", { type: "button" }, "End session");
   const problem = el("p", { class: "error", role: "alert", hidden: "" });
   const say = (text: string | undefined) => {
     problem.textContent = text ?? "";
     problem.hidden = !text;
   };
-  const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", end), problem);
+  const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", interrupt, " ", end), problem);
+  const base = `/api/sessions/${encodeURIComponent(id)}`;
+
+  /** The allow and deny buttons of each prompt still waiting, by tool call id. */
+  const prompts = new Map<string, HTMLElement>();
+  const ask = (prompt: { toolCallId: string; description: string }) => {
+    if (prompts.has(prompt.toolCallId)) return;
+    const reply = (answer: "allow" | "deny") => async () => {
+      try {
+        await post(`${base}/permissions/${encodeURIComponent(prompt.toolCallId)}`, { answer });
+      } catch (error) {
+        say((error as Error).message);
+      }
+    };
+    const allow = el("button", { type: "button" }, "Allow");
+    const deny = el("button", { type: "button" }, "Deny");
+    allow.addEventListener("click", reply("allow"));
+    deny.addEventListener("click", reply("deny"));
+    const buttons = el("p", { class: "answer" }, allow, " ", deny);
+    prompts.set(prompt.toolCallId, buttons);
+    add(el("div", { class: "item meta prompt" }, el("pre", {}, prompt.description), buttons));
+  };
 
   /** The reply being streamed, if any. */
   let reply: HTMLPreElement | undefined;
@@ -98,12 +121,19 @@ export async function showLive(id: string): Promise<void> {
   const line = (cls: string, text: string) => add(el("div", { class: `item ${cls}` }, el("pre", {}, text)));
   const setBusy = (busy: boolean) => {
     send.disabled = busy;
+    interrupt.disabled = !busy;
   };
 
   const onEvent = (event: any) => {
     if (event.type !== "text_delta") reply = undefined;
+    if (event.type === "permission_decided") {
+      prompts.get(event.toolCallId)?.remove();
+      prompts.delete(event.toolCallId);
+    }
     switch (event.type) {
       case "stream_opened":
+        // A prompt asked before this page opened is still waiting for its answer.
+        if (event.session.permission) ask(event.session.permission);
         return setBusy(event.session.busy);
       case "text_delta":
         if (!reply) {
@@ -115,7 +145,9 @@ export async function showLive(id: string): Promise<void> {
       case "tool_call":
         return add(el("div", { class: "item tool" }, el("div", { class: "who" }, `[${event.name}]`), el("pre", {}, JSON.stringify(event.arguments))));
       case "permission_asked":
-        return line("meta", event.description);
+        return ask(event);
+      case "tool_result":
+        return add(conversationItem({ ...event, kind: "tool_result" }));
       case "permission_decided":
         if (event.by === "end_of_input") return line("meta", "(no answer: denied)");
         if (event.by === "interrupt") return line("meta", "(interrupted: denied)");
@@ -157,9 +189,16 @@ export async function showLive(id: string): Promise<void> {
       say((error as Error).message);
     }
   });
+  interrupt.addEventListener("click", async () => {
+    try {
+      await post(`${base}/interrupt`, {});
+    } catch (error) {
+      say((error as Error).message);
+    }
+  });
   end.addEventListener("click", async () => {
     try {
-      await post(`/api/sessions/${encodeURIComponent(id)}/end`, {});
+      await post(`${base}/end`, {});
     } catch (error) {
       say((error as Error).message);
     }
