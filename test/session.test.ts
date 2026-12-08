@@ -70,11 +70,13 @@ test("the session writes one append-only record with every event in order", asyn
     "session_start",
     "user_message",
     "assistant_message",
+    "turn_usage",
     "user_message",
     "assistant_message",
+    "turn_usage",
     "session_end",
   ]);
-  expect(events.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(events.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 
   const start = events[0] as any;
   expect(start.provider).toBe("anthropic");
