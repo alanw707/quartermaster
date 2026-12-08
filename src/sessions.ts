@@ -88,8 +88,8 @@ export type SessionListEntry = {
   /** The project folder the session ran in. */
   cwd?: string;
   turns: number;
-  /** "interrupted" when the record has no `session_end`: killed, or still running. */
-  status: "ended" | "interrupted";
+  /** "interrupted" when the record has no `session_end`: killed, or still running in another process. "running": a session `qm serve` is running now. */
+  status: "ended" | "interrupted" | "running";
   endReason?: string;
   /** Null when there is no priced cost: unknown price, no turns or no usage. */
   cost: Cost | null;

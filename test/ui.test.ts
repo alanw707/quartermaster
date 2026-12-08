@@ -100,6 +100,41 @@ test("the inspector opens on a request from the session's request list, with its
   await page.getByRole("link", { name: "raw bytes" }).click();
   await page.locator("#verification").getByText("Verified: request 2 of 2").waitFor();
   expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
+});
+
+test("a session started from the form streams its reply and shows the turn's usage, and shows as running in the list", async () => {
+  fake.script({ chunks: ["Hello ", "from ", "the app."], usage: { input: 1000, output: 200 } });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Permissions").selectOption("allow-edits");
+  await page.getByRole("button", { name: "Start" }).click();
+
+  await page.getByLabel("Message").fill("say hello");
+  await page.getByRole("button", { name: "Send" }).click();
+
+  const live = page.locator("#live");
+  await live.getByText("Hello from the app.").waitFor();
+  await live.getByText("turn 1 cost: $0.006000 (anthropic, USD)").waitFor();
+  expect(await live.textContent()).toContain("say hello");
+  expect(await live.textContent()).toContain("context: 1,200 of 200,000 tokens (0.6%)");
+
+  // Back to the list: the session is there, running; and it opens live again.
+  await page.getByRole("link", { name: "Quartermaster" }).click();
+  const id = basename(box.recordFiles()[0]!, ".jsonl");
+  const row = page.locator("#sessions tbody tr", { hasText: id });
+  await row.waitFor();
+  expect(await row.textContent()).toContain("running");
+  await row.getByRole("link", { name: id }).click();
+  await page.locator("#live").getByText("Hello from the app.").waitFor();
+
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.locator("#live").getByText("session ended (user_exit)").waitFor();
 }, 30_000);
 
 test("a past session repriced against a model picked from another provider's table", async () => {

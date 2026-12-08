@@ -2,6 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { bundleUi } from "./bundle-ui.ts" with { type: "macro" };
 import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
+import { addLiveRoutes } from "./live-api.ts";
+import { LiveSessions } from "./live-sessions.ts";
+import { addProviderRoutes } from "./providers-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
 import { json, Router } from "./router.ts";
@@ -43,6 +46,7 @@ export type Core = {
   address: string;
   /** The page's address, with the token in its fragment. */
   open: string;
+  /** End every running session with reason `app_closed`, then stop listening. */
   stop(): Promise<void>;
 };
 
@@ -58,10 +62,12 @@ function sameSecret(given: string, token: string): boolean {
 }
 
 /** All API routes. Later endpoints are added here, each module adding its own. */
-function apiRouter(): Router {
+function apiRouter(live: LiveSessions): Router {
   const router = new Router();
-  addSessionRoutes(router);
+  addSessionRoutes(router, live);
   addInspectorRoutes(router);
+  addLiveRoutes(router, live);
+  addProviderRoutes(router);
   addRepriceRoutes(router);
   addContextRoutes(router);
   return router;
@@ -69,7 +75,8 @@ function apiRouter(): Router {
 
 export function startCore(options: ServeOptions = {}): Core {
   const token = options.token || newToken();
-  const router = apiRouter();
+  const live = new LiveSessions();
+  const router = apiRouter(live);
   let host = "";
   let origin = "";
 
@@ -109,7 +116,11 @@ export function startCore(options: ServeOptions = {}): Core {
   return {
     address: origin,
     open: `${origin}/#token=${token}`,
-    stop: () => server.stop(true),
+    stop: async () => {
+      // Before the server stops, so each open stream hears `session_ended`.
+      await live.endAll("app_closed");
+      await server.stop(true);
+    },
   };
 }
 
