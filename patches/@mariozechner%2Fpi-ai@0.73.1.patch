@@ -1,0 +1,14 @@
+diff --git a/dist/providers/openai-codex-responses.js b/dist/providers/openai-codex-responses.js
+index 0bebea15d86d263fcd5a7b0aa81d8176719e2c7a..c6c7b2886c0fe1a0bfd660cdd526ec67e67490ed 100644
+--- a/dist/providers/openai-codex-responses.js
++++ b/dist/providers/openai-codex-responses.js
+@@ -981,7 +981,8 @@ function extractAccountId(token) {
+         const parts = token.split(".");
+         if (parts.length !== 3)
+             throw new Error("Invalid token");
+-        const payload = JSON.parse(atob(parts[1]));
++        // quartermaster patch: a JWT is base64url, which atob refuses ("-" and "_").
++        const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+         const accountId = payload?.[JWT_CLAIM_PATH]?.chatgpt_account_id;
+         if (!accountId)
+             throw new Error("No account ID in token");

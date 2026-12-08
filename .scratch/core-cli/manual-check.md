@@ -69,7 +69,7 @@ Uses an API key from the Anthropic Console, not a Claude subscription (ADR-0005)
 |---|---|---|
 | C.1 | `& $qm login codex`. The ChatGPT sign-in completes in the browser | |
 | C.2 | `& $qm models codex` lists the models | |
-| C.3 | `& $qm run --provider codex --model gpt-5.3-codex`, then S.1 to S.8. Cost lines say `notional` | |
+| C.3 | `& $qm run --provider codex --model gpt-6-luna` (Pi's table, and so `qm models codex`, is stale; real accounts refuse its models), then S.1 to S.8. Cost lines say `notional` | |
 | C.4 | `& $qm cost <id>`; `& $qm request <id> 1 > $null` prints `Verified:` | |
 | C.5 | Note how much of the plan's usage limit the session used, if ChatGPT's settings show it | |
 

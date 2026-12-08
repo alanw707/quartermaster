@@ -42,12 +42,8 @@ export type FakeCodex = {
 };
 
 const CLAIM = "https://api.openai.com/auth";
-/**
- * Plain base64, not the base64url a real JWT uses: Pi 0.73.1 reads the
- * account id with `atob`, which refuses `-` and `_` (see ticket 14's notes
- * for ticket 13). qm's own reader takes either.
- */
-const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64").replace(/=+$/, "");
+/** Base64url without padding, as a real JWT is encoded. */
+const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
 export function startFakeCodex(): FakeCodex {
   const requests: FakeCodexRequest[] = [];
@@ -60,7 +56,8 @@ export function startFakeCodex(): FakeCodex {
     const n = fake.accessTokens.length + 1;
     const exp = Math.floor(Date.now() / 1000) + fake.tokenLifetimeSeconds;
     const access = `${b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64url(
-      JSON.stringify({ exp, [CLAIM]: { chatgpt_account_id: fake.accountId, chatgpt_plan_type: "plus" } }),
+      // "???>>>" encodes to "Pz8_Pj4-": real payloads nearly always carry a `-` or `_`.
+      JSON.stringify({ exp, nonce: "???>>>", [CLAIM]: { chatgpt_account_id: fake.accountId, chatgpt_plan_type: "plus" } }),
     )}.fakesecretsignature${n}`;
     const refresh = `rt_fakeRefreshSecret${n}`;
     fake.accessTokens.push(access);
