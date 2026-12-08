@@ -184,6 +184,35 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await page.getByRole("note").first().textContent()).toContain("estimated");
 }, 30_000);
 
+test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {
+  // Sonnet at $0.006 for these tokens; claude-3-haiku-20240307 at $0.0005.
+  fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
+  const id = await session("do it\n");
+  core = await serve(box);
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "Suggestions" }).click();
+
+  const suggestion = page.locator(".suggestion").first();
+  await suggestion.waitFor();
+  expect(await suggestion.textContent()).toContain("new session on claude-3-haiku-20240307");
+  expect(await suggestion.locator(".figures").textContent()).toContain("$0.000500 (anthropic, USD)");
+  expect(await suggestion.getByRole("note").textContent()).toContain("cannot tell whether");
+  await suggestion.getByRole("link", { name: id }).click();
+  await page.locator("#conversation").waitFor();
+
+  // A later session on the cheapest model trips nothing: over the one most recent session, nothing to suggest.
+  await Bun.sleep(1100);
+  fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
+  const cheap = ["run", "--provider", "anthropic", "--model", "claude-3-haiku-20240307"];
+  expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
+  await page.getByRole("link", { name: "Suggestions" }).click();
+  await page.getByLabel("Recent sessions").fill("1");
+  await page.getByRole("button", { name: "Show" }).click();
+  await page.getByText("Nothing to suggest").waitFor();
+  expect(await page.locator(".suggestion").count()).toBe(0);
+}, 30_000);
+
 test("the page without the token shows no sessions and says why", async () => {
   fake.script({ chunks: ["Hi."], usage: { input: 10, output: 2 } });
   const id = await session("hi\n");
