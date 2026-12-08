@@ -102,6 +102,28 @@ test("the inspector opens on a request from the session's request list, with its
   expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
 }, 30_000);
 
+test("a past session repriced against a model picked from another provider's table", async () => {
+  fake.script({ chunks: ["Hello from the fake."], usage: { input: 1000, output: 200, cacheRead: 5100, cacheWrite: 300 } });
+  const id = await session("say hello\n");
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+
+  await page.getByRole("link", { name: "Reprice" }).click();
+  await page.getByLabel("Model").selectOption({ label: "copilot / claude-haiku-4.5" });
+  await page.getByRole("button", { name: "Reprice" }).click();
+
+  const total = page.locator("#repricing tbody tr", { hasText: "total" });
+  await total.waitFor();
+  // 1000*100 + 200*500 + 5100*10 + 300*125 credits per million, beside the session's own cost.
+  expect(await total.textContent()).toContain("0.288500 (copilot, credits) = $0.002885 (copilot, USD)");
+  expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
+  expect(await page.getByRole("note").first().textContent()).toContain("cannot tell whether claude-haiku-4.5 would have done the work as well");
+
+  // An unpriced model is not offered.
+  expect(await page.getByLabel("Model").locator("option", { hasText: "gpt-5.3-codex-spark" }).count()).toBe(0);
+}, 30_000);
+
 test("the page without the token shows no sessions and says why", async () => {
   fake.script({ chunks: ["Hi."], usage: { input: 10, output: 2 } });
   const id = await session("hi\n");

@@ -11,6 +11,7 @@
 import { api, takeToken } from "./api.ts";
 import { el, link, table } from "./dom.ts";
 import { requestsSection, type Nav } from "./inspector.ts";
+import { repricingView } from "./reprice.ts";
 
 const app = document.getElementById("app")!;
 
@@ -109,6 +110,7 @@ async function showSession(id: string): Promise<void> {
     ...(body.notice ? [el("p", { class: "notice", role: "status" }, body.notice)] : []),
     ...cost.notes.map((note: string) => el("p", { class: "notice" }, `note: ${note}`)),
     el("h3", {}, "Cost"),
+    el("p", {}, link("Reprice", () => run(async () => show(...(await repricingView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
     ...requests,
     el("h3", {}, "Conversation"),
