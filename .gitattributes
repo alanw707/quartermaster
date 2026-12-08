@@ -1,0 +1,3 @@
+# The session record is verified by hashing exact bytes, so line endings must never be rewritten.
+* text=auto eol=lf
+*.exe binary

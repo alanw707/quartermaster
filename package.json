@@ -1,0 +1,22 @@
+{
+  "name": "quartermaster",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "qm": "src/cli.ts"
+  },
+  "scripts": {
+    "qm": "bun run src/cli.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mariozechner/pi-agent-core": "0.73.1",
+    "@mariozechner/pi-ai": "0.73.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
