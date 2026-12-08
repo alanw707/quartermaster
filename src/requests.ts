@@ -41,7 +41,8 @@ export function sha256(bytes: Uint8Array | string): string {
 
 // ---------------------------------------------------------------- capture
 
-const SECRET_HEADER = /auth|key|token|secret|cookie|session|credential|signature/i;
+/** Header names never recorded. `account` covers Codex's `chatgpt-account-id`. */
+const SECRET_HEADER = /auth|key|token|secret|cookie|session|credential|signature|account/i;
 
 /** Headers safe to write to the record: credentials never get this far. */
 function safeHeaders(headers: Headers, secrets: string[]): Record<string, string> {

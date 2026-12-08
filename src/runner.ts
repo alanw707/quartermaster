@@ -170,6 +170,8 @@ export class Session {
       convertToLlm: (messages) => messages as Message[],
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
+      // For a provider that keys its prompt cache on it; the gateway decides whether to send it.
+      sessionId: this.record.sessionId,
       // One tool at a time, so each call's record events sit together and in order.
       toolExecution: "sequential",
       beforeToolCall: async ({ toolCall, args }, signal) => this.checkPermission(toolCall.id, toolCall.name, args, signal),

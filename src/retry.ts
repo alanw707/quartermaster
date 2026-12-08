@@ -27,6 +27,8 @@ import type { SessionRecord } from "./record.ts";
  *                   renewed (Copilot), `waitFrom` is "renewed-token", `retry`
  *                   is null and `waitMs` 0: the token was renewed and the
  *                   request sent again at once, once, not counted as a retry.
+ *                   With `by` (e.g. "pi"), the provider layer sends the retry
+ *                   itself after `waitMs`, not qm (`ProviderRetries`, Codex).
  *
  * Which failures are retried:
  *   - Passing: 408, 409, 429, any 5xx (529 is Anthropic's "overloaded"), a
@@ -43,6 +45,34 @@ import type { SessionRecord } from "./record.ts";
  */
 
 export type RetryPolicy = { maxRetries: number; baseDelayMs: number; maxDelayMs: number };
+
+/**
+ * For a provider whose layer in Pi retries on its own and cannot be told not
+ * to (Codex: 3 retries, waiting 1s, 2s, 4s). qm then sends nothing again
+ * itself: it records each of Pi's attempts and announces each retry Pi will
+ * make, so one failure is never retried by both layers. Pi retries nearly
+ * every failure, even a rejection such as a 400; qm stops it there (by
+ * failing the fetch as an abort, which ends Pi's loop), since a rejection
+ * does not pass by retrying. Passing failures are left to Pi.
+ */
+export type ProviderRetries = {
+  /** Who retries, for the record, e.g. "pi". */
+  by: string;
+  maxRetries: number;
+  baseDelayMs: number;
+  /** True when the provider layer gives up at once on this failure (a usage limit). */
+  final?(failure: Failure): boolean;
+};
+
+/**
+ * Thrown to end the provider layer's own retries: Pi's Codex provider stops
+ * retrying on an abort, and the turn then ends with the failure qm recorded.
+ */
+function stopProviderRetries(failure: Failure): Error {
+  const error = new Error(`rejected: ${failure.status ?? failure.code ?? "error"}`);
+  error.name = "AbortError";
+  return error;
+}
 
 function setting(name: string, fallback: number): number {
   const text = process.env[name];
@@ -76,6 +106,8 @@ export type Failure = {
   host: string;
   /** What the provider asked to wait before trying again, if it said. */
   retryAfterMs: number | null;
+  /** The provider's error code (`error.code`), when it gave one. Not recorded on its own. */
+  errorCode?: string | null;
 };
 
 /**
@@ -88,6 +120,8 @@ export type RetryDecision = {
   of: number;
   waitMs: number;
   waitFrom: "retry-after" | "backoff" | "renewed-token";
+  /** Present when the provider layer, not qm, sends the retry (`ProviderRetries.by`). */
+  by?: string;
 };
 
 /**
@@ -126,13 +160,15 @@ function retryAfter(headers: Headers): number | null {
 
 async function fromResponse(response: Response, host: string): Promise<Failure> {
   let errorType: string | null = null;
+  let errorCode: string | null = null;
   let message = response.statusText || `HTTP ${response.status}`;
   try {
     const text = await response.clone().text();
     try {
-      const body = JSON.parse(text) as { error?: { type?: unknown; message?: unknown } | string; message?: unknown };
+      const body = JSON.parse(text) as { error?: { type?: unknown; code?: unknown; message?: unknown } | string; message?: unknown };
       const error = typeof body.error === "object" && body.error ? body.error : undefined;
       if (typeof error?.type === "string") errorType = error.type;
+      if (typeof error?.code === "string") errorCode = error.code;
       const reason = error?.message ?? body.message ?? (typeof body.error === "string" ? body.error : undefined);
       if (typeof reason === "string" && reason) message = reason;
     } catch {
@@ -153,6 +189,7 @@ async function fromResponse(response: Response, host: string): Promise<Failure> 
     contextTooLong: (status === 400 || status === 413) && CONTEXT_TOO_LONG.test(`${errorType} ${message}`),
     host,
     retryAfterMs: retryAfter(response.headers),
+    errorCode,
   };
 }
 
@@ -202,15 +239,72 @@ function replayable(input: Parameters<typeof fetch>[0], init: Parameters<typeof 
 export function retryRequests(
   baseUrl: string,
   reporter: AttemptReporter,
-  options: { policy?: RetryPolicy; renew?: Renew } = {},
+  options: { policy?: RetryPolicy; renew?: Renew; providerRetries?: ProviderRetries } = {},
 ): void {
   const policy = options.policy ?? retryPolicy();
+  const byProvider = options.providerRetries;
   const inner = globalThis.fetch;
+  /** The body of the last request that failed, and how many times in a row it has: the provider layer's next attempt repeats it. */
+  let lastFailed: { body: unknown; attempts: number } | undefined;
   const wrapped = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(baseUrl) || !replayable(input, init)) return inner(input, init);
     const host = new URL(url).host;
     let renewed = false;
+    if (byProvider) {
+      const body = init?.body;
+      const attempt = lastFailed && body !== undefined && body === lastFailed.body ? lastFailed.attempts + 1 : 1;
+      lastFailed = undefined;
+      for (;;) {
+        let response: Response | undefined;
+        let thrown: unknown;
+        let failure: Failure;
+        try {
+          response = await inner(input, init);
+          if (response.ok) return response;
+          failure = await fromResponse(response, host);
+        } catch (error) {
+          if (init?.signal?.aborted) throw error;
+          thrown = error;
+          failure = fromError(error, host);
+        }
+        if (failure.status === 401 && options.renew && !renewed) {
+          renewed = true;
+          let fresh: Record<string, string> | undefined;
+          try {
+            fresh = await options.renew(init?.signal ?? undefined);
+          } catch (error) {
+            if (init?.signal?.aborted) throw error;
+            failure = { ...failure, message: `${failure.message}; renewing the access token failed: ${oneLine(error instanceof Error ? error.message : String(error))}` };
+          }
+          if (fresh) {
+            reporter.failed(failure, attempt, { retry: null, of: byProvider.maxRetries, waitMs: 0, waitFrom: "renewed-token" });
+            await response?.body?.cancel().catch(() => {});
+            const headers = new Headers(init?.headers);
+            for (const [name, value] of Object.entries(fresh)) headers.set(name, value);
+            init = { ...init, headers };
+            continue;
+          }
+        }
+        if (byProvider.final?.(failure)) failure = { ...failure, retryable: false };
+        const again = failure.retryable && attempt <= byProvider.maxRetries;
+        reporter.failed(
+          failure,
+          attempt,
+          again
+            ? { retry: attempt, of: byProvider.maxRetries, waitMs: byProvider.baseDelayMs * 2 ** (attempt - 1), waitFrom: "backoff", by: byProvider.by }
+            : undefined,
+        );
+        if (again) lastFailed = { body, attempts: attempt };
+        // A rejection is not retried: end the provider layer's retries here.
+        if (!failure.retryable && !byProvider.final?.(failure)) {
+          await response?.body?.cancel().catch(() => {});
+          throw stopProviderRetries(failure);
+        }
+        if (response) return response;
+        throw thrown;
+      }
+    }
     for (let retry = 1; ; retry++) {
       let response: Response | undefined;
       let thrown: unknown;
@@ -346,7 +440,8 @@ export class AttemptLog implements AttemptReporter {
         return;
       }
       const seconds = (next.waitMs / 1000).toFixed(next.waitMs < 1000 ? 2 : 1);
-      this.print(`qm: request ${index} failed: ${describe(failure)}. This is ${kind(failure)}, which may pass; retrying in ${seconds}s (retry ${next.retry} of ${next.of}).`);
+      const who = next.by ? `the provider layer (${next.by}) retries` : "retrying";
+      this.print(`qm: request ${index} failed: ${describe(failure)}. This is ${kind(failure)}, which may pass; ${who} in ${seconds}s (retry ${next.retry} of ${next.of}).`);
       return;
     }
     this.finalFailure = { index, failure, attempts: attempt };

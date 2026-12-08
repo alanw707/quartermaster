@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import anthropicPrices from "../prices/anthropic.json" with { type: "json" };
+import codexPrices from "../prices/codex.json" with { type: "json" };
 import copilotPrices from "../prices/copilot.json" with { type: "json" };
 import { dataOverridePaths } from "./bundled-data.ts";
 import { qmHome } from "./paths.ts";
@@ -40,6 +41,12 @@ export type PriceTable = {
    * Copilot cost is shown in credits and in dollars.
    */
   alsoIn?: Record<string, number>;
+  /**
+   * True when the provider does not bill this usage per token (Codex under a
+   * ChatGPT plan): every cost from the table is notional (GLOSSARY), shown
+   * as such and never added to a real cost.
+   */
+  notional?: boolean;
   notes?: string[];
   models: Record<string, ModelPrice>;
 };
@@ -54,12 +61,15 @@ export type AppliedPrice = {
   cacheWrite: number;
   /** As in the price table; absent when the table has none. */
   alsoIn?: Record<string, number>;
+  /** Present when the table's prices are notional. */
+  notional?: true;
 };
 
 /** The tables shipped with Quartermaster, one per provider. Imported so a compiled executable carries them. */
 const BUILT_IN: Record<string, PriceTable> = {
   anthropic: anthropicPrices,
   copilot: copilotPrices,
+  codex: codexPrices,
 };
 
 /** Where a user's own table for a provider lives: `<Quartermaster home>/prices/<provider>.json`. */
@@ -89,6 +99,7 @@ export function loadPriceTable(provider: string): PriceTable {
   if (user.unit) table.unit = user.unit;
   if (user.perTokens) table.perTokens = user.perTokens;
   if (user.alsoIn) table.alsoIn = user.alsoIn;
+  if (typeof user.notional === "boolean") table.notional = user.notional;
   Object.assign(table.models, user.models ?? {});
   return table;
 }
@@ -107,6 +118,7 @@ export function priceFor(table: PriceTable, model: string): AppliedPrice | undef
     cacheRead,
     cacheWrite,
     ...(table.alsoIn && Object.keys(table.alsoIn).length > 0 ? { alsoIn: { ...table.alsoIn } } : {}),
+    ...(table.notional ? { notional: true as const } : {}),
   };
 }
 
@@ -121,8 +133,11 @@ export type Tokens = { input: number; output: number; cacheRead: number; cacheWr
  * gives the same cost in other units from the same provider's table (a
  * Copilot cost in credits, also in dollars); it is the same money shown
  * twice, never an amount to add. Records written before it existed lack it.
+ * `notional` marks a cost worked out from published prices for usage that
+ * was not billed per token (Codex under a ChatGPT plan); it is never added
+ * to a cost without it.
  */
-export type Cost = { provider: string; unit: string; amount: number; alsoIn?: { unit: string; amount: number }[] };
+export type Cost = { provider: string; unit: string; amount: number; alsoIn?: { unit: string; amount: number }[]; notional?: true };
 
 /** The `turn_usage` event of the session record: everything printed after a turn. */
 export type TurnUsage = {
@@ -147,6 +162,8 @@ export type TurnUsage = {
   price: AppliedPrice | null;
   /** Null when the price is unknown. Never zero as a stand-in. */
   cost: Cost | null;
+  /** Present, and true, when the turn's cost is notional (the provider's table says so). */
+  notional?: true;
   /** Context in use after the turn's last request, and the model's limit when known. */
   context: { tokens: number; limit: number | null; countedLocally?: boolean };
 };
@@ -166,20 +183,27 @@ export function costOf(tokens: Tokens, price: AppliedPrice, provider: string): C
     (tokens.input * price.input + tokens.output * price.output + tokens.cacheRead * price.cacheRead + tokens.cacheWrite * price.cacheWrite) /
     price.perTokens;
   const alsoIn = Object.entries(price.alsoIn ?? {}).map(([unit, rate]) => ({ unit, amount: amount * rate }));
-  return { provider, unit: price.unit, amount, ...(alsoIn.length > 0 ? { alsoIn } : {}) };
+  return { provider, unit: price.unit, amount, ...(alsoIn.length > 0 ? { alsoIn } : {}), ...(price.notional ? { notional: true as const } : {}) };
 }
 
 /**
- * Two costs added, or null when they cannot be: a different provider or unit.
- * Each `alsoIn` unit is added too, and kept only when both costs carry it.
+ * Two costs added, or null when they cannot be: a different provider or
+ * unit, or one notional and the other real. Each `alsoIn` unit is added too,
+ * and kept only when both costs carry it.
  */
 export function addCosts(a: Cost, b: Cost): Cost | null {
-  if (a.provider !== b.provider || a.unit !== b.unit) return null;
+  if (a.provider !== b.provider || a.unit !== b.unit || Boolean(a.notional) !== Boolean(b.notional)) return null;
   const alsoIn = (a.alsoIn ?? []).flatMap((x) => {
     const y = b.alsoIn?.find((other) => other.unit === x.unit);
     return y ? [{ unit: x.unit, amount: x.amount + y.amount }] : [];
   });
-  return { provider: a.provider, unit: a.unit, amount: a.amount + b.amount, ...(alsoIn.length > 0 ? { alsoIn } : {}) };
+  return {
+    provider: a.provider,
+    unit: a.unit,
+    amount: a.amount + b.amount,
+    ...(alsoIn.length > 0 ? { alsoIn } : {}),
+    ...(a.notional ? { notional: true as const } : {}),
+  };
 }
 
 /**
@@ -349,6 +373,7 @@ export class UsageMeter {
       tokens: turn.tokens,
       price: this.price ?? null,
       cost: this.price ? costOf(turn.tokens, this.price, this.options.provider) : null,
+      ...(this.price?.notional ? { notional: true as const } : {}),
       context: { tokens: this.context.tokens, limit: this.contextLimit, ...(this.context.countedLocally ? { countedLocally: true } : {}) },
     };
     this.turns.push(usage);
@@ -369,10 +394,11 @@ const count = (n: number) => n.toLocaleString("en-US");
 /**
  * A cost with its provider and unit, for example `$0.008655 (anthropic, USD)`,
  * or `0.865500 (copilot, credits) = $0.008655 (copilot, USD)` when the same
- * cost is also given in another unit. Marks go inside every label.
+ * cost is also given in another unit, or `$0.012500 (codex, USD, notional)`
+ * for a notional cost. Marks go inside every label.
  */
 export function formatCost(cost: Cost, countedLocally = false, cacheUnreported = false): string {
-  const marks = `${countedLocally ? ", counted locally" : ""}${cacheUnreported ? ", cached tokens not reported" : ""}`;
+  const marks = `${cost.notional ? ", notional" : ""}${countedLocally ? ", counted locally" : ""}${cacheUnreported ? ", cached tokens not reported" : ""}`;
   const one = (unit: string, amount: number) =>
     `${unit === "USD" ? `$${amount.toFixed(6)}` : amount.toFixed(6)} (${cost.provider}, ${unit}${marks})`;
   return [one(cost.unit, cost.amount), ...(cost.alsoIn ?? []).map((x) => one(x.unit, x.amount))].join(" = ");

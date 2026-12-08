@@ -95,9 +95,11 @@ function unmarked(message: Json): Json {
 export function prefixChange(before: Json, after: Json): string | null {
   if (before.model !== after.model) return "the model";
   if (JSON.stringify(before.tools) !== JSON.stringify(after.tools)) return "the tool definitions";
-  if (JSON.stringify(before.system) !== JSON.stringify(after.system)) return "the system prompt";
-  const earlier: Json[] = Array.isArray(before.messages) ? before.messages : [];
-  const later: Json[] = Array.isArray(after.messages) ? after.messages : [];
+  // `instructions` and `input` are the responses format's system prompt and messages (Codex).
+  if (JSON.stringify(before.system ?? before.instructions) !== JSON.stringify(after.system ?? after.instructions)) return "the system prompt";
+  const history = (body: Json): Json[] => (Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : []);
+  const earlier = history(before);
+  const later = history(after);
   for (let k = 0; k < earlier.length; k++) {
     if (k >= later.length) return `message ${k + 1} (no longer sent)`;
     if (JSON.stringify(unmarked(earlier[k])) !== JSON.stringify(unmarked(later[k]))) return `message ${k + 1}`;
