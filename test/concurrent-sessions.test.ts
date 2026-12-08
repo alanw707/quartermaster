@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 async function session(provider: ProviderName, model: string): Promise<Session> {
-  return new Session({ connection: await connect(provider, model), cwd: box.work, write: () => {} });
+  return new Session({ connection: await connect(provider, model), cwd: box.work, onEvent: () => {} });
 }
 
 const events = (s: Session): SessionEvent[] => readEvents(join(box.home, "sessions", `${s.record.sessionId}.jsonl`));
