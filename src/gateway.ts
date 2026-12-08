@@ -36,5 +36,6 @@ export function resolveModel(provider: ProviderName, modelId: string): Model<Api
 }
 
 export function apiKeyFor(provider: ProviderName): string | undefined {
-  return getCredential(provider)?.key;
+  const credential = getCredential(provider);
+  return credential?.kind === "api-key" ? credential.key : undefined;
 }

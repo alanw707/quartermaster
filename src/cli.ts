@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
 import { Session } from "./runner.ts";
@@ -7,6 +8,9 @@ import { Session } from "./runner.ts";
 const USAGE = `qm, the Quartermaster command line
 
   qm login <provider>                      store an API key (${PROVIDERS.join(", ")})
+  qm login copilot                         log in to Copilot with a device code
+  qm logout <provider>                     remove stored credentials (copilot, ${PROVIDERS.join(", ")})
+  qm models                                list Copilot's models and their context limits
   qm run --provider <name> --model <id>    start a session in the current folder
 `;
 
@@ -28,6 +32,7 @@ async function readLine(prompt: string): Promise<string | undefined> {
 }
 
 async function login(args: string[]) {
+  if (args[0] === "copilot") return copilotLogin(args.slice(1));
   const provider = requireProvider(args[0]);
   const key = (await readLine(`API key for ${provider}: `))?.trim();
   if (!key) fail("no key given");
@@ -67,6 +72,12 @@ const [command, ...rest] = process.argv.slice(2);
 switch (command) {
   case "login":
     await login(rest);
+    break;
+  case "logout":
+    logout(rest);
+    break;
+  case "models":
+    await models(rest);
     break;
   case "run":
     await run(rest);
