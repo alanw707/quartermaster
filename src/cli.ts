@@ -3,11 +3,13 @@ import { parseArgs } from "node:util";
 import { setCredential } from "./credentials.ts";
 import { apiKeyFor, isProvider, PROVIDERS } from "./gateway.ts";
 import { Session } from "./runner.ts";
+import { versionLine } from "./version.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
   qm login <provider>                      store an API key (${PROVIDERS.join(", ")})
   qm run --provider <name> --model <id>    start a session in the current folder
+  qm --version                             print the version and the commit it was built from
 `;
 
 function fail(message: string): never {
@@ -70,6 +72,10 @@ switch (command) {
     break;
   case "run":
     await run(rest);
+    break;
+  case "version":
+  case "--version":
+    console.log(versionLine());
     break;
   case undefined:
   case "help":
