@@ -5,6 +5,7 @@ import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from
 import { apiKeyFor, resolveModel, watchRequests, type ProviderName } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
+import { AttemptLog } from "./retry.ts";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -27,6 +28,7 @@ export class Session {
   private readonly tools;
   private readonly toolOutputCap: number;
   private readonly meter: UsageMeter;
+  private readonly attempts: AttemptLog;
 
   constructor(private readonly options: SessionOptions) {
     this.model = resolveModel(options.provider, options.modelId);
@@ -46,7 +48,9 @@ export class Session {
     });
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
-    watchRequests(options.provider, this.model, (request) => requests.write(request));
+    // Failed attempts and retries are recorded too, each retry as a request of its own.
+    this.attempts = new AttemptLog(this.record, () => requests.lastIndex);
+    watchRequests(options.provider, this.model, (request) => requests.write(request), this.attempts);
   }
 
   /** Run one turn. Returns false when the provider reported an error. */
@@ -98,8 +102,7 @@ export class Session {
     process.stderr.write(formatTurnUsage(usage, this.meter.total()));
     if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
-      const reason = last?.role === "assistant" ? last.errorMessage : undefined;
-      console.error(`qm: the provider request failed: ${reason ?? "unknown error"}`);
+      console.error(`qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}`);
     }
     return ok;
   }

@@ -157,6 +157,11 @@ export class RequestLog {
 
   constructor(private readonly record: SessionRecord) {}
 
+  /** The number of the request written most recently; 0 before the first. */
+  get lastIndex(): number {
+    return this.count;
+  }
+
   /** Record one request. Must return before the request is sent. */
   write(request: SentRequest): void {
     const { bytes, ...rest } = request;

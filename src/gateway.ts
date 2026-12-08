@@ -1,6 +1,7 @@
 import { getModels, type Api, type Model } from "@mariozechner/pi-ai";
 import { getCredential } from "./credentials.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
+import { retryRequests, type AttemptReporter } from "./retry.ts";
 
 /**
  * The provider gateway: the only module that knows which provider is in use.
@@ -45,6 +46,13 @@ export function apiKeyFor(provider: ProviderName): string | undefined {
  * Report every HTTP request sent to the model's provider, before it is sent,
  * with the exact body bytes and with credentials left out (ADR-0003).
  */
-export function watchRequests(provider: ProviderName, model: Model<Api>, listener: (request: SentRequest) => void): void {
+export function watchRequests(
+  provider: ProviderName,
+  model: Model<Api>,
+  listener: (request: SentRequest) => void,
+  attempts?: AttemptReporter,
+): void {
   captureRequests(model.baseUrl, () => [apiKeyFor(provider) ?? ""], listener);
+  // Installed outside the capture, so each retry is recorded as its own request.
+  if (attempts) retryRequests(model.baseUrl, attempts);
 }
