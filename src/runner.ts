@@ -5,6 +5,7 @@ import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from
 import { apiKeyFor, resolveModel, watchRequests, type ProviderName } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
+import { TurnWarnings } from "./warnings.ts";
 
 export const SYSTEM_PROMPT =
   "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
@@ -27,6 +28,7 @@ export class Session {
   private readonly tools;
   private readonly toolOutputCap: number;
   private readonly meter: UsageMeter;
+  private readonly warnings: TurnWarnings;
 
   constructor(private readonly options: SessionOptions) {
     this.model = resolveModel(options.provider, options.modelId);
@@ -34,6 +36,7 @@ export class Session {
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({ provider: options.provider, model: options.modelId, systemPrompt: SYSTEM_PROMPT, tools: toolDefinitions(this.tools) });
+    this.warnings = new TurnWarnings();
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
       sessionId: this.record.sessionId,
@@ -46,15 +49,21 @@ export class Session {
     });
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
-    watchRequests(options.provider, this.model, (request) => requests.write(request));
+    watchRequests(options.provider, this.model, (request) => {
+      requests.write(request);
+      this.warnings.observeRequest(request);
+    });
   }
 
   /** Run one turn. Returns false when the provider reported an error. */
   async turn(text: string): Promise<boolean> {
-    const prompt: AgentMessage = { role: "user", content: text, timestamp: Date.now() };
+    // Sent as a text part, not a bare string, so its bytes stay the same once
+    // the provider's cache marker moves on from it to a newer message.
+    const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
     const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: this.tools };
     let ok = true;
     this.meter.startTurn(this.messages);
+    this.warnings.startTurn();
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -96,6 +105,10 @@ export class Session {
     this.record.append("turn_usage", usage);
     // On stderr, so stdout carries the reply and nothing else.
     process.stderr.write(formatTurnUsage(usage, this.meter.total()));
+    for (const warning of this.warnings.endTurn(usage)) {
+      this.record.append("warning", warning);
+      process.stderr.write(warning.text + "\n");
+    }
     if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
       const reason = last?.role === "assistant" ? last.errorMessage : undefined;

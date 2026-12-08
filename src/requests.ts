@@ -111,12 +111,9 @@ function liftCacheMarks(message: Json): { message: Json; marks?: Record<string, 
     return rest;
   });
   if (Object.keys(marks).length === 0) return { message };
-  // A message that is plain text is sent as a bare string, except while it
-  // carries the marker, when it is sent as one text part. Store the string.
-  const only = content.length === 1 ? content[0] : undefined;
-  if (isObject(only) && Object.keys(only).join() === "type,text" && only.type === "text" && typeof only.text === "string") {
-    return { message: { ...message, content: only.text }, marks, textAsPart: true };
-  }
+  // The runner sends user text as text parts (ticket 08), so a message keeps
+  // one form with and without the marker and is stored once. Records written
+  // before that may hold `textAsPart`, which `restoreCacheMarks` still reads.
   return { message: { ...message, content }, marks };
 }
 
