@@ -10,7 +10,7 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
-import { requestHandoff, startFromHandoff } from "./handoff.ts";
+import { requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
@@ -86,10 +86,11 @@ async function run(args: string[]) {
 
   // One reader for turns and permission answers, so neither takes the other's line.
   const input = new LineReader();
-  const onEvent = (event: RunnerEvent) => printEvent(event, (text) => process.stdout.write(text), (text) => process.stderr.write(text));
+  const say = (text: string) => process.stderr.write(text);
+  const onEvent = (event: RunnerEvent) => printEvent(event, (text) => process.stdout.write(text), say);
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
   let session = new Session({ connection, cwd: process.cwd(), onEvent, toolOutputCap, permissionLevel, readAnswer });
-  let interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
+  let interrupts = handleInterrupts(session, say);
   const announce = (provider: string, model: string) => {
     console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${process.cwd()}`);
     console.error(`Record: ${session.record.path}`);
@@ -102,12 +103,15 @@ async function run(args: string[]) {
     const text = line.trim();
     if (text === "/exit") break;
     if (text === "/handoff") {
-      const handoff = await requestHandoff(session);
-      if (!handoff) {
-        console.error("qm: no Handoff was drafted; the session carries on.");
+      const request = await requestHandoff(session);
+      if (!request.ok) {
+        console.error(`qm: no Handoff was drafted (${NO_HANDOFF[request.reason]}); the session carries on.`);
       } else {
+        const { handoff } = request;
         // The session has ended: Ctrl+C from here on is the default, which quits.
         interrupts.stop();
+        // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
+        process.stdout.write(`\n--- Handoff ---\n${handoff.text}\n---\n`);
         console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
         if (!(await chooseStart(input))) return;
         let started;
@@ -118,7 +122,7 @@ async function run(args: string[]) {
           throw error;
         }
         session = started.session;
-        interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
+        interrupts = handleInterrupts(session, say);
         announce(handoff.provider, handoff.model);
         console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
         await started.firstTurn;
@@ -130,6 +134,13 @@ async function run(args: string[]) {
   }
   session.end("user_exit");
 }
+
+/** Why `/handoff` drafted nothing, as `qm run` says it. */
+const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string> = {
+  failed: "the drafting request failed",
+  interrupted: "the drafting turn was interrupted",
+  no_text: "the reply had no text",
+};
 
 /** After a Handoff: `[s]tart · [q]uit`. True to start; quit, or input ending, is false. */
 async function chooseStart(input: LineReader): Promise<boolean> {

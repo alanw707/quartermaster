@@ -1,6 +1,6 @@
 import type { RunnerEventListener } from "./events.ts";
-import { connect, type ProviderName } from "./gateway.ts";
-import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, type PermissionLevel } from "./permissions.ts";
+import { connect, isProvider, type ProviderName } from "./gateway.ts";
+import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { Session } from "./runner.ts";
@@ -19,8 +19,20 @@ import { Session } from "./runner.ts";
 /** Recorded with the drafting turn and in the `handoff` event. Raise it whenever the instruction's text changes. */
 export const HANDOFF_INSTRUCTION_VERSION = 1;
 
+/**
+ * Added to the `user_message` event of a message Quartermaster wrote in the
+ * developer's place: the Handoff drafting instruction, with its version.
+ * Recorded only; never sent to the provider.
+ */
+export type WrittenByQuartermaster = { writtenBy: "quartermaster"; purpose: "handoff"; instructionVersion: number };
+
+/** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
+export function isHandoffRequest(event: SessionEvent): boolean {
+  return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
+}
+
 /** The drafting instruction: the user message of a Handoff's drafting turn. */
-export const HANDOFF_INSTRUCTION = `This session is ending. Write a Handoff: a document from which a fresh session, with no access to this conversation, can continue the same work.
+export const HANDOFF_INSTRUCTION = `This session is ending. Write a Handoff: a document from which a fresh session, which sees nothing of this one, can continue the same work.
 
 Reply with the Handoff as text only. Do not call any tools, and do not add anything before or after it.
 
@@ -64,40 +76,61 @@ export type Handoff = {
 };
 
 /**
+ * What asking for a Handoff came to. Without one, nothing more was recorded
+ * and the session is still open; `reason` says why, so a client can offer
+ * what fits (ticket 05: the rule-built fallback, retry, or carry on).
+ */
+export type HandoffRequest =
+  | { ok: true; handoff: Handoff }
+  | {
+      ok: false;
+      /** The drafting request failed (`failed`), Ctrl+C stopped the turn (`interrupted`), or the reply had no text (`no_text`). */
+      reason: "failed" | "interrupted" | "no_text";
+    };
+
+/**
  * Ask a running session for its Handoff. Runs the drafting turn as a normal
  * turn of the session (streamed, costed, warned about, its request recorded),
  * its message marked as written by Quartermaster. When the turn gives a reply,
  * the record gets `handoff` and then `session_end` `"handoff"`, and the
- * Handoff is returned. When the turn fails, is interrupted or replies with no
- * text, nothing more is recorded, the session stays open, and the result is
- * undefined.
+ * Handoff is returned as read back from the record.
  */
-export async function requestHandoff(session: Session): Promise<Handoff | undefined> {
+export async function requestHandoff(session: Session): Promise<HandoffRequest> {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
-  const marker = { writtenBy: "quartermaster", purpose: "handoff", instructionVersion: HANDOFF_INSTRUCTION_VERSION } as const;
+  const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instructionVersion: HANDOFF_INSTRUCTION_VERSION };
   const ok = await session.turn(HANDOFF_INSTRUCTION, marker);
-  const text = ok ? session.lastReply()?.trim() : undefined;
-  if (!text) return undefined;
+  if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
+  if (!ok) return { ok: false, reason: "failed" };
+  const text = session.lastReply()?.trim();
+  if (!text) return { ok: false, reason: "no_text" };
   session.record.append("handoff", { text, drafted: "model", instructionVersion: HANDOFF_INSTRUCTION_VERSION });
   session.end("handoff");
-  return handoffOf(readEvents(session.record.path));
+  return { ok: true, handoff: handoffOf(readEvents(session.record.path))! };
 }
 
-/** A session's Handoff, from its events alone; undefined when it has none. */
+/**
+ * A session's Handoff, from its events alone; undefined when it has none.
+ * Throws when the record's `session_start` names no known provider or
+ * permission level, rather than start a session on settings it did not have.
+ */
 export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined {
   const start = events.find((event) => event.type === "session_start");
   const handoff = events.findLast((event) => event.type === "handoff");
   if (!start || !handoff) return undefined;
+  const provider = String(start.provider);
   const permissionLevel = String(start.permissionLevel);
+  const damaged = (what: string) => new Error(`the record of session ${String(start.sessionId)} names an unknown ${what}`);
+  if (!isProvider(provider)) throw damaged(`provider "${provider}"`);
+  if (!isPermissionLevel(permissionLevel)) throw damaged(`permission level "${permissionLevel}"`);
   return {
     sessionId: String(start.sessionId),
     text: String(handoff.text),
     drafted: handoff.drafted === "rules" ? "rules" : "model",
     instructionVersion: Number(handoff.instructionVersion),
-    provider: start.provider as ProviderName,
+    provider,
     model: String(start.model),
     cwd: String(start.cwd),
-    permissionLevel: isPermissionLevel(permissionLevel) ? permissionLevel : DEFAULT_PERMISSION_LEVEL,
+    permissionLevel,
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
   };
 }

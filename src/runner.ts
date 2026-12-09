@@ -12,6 +12,7 @@ import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
 import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
+import type { WrittenByQuartermaster } from "./handoff.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -35,12 +36,6 @@ export type SessionOptions = {
   startedFrom?: { sessionId: string; text: string };
 };
 
-/**
- * Fields added to a turn's `user_message` event when Quartermaster, not the
- * developer, wrote the message: the Handoff drafting instruction and its version.
- */
-export type HarnessWritten = { writtenBy: "quartermaster"; purpose: "handoff"; instructionVersion: number };
-
 /** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
 type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
 
@@ -60,6 +55,11 @@ export class Session {
   private current: AbortController | undefined;
   private phase: TurnPhase = { during: "reply" };
   private endReason: EndReason | undefined;
+  /** Whether Ctrl+C stopped the last turn that ran. */
+  private interruptedLast = false;
+  get lastTurnInterrupted(): boolean {
+    return this.interruptedLast;
+  }
 
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
@@ -146,16 +146,17 @@ export class Session {
   }
 
   /**
-   * Run one turn. Returns false when the provider reported an error. `writtenBy`
+   * Run one turn. Returns false when the provider reported an error. `marker`
    * marks a message Quartermaster wrote in place of the developer; it goes
-   * into the record only, never to the provider.
+   * into the record's `user_message` for `text` only, never to the provider.
    */
-  async turn(text: string, writtenBy?: HarnessWritten): Promise<boolean> {
+  async turn(text: string, marker?: WrittenByQuartermaster): Promise<boolean> {
     // Sent as a text part, not a bare string, so its bytes stay the same once
     // the provider's cache marker moves on from it to a newer message.
     const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
     const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: this.tools };
     let ok = true;
+    let promptRecorded = false;
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
     this.attempts.startStep();
@@ -183,7 +184,9 @@ export class Session {
       const message = event.message as Message;
       this.meter.observe(message);
       if (message.role === "user") {
-        this.record.append("user_message", { message, ...writtenBy });
+        // The turn's prompt is its first user message; only it carries the marker.
+        this.record.append("user_message", { message, ...(promptRecorded ? {} : marker) });
+        promptRecorded = true;
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
@@ -211,6 +214,7 @@ export class Session {
     }, emit, controller.signal, this.options.connection.stream));
     this.current = undefined;
     const interrupted = controller.signal.aborted;
+    this.interruptedLast = interrupted;
 
     this.messages.push(...newMessages);
     // Every response of the turn has been read for what it said about usage.

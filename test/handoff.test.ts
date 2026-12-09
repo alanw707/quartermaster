@@ -5,6 +5,7 @@ import { startFakeCopilot } from "./fake-copilot.ts";
 import { startFakeProvider, type ScriptedProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
+import { HANDOFF_INSTRUCTION_VERSION } from "../src/handoff.ts";
 
 /**
  * A Handoff on demand in `qm run` (ticket 02): `/handoff` drafts a Handoff in
@@ -108,7 +109,7 @@ for (const variant of VARIANTS) {
       expect(users[0].writtenBy).toBeUndefined();
       expect(users[1].writtenBy).toBe("quartermaster");
       expect(users[1].purpose).toBe("handoff");
-      expect(typeof users[1].instructionVersion).toBe("number");
+      expect(users[1].instructionVersion).toBe(HANDOFF_INSTRUCTION_VERSION);
 
       // The drafting turn is costed like any turn.
       expect(ofType(events, "turn_usage")).toHaveLength(2);
@@ -120,8 +121,8 @@ for (const variant of VARIANTS) {
       expect(tail).toEqual(["turn_usage", "handoff", "session_end"]);
       expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "handoff" });
 
-      // The Handoff is printed, and the choices offered.
-      expect(result.stdout).toContain("## Next steps");
+      // The Handoff itself is printed, as recorded, and the choices offered.
+      expect(result.stdout).toContain(`--- Handoff ---\n${HANDOFF}\n---`);
       expect(result.stdout).toContain("[s]tart · [q]uit");
     });
 
@@ -146,6 +147,21 @@ for (const variant of VARIANTS) {
       } finally {
         await core.stop();
       }
+    });
+
+    test("a drafting request that fails records no Handoff and leaves the session open", async () => {
+      await setUp();
+      // Only the first turn is scripted, so the fake rejects the drafting request.
+      fake.chat.script({ chunks: ["Found it."] });
+
+      const result = await box.run(variant.run, "find the widget\n/handoff\n", fake.env);
+
+      expect(result.code).toBe(0);
+      expect(result.stderr).toContain("no Handoff was drafted");
+      expect(result.stdout).not.toContain("[s]tart");
+      const events = box.records()[0]!;
+      expect(ofType(events, "handoff")).toHaveLength(0);
+      expect(ofType(events, "session_end")).toEqual([expect.objectContaining({ reason: "user_exit" })]);
     });
 
     test("quit leaves the old session ended with its Handoff unstarted, and starts no new session", async () => {

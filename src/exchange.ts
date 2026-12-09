@@ -2,6 +2,7 @@ import type { Tokens, TurnUsage } from "./cost.ts";
 import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
+import { isHandoffRequest } from "./handoff.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -44,7 +45,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           time,
           kind: "user",
           text: textOf(message.content),
-          ...(event.writtenBy === "quartermaster" && event.purpose === "handoff"
+          ...(isHandoffRequest(event)
             ? { requestedBy: "quartermaster" as const, label: HANDOFF_REQUESTED }
             : {}),
         });
