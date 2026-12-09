@@ -50,7 +50,7 @@ export class Session {
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
   /** The `handoff` settings of the config file, read once at session start. */
-  readonly handoffSettings: HandoffSettings;
+  private readonly handoffSettings: HandoffSettings;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   private readonly attempts: AttemptLog;
@@ -245,9 +245,13 @@ export class Session {
     return ok;
   }
 
-  /** The model's context limit in tokens; null when unknown, and then the automatic Handoff never fires. */
-  get contextLimit(): number | null {
-    return this.meter.contextLimit;
+  /**
+   * Whether the automatic Handoff is on in the settings but can never fire,
+   * because the model's context limit is unknown. A client says so once at
+   * session start: only an asked-for Handoff will come.
+   */
+  get handoffTriggerUnavailable(): boolean {
+    return this.handoffSettings.contextShare !== null && this.meter.contextLimit === null;
   }
 
   /**

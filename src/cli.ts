@@ -95,7 +95,7 @@ async function run(args: string[]) {
   const announce = (provider: string, model: string) => {
     console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${process.cwd()}`);
     console.error(`Record: ${session.record.path}`);
-    if (session.contextLimit === null && session.handoffSettings.contextShare !== null) {
+    if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
     }
   };

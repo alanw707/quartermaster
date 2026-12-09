@@ -39,9 +39,9 @@ export function loadHandoffSettings(): HandoffSettings {
 
 /** Why the runner asks for a Handoff on its own: the turn that reached the share, and the figures. */
 export type HandoffTrigger = {
-  by: "context_share";
   turn: number;
-  context: { tokens: number; limit: number; countedLocally?: boolean };
+  /** The turn's context, as in its `turn_usage`; the limit is always known here. */
+  context: TurnUsage["context"] & { limit: number };
   threshold: number;
 };
 
@@ -52,9 +52,9 @@ export type HandoffTrigger = {
  */
 export function handoffTrigger(settings: HandoffSettings, usage: TurnUsage): HandoffTrigger | undefined {
   const threshold = settings.contextShare;
-  const { tokens, limit, countedLocally } = usage.context;
+  const { tokens, limit } = usage.context;
   if (threshold === null || !limit || tokens / limit < threshold) return undefined;
-  return { by: "context_share", turn: usage.turn, context: { tokens, limit, ...(countedLocally ? { countedLocally } : {}) }, threshold };
+  return { turn: usage.turn, context: { ...usage.context, limit }, threshold };
 }
 
 const count = (n: number) => n.toLocaleString("en-US");

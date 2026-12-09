@@ -155,6 +155,7 @@ test("a drafting turn that fails leaves the session open, and the trigger waits 
 
 for (const [setting, why] of [
   [{ handoff: { contextShare: 80 } }, "a share over 1"],
+  [{ handoff: { contextShare: 0 } }, "a share of 0, refused as warnings.contextShare is"],
   [{ handoff: { contextShare: "0.8" } }, "a share that is a string"],
   [{ handoff: 0.8 }, "a handoff that is not an object"],
 ] as const) {
