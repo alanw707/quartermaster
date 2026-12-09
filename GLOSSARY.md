@@ -48,8 +48,12 @@ A change to **Memory** or to a **Skill** that the harness drafts from a finished
 _Avoid_: Self-edit, learning, auto-update
 
 **Handoff**:
-A document drafted at the end of a session that holds what a fresh session needs to continue the same work. A new session is created from it.
+A document that holds what a fresh session needs to continue the same work. The session's own model drafts it in a last turn, the user may edit it, and drafting it ends the session. A new session is started from it, on the same or another model.
 _Avoid_: Summary, compaction, checkpoint
+
+**Session Chain**:
+Sessions linked by **Handoffs**, each started from the one before. Cost is reported per session and per chain. Not a **Session Tree**, which is a chief and its workers.
+_Avoid_: Lineage, thread, continuation
 
 **Compaction**:
 Replacing older turns of a live session with a summary so the session can continue. The harness does not do this; it uses a **Handoff** instead.
