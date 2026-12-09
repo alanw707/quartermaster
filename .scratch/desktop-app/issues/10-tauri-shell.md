@@ -29,3 +29,5 @@
 **Not checked here (for a human, best alongside ticket 11):** running the installer and its UI, starting the installed app from the Start menu, and clicking through it (listing past sessions, running a session against a real provider) in the window itself. The installer is unsigned, so SmartScreen may warn.
 
 **Note.** If the core dies while the app is open, the window keeps the page, which shows its requests failing; the app does not restart the core.
+
+**Built in GitHub Actions** (2026-12-09, after the milestone). Developer machines need not have Rust: the `app` workflow builds `qm.exe`, the app and its installer on a Windows runner, uploads them as a run artifact, and attaches them to a GitHub release on a `v*` tag; a `ci` workflow runs the typecheck and tests on every pull request (ADR-0009, README).
