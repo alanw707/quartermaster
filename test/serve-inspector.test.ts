@@ -155,6 +155,31 @@ test("the cached prefix ends at the last leading part that fits in the cached-re
   expect(third.cache).toMatchObject({ reported: true, cachedReadTokens: 0, parts: 0, shorterThanBefore: true, cachedReadTokensBefore: 4100 });
 }, 30_000);
 
+test("when the cached-read tokens end inside a part, that part is marked partly cached with its estimated cached tokens", async () => {
+  // As in the real Copilot run: a long user message the provider cached most of, its cache ending partway through it.
+  const long = "the long message ".repeat(6000).trim();
+  fake.script(
+    { chunks: ["One."], usage: { input: 100, output: 5, cacheWrite: 9900 } },
+    { chunks: ["Two."], usage: { input: 5000, output: 5, cacheRead: 5000 } },
+  );
+  const id = await session(SONNET, `${long}\nbeta\n`);
+
+  core = await serve(box);
+  const second = await core.json(`/api/sessions/${id}/requests/2`);
+
+  const [system, tools, message, ...after] = second.parts;
+  expect(message).toMatchObject({ category: "user_message", cached: false, partlyCached: true });
+  // The two whole parts before it are cached; the rest of the 5,000 cached tokens fall in the message.
+  expect(system).toMatchObject({ cached: true, partlyCached: false, cachedTokens: system.estimatedTokens });
+  expect(tools).toMatchObject({ cached: true, partlyCached: false, cachedTokens: tools.estimatedTokens });
+  expect(message.cachedTokens).toBe(5000 - system.estimatedTokens - tools.estimatedTokens);
+  expect(message.cachedTokens).toBeGreaterThan(0);
+  expect(message.cachedTokens).toBeLessThan(message.estimatedTokens);
+  expect(after.length).toBeGreaterThan(0);
+  for (const part of after) expect(part).toMatchObject({ cached: false, partlyCached: false, cachedTokens: 0 });
+  expect(second.cache).toMatchObject({ reported: true, cachedReadTokens: 5000, parts: 2, endsAfter: 1, endsInside: { position: 2, cachedTokens: message.cachedTokens } });
+}, 30_000);
+
 test("a request that read as many cached tokens as the request before is not flagged, however the two estimated splits fall", async () => {
   fake.script(
     { chunks: ["One."], usage: { input: 100, output: 5, cacheWrite: 4000 } },

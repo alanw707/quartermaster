@@ -69,8 +69,8 @@ function apiRouter(live: LiveSessions): Router {
   addInspectorRoutes(router);
   addLiveRoutes(router, live);
   addProviderRoutes(router);
-  addRepriceRoutes(router);
-  addContextRoutes(router);
+  addRepriceRoutes(router, live);
+  addContextRoutes(router, live);
   addSuggestionRoutes(router);
   return router;
 }

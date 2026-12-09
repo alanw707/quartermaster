@@ -47,6 +47,10 @@ export type LargestPart = {
   turn: number;
   category: PartCategory;
   estimatedTokens: number;
+  /** As the Inspector marks the part: wholly cached, cached in part (the cached prefix ends inside it), and its estimated cached tokens. */
+  cached: boolean;
+  partlyCached: boolean;
+  cachedTokens: number;
   characters: number;
   /** The start of the part's text, on one line. */
   excerpt: string;
@@ -149,6 +153,9 @@ function largestParts(last: { turn: number; parts: SplitPart[] }, byTurn: { turn
       turn: addedIn(part),
       category: part.category,
       estimatedTokens: part.estimatedTokens,
+      cached: part.cached,
+      partlyCached: part.partlyCached,
+      cachedTokens: part.cachedTokens,
       characters: part.characters,
       excerpt: excerpt(part.text),
     }));

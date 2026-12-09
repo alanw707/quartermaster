@@ -1,6 +1,6 @@
 import { priceTableProviders } from "../cost.ts";
 import { pricedModels, reprice } from "../reprice.ts";
-import { listEntry } from "../sessions.ts";
+import type { LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 
@@ -12,19 +12,19 @@ import { openRecord } from "./sessions-api.ts";
  *
  * Nothing is written to the record.
  */
-export function addRepriceRoutes(router: Router): void {
+export function addRepriceRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/prices", () => json({ providers: pricedModels(priceTableProviders()) }));
 
   router.get("/api/sessions/:id/reprice", ({ params, url }) => {
     const provider = url.searchParams.get("provider");
     const model = url.searchParams.get("model");
     if (!provider || !model) throw new ApiError(400, "name the provider and model to reprice against (?provider=...&model=...)");
-    const record = openRecord(params.id!);
+    const record = openRecord(params.id!, live);
     const result = reprice(record.events, { provider, model });
     if (result.kind === "unpriced") throw new ApiError(422, result.error, { target: result.target });
     // `notice` is the repricing's own; a torn last line of the record is a note.
     return json({
-      session: listEntry(record.summary),
+      session: record.session,
       ...result,
       notes: [...(record.notice ? [record.notice] : []), ...result.notes],
     });
