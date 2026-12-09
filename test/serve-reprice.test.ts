@@ -132,6 +132,8 @@ test("a turn whose context exceeded the target's limit is flagged, and a turn wi
     { chunks: ["Huge."], usage: { input: 210000, output: 100 } },
     failure({ status: 400, errorType: "invalid_request_error", errorMessage: "rejected" }),
   );
+  // Past the window, the automatic Handoff would draft after turn 2 and take the third reply.
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ handoff: { contextShare: null } }));
   const id = await session(SONNET, "small\nhuge\nrejected\n");
   core = await serve(box);
 

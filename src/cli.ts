@@ -11,6 +11,7 @@ import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
 import { requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
+import { describeTrigger } from "./handoff-settings.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
@@ -94,8 +95,44 @@ async function run(args: string[]) {
   const announce = (provider: string, model: string) => {
     console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${process.cwd()}`);
     console.error(`Record: ${session.record.path}`);
+    if (session.contextLimit === null && session.handoffSettings.contextShare !== null) {
+      console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
+    }
   };
   announce(provider, values.model);
+
+  /**
+   * Draft a Handoff and, if the developer says so, start a new session from
+   * it. `quit` when they leave; `carry_on` when no Handoff was drafted or a
+   * new session was started, whose first turn has run.
+   */
+  const handOff = async (): Promise<"quit" | "carry_on"> => {
+    const request = await requestHandoff(session);
+    if (!request.ok) {
+      console.error(`qm: no Handoff was drafted (${NO_HANDOFF[request.reason]}); the session carries on.`);
+      return "carry_on";
+    }
+    const { handoff } = request;
+    // The session has ended: Ctrl+C from here on is the default, which quits.
+    interrupts.stop();
+    // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
+    process.stdout.write(`\n--- Handoff ---\n${handoff.text}\n---\n`);
+    console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
+    if (!(await chooseStart(input))) return "quit";
+    let started;
+    try {
+      started = await startFromHandoff(handoff, { onEvent, readAnswer });
+    } catch (error) {
+      if (error instanceof GatewayError) fail(error.message);
+      throw error;
+    }
+    session = started.session;
+    interrupts = handleInterrupts(session, say);
+    announce(handoff.provider, handoff.model);
+    console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
+    await started.firstTurn;
+    return "carry_on";
+  };
 
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await input.next(); line !== undefined; line = await input.next()) {
@@ -103,32 +140,15 @@ async function run(args: string[]) {
     const text = line.trim();
     if (text === "/exit") break;
     if (text === "/handoff") {
-      const request = await requestHandoff(session);
-      if (!request.ok) {
-        console.error(`qm: no Handoff was drafted (${NO_HANDOFF[request.reason]}); the session carries on.`);
-      } else {
-        const { handoff } = request;
-        // The session has ended: Ctrl+C from here on is the default, which quits.
-        interrupts.stop();
-        // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
-        process.stdout.write(`\n--- Handoff ---\n${handoff.text}\n---\n`);
-        console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
-        if (!(await chooseStart(input))) return;
-        let started;
-        try {
-          started = await startFromHandoff(handoff, { onEvent, readAnswer });
-        } catch (error) {
-          if (error instanceof GatewayError) fail(error.message);
-          throw error;
-        }
-        session = started.session;
-        interrupts = handleInterrupts(session, say);
-        announce(handoff.provider, handoff.model);
-        console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
-        await started.firstTurn;
-      }
+      if ((await handOff()) === "quit") return;
     } else if (text) {
       await session.turn(text);
+    }
+    // The automatic trigger, between turns only: the last turn ended at or past
+    // handoff.contextShare. A new session's first turn can reach it too.
+    for (let due = session.handoffDue; due; due = session.handoffDue) {
+      console.error(`qm: ${describeTrigger(due)}: drafting a Handoff.`);
+      if ((await handOff()) === "quit") return;
     }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }

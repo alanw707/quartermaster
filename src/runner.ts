@@ -13,6 +13,7 @@ import type { InterruptOutcome } from "./interrupt.ts";
 import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
+import { handoffTrigger, loadHandoffSettings, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -48,6 +49,10 @@ export class Session {
   private readonly toolOutputCap: number;
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
+  /** The `handoff` settings of the config file, read once at session start. */
+  readonly handoffSettings: HandoffSettings;
+  /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
+  private due: HandoffTrigger | undefined;
   private readonly attempts: AttemptLog;
   private readonly responses: { settled(): Promise<void>; within<T>(work: () => T): T };
   private turns = 0;
@@ -75,6 +80,7 @@ export class Session {
       contextLimit: connection.contextLimit?.tokens,
     });
     this.warnings = new TurnWarnings();
+    this.handoffSettings = loadHandoffSettings();
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
       sessionId: this.record.sessionId,
@@ -226,6 +232,9 @@ export class Session {
       this.record.append("warning", warning);
       this.emit({ type: "warning", warning });
     }
+    // Judged only here, once the turn has ended: never between its tool calls.
+    // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
+    this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage);
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns });
     } else if (!ok) {
@@ -234,6 +243,21 @@ export class Session {
     }
     this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted });
     return ok;
+  }
+
+  /** The model's context limit in tokens; null when unknown, and then the automatic Handoff never fires. */
+  get contextLimit(): number | null {
+    return this.meter.contextLimit;
+  }
+
+  /**
+   * The automatic trigger: set when the last turn ended at or past
+   * `handoff.contextShare` of a known context limit. A client checks it after
+   * each turn and, when set, requests a Handoff before reading the next message.
+   * Cleared by the next turn, including the drafting turn itself.
+   */
+  get handoffDue(): HandoffTrigger | undefined {
+    return this.ended ? undefined : this.due;
   }
 
   /** The text of the model's last reply in the session, or undefined before any reply. */
