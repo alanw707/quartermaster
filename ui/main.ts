@@ -13,6 +13,7 @@ import { el, link, table } from "./dom.ts";
 import { contextView } from "./context.ts";
 import { requestsSection, type Nav } from "./inspector.ts";
 import { showLive, showNewSession } from "./live.ts";
+import { handoffSection } from "./handoff.ts";
 import { repricingView } from "./reprice.ts";
 import { suggestionsView } from "./suggestions.ts";
 
@@ -40,7 +41,7 @@ const when = (iso: string | undefined) => (iso ? iso.replace("T", " ").slice(0, 
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** A link to a session: its live view when this core is running it, else the past-session view. */
-function sessionLink(id: string, status?: string): HTMLAnchorElement {
+export function sessionLink(id: string, status?: string): HTMLAnchorElement {
   return link(id, () => run(() => (status === "running" ? showLive(id) : showSession(id))));
 }
 
@@ -74,7 +75,8 @@ async function showSessions(): Promise<void> {
 export function exchangeItem(item: any): HTMLElement {
   switch (item.kind) {
     case "user":
-      return el("div", { class: "item user" }, el("div", { class: "who" }, "you"), el("pre", {}, item.text));
+      // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
+      return el("div", { class: `item user${item.requestedBy ? " quartermaster" : ""}` }, el("div", { class: "who" }, item.label ?? "you"), el("pre", {}, item.text));
     case "reply":
       return el(
         "div",
@@ -114,10 +116,11 @@ export function exchangeItem(item: any): HTMLElement {
 }
 
 async function showSession(id: string): Promise<void> {
-  const [body, cost, chain, requests] = await Promise.all([
+  const [body, cost, chain, handoff, requests] = await Promise.all([
     api(`/api/sessions/${encodeURIComponent(id)}`),
     api(`/api/sessions/${encodeURIComponent(id)}/cost`),
     api(`/api/sessions/${encodeURIComponent(id)}/chain`),
+    api(`/api/sessions/${encodeURIComponent(id)}/handoff`).then((read) => handoffSection(read.handoff)),
     requestsSection(id, nav),
   ]);
   const s = body.session;
@@ -134,6 +137,8 @@ async function showSession(id: string): Promise<void> {
     el("p", {}, link("Reprice", () => run(async () => show(...(await repricingView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
     ...chainSection(chain),
+    // Beside the chain: the session's Handoff, with a start when none has started from it.
+    ...handoff,
     el("p", {}, link("Context usage", () => run(async () => show(...(await contextView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     ...requests,
     el("h3", {}, "Exchange"),

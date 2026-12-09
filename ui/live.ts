@@ -9,17 +9,18 @@
 import { api, post, stream } from "./api.ts";
 import { el } from "./dom.ts";
 import { exchangeItem, onLeave, run, show } from "./main.ts";
+import { draftingChoices, handoffPanel, NO_HANDOFF } from "./handoff.ts";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-function field(label: string, control: HTMLElement): HTMLElement {
+export function field(label: string, control: HTMLElement): HTMLElement {
   const id = `field-${label.toLowerCase().replace(/\W+/g, "-")}`;
   control.id = id;
   return el("p", { class: "field" }, el("label", { for: id }, label), control);
 }
 
 /** A paragraph for problems, hidden while empty, and the function that shows one (or clears it with undefined). */
-function problemLine(): { problem: HTMLElement; say: (text: string | undefined) => void } {
+export function problemLine(): { problem: HTMLElement; say: (text: string | undefined) => void } {
   const problem = el("p", { class: "error", role: "alert", hidden: "" });
   const say = (text: string | undefined) => {
     problem.textContent = text ?? "";
@@ -31,7 +32,16 @@ function problemLine(): { problem: HTMLElement; say: (text: string | undefined) 
 /** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
 const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
 
-export async function showNewSession(): Promise<void> {
+/** The settings a session starts with, as a client gives them. */
+export type StartSettings = { provider: string; model: string; cwd: string; permissionLevel: string };
+
+/**
+ * The provider, model, project folder and permission level fields, shared by
+ * the new-session form and the Handoff panel. The model list is the
+ * provider's, each with its context limit. With `defaults`, each field starts
+ * at its value.
+ */
+export async function settingsFields(say: (text: string | undefined) => void, defaults?: StartSettings): Promise<{ fields: HTMLElement[]; values(): StartSettings }> {
   const { providers } = await api("/api/providers");
   const provider = el("select", { name: "provider" }, el("option", { value: "" }, "choose a provider"), ...providers.map((p: any) => el("option", { value: p.name }, p.name)));
   const model = el("select", { name: "model", required: "" });
@@ -42,9 +52,8 @@ export async function showNewSession(): Promise<void> {
     el("option", { value: "ask" }, "ask: before every write, edit and command"),
     el("option", { value: "allow-edits" }, "allow-edits: writes and edits go ahead, commands still ask"),
   );
-  const { problem, say } = problemLine();
 
-  provider.addEventListener("change", async () => {
+  const listModels = async (chosen?: string) => {
     model.replaceChildren();
     say(undefined);
     if (!provider.value) return;
@@ -59,23 +68,34 @@ export async function showNewSession(): Promise<void> {
       // A missing login names the command that logs in.
       say((error as Error).message);
     }
-  });
+    if (chosen) {
+      // A model the listing leaves out (such as a hidden one) is still the session's to keep.
+      if (![...model.options].some((option) => option.value === chosen)) model.append(el("option", { value: chosen }, chosen));
+      model.value = chosen;
+    }
+  };
+  provider.addEventListener("change", () => listModels());
+  if (defaults) {
+    provider.value = defaults.provider;
+    folder.value = defaults.cwd;
+    level.value = defaults.permissionLevel;
+    await listModels(defaults.model);
+  }
+  return {
+    fields: [field("Provider", provider), field("Model", model), field("Project folder", folder), field("Permissions", level)],
+    values: () => ({ provider: provider.value, model: model.value, cwd: folder.value.trim(), permissionLevel: level.value }),
+  };
+}
 
-  const form = el(
-    "form",
-    { id: "new-session-form" },
-    field("Provider", provider),
-    field("Model", model),
-    field("Project folder", folder),
-    field("Permissions", level),
-    el("p", {}, el("button", { type: "submit" }, "Start")),
-    problem,
-  );
+export async function showNewSession(): Promise<void> {
+  const { problem, say } = problemLine();
+  const settings = await settingsFields(say);
+  const form = el("form", { id: "new-session-form" }, ...settings.fields, el("p", {}, el("button", { type: "submit" }, "Start")), problem);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     say(undefined);
     try {
-      const started = await post("/api/sessions", { provider: provider.value, model: model.value, cwd: folder.value.trim(), permissionLevel: level.value });
+      const started = await post("/api/sessions", settings.values());
       run(() => showLive(started.id));
     } catch (error) {
       say((error as Error).message);
@@ -93,8 +113,11 @@ export async function showLive(id: string): Promise<void> {
   const send = el("button", { type: "submit" }, "Send");
   const interrupt = el("button", { type: "button", disabled: "" }, "Interrupt");
   const end = el("button", { type: "button" }, "End session");
+  const handOff = el("button", { type: "button" }, "Hand off");
   const { problem, say } = problemLine();
-  const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", interrupt, " ", end), problem);
+  const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", interrupt, " ", handOff, " ", end), problem);
+  /** Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */
+  const handoffArea = el("div", { id: "handoff" });
   const base = `/api/sessions/${encodeURIComponent(id)}`;
 
   /** The allow and deny buttons of each prompt still waiting, by tool call id. */
@@ -126,7 +149,13 @@ export async function showLive(id: string): Promise<void> {
   const line = (cls: string, text: string) => add(el("div", { class: `item ${cls}` }, el("pre", {}, text)));
   const setBusy = (busy: boolean) => {
     send.disabled = busy;
+    handOff.disabled = busy;
     interrupt.disabled = !busy;
+  };
+  /** The retry and rules choices after a drafting failure, at most one at a time. */
+  const offerChoices = (failure: { reason: string; error?: string }) => {
+    log.querySelector("#drafting-choices")?.remove();
+    add(draftingChoices(id, failure, say));
   };
 
   const onEvent = (event: any) => {
@@ -137,8 +166,12 @@ export async function showLive(id: string): Promise<void> {
     }
     switch (event.type) {
       case "stream_opened":
+        // The exchange so far, as the stream opened: nothing said since the view was fetched is missed.
+        log.replaceChildren(...event.exchange.map(exchangeItem));
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) ask(event.session.permission);
+        // A drafting failure still waiting for the developer's choice.
+        if (event.session.handoff?.state === "failed") offerChoices(event.session.handoff);
         return setBusy(event.session.busy);
       case "text_delta":
         if (!reply) {
@@ -167,6 +200,28 @@ export async function showLive(id: string): Promise<void> {
         return line("failure", cliLine(event));
       case "turn_ended":
         return setBusy(false);
+      case "handoff_drafting":
+        setBusy(true);
+        if (event.trigger) line("meta", `${event.trigger}: drafting a Handoff.`);
+        // The drafting message, Quartermaster's and not the developer's.
+        return add(exchangeItem({ kind: "user", text: event.text, requestedBy: "quartermaster", label: event.label }));
+      case "handoff_not_drafted":
+        if (event.reason === "interrupted") return line("warning", `no Handoff was drafted (${NO_HANDOFF.interrupted}); the session carries on.`);
+        return offerChoices(event);
+      case "handoff_ready":
+        log.querySelector("#drafting-choices")?.remove();
+        line("meta", event.handoff.drafted === "rules" ? "Handoff built by fixed rules from the record." : "Handoff drafted.");
+        handoffPanel(event.handoff).then(
+          (panel) => {
+            handoffArea.replaceChildren(panel);
+            panel.scrollIntoView({ block: "start" });
+          },
+          (error) => say((error as Error).message),
+        );
+        return;
+      case "handoff_started":
+        // Auto-continue (ticket 06) started the next session: follow it.
+        return run(() => showLive(event.startedSessionId));
       case "session_ended":
         composer.remove();
         return line("meta", `session ended (${event.reason})`);
@@ -199,6 +254,16 @@ export async function showLive(id: string): Promise<void> {
       say((error as Error).message);
     }
   });
+  handOff.addEventListener("click", async () => {
+    say(undefined);
+    setBusy(true);
+    try {
+      await post(`${base}/handoff`, {});
+    } catch (error) {
+      setBusy(false);
+      say((error as Error).message);
+    }
+  });
   end.addEventListener("click", async () => {
     try {
       await post(`${base}/end`, {});
@@ -212,6 +277,7 @@ export async function showLive(id: string): Promise<void> {
     el("p", { class: "facts" }, `${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${s.status}`),
     log,
     composer,
+    handoffArea,
   );
 
   if (s.status !== "running") {
