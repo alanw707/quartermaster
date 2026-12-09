@@ -81,6 +81,11 @@ export function handoffTrigger(settings: HandoffSettings, usage: TurnUsage): Han
 
 const count = (n: number) => n.toLocaleString("en-US");
 
+/** How a client says auto-continue reached `handoff.autoContinueLimit` and the Handoff waits; `qm run` adds "qm: ". */
+export function describeAutoContinueStop(limit: number): string {
+  return `auto-continue stopped after ${limit} automatic Handoff${limit === 1 ? "" : "s"} in a row, the limit set by handoff.autoContinueLimit; the Handoff waits for you.`;
+}
+
 /** How a client says the trigger fired, with the figure: `turn 2 context is … at or past handoff.contextShare of 80%`. */
 export function describeTrigger(trigger: HandoffTrigger): string {
   const { tokens, limit, countedLocally } = trigger.context;

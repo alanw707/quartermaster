@@ -57,6 +57,8 @@ Other details:
 
 ### For ticket 06 (auto-continue)
 
+**Connected 2026-12-09 on `milestone-3-handoffs`.** `LiveSession.draft` reads `session.autoContinueDecision` before drafting an automatic Handoff. With no hook, `LiveSessions` uses `followDecision`, so `qm serve` needs no wiring: `start` starts at once with `autoContinueCount`; `limit` sends `auto_continue_stopped` `{ limit, text }`, in `qm run`'s words (`describeAutoContinueStop`), which the page shows beside the waiting Handoff; `wait` waits. The hook now also gets the decision. A typed message resets the count through `session.turn`. Tests: `test/live-auto-continue.test.ts`. The notes below are as ticket 07 left them.
+
 The serve side has a seam: `new LiveSessions({ autoContinue })` with `AutoContinue = (handoff, trigger) => HandoffChoices | undefined`.
 
 - It is called only after an automatic Handoff, and not when the developer ended the session during drafting.

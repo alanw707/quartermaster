@@ -10,7 +10,7 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session, type AutoContinue } from "./runner.ts";
-import { describeTrigger } from "./handoff-settings.ts";
+import { describeAutoContinueStop, describeTrigger } from "./handoff-settings.ts";
 import {
   buildHandoffByRules,
   HandoffAlreadyStarted,
@@ -221,9 +221,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     if (auto.do === "start") {
       console.error(`qm: auto-continue: starting a new session from the Handoff (${auto.count} of ${auto.limit} in a row).`);
     } else if (auto.do === "limit") {
-      console.error(
-        `qm: auto-continue stopped after ${auto.limit} automatic Handoff${auto.limit === 1 ? "" : "s"} in a row, the limit set by handoff.autoContinueLimit; the Handoff waits for you.`,
-      );
+      console.error(`qm: ${describeAutoContinueStop(auto.limit)}`);
     }
     return (await offerStart(handoff, auto.do === "start" ? auto.count : undefined)) ? "carry_on" : "quit";
   };

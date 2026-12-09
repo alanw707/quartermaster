@@ -229,6 +229,9 @@ export async function showLive(id: string): Promise<void> {
       case "handoff_started":
         // Auto-continue (ticket 06) started the next session: follow it.
         return run(() => showLive(event.startedSessionId));
+      case "auto_continue_stopped":
+        // Beside the Handoff's panel, which waits for the developer.
+        return line("warning", event.text);
       case "session_ended":
         composer.remove();
         return line("meta", `session ended (${event.reason})`);

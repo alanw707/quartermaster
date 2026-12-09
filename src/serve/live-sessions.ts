@@ -1,7 +1,7 @@
 import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
 import type { Connection, ProviderName } from "../gateway.ts";
-import { describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
+import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
 import {
   buildHandoffByRules,
   HANDOFF_INSTRUCTION,
@@ -11,7 +11,7 @@ import {
   type StartFromHandoff,
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
-import { Session } from "../runner.ts";
+import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -45,7 +45,9 @@ export type HandoffEvent =
    */
   | { type: "handoff_ready"; handoff: HandoffView; contextLimit?: true }
   /** Auto-continue started a session from the Handoff at once (ticket 06), before `session_ended`. */
-  | { type: "handoff_started"; startedSessionId: string; auto: true };
+  | { type: "handoff_started"; startedSessionId: string; auto: true }
+  /** Auto-continue is on but reached `handoff.autoContinueLimit`: the Handoff waits for the developer. `text` is what `qm run` says. */
+  | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
 export type StreamEvent = RunnerEvent | HandoffEvent | { type: "session_ended"; reason: EndReason };
@@ -62,12 +64,18 @@ export type StartOptions = {
 export type HandoffChoices = Omit<StartFromHandoff, "onEvent" | "readAnswer">;
 
 /**
- * Ticket 06's seam: whether an automatic Handoff starts its new session at
- * once. Called once the Handoff is recorded; returns the choices to start
- * with (`{}` for the old session's settings) or undefined to wait for the
- * developer, as `qm run` waits.
+ * Whether an automatic Handoff starts its new session at once. Called once
+ * the Handoff is recorded, when the session's `autoContinueDecision` (ticket
+ * 06, read before drafting) is not `limit`; returns the choices to start with
+ * (`{}` for the old session's settings) or undefined to wait for the
+ * developer, as `qm run` waits. `qm serve` uses `followDecision`; tests may
+ * pass their own.
  */
-export type AutoContinue = (handoff: Handoff, trigger: HandoffTrigger) => HandoffChoices | undefined;
+export type AutoContinue = (handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision) => HandoffChoices | undefined;
+
+/** `qm serve`'s auto-continue, as `qm run`'s: start when the session's decision says so, carrying the count. */
+export const followDecision: AutoContinue = (_handoff, _trigger, decision) =>
+  decision.do === "start" ? { autoContinueCount: decision.count } : undefined;
 
 /** A message sent to a session that has ended. The API answers 409. */
 export class SessionEnded extends Error {}
@@ -246,6 +254,8 @@ export class LiveSession {
   private async draft(trigger?: HandoffTrigger): Promise<void> {
     this.handoff = { state: "drafting" };
     this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: HANDOFF_INSTRUCTION, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
+    // Read before drafting, as `qm run` does; the drafting turn does not change the count.
+    const decision = trigger ? this.session.autoContinueDecision : undefined;
     let result;
     try {
       result = await requestHandoff(this.session);
@@ -267,8 +277,14 @@ export class LiveSession {
     // Ended at the context limit with no question asked: a Handoff by fixed rules from `requestHandoff` itself.
     this.handedOff(result.handoff, result.handoff.drafted === "rules");
     // Only an automatic Handoff auto-continues, and not once the developer has ended the session meanwhile.
-    const started = trigger && this.ended === "handoff" ? await this.owner.continueFrom(result.handoff, trigger) : undefined;
-    if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
+    if (trigger && decision && this.ended === "handoff") {
+      if (decision.do === "limit") {
+        this.broadcast({ type: "auto_continue_stopped", limit: decision.limit, text: describeAutoContinueStop(decision.limit) });
+      } else {
+        const started = await this.owner.continueFrom(result.handoff, trigger, decision);
+        if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
+      }
+    }
     this.close("handoff");
   }
 
@@ -390,8 +406,8 @@ export class LiveSessions {
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
-  async continueFrom(handoff: Handoff, trigger: HandoffTrigger): Promise<LiveSession | undefined> {
-    const choices = this.options.autoContinue?.(handoff, trigger);
+  async continueFrom(handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision): Promise<LiveSession | undefined> {
+    const choices = (this.options.autoContinue ?? followDecision)(handoff, trigger, decision);
     if (!choices) return undefined;
     try {
       return await this.startFromHandoff(handoff, choices);
