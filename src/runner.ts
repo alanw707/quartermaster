@@ -31,7 +31,15 @@ export type SessionOptions = {
   permissionLevel?: PermissionLevel;
   /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** The Handoff this session starts from, recorded as `started_from` right after `session_start` (ADR-0002). */
+  startedFrom?: { sessionId: string; text: string };
 };
+
+/**
+ * Fields added to a turn's `user_message` event when Quartermaster, not the
+ * developer, wrote the message: the Handoff drafting instruction and its version.
+ */
+export type HarnessWritten = { writtenBy: "quartermaster"; purpose: "handoff"; instructionVersion: number };
 
 /** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
 type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
@@ -51,6 +59,7 @@ export class Session {
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
   private phase: TurnPhase = { during: "reply" };
+  private endReason: EndReason | undefined;
 
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
@@ -81,6 +90,9 @@ export class Session {
       permissionLevel: this.permissionLevel,
       shell: shellProgram(),
     });
+    if (options.startedFrom) {
+      this.record.append("started_from", { sessionId: options.startedFrom.sessionId, text: options.startedFrom.text });
+    }
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
     // Failed attempts and retries are recorded too, each retry as a request of its own.
@@ -133,8 +145,12 @@ export class Session {
     return "interrupted";
   }
 
-  /** Run one turn. Returns false when the provider reported an error. */
-  async turn(text: string): Promise<boolean> {
+  /**
+   * Run one turn. Returns false when the provider reported an error. `writtenBy`
+   * marks a message Quartermaster wrote in place of the developer; it goes
+   * into the record only, never to the provider.
+   */
+  async turn(text: string, writtenBy?: HarnessWritten): Promise<boolean> {
     // Sent as a text part, not a bare string, so its bytes stay the same once
     // the provider's cache marker moves on from it to a newer message.
     const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
@@ -167,7 +183,7 @@ export class Session {
       const message = event.message as Message;
       this.meter.observe(message);
       if (message.role === "user") {
-        this.record.append("user_message", { message });
+        this.record.append("user_message", { message, ...writtenBy });
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
@@ -216,7 +232,21 @@ export class Session {
     return ok;
   }
 
+  /** The text of the model's last reply in the session, or undefined before any reply. */
+  lastReply(): string | undefined {
+    const last = this.messages.findLast((message) => (message as Message).role === "assistant") as Message | undefined;
+    return last ? textOf(last.content) : undefined;
+  }
+
+  /** Whether `session_end` has been written. */
+  get ended(): boolean {
+    return this.endReason !== undefined;
+  }
+
+  /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
   end(reason: EndReason): void {
+    if (this.endReason) return;
+    this.endReason = reason;
     this.record.append("session_end", { reason });
   }
 }

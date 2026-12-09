@@ -10,6 +10,8 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
+import { requestHandoff, startFromHandoff } from "./handoff.ts";
+import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
@@ -84,27 +86,59 @@ async function run(args: string[]) {
 
   // One reader for turns and permission answers, so neither takes the other's line.
   const input = new LineReader();
-  const session = new Session({
-    connection,
-    cwd: process.cwd(),
-    onEvent: (event) => printEvent(event, (text) => process.stdout.write(text), (text) => process.stderr.write(text)),
-    toolOutputCap,
-    permissionLevel,
-    readAnswer: (signal) => input.next(signal),
-  });
-  const interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
-  console.error(`Session ${session.record.sessionId} (${provider}, ${values.model}) in ${process.cwd()}`);
-  console.error(`Record: ${session.record.path}`);
+  const onEvent = (event: RunnerEvent) => printEvent(event, (text) => process.stdout.write(text), (text) => process.stderr.write(text));
+  const readAnswer = (signal?: AbortSignal) => input.next(signal);
+  let session = new Session({ connection, cwd: process.cwd(), onEvent, toolOutputCap, permissionLevel, readAnswer });
+  let interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
+  const announce = (provider: string, model: string) => {
+    console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${process.cwd()}`);
+    console.error(`Record: ${session.record.path}`);
+  };
+  announce(provider, values.model);
 
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await input.next(); line !== undefined; line = await input.next()) {
     interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
-    if (text) await session.turn(text);
+    if (text === "/handoff") {
+      const handoff = await requestHandoff(session);
+      if (!handoff) {
+        console.error("qm: no Handoff was drafted; the session carries on.");
+      } else {
+        // The session has ended: Ctrl+C from here on is the default, which quits.
+        interrupts.stop();
+        console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
+        if (!(await chooseStart(input))) return;
+        let started;
+        try {
+          started = await startFromHandoff(handoff, { onEvent, readAnswer });
+        } catch (error) {
+          if (error instanceof GatewayError) fail(error.message);
+          throw error;
+        }
+        session = started.session;
+        interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
+        announce(handoff.provider, handoff.model);
+        console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
+        await started.firstTurn;
+      }
+    } else if (text) {
+      await session.turn(text);
+    }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }
   session.end("user_exit");
+}
+
+/** After a Handoff: `[s]tart · [q]uit`. True to start; quit, or input ending, is false. */
+async function chooseStart(input: LineReader): Promise<boolean> {
+  while (true) {
+    process.stdout.write("\n[s]tart · [q]uit ");
+    const answer = (await input.next())?.trim().toLowerCase();
+    if (answer === undefined || answer === "q" || answer === "quit") return false;
+    if (answer === "s" || answer === "start") return true;
+  }
 }
 
 const [command, ...rest] = process.argv.slice(2);
