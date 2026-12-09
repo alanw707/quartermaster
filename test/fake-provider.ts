@@ -37,10 +37,30 @@ export type Script = {
   drop?: boolean;
   /** Close the connection after the chunks have been sent, before the reply ends. */
   dropMidStream?: boolean;
+  /**
+   * Fail as the request's wire does when the request is larger than the
+   * model's context window. See `contextOverflow` for each shape.
+   */
+  overflow?: boolean;
 };
 
 /** A script that fails instead of replying. */
 export const failure = (fields: Omit<Script, "chunks">): Script => ({ chunks: [], ...fields });
+
+/**
+ * A script that fails at the context limit, in the shape the request's wire
+ * gives (matched to what each real service is known to send; ticket 10
+ * records the real ones):
+ *   - Anthropic messages (`/v1/messages`): 400 `invalid_request_error`,
+ *     "prompt is too long: N tokens > M maximum".
+ *   - Copilot (`/chat/completions`, `/responses`): 400 with
+ *     `code: "model_max_prompt_tokens_exceeded"`, "prompt token count of N
+ *     exceeds the limit of M".
+ *   - Codex (`/codex/responses`): a 200 stream whose `response.failed` event
+ *     carries `code: "context_length_exceeded"`, "Your input exceeds the
+ *     context window of this model."
+ */
+export const contextOverflow = (): Script => ({ chunks: [], overflow: true });
 
 export type ReceivedRequest = {
   path: string;
@@ -99,6 +119,21 @@ export function scriptedProvider(): ScriptedProvider {
     if (script.status) {
       const headers: Record<string, string> = script.retryAfter ? { "retry-after": script.retryAfter } : {};
       return Response.json(errorBody(script.errorType ?? "api_error", script.errorMessage ?? "fake provider error"), { status: script.status, headers });
+    }
+    if (script.overflow) {
+      if (url.pathname === ANTHROPIC_PATH) {
+        return Response.json(errorBody("invalid_request_error", "prompt is too long: 213462 tokens > 200000 maximum"), { status: 400 });
+      }
+      if (url.pathname === CODEX_RESPONSES_PATH) {
+        const id = `resp_fake_${requests.length}`;
+        const error = { code: "context_length_exceeded", message: "Your input exceeds the context window of this model. Please adjust your input and try again." };
+        const stream = dataLine({ type: "response.created", response: { id, status: "in_progress" } }) + dataLine({ type: "response.failed", response: { id, status: "failed", error } });
+        return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+      }
+      return Response.json(
+        { error: { message: "prompt token count of 140213 exceeds the limit of 128000", code: "model_max_prompt_tokens_exceeded" } },
+        { status: 400 },
+      );
     }
     if (script.drop) return new Response(new ReadableStream({ start: (controller) => controller.error(new Error("fake provider: dropped")) }));
 

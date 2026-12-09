@@ -48,7 +48,7 @@ A change to **Memory** or to a **Skill** that the harness drafts from a finished
 _Avoid_: Self-edit, learning, auto-update
 
 **Handoff**:
-A document that holds what a fresh session needs to continue the same work. The session's own model drafts it in a last turn, the user may edit it, and drafting it ends the session. A new session is started from it, on the same or another model.
+A document that holds what a fresh session needs to continue the same work. The session's own model drafts it in a last turn (when drafting fails, it is built from the record by fixed rules and marked rule-built), the user may edit it, and drafting it ends the session. A new session is started from it, on the same or another model.
 _Avoid_: Summary, compaction, checkpoint
 
 **Session Chain**:

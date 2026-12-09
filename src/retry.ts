@@ -140,7 +140,14 @@ export interface AttemptReporter {
 
 const PASSING_STATUS = (status: number) => status === 408 || status === 409 || status === 429 || status >= 500;
 const UNREACHABLE = new Set(["ECONNREFUSED", "ConnectionRefused", "FailedToOpenSocket", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UnableToConnect"]);
-const CONTEXT_TOO_LONG = /prompt is too long|context window|context length|maximum context|too many (input )?tokens|request_too_large/i;
+/**
+ * A rejection at the context limit, read from the error type, code and
+ * message: Anthropic's "prompt is too long", OpenAI's `context_length_exceeded`
+ * and "exceeds the context window", Copilot's `model_max_prompt_tokens_exceeded`
+ * and "prompt token count of N exceeds the limit of M".
+ */
+const CONTEXT_TOO_LONG =
+  /prompt is too long|context window|context[ _]length|maximum context|too many (input )?tokens|request_too_large|max_prompt_tokens_exceeded|prompt token count of \d+ exceeds the limit of \d+/i;
 
 function oneLine(text: string, max = 300): string {
   // Bun's network errors end with a hint about its own fetch options; it is noise here.
@@ -187,7 +194,7 @@ async function fromResponse(response: Response, host: string): Promise<Failure> 
     code: null,
     retryable: PASSING_STATUS(status),
     sent: true,
-    contextTooLong: (status === 400 || status === 413) && CONTEXT_TOO_LONG.test(`${errorType} ${message}`),
+    contextTooLong: (status === 400 || status === 413) && CONTEXT_TOO_LONG.test(`${errorType} ${errorCode} ${message}`),
     host,
     retryAfterMs: retryAfter(response.headers),
     errorCode,

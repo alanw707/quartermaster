@@ -1,5 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
+import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
 import type { RunnerEventListener } from "./events.ts";
+import { textOf } from "./message-text.ts";
 import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
@@ -78,16 +80,24 @@ export type Handoff = {
 };
 
 /**
- * What asking for a Handoff came to. Without one, nothing more was recorded
- * and the session is still open; `reason` says why, so a client can offer
- * what fits (ticket 05: the rule-built fallback, retry, or carry on).
+ * What asking for a Handoff came to.
+ *
+ * With `ok: true` the session has ended with its Handoff. `handoff.drafted`
+ * is `"rules"` when the drafting request failed at the context limit and the
+ * Handoff was built by fixed rules in its place.
+ *
+ * Without one, nothing more was recorded and the session is still open;
+ * `reason` says why, so a client can offer what fits. After `failed` or `no_text` that is
+ * retrying (`requestHandoff` again) or `buildHandoffByRules`; `error` is the
+ * provider's reason, after any retries.
  */
 export type HandoffRequest =
   | { ok: true; handoff: Handoff }
+  | { ok: false; reason: "failed"; error: string }
   | {
       ok: false;
-      /** The drafting request failed (`failed`), Ctrl+C stopped the turn (`interrupted`), or the reply had no text (`no_text`). */
-      reason: "failed" | "interrupted" | "no_text";
+      /** Ctrl+C stopped the drafting turn (`interrupted`), or its reply had no text (`no_text`). */
+      reason: "interrupted" | "no_text";
     };
 
 /**
@@ -95,19 +105,126 @@ export type HandoffRequest =
  * turn of the session (streamed, costed, warned about, its request recorded),
  * its message marked as written by Quartermaster. When the turn gives a reply,
  * the record gets `handoff` and then `session_end` `"handoff"`, and the
- * Handoff is returned as read back from the record.
+ * Handoff is returned as read back from the record. When the drafting request
+ * fails at the context limit, the Handoff is built by fixed rules instead.
  */
 export async function requestHandoff(session: Session): Promise<HandoffRequest> {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
   const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instructionVersion: HANDOFF_INSTRUCTION_VERSION };
   const ok = await session.turn(HANDOFF_INSTRUCTION, marker);
   if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
-  if (!ok) return { ok: false, reason: "failed" };
+  if (!ok) {
+    const failure = draftingFailure(readEvents(session.record.path));
+    if (failure.contextLimit) return { ok: true, handoff: buildHandoffByRules(session) };
+    return { ok: false, reason: "failed", error: failure.error };
+  }
   const text = session.lastReply()?.trim();
   if (!text) return { ok: false, reason: "no_text" };
-  session.record.append("handoff", { text, drafted: "model", instructionVersion: HANDOFF_INSTRUCTION_VERSION });
+  return { ok: true, handoff: endWithHandoff(session, text, "model") };
+}
+
+/**
+ * Build a running session's Handoff by fixed rules (`ruleBuiltHandoff`) and
+ * end the session with it, as `requestHandoff` does with a drafted one. For a
+ * client whose developer chose this after a drafting failure.
+ */
+export function buildHandoffByRules(session: Session): Handoff {
+  if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be built`);
+  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path)), "rules");
+}
+
+function endWithHandoff(session: Session, text: string, drafted: Drafted): Handoff {
+  session.record.append("handoff", { text, drafted, instructionVersion: HANDOFF_INSTRUCTION_VERSION });
   session.end("handoff");
-  return { ok: true, handoff: handoffOf(readEvents(session.record.path))! };
+  return handoffOf(readEvents(session.record.path))!;
+}
+
+/** The tools whose successful calls count as files written or edited. */
+const WRITING_TOOLS = new Set(["write", "edit"]);
+
+/**
+ * A Handoff built from a record by fixed rules, in the drafting instruction's
+ * sections: Goal is the first message the developer wrote (in a session
+ * started from a Handoff, that Handoff's Goal); Done so far the model's last
+ * whole reply; Files involved each file a `write` or `edit` call changed,
+ * once, in the order first touched. Drafting turns count for none of them. Decisions
+ * made, Next steps and Open questions are left empty for the developer to
+ * fill. A section with nothing in it is its heading alone.
+ */
+export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
+  let goal: string | undefined;
+  let doneSoFar = "";
+  const files: string[] = [];
+  const paths = new Map<string, string>();
+  let drafting = false;
+  const startedFrom = events.find((event) => event.type === "started_from");
+  for (const event of events) {
+    if (event.type === "user_message") {
+      drafting = isHandoffRequest(event);
+      if (!drafting && goal === undefined) {
+        const text = contentText(event.message);
+        // A session started from a Handoff: its first message is that Handoff, whose Goal carries on.
+        goal = startedFrom && text === String(startedFrom.text).trim() ? (sectionOf(text, "Goal") ?? text) : text;
+      }
+    } else if (drafting) {
+      // Nothing a drafting turn did is part of the work.
+      continue;
+    } else if (event.type === "assistant_message") {
+      // A reply cut off by an error or Ctrl+C is not the model's last word.
+      const message = event.message as { stopReason?: unknown } | undefined;
+      const text = contentText(event.message);
+      if (text && message?.stopReason !== "error" && message?.stopReason !== "aborted") doneSoFar = text;
+    } else if (event.type === "tool_call" && WRITING_TOOLS.has(String(event.name))) {
+      const path = (event.arguments as { path?: unknown } | undefined)?.path;
+      if (typeof path === "string") paths.set(String(event.toolCallId), path);
+    } else if (event.type === "tool_result") {
+      const message = event.message as { toolCallId?: unknown; isError?: unknown } | undefined;
+      const path = paths.get(String(message?.toolCallId));
+      if (path !== undefined && !message?.isError && !files.includes(path)) files.push(path);
+    }
+  }
+  const sections: [string, string][] = [
+    ["Goal", goal ?? ""],
+    ["Done so far", doneSoFar],
+    ["Decisions made", ""],
+    ["Files involved", files.map((file) => `- ${file}`).join("\n")],
+    ["Next steps", ""],
+    ["Open questions", ""],
+  ];
+  return sections.map(([heading, body]) => (body ? `## ${heading}\n${body}` : `## ${heading}`)).join("\n\n");
+}
+
+/** The text of a recorded message's content, trimmed. */
+function contentText(message: unknown): string {
+  return textOf((message as { content?: unknown } | undefined)?.content).trim();
+}
+
+/** The body of a Handoff's level-two section, trimmed; undefined when it has no such heading. */
+function sectionOf(text: string, heading: string): string | undefined {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start < 0) return undefined;
+  const end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
+}
+
+/**
+ * Why the last drafting turn in a record failed, from its events: whether
+ * the provider refused it at the context limit, and the provider's reason.
+ * The limit is seen either in a failed HTTP response (`request_failed`
+ * `contextTooLong`, the gateway's reading of each wire's error body) or in an
+ * error that came inside the reply stream (Codex's `response.failed`), which
+ * Pi's `isContextOverflow` reads from the turn's last reply.
+ */
+function draftingFailure(events: readonly SessionEvent[]): { contextLimit: boolean; error: string } {
+  const start = events.findLastIndex((event) => isHandoffRequest(event));
+  const turn = events.slice(start + 1);
+  const failed = turn.filter((event) => event.type === "request_failed");
+  const reply = turn.findLast((event) => event.type === "assistant_message")?.message as AssistantMessage | undefined;
+  const contextLimit = failed.some((event) => event.contextTooLong === true) || (reply !== undefined && isContextOverflow(reply));
+  const last = failed.at(-1);
+  const error = typeof last?.message === "string" ? last.message : reply?.errorMessage ?? "unknown error";
+  return { contextLimit, error };
 }
 
 /**

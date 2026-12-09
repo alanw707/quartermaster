@@ -16,9 +16,9 @@ import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./pe
  * session's `LineReader`; notes go to stderr. Input ending is quit.
  */
 
-/** The Handoff as it would be sent, between markers, on stdout. */
-export function showHandoff(text: string): void {
-  process.stdout.write(`\n--- Handoff ---\n${text}\n---\n`);
+/** The Handoff as it would be sent, between markers, on stdout; a rule-built one says so. */
+export function showHandoff(text: string, ruleBuilt = false): void {
+  process.stdout.write(`\n--- Handoff${ruleBuilt ? " (rule-built)" : ""} ---\n${text}\n---\n`);
 }
 
 /** `[s]tart · [e]dit · [q]uit`, asked until answered. Input ending is quit. */

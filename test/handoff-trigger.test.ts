@@ -46,7 +46,7 @@ test("past the default share of 80%, the Handoff is drafted after the turn that 
     { chunks: [HANDOFF] },
   );
 
-  // The Handoff comes before any further message is read: "q" answers [s]tart · [q]uit.
+  // The Handoff comes before any further message is read: "q" answers [s]tart · [e]dit · [q]uit.
   const result = await box.run(RUN, "one\ntwo\nq\n", env);
 
   expect(result.code).toBe(0);
