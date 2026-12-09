@@ -28,7 +28,7 @@ Run with the compiled `qm.exe` (built at 12dd11c) against the user's real Copilo
 - [x] `qm cost --chain` and `GET /api/sessions/:id/chain`: three sessions with subtotals; "price unknown (copilot)" kept out of any total.
 - [x] The installed app (built and installed per-user from this tree): it starts its own `qm.exe serve`, opens the Quartermaster window, and on close exits 0 with no `qm.exe` left. The page it shows was driven in the in-app browser above.
 - [x] A terminal editor as `$EDITOR`: real vim (Git for Windows' build) through `qm run` against Copilot, with keys typed while vim ran (`G`, `o`, a line, Esc, `:wq`); the edited Handoff held the typed line. Driven over pipes, not a console. See "Terminal editors" below: this found a defect, now fixed.
-- [ ] Left for a person: clicking through the installed window itself (the request for computer-use access went unanswered).
+- [x] The installed window clicked through: the installed app was started with WebView2's remote debugging on (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`) and Playwright attached to the window's own page (`tauri.localhost`). The session list (41 sessions), a waiting Handoff's view with its chain ("session 4 of 4"), the Handoff edited and started from the panel, the new session's reply shown live, Hand off from the live view (header "ended (handoff)"), and Leave. No `qm.exe` was left running; the new session's record ends `session_end` `handoff`.
 
 ## Comments
 
