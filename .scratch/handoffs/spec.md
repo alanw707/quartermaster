@@ -1,6 +1,6 @@
 # Milestone three: Handoffs
 
-Status: specified (2026-12-08); broken into tickets 01–10 under `issues/`, none started
+Status: done (2026-12-09); tickets 01–10 under `issues/` all done, open questions in ticket 10's Comments
 
 Labels: ready-for-agent
 
@@ -133,3 +133,4 @@ A session that fills its model's context window warns me and then fails at the p
 
   After 02, tickets 03, 04, 05 and 08 can run in parallel; 01 can run at any time.
 - Design settled with the user on 2026-12-08 (grilling session, 21 decisions). GLOSSARY.md gained **Session Chain** and a sharper **Handoff**; ADR-0002 gained an amendment on who drafts and on one start per Handoff.
+- Closed 2026-12-09 by ticket 10's run against real Copilot and Codex: every request verifies, and the drafting turn reads the old session's prefix from cache on both. Open questions it raised, for the next milestone: which Codex limit the share is measured against (`context_window` 272,000 vs `max_context_window` 872,000; a 319k prompt was accepted), Copilot accepting prompts slightly past its listed max, the Handoff printed twice in `qm run`, the 80% warning beside the automatic Handoff, and policy-disabled Copilot models offered at start. See ticket 10's Comments.

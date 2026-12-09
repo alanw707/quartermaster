@@ -35,6 +35,24 @@ To install, copy `qm.exe` to any folder on the target Windows machine and add th
 
 For tests, every provider address can be redirected: `QM_ANTHROPIC_BASE_URL`; `QM_GITHUB_BASE_URL`, `QM_GITHUB_API_BASE_URL`, `QM_COPILOT_BASE_URL`; `QM_OPENAI_AUTH_BASE_URL`, `QM_CODEX_BASE_URL` and `QM_CODEX_CALLBACK_PORT` (0 picks a free port). `QM_NO_BROWSER` stops `qm login codex` from opening a browser.
 
+## Handoffs
+
+Quartermaster never compacts a session's context (ADR-0002). When a session gets long, it hands off instead: the session's own model drafts a Handoff, a document with what a fresh session needs to carry on the same work, and that ends the session. A new session then starts from the Handoff, with the Handoff text as its first message, on the same model or another.
+
+- Type `/handoff` at the prompt in `qm run` to ask for one. You can then **s**tart the new session, **e**dit the Handoff in `$EDITOR` first (Notepad when unset), or **q**uit and leave it for later. Starting asks for the provider, model, folder and permission level, each defaulting to the old session's.
+- `qm run --from <session>` starts a Handoff left unstarted. A Handoff starts at most one session; a second start is refused, naming the session it already started.
+- If drafting fails, you can retry or take a Handoff built by fixed rules from the record. At the context limit, the rule-built Handoff is used without asking.
+- Sessions linked by Handoffs form a Session Chain. `qm cost <session> --chain` shows every session of the chain with totals per provider and unit, and the app shows the chain on each session's view.
+- In the app, the live view's **Hand off** button does the same, and the Handoff's panel lets you edit it, choose the settings, and start the new session or leave it.
+
+The automatic trigger and auto-continue are set in `config.json` in the Quartermaster folder (`~/.quartermaster`):
+
+```json
+{ "handoff": { "contextShare": 0.8, "autoContinue": false, "autoContinueLimit": 3 } }
+```
+
+`contextShare` drafts a Handoff after any turn that ends at or past that share of the model's context limit (`null` turns it off). With `autoContinue`, a Handoff drafted that way starts its new session straight away, at most `autoContinueLimit` times in a row; a message you type starts the count again. These are the defaults.
+
 ## The core for the desktop app: `qm serve`
 
 `qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:

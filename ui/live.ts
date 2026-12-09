@@ -117,6 +117,9 @@ export async function showLive(id: string): Promise<void> {
   const handOff = el("button", { type: "button" }, "Hand off");
   const { problem, say } = problemLine();
   const composer = el("form", { id: "composer" }, field("Message", message), el("p", {}, send, " ", interrupt, " ", handOff, " ", end), problem);
+  const where = `${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}`;
+  /** The header's facts: the status is kept up to date as the session ends. */
+  const facts = el("p", { class: "facts" }, `${where}, ${s.status}`);
   /** Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */
   const handoffArea = el("div", { id: "handoff" });
   const base = `/api/sessions/${encodeURIComponent(id)}`;
@@ -239,6 +242,7 @@ export async function showLive(id: string): Promise<void> {
         return line("warning", event.text);
       case "session_ended":
         composer.remove();
+        facts.textContent = `${where}, ended (${event.reason})`;
         return line("meta", `session ended (${event.reason})`);
     }
   };
@@ -289,7 +293,7 @@ export async function showLive(id: string): Promise<void> {
 
   show(
     el("h2", {}, `Session ${s.id}`),
-    el("p", { class: "facts" }, `${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${s.status}`),
+    facts,
     log,
     composer,
     handoffArea,
