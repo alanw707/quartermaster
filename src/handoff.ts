@@ -7,7 +7,7 @@ import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
-import { Session } from "./runner.ts";
+import { Session, type StartedFrom } from "./runner.ts";
 
 /**
  * Handoffs (ADR-0002, amended 2026-12-08): the core operations both clients
@@ -338,6 +338,11 @@ export type StartFromHandoff = {
   cwd?: string;
   permissionLevel?: PermissionLevel;
   toolOutputCap?: number;
+  /**
+   * Set only by auto-continue (ticket 06): the automatic Handoffs in a row,
+   * this one included, from `session.autoContinue`. Recorded in `started_from`.
+   */
+  autoContinueCount?: StartedFrom["autoContinueCount"];
 };
 
 /**
@@ -370,7 +375,11 @@ export async function startFromHandoff(
     onEvent: options.onEvent,
     ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
     ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
-    startedFrom: { sessionId: handoff.sessionId, text },
+    startedFrom: {
+      sessionId: handoff.sessionId,
+      text,
+      ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
+    },
   });
   return { session, firstTurn: session.turn(text) };
 }

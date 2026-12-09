@@ -33,9 +33,24 @@ export type SessionOptions = {
   permissionLevel?: PermissionLevel;
   /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
-  /** The Handoff this session starts from, recorded as `started_from` right after `session_start` (ADR-0002). */
-  startedFrom?: { sessionId: string; text: string };
+  /**
+   * The Handoff this session starts from, recorded as `started_from` right
+   * after `session_start` (ADR-0002). `autoContinueCount`, when the session
+   * was started by auto-continue: the automatic Handoffs in a row so far,
+   * this one included.
+   */
+  startedFrom?: StartedFrom;
 };
+
+/** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
+export type StartedFrom = { sessionId: string; text: string; autoContinueCount?: number };
+
+/**
+ * What auto-continue does with an automatic Handoff: `start` the new session
+ * at once, as the `count`th of `limit` in a row; `wait` for the developer,
+ * because `handoff.autoContinue` is off; or wait because the `limit` is reached.
+ */
+export type AutoContinue = { do: "start"; count: number; limit: number } | { do: "wait" } | { do: "limit"; limit: number };
 
 /** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
 type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
@@ -53,6 +68,8 @@ export class Session {
   private readonly handoffSettings: HandoffSettings;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
+  /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
+  private autoContinueCount: number;
   private readonly attempts: AttemptLog;
   private readonly responses: { settled(): Promise<void>; within<T>(work: () => T): T };
   private turns = 0;
@@ -81,6 +98,7 @@ export class Session {
     });
     this.warnings = new TurnWarnings();
     this.handoffSettings = loadHandoffSettings();
+    this.autoContinueCount = options.startedFrom?.autoContinueCount ?? 0;
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
       sessionId: this.record.sessionId,
@@ -97,7 +115,8 @@ export class Session {
       shell: shellProgram(),
     });
     if (options.startedFrom) {
-      this.record.append("started_from", { sessionId: options.startedFrom.sessionId, text: options.startedFrom.text });
+      const { sessionId, text, autoContinueCount } = options.startedFrom;
+      this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
     }
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
@@ -166,6 +185,11 @@ export class Session {
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
     this.attempts.startStep();
+    // A message the developer typed counts automatic Handoffs afresh. Not a drafting
+    // message, nor a started session's first message, which is the Handoff itself.
+    const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
+    const typedByDeveloper = !marker && !handoffSent;
+    if (typedByDeveloper) this.autoContinueCount = 0;
     this.turns++;
     const controller = new AbortController();
     this.current = controller;
@@ -262,6 +286,20 @@ export class Session {
    */
   get handoffDue(): HandoffTrigger | undefined {
     return this.ended ? undefined : this.due;
+  }
+
+  /**
+   * What auto-continue does with an automatic Handoff of this session (not one
+   * the developer asked for): `start`, with the count to carry in the new
+   * session's `started_from`; `wait` when `handoff.autoContinue` is off; or
+   * `limit` when `handoff.autoContinueLimit` automatic Handoffs in a row have
+   * already auto-continued, so this one waits for the developer.
+   */
+  get autoContinueDecision(): AutoContinue {
+    const { autoContinue, autoContinueLimit: limit } = this.handoffSettings;
+    if (!autoContinue) return { do: "wait" };
+    if (this.autoContinueCount >= limit) return { do: "limit", limit };
+    return { do: "start", count: this.autoContinueCount + 1, limit };
   }
 
   /** The text of the model's last reply in the session, or undefined before any reply. */
