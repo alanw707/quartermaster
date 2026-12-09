@@ -1,0 +1,388 @@
+import { closeSync, openSync, readSync } from "node:fs";
+import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
+import type { RunnerEventListener } from "./events.ts";
+import { textOf } from "./message-text.ts";
+import { connect, isProvider, type ProviderName } from "./gateway.ts";
+import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
+import { readEvents, type SessionEvent } from "./record.ts";
+import { findRecord } from "./reprint.ts";
+import { recordPaths } from "./sessions.ts";
+import { withHandoffClaim } from "./handoff-claim.ts";
+import { Session, type StartedFrom } from "./runner.ts";
+
+/**
+ * Handoffs (ADR-0002, amended 2026-12-08): the core operations both clients
+ * call. `qm run` and `qm serve` drive these three and nothing else:
+ *
+ * - `requestHandoff`: the session's own model drafts the Handoff in a last
+ *   turn; the record gets `handoff` and then `session_end` `"handoff"`.
+ * - `readHandoff` / `handoffOf`: a session's Handoff, read from its record.
+ * - `startFromHandoff`: a new session whose record starts with `started_from`
+ *   and whose first message is the Handoff text alone.
+ */
+
+/** Recorded with the drafting turn and in the `handoff` event. Raise it whenever the instruction's text changes. */
+export const HANDOFF_INSTRUCTION_VERSION = 1;
+
+/**
+ * Added to the `user_message` event of a message Quartermaster wrote in the
+ * developer's place: the Handoff drafting instruction, with its version.
+ * Recorded only; never sent to the provider.
+ */
+export type WrittenByQuartermaster = { writtenBy: "quartermaster"; purpose: "handoff"; instructionVersion: number };
+
+/** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
+export function isHandoffRequest(event: SessionEvent): boolean {
+  return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
+}
+
+/** The drafting instruction: the user message of a Handoff's drafting turn. */
+export const HANDOFF_INSTRUCTION = `This session is ending. Write a Handoff: a document from which a fresh session, which sees nothing of this one, can continue the same work.
+
+Reply with the Handoff as text only. Do not call any tools, and do not add anything before or after it.
+
+Use exactly these sections, in this order, each as a level-two Markdown heading:
+
+## Goal
+What the work is for and what done looks like.
+
+## Done so far
+What has been done and found, with enough detail not to redo it.
+
+## Decisions made
+Each decision taken and why, so it is not reopened.
+
+## Files involved
+Each file read, written or edited that matters, with a word on its part in the work.
+
+## Next steps
+What to do next, in order.
+
+## Open questions
+What is still unknown or waiting on the developer.
+
+Write "None." under a section with nothing in it. Be concise: the Handoff is the whole of what the next session starts from.`;
+
+/** How a Handoff's text was made: drafted by the session's model, or built from the record by fixed rules (ticket 05). */
+export type Drafted = "model" | "rules";
+
+/** A session's Handoff, and what a new session started from it defaults to (the old session's settings). */
+export type Handoff = {
+  /** The session the Handoff ended. */
+  sessionId: string;
+  text: string;
+  drafted: Drafted;
+  instructionVersion: number;
+  provider: ProviderName;
+  model: string;
+  cwd: string;
+  permissionLevel: PermissionLevel;
+  toolOutputCap?: number;
+};
+
+/**
+ * What asking for a Handoff came to.
+ *
+ * With `ok: true` the session has ended with its Handoff. `handoff.drafted`
+ * is `"rules"` when the drafting request failed at the context limit and the
+ * Handoff was built by fixed rules in its place.
+ *
+ * Without one, nothing more was recorded and the session is still open;
+ * `reason` says why, so a client can offer what fits. After `failed` or `no_text` that is
+ * retrying (`requestHandoff` again) or `buildHandoffByRules`; `error` is the
+ * provider's reason, after any retries.
+ */
+export type HandoffRequest =
+  | { ok: true; handoff: Handoff }
+  | { ok: false; reason: "failed"; error: string }
+  | {
+      ok: false;
+      /** Ctrl+C stopped the drafting turn (`interrupted`), or its reply had no text (`no_text`). */
+      reason: "interrupted" | "no_text";
+    };
+
+/**
+ * Ask a running session for its Handoff. Runs the drafting turn as a normal
+ * turn of the session (streamed, costed, warned about, its request recorded),
+ * its message marked as written by Quartermaster. When the turn gives a reply,
+ * the record gets `handoff` and then `session_end` `"handoff"`, and the
+ * Handoff is returned as read back from the record. When the drafting request
+ * fails at the context limit, the Handoff is built by fixed rules instead.
+ */
+export async function requestHandoff(session: Session): Promise<HandoffRequest> {
+  if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
+  const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instructionVersion: HANDOFF_INSTRUCTION_VERSION };
+  const ok = await session.turn(HANDOFF_INSTRUCTION, marker);
+  if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
+  if (!ok) {
+    const failure = draftingFailure(readEvents(session.record.path));
+    if (failure.contextLimit) return { ok: true, handoff: buildHandoffByRules(session) };
+    return { ok: false, reason: "failed", error: failure.error };
+  }
+  const text = session.lastReply()?.trim();
+  if (!text) return { ok: false, reason: "no_text" };
+  return { ok: true, handoff: endWithHandoff(session, text, "model") };
+}
+
+/**
+ * Build a running session's Handoff by fixed rules (`ruleBuiltHandoff`) and
+ * end the session with it, as `requestHandoff` does with a drafted one. For a
+ * client whose developer chose this after a drafting failure.
+ */
+export function buildHandoffByRules(session: Session): Handoff {
+  if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be built`);
+  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path)), "rules");
+}
+
+function endWithHandoff(session: Session, text: string, drafted: Drafted): Handoff {
+  session.record.append("handoff", { text, drafted, instructionVersion: HANDOFF_INSTRUCTION_VERSION });
+  session.end("handoff");
+  return handoffOf(readEvents(session.record.path))!;
+}
+
+/** The tools whose successful calls count as files written or edited. */
+const WRITING_TOOLS = new Set(["write", "edit"]);
+
+/**
+ * A Handoff built from a record by fixed rules, in the drafting instruction's
+ * sections: Goal is the first message the developer wrote (in a session
+ * started from a Handoff, that Handoff's Goal); Done so far the model's last
+ * whole reply; Files involved each file a `write` or `edit` call changed,
+ * once, in the order first touched. Drafting turns count for none of them. Decisions
+ * made, Next steps and Open questions are left empty for the developer to
+ * fill. A section with nothing in it is its heading alone.
+ */
+export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
+  let goal: string | undefined;
+  let doneSoFar = "";
+  const files: string[] = [];
+  const paths = new Map<string, string>();
+  let drafting = false;
+  const startedFrom = events.find((event) => event.type === "started_from");
+  for (const event of events) {
+    if (event.type === "user_message") {
+      drafting = isHandoffRequest(event);
+      if (!drafting && goal === undefined) {
+        const text = contentText(event.message);
+        // A session started from a Handoff: its first message is that Handoff, whose Goal carries on.
+        goal = startedFrom && text === String(startedFrom.text).trim() ? (sectionOf(text, "Goal") ?? text) : text;
+      }
+    } else if (drafting) {
+      // Nothing a drafting turn did is part of the work.
+      continue;
+    } else if (event.type === "assistant_message") {
+      // A reply cut off by an error or Ctrl+C is not the model's last word.
+      const message = event.message as { stopReason?: unknown } | undefined;
+      const text = contentText(event.message);
+      if (text && message?.stopReason !== "error" && message?.stopReason !== "aborted") doneSoFar = text;
+    } else if (event.type === "tool_call" && WRITING_TOOLS.has(String(event.name))) {
+      const path = (event.arguments as { path?: unknown } | undefined)?.path;
+      if (typeof path === "string") paths.set(String(event.toolCallId), path);
+    } else if (event.type === "tool_result") {
+      const message = event.message as { toolCallId?: unknown; isError?: unknown } | undefined;
+      const path = paths.get(String(message?.toolCallId));
+      if (path !== undefined && !message?.isError && !files.includes(path)) files.push(path);
+    }
+  }
+  const sections: [string, string][] = [
+    ["Goal", goal ?? ""],
+    ["Done so far", doneSoFar],
+    ["Decisions made", ""],
+    ["Files involved", files.map((file) => `- ${file}`).join("\n")],
+    ["Next steps", ""],
+    ["Open questions", ""],
+  ];
+  return sections.map(([heading, body]) => (body ? `## ${heading}\n${body}` : `## ${heading}`)).join("\n\n");
+}
+
+/** The text of a recorded message's content, trimmed. */
+function contentText(message: unknown): string {
+  return textOf((message as { content?: unknown } | undefined)?.content).trim();
+}
+
+/** The body of a Handoff's level-two section, trimmed; undefined when it has no such heading. */
+function sectionOf(text: string, heading: string): string | undefined {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start < 0) return undefined;
+  const end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
+}
+
+/**
+ * Why the last drafting turn in a record failed, from its events: whether
+ * the provider refused it at the context limit, and the provider's reason.
+ * The limit is seen either in a failed HTTP response (`request_failed`
+ * `contextTooLong`, the gateway's reading of each wire's error body) or in an
+ * error that came inside the reply stream (Codex's `response.failed`), which
+ * Pi's `isContextOverflow` reads from the turn's last reply.
+ */
+function draftingFailure(events: readonly SessionEvent[]): { contextLimit: boolean; error: string } {
+  const start = events.findLastIndex((event) => isHandoffRequest(event));
+  const turn = events.slice(start + 1);
+  const failed = turn.filter((event) => event.type === "request_failed");
+  const reply = turn.findLast((event) => event.type === "assistant_message")?.message as AssistantMessage | undefined;
+  const contextLimit = failed.some((event) => event.contextTooLong === true) || (reply !== undefined && isContextOverflow(reply));
+  const last = failed.at(-1);
+  const error = typeof last?.message === "string" ? last.message : reply?.errorMessage ?? "unknown error";
+  return { contextLimit, error };
+}
+
+/**
+ * A session's Handoff, from its events alone; undefined when it has none.
+ * Throws when the record's `session_start` names no known provider or
+ * permission level, rather than start a session on settings it did not have.
+ */
+export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined {
+  const start = events.find((event) => event.type === "session_start");
+  const handoff = events.findLast((event) => event.type === "handoff");
+  if (!start || !handoff) return undefined;
+  const provider = String(start.provider);
+  const permissionLevel = String(start.permissionLevel);
+  const damaged = (what: string) => new Error(`the record of session ${String(start.sessionId)} names an unknown ${what}`);
+  if (!isProvider(provider)) throw damaged(`provider "${provider}"`);
+  if (!isPermissionLevel(permissionLevel)) throw damaged(`permission level "${permissionLevel}"`);
+  return {
+    sessionId: String(start.sessionId),
+    text: String(handoff.text),
+    drafted: handoff.drafted === "rules" ? "rules" : "model",
+    instructionVersion: Number(handoff.instructionVersion),
+    provider,
+    model: String(start.model),
+    cwd: String(start.cwd),
+    permissionLevel,
+    ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
+  };
+}
+
+/**
+ * A past session's Handoff, by its id (or a prefix that fits one session).
+ * Undefined when the session has none; throws `ReprintError` when there is no
+ * such session.
+ */
+export function readHandoff(sessionId: string): Handoff | undefined {
+  return handoffOf(readEvents(findRecord(sessionId)));
+}
+
+/**
+ * A start from a Handoff that has already started a session: a Handoff starts
+ * at most one (ADR-0002, amended). Thrown by `startFromHandoff`; the serve API
+ * is to answer it with 409 (ticket 07).
+ */
+export class HandoffAlreadyStarted extends Error {
+  constructor(
+    /** The session whose Handoff it is. */
+    readonly sessionId: string,
+    /** The session already started from it. */
+    readonly startedSessionId: string,
+  ) {
+    super(`the Handoff of session ${sessionId} has already started session ${startedSessionId}`);
+  }
+}
+
+/**
+ * The session started from this session's Handoff, if any: found by scanning
+ * every record for a `started_from` naming it, since the old record never
+ * names its successor. The runner writes `started_from` as a record's second
+ * event, so only each record's first two lines are read.
+ */
+export function startedFromHandoffOf(sessionId: string): string | undefined {
+  for (const path of recordPaths()) {
+    const [first, second] = firstLines(path, 2).map(parseEvent);
+    if (first && second?.type === "started_from" && second.sessionId === sessionId) return String(first.sessionId);
+  }
+  return undefined;
+}
+
+/** Up to `count` whole lines from the start of a file, read a piece at a time rather than whole. */
+function firstLines(path: string, count: number): string[] {
+  const file = openSync(path, "r");
+  try {
+    const piece = Buffer.alloc(64 * 1024);
+    const pieces: Buffer[] = [];
+    let newlines = 0;
+    for (let read = readSync(file, piece); read > 0 && newlines < count; read = readSync(file, piece)) {
+      const got = Buffer.from(piece.subarray(0, read));
+      pieces.push(got);
+      for (const byte of got) if (byte === 0x0a) newlines++;
+    }
+    return Buffer.concat(pieces).toString("utf8").split("\n", count);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** A record line as an event, or undefined when it is not one (an incomplete or damaged line). */
+function parseEvent(line: string): SessionEvent | undefined {
+  try {
+    return JSON.parse(line) as SessionEvent;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Throw `HandoffAlreadyStarted` when a session has already started from this session's Handoff. */
+function refuseSecondStart(sessionId: string): void {
+  const started = startedFromHandoffOf(sessionId);
+  if (started !== undefined) throw new HandoffAlreadyStarted(sessionId, started);
+}
+
+/** What a client gives to start from a Handoff. Each setting left out defaults to the old session's. */
+export type StartFromHandoff = {
+  /** Hears the new session's events, as `SessionOptions.onEvent`. */
+  onEvent: RunnerEventListener;
+  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** The text to start from, when the developer edited the Handoff (ticket 04). */
+  text?: string;
+  provider?: ProviderName;
+  model?: string;
+  cwd?: string;
+  permissionLevel?: PermissionLevel;
+  toolOutputCap?: number;
+  /**
+   * Set only by auto-continue (ticket 06): the automatic Handoffs in a row,
+   * this one included, from `session.autoContinue`. Recorded in `started_from`.
+   */
+  autoContinueCount?: StartedFrom["autoContinueCount"];
+};
+
+/**
+ * Start a new session from a Handoff. Its record holds `started_from` as the
+ * first event after `session_start`; the Handoff text is then sent as its
+ * first user message, so its first request is the system prompt, the tool
+ * definitions and the Handoff alone. The old record is not touched. Returns
+ * the new session at once and its first turn, still running. Throws
+ * `HandoffAlreadyStarted` when a session has already started from this
+ * Handoff, and `GatewayError` when the provider cannot be reached (no
+ * credentials).
+ */
+export async function startFromHandoff(
+  handoff: Handoff,
+  options: StartFromHandoff,
+): Promise<{ session: Session; firstTurn: Promise<boolean> }> {
+  // Refused before connecting, so a refusal costs nothing...
+  refuseSecondStart(handoff.sessionId);
+  const text = options.text ?? handoff.text;
+  const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
+  const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;
+  // ...and checked again after it, under the claim (handoff-claim.ts): `new Session`
+  // writes `started_from` synchronously, so no other start, in this process or
+  // another, can come between this scan and that write.
+  const session = await withHandoffClaim(handoff.sessionId, () => {
+    refuseSecondStart(handoff.sessionId);
+    return new Session({
+      connection,
+      cwd: options.cwd ?? handoff.cwd,
+      permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
+      onEvent: options.onEvent,
+      ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+      ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
+      startedFrom: {
+        sessionId: handoff.sessionId,
+        text,
+        ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
+      },
+    });
+  });
+  return { session, firstTurn: session.turn(text) };
+}

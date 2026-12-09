@@ -93,7 +93,7 @@ A command-line harness, `qm`, that runs one coding session against Copilot, or a
 
 ## Out of Scope
 
-- Any UI, the inspector view and the context usage report (phase 2).
+- Any UI, the inspector view and the context usage report (milestone two).
 - Handoffs, memory and improvement proposals.
 - Chief and workers, and model routing rules.
 - Skills, modes (including plan mode) and the spec-driven flow.

@@ -343,7 +343,8 @@ export type MeterOptions = {
 export class UsageMeter {
   readonly turns: TurnUsage[] = [];
   private readonly price: AppliedPrice | undefined;
-  private readonly contextLimit: number | null;
+  /** The model's context limit in tokens; null when unknown. */
+  readonly contextLimit: number | null;
   /** Characters sent with every request: the system prompt and tool definitions. */
   private readonly fixedCharacters: number;
   /** Characters of every message that the next request would carry. */

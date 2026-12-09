@@ -13,6 +13,7 @@ import { el, link, table } from "./dom.ts";
 import { contextView } from "./context.ts";
 import { requestsSection, type Nav } from "./inspector.ts";
 import { showLive, showNewSession } from "./live.ts";
+import { handoffSection } from "./handoff.ts";
 import { repricingView } from "./reprice.ts";
 import { suggestionsView } from "./suggestions.ts";
 
@@ -39,26 +40,34 @@ function showError(error: unknown): void {
 const when = (iso: string | undefined) => (iso ? iso.replace("T", " ").slice(0, 16) : "?");
 const count = (n: number) => n.toLocaleString("en-US");
 
+/** A link to a session: its live view when this core is running it, else the past-session view. */
+export function sessionLink(id: string, status?: string): HTMLAnchorElement {
+  return link(id, () => run(() => (status === "running" ? showLive(id) : showSession(id))));
+}
+
 async function showSessions(): Promise<void> {
   const list = await api("/api/sessions");
   if (list.sessions.length === 0) {
     show(el("h2", {}, "Sessions"), el("p", {}, `No sessions yet in ${list.dir}.`));
     return;
   }
+  const statusOf = new Map(list.sessions.map((s: any) => [s.id, s.status]));
   const rows = list.sessions.map((s: any) => [
     when(s.started),
-    link(s.id, () => run(() => (s.status === "running" ? showLive(s.id) : showSession(s.id)))),
+    sessionLink(s.id, s.status),
+    // A session named in started_from may have no record; then it is shown, not linked.
+    s.from ? (statusOf.has(s.from) ? sessionLink(s.from, statusOf.get(s.from) as string) : s.from) : "-",
     s.provider ?? "?",
     s.model ?? "?",
     String(s.turns),
     s.costText,
-    s.status,
+    s.statusText,
     s.cwd ?? "?",
   ]);
   const totals = [...list.totals, ...list.unpriced].map((t: any) => el("li", {}, t.text));
   show(
     el("h2", {}, "Sessions"),
-    table(["started (UTC)", "session", "provider", "model", "turns", "cost", "status", "folder"], rows, { id: "sessions" }),
+    table(["started (UTC)", "session", "from", "provider", "model", "turns", "cost", "status", "folder"], rows, { id: "sessions" }),
     el("ul", { class: "totals" }, ...totals),
   );
 }
@@ -66,7 +75,8 @@ async function showSessions(): Promise<void> {
 export function exchangeItem(item: any): HTMLElement {
   switch (item.kind) {
     case "user":
-      return el("div", { class: "item user" }, el("div", { class: "who" }, "you"), el("pre", {}, item.text));
+      // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
+      return el("div", { class: `item user${item.requestedBy ? " quartermaster" : ""}` }, el("div", { class: "who" }, item.label ?? "you"), el("pre", {}, item.text));
     case "reply":
       return el(
         "div",
@@ -106,9 +116,11 @@ export function exchangeItem(item: any): HTMLElement {
 }
 
 async function showSession(id: string): Promise<void> {
-  const [body, cost, requests] = await Promise.all([
+  const [body, cost, chain, handoff, requests] = await Promise.all([
     api(`/api/sessions/${encodeURIComponent(id)}`),
     api(`/api/sessions/${encodeURIComponent(id)}/cost`),
+    api(`/api/sessions/${encodeURIComponent(id)}/chain`),
+    api(`/api/sessions/${encodeURIComponent(id)}/handoff`).then((read) => handoffSection(read.handoff)),
     requestsSection(id, nav),
   ]);
   const s = body.session;
@@ -124,11 +136,40 @@ async function showSession(id: string): Promise<void> {
     el("h3", {}, "Cost"),
     el("p", {}, link("Reprice", () => run(async () => show(...(await repricingView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     table(["turn", "input", "output", "cached-read", "cache-write", "cost"], costRows, { id: "cost", numeric: [0, 1, 2, 3, 4] }),
+    ...chainSection(chain),
+    // Beside the chain: the session's Handoff, with a start when none has started from it.
+    ...handoff,
     el("p", {}, link("Context usage", () => run(async () => show(...(await contextView(s.id, link("Back to the session", () => run(() => showSession(s.id))))))))),
     ...requests,
     el("h3", {}, "Exchange"),
     el("div", { id: "exchange" }, ...body.exchange.map(exchangeItem)),
   );
+}
+
+/**
+ * The Session Chain a past session belongs to: links to the sessions before
+ * and after it, and the chain's totals, one per provider and unit (never
+ * added together). Nothing for a session in no chain.
+ */
+function chainSection(chain: any): Node[] {
+  if (chain.sessions.length < 2 && chain.notices.length === 0) return [];
+  const statusOf = (id: string) => chain.sessions.find((s: any) => s.session.id === id)?.session.status;
+  const step = (label: string, id: string | null) =>
+    id ? el("span", {}, `${label}: `, sessionLink(id, statusOf(id))) : el("span", {}, `${label}: none`);
+  const totals = [...chain.totals, ...chain.unpriced].map((t: any) => el("li", {}, t.text));
+  return [
+    el("h3", {}, "Session Chain"),
+    el(
+      "p",
+      { id: "chain-links" },
+      step("previous", chain.previous),
+      " · ",
+      step("next", chain.next),
+      ` (session ${chain.position} of ${chain.sessions.length})`,
+    ),
+    ...chain.notices.map((notice: string) => el("p", { class: "notice" }, `note: ${notice}`)),
+    el("ul", { class: "totals", id: "chain-totals" }, ...totals),
+  ];
 }
 
 /** Run a view, showing its error in the page instead of blanking it. */

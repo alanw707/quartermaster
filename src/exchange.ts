@@ -2,6 +2,7 @@ import type { Tokens, TurnUsage } from "./cost.ts";
 import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
+import { isHandoffRequest } from "./handoff.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -9,7 +10,12 @@ import { costRow } from "./sessions.ts";
  * blocks and other bookkeeping events are left out.
  */
 export type ExchangeItem = { time: string } & (
-  | { kind: "user"; text: string }
+  /**
+   * A user message. One Quartermaster wrote in the developer's place (the
+   * Handoff drafting instruction) carries `requestedBy` and the `label` to show
+   * in place of the developer's name.
+   */
+  | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown }
@@ -23,6 +29,9 @@ export type ExchangeItem = { time: string } & (
 );
 
 
+/** The label of a Handoff's drafting message, which Quartermaster wrote, not the developer. */
+export const HANDOFF_REQUESTED = "Handoff requested by Quartermaster";
+
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 
 export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
@@ -32,7 +41,14 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
       case "user_message":
-        items.push({ time, kind: "user", text: textOf(message.content) });
+        items.push({
+          time,
+          kind: "user",
+          text: textOf(message.content),
+          ...(isHandoffRequest(event)
+            ? { requestedBy: "quartermaster" as const, label: HANDOFF_REQUESTED }
+            : {}),
+        });
         break;
       case "assistant_message": {
         const text = textOf(message.content);

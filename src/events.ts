@@ -38,6 +38,7 @@ export type RunnerEventListener = (event: RunnerEvent) => void;
  * Why a session ended, as its record's `session_end` gives it: the user typed
  * /exit or ended it from the app (`user_exit`), the app closed with it running
  * (`app_closed`), Ctrl+C at the prompt twice (`interrupt`), or Ctrl+C again
- * while a turn would not stop (`interrupted_twice`).
+ * while a turn would not stop (`interrupted_twice`), or a Handoff was drafted
+ * in its last turn (`handoff`, ADR-0002).
  */
-export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice";
+export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice" | "handoff";

@@ -1,4 +1,4 @@
-import type { AssistantMessage } from "@mariozechner/pi-ai";
+import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
 import type { SessionRecord } from "./record.ts";
 import type { Fetch } from "./request-routing.ts";
 
@@ -140,7 +140,14 @@ export interface AttemptReporter {
 
 const PASSING_STATUS = (status: number) => status === 408 || status === 409 || status === 429 || status >= 500;
 const UNREACHABLE = new Set(["ECONNREFUSED", "ConnectionRefused", "FailedToOpenSocket", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UnableToConnect"]);
-const CONTEXT_TOO_LONG = /prompt is too long|context window|context length|maximum context|too many (input )?tokens|request_too_large/i;
+/**
+ * A rejection at the context limit, read from the error type, code and
+ * message: Anthropic's "prompt is too long", OpenAI's `context_length_exceeded`
+ * and "exceeds the context window", Copilot's `model_max_prompt_tokens_exceeded`
+ * and "prompt token count of N exceeds the limit of M".
+ */
+const CONTEXT_TOO_LONG =
+  /prompt is too long|context window|context[ _]length|maximum context|too many (input )?tokens|request_too_large|max_prompt_tokens_exceeded|prompt token count of \d+ exceeds the limit of \d+/i;
 
 function oneLine(text: string, max = 300): string {
   // Bun's network errors end with a hint about its own fetch options; it is noise here.
@@ -187,7 +194,7 @@ async function fromResponse(response: Response, host: string): Promise<Failure> 
     code: null,
     retryable: PASSING_STATUS(status),
     sent: true,
-    contextTooLong: (status === 400 || status === 413) && CONTEXT_TOO_LONG.test(`${errorType} ${message}`),
+    contextTooLong: (status === 400 || status === 413) && CONTEXT_TOO_LONG.test(`${errorType} ${errorCode} ${message}`),
     host,
     retryAfterMs: retryAfter(response.headers),
     errorCode,
@@ -386,10 +393,11 @@ function kind(failure: Failure): string {
   return failure.sent ? "a dropped connection" : "an unreachable provider";
 }
 
+/** What to do about a request past the model's context window. */
+const CONTEXT_ADVICE = "The request is larger than the model's context window. Nothing was compacted (ADR-0002): start a new session to go on.";
+
 function rejectionAdvice(failure: Failure): string {
-  if (failure.contextTooLong) {
-    return "The request is larger than the model's context window. Nothing was compacted (ADR-0002): start a new session to go on.";
-  }
+  if (failure.contextTooLong) return CONTEXT_ADVICE;
   switch (failure.status) {
     case 401:
       return "The provider refused the credentials: log in again (qm login <provider>).";
@@ -490,6 +498,11 @@ export class AttemptLog implements AttemptReporter {
       return `the provider request was not sent: ${sentence(oneLine(reason))} Nothing reached the provider.`;
     }
     const replied = (message?.content ?? []).some((block) => block.type === "text" && block.text.length > 0);
+    // An overflow reported inside the stream (Codex sends an `error` event in a 200
+    // response), read as Pi reads it, the same check the Handoff's fallback uses.
+    if (message?.stopReason === "error" && !replied && isContextOverflow(message)) {
+      return `the provider request failed before the reply began: ${sentence(oneLine(reason))} ${CONTEXT_ADVICE}`;
+    }
     if (message?.stopReason === "error" && !replied) {
       return (
         `the provider request failed before the reply began: ${sentence(oneLine(reason))} It was not retried. ` +

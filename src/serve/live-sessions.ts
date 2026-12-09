@@ -1,7 +1,17 @@
-import type { EndReason, RunnerEvent } from "../events.ts";
-import type { Connection } from "../gateway.ts";
+import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
+import { HANDOFF_REQUESTED } from "../exchange.ts";
+import type { Connection, ProviderName } from "../gateway.ts";
+import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
+import {
+  buildHandoffByRules,
+  HANDOFF_INSTRUCTION,
+  requestHandoff,
+  startFromHandoff,
+  type Handoff,
+  type StartFromHandoff,
+} from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
-import { Session } from "../runner.ts";
+import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -11,10 +21,36 @@ import { Session } from "../runner.ts";
  * A stream hears events from the moment it subscribes; nothing is replayed
  * (the exchange so far is in the record). After the session ends, a
  * `session_ended` event is sent and every stream is closed.
+ *
+ * Handoffs (ticket 07) go through the core operations `qm run` calls
+ * (`src/handoff.ts`): a live session drafts one on request or when the
+ * automatic trigger is due after a turn, and a live session can be started
+ * from any session's Handoff.
  */
 
-/** What a live session's stream carries: the runner's events, and the end of the session. */
-export type StreamEvent = RunnerEvent | { type: "session_ended"; reason: EndReason };
+/** A Handoff as the API gives it: the Handoff, and the session started from it, if any. */
+export type HandoffView = Handoff & { startedSessionId: string | null };
+
+/** What a live session says about its Handoff on its stream. */
+export type HandoffEvent =
+  /** A drafting turn starts, its message written by Quartermaster; `trigger` says why when the automatic trigger asked. */
+  | { type: "handoff_drafting"; label: string; text: string; trigger?: string }
+  /** No Handoff came of the drafting turn; the session is still open. After `failed` or `no_text` a choice waits (`pendingHandoff`). */
+  | { type: "handoff_not_drafted"; reason: "failed"; error: string }
+  | { type: "handoff_not_drafted"; reason: "no_text" | "interrupted" }
+  /**
+   * The Handoff is recorded; `session_ended` `"handoff"` follows. `contextLimit` when the drafting request
+   * failed at the context limit and the Handoff was built by fixed rules in its place. `startedSessionId`
+   * is null here; `handoff_started` follows when auto-continue starts a session from it.
+   */
+  | { type: "handoff_ready"; handoff: HandoffView; contextLimit?: true }
+  /** Auto-continue started a session from the Handoff at once (ticket 06), before `session_ended`. */
+  | { type: "handoff_started"; startedSessionId: string; auto: true }
+  /** Auto-continue is on but reached `handoff.autoContinueLimit`: the Handoff waits for the developer. `text` is what `qm run` says. */
+  | { type: "auto_continue_stopped"; limit: number; text: string };
+
+/** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
+export type StreamEvent = RunnerEvent | HandoffEvent | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -23,6 +59,23 @@ export type StartOptions = {
   cwd: string;
   permissionLevel: PermissionLevel;
 };
+
+/** What a start from a Handoff is given; each setting left out is the old session's. */
+export type HandoffChoices = Omit<StartFromHandoff, "onEvent" | "readAnswer">;
+
+/**
+ * Whether an automatic Handoff starts its new session at once. Called once
+ * the Handoff is recorded, when the session's `autoContinueDecision` (ticket
+ * 06, read before drafting) is not `limit`; returns the choices to start with
+ * (`{}` for the old session's settings) or undefined to wait for the
+ * developer, as `qm run` waits. `qm serve` uses `followDecision`; tests may
+ * pass their own.
+ */
+export type AutoContinue = (handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision) => HandoffChoices | undefined;
+
+/** `qm serve`'s auto-continue, as `qm run`'s: start when the session's decision says so, carrying the count. */
+export const followDecision: AutoContinue = (_handoff, _trigger, decision) =>
+  decision.do === "start" ? { autoContinueCount: decision.count } : undefined;
 
 /** A message sent to a session that has ended. The API answers 409. */
 export class SessionEnded extends Error {}
@@ -36,35 +89,43 @@ export class PromptAlreadyDecided extends Error {}
 /** A refusal that the API answers with 404: no such permission prompt was ever asked. */
 export class UnknownPrompt extends Error {}
 
+/** A Handoff built by fixed rules when no drafting failure waits for that choice. The API answers 409. */
+export class NoDraftingFailure extends Error {}
+
 /** A permission prompt waiting for the developer's answer. */
 export type PendingPrompt = { toolCallId: string; name: string; description: string };
+
+/** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
+export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
+
+/** How the runner reaches its live session. */
+type Hooks = { onEvent: RunnerEventListener; readAnswer: (signal?: AbortSignal) => Promise<string | undefined> };
+
+/** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
+type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
 
 export class LiveSession {
   readonly id: string;
   readonly record: string;
-  readonly provider: string;
+  readonly provider: ProviderName;
   readonly model: string;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   private readonly session: Session;
   private readonly listeners = new Set<StreamListener>();
-  /** The running turn; undefined between turns. */
+  /** The running turn (and any Handoff drafted after it); undefined between turns. */
   private running: Promise<void> | undefined;
   private ended: EndReason | undefined;
+  /** Whether `session_ended` has been sent and the streams closed. */
+  private closed = false;
   /** The prompt waiting for an answer, and how to give it once the runner reads it. */
   private prompt: (PendingPrompt & { give?: (answer: string | undefined) => void }) | undefined;
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
   private readonly asked = new Set<string>();
+  private handoff: PendingHandoff | undefined;
 
-  constructor(options: StartOptions, private readonly onEnded: (live: LiveSession) => void) {
-    this.cwd = options.cwd;
-    this.permissionLevel = options.permissionLevel;
-    this.provider = options.connection.provider;
-    this.model = options.connection.model.id;
-    this.session = new Session({
-      connection: options.connection,
-      cwd: options.cwd,
-      permissionLevel: options.permissionLevel,
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom">) {
+    const made = make({
       onEvent: (event) => {
         if (event.type === "permission_asked") {
           this.asked.add(event.toolCallId);
@@ -75,11 +136,17 @@ export class LiveSession {
       },
       readAnswer: (signal) => this.readAnswer(signal),
     });
+    this.session = made.session;
+    this.provider = made.provider;
+    this.model = made.model;
+    this.cwd = made.cwd;
+    this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
   }
 
-  /** True while a turn runs. */
+  /** True while a turn runs, a drafting turn included. */
   get busy(): boolean {
     return this.running !== undefined;
   }
@@ -89,6 +156,16 @@ export class LiveSession {
     if (!this.prompt) return undefined;
     const { toolCallId, name, description } = this.prompt;
     return { toolCallId, name, description };
+  }
+
+  /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */
+  get replyInProgress(): string {
+    return this.session.replyInProgress;
+  }
+
+  /** The Handoff being drafted, or the drafting failure waiting for the developer's choice, if any. */
+  get pendingHandoff(): PendingHandoff | undefined {
+    return this.handoff;
   }
 
   /** The runner's `readAnswer`: waits for `answer`, or for an interrupt (undefined). */
@@ -132,12 +209,15 @@ export class LiveSession {
     for (const listener of this.listeners) listener(event);
   }
 
-  /** Start a turn with the developer's message; refused while one runs. Resolves when the turn has started, not ended. */
-  send(text: string): { turn: Promise<void> } {
+  /** Refused while a turn runs or once the session has ended. */
+  private refuseUnlessIdle(): void {
     if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
     if (this.running) throw new TurnRunning(`a turn is running in session ${this.id}; wait for it to end`);
-    const turn = this.session
-      .turn(text)
+  }
+
+  /** Run `work` as the session's running turn: messages are refused until it is over. */
+  private track(work: Promise<unknown>): void {
+    const turn = work
       .then(
         () => {},
         (error) => {
@@ -150,7 +230,89 @@ export class LiveSession {
         this.running = undefined;
       });
     this.running = turn;
-    return { turn };
+  }
+
+  /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
+  send(text: string): void {
+    this.refuseUnlessIdle();
+    // A drafting failure's choice lapses once the developer carries on, as in `qm run`.
+    this.handoff = undefined;
+    this.track(this.session.turn(text).then(() => this.afterTurn()));
+  }
+
+  /**
+   * The automatic trigger, between turns only, as `qm run` checks it: while
+   * the last turn ended at or past `handoff.contextShare`, draft a Handoff
+   * before the next message is taken. A drafting turn clears it.
+   */
+  private async afterTurn(): Promise<void> {
+    for (let due = this.session.handoffDue; due; due = this.session.handoffDue) await this.draft(due);
+  }
+
+  /** Ask for a Handoff, as `/handoff` does; refused while a turn runs. Also the retry after a drafting failure. */
+  requestHandoff(): void {
+    this.refuseUnlessIdle();
+    this.track(this.draft());
+  }
+
+  /** The drafting turn (`requestHandoff`, the core operation), told to the streams as it goes. */
+  private async draft(trigger?: HandoffTrigger): Promise<void> {
+    this.handoff = { state: "drafting" };
+    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: HANDOFF_INSTRUCTION, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
+    // Read before drafting, as `qm run` does; the drafting turn does not change the count.
+    const decision = trigger ? this.session.autoContinueDecision : undefined;
+    let result;
+    try {
+      result = await requestHandoff(this.session);
+    } catch (error) {
+      // Not a provider failure (those come back as results): nothing is being drafted any more.
+      this.handoff = undefined;
+      throw error;
+    }
+    if (!result.ok) {
+      if (result.reason === "failed") {
+        this.handoff = { state: "failed", reason: "failed", error: result.error };
+        this.broadcast({ type: "handoff_not_drafted", reason: "failed", error: result.error });
+      } else {
+        this.handoff = result.reason === "no_text" ? { state: "failed", reason: "no_text" } : undefined;
+        this.broadcast({ type: "handoff_not_drafted", reason: result.reason });
+      }
+      return;
+    }
+    // Ended at the context limit with no question asked: a Handoff by fixed rules from `requestHandoff` itself.
+    this.handedOff(result.handoff, result.handoff.drafted === "rules");
+    // Only an automatic Handoff auto-continues, and not once the developer has ended the session meanwhile.
+    if (trigger && decision && this.ended === "handoff") {
+      if (decision.do === "limit") {
+        this.broadcast({ type: "auto_continue_stopped", limit: decision.limit, text: describeAutoContinueStop(decision.limit) });
+      } else {
+        const started = await this.owner.continueFrom(result.handoff, trigger, decision);
+        if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
+      }
+    }
+    this.close("handoff");
+  }
+
+  /**
+   * After a drafting failure, the developer's other choice: the Handoff built
+   * by fixed rules (`buildHandoffByRules`), which ends the session. Refused
+   * with `NoDraftingFailure` unless that choice waits.
+   */
+  buildByRules(): Handoff {
+    if (this.ended || this.running || this.handoff?.state !== "failed") {
+      throw new NoDraftingFailure(`no drafting failure waits for a choice in session ${this.id}; ask for a Handoff first`);
+    }
+    const handoff = buildHandoffByRules(this.session);
+    this.handedOff(handoff);
+    this.close("handoff");
+    return handoff;
+  }
+
+  /** The Handoff is recorded and the runner session has ended with it: the streams hear it before `session_ended`. */
+  private handedOff(handoff: Handoff, contextLimit = false): void {
+    this.handoff = undefined;
+    this.ended ??= "handoff";
+    this.broadcast({ type: "handoff_ready", handoff: { ...handoff, startedSessionId: null }, ...(contextLimit ? { contextLimit: true as const } : {}) });
   }
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
@@ -161,7 +323,8 @@ export class LiveSession {
   /**
    * End the session with `reason`: a running turn is interrupted (and
    * recorded as such) and waited for, then `session_end` is recorded, every
-   * stream hears `session_ended` and is closed.
+   * stream hears `session_ended` and is closed. A session a Handoff ended while
+   * waiting keeps reason `handoff`.
    */
   async end(reason: EndReason): Promise<void> {
     if (this.ended) return;
@@ -171,9 +334,16 @@ export class LiveSession {
       await this.running;
     }
     this.session.end(reason);
+    this.close(reason);
+  }
+
+  /** Tell every stream the session has ended, close them, and leave the registry. Once only. */
+  private close(reason: EndReason): void {
+    if (this.closed) return;
+    this.closed = true;
     this.broadcast({ type: "session_ended", reason });
     this.listeners.clear();
-    this.onEnded(this);
+    this.owner.forget(this);
   }
 }
 
@@ -181,10 +351,81 @@ export class LiveSession {
 export class LiveSessions {
   private readonly sessions = new Map<string, LiveSession>();
 
+  constructor(private readonly options: { autoContinue?: AutoContinue } = {}) {}
+
   start(options: StartOptions): LiveSession {
-    const live = new LiveSession(options, (ended) => this.sessions.delete(ended.id));
+    const { connection, cwd, permissionLevel } = options;
+    const live = new LiveSession(
+      (hooks) => ({
+        session: new Session({ connection, cwd, permissionLevel, ...hooks }),
+        provider: connection.provider,
+        model: connection.model.id,
+        cwd,
+        permissionLevel,
+      }),
+      this,
+    );
     this.sessions.set(live.id, live);
     return live;
+  }
+
+  /**
+   * Start a live session from a Handoff (`startFromHandoff`, the core
+   * operation), its first turn, the Handoff text, already running. Throws as
+   * that does: `HandoffAlreadyStarted` for a second start, `GatewayError`
+   * when the provider cannot be reached.
+   */
+  async startFromHandoff(handoff: Handoff, choices: HandoffChoices): Promise<LiveSession> {
+    // The core makes the runner session itself, so its events reach the live
+    // session through a relay; any sent before the live session exists are kept for it.
+    // A permission prompt asked in that moment waits for the live session too, rather than be denied.
+    let relay: Hooks | undefined;
+    const early: RunnerEvent[] = [];
+    const relayed = Promise.withResolvers<void>();
+    const started = await startFromHandoff(handoff, {
+      ...choices,
+      onEvent: (event) => {
+        if (relay) relay.onEvent(event);
+        else early.push(event);
+      },
+      readAnswer: async (signal) => {
+        await relayed.promise;
+        return relay!.readAnswer(signal);
+      },
+    });
+    const live = new LiveSession((hooks) => {
+      relay = hooks;
+      return {
+        session: started.session,
+        provider: choices.provider ?? handoff.provider,
+        model: choices.model ?? handoff.model,
+        cwd: choices.cwd ?? handoff.cwd,
+        permissionLevel: choices.permissionLevel ?? handoff.permissionLevel,
+        firstTurn: started.firstTurn,
+      };
+    }, this);
+    for (const event of early) relay!.onEvent(event);
+    relayed.resolve();
+    this.sessions.set(live.id, live);
+    return live;
+  }
+
+  /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
+  async continueFrom(handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision): Promise<LiveSession | undefined> {
+    const choices = (this.options.autoContinue ?? followDecision)(handoff, trigger, decision);
+    if (!choices) return undefined;
+    try {
+      return await this.startFromHandoff(handoff, choices);
+    } catch (error) {
+      // The Handoff stays unstarted; the developer can start it from the session's view.
+      console.error(`qm serve: auto-continue from session ${handoff.sessionId} failed: ${(error as Error).message ?? error}`);
+      return undefined;
+    }
+  }
+
+  /** Called by a live session once it has ended. */
+  forget(live: LiveSession): void {
+    this.sessions.delete(live.id);
   }
 
   /** The running session with this id, or undefined. */

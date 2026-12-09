@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
@@ -90,6 +90,21 @@ test("the session list has each session's start, provider, model, folder, turns 
   expect(printed).toContain(list.totals[0].text);
   expect(list.unpriced).toEqual([{ provider: "anthropic", sessions: 1, text: "price unknown (anthropic) for 1 session, not in any total" }]);
   expect(printed).toContain(list.unpriced[0].text);
+}, 30_000);
+
+test("a session whose only turn was rejected shows no usage in the app's list and is in no total, as in qm sessions", async () => {
+  fake.script(failure({ status: 400, errorType: "invalid_request_error", errorMessage: "The model is not supported." }));
+  const id = await session(SONNET, "hello\n");
+  const printed = (await box.run(["sessions"])).stdout;
+
+  core = await serve(box);
+  const list = await core.json("/api/sessions");
+
+  expect(list.sessions).toHaveLength(1);
+  expect(list.sessions[0]).toMatchObject({ id, turns: 1, cost: null, costText: "no usage" });
+  expect(rowOf(printed, id)).toContain(list.sessions[0].costText);
+  expect(list.totals).toEqual([]);
+  expect(list.unpriced).toEqual([]);
 }, 30_000);
 
 test("with no sessions the list is empty", async () => {

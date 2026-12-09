@@ -73,6 +73,43 @@ test("the page opened with the token lists a past session, and opens its exchang
   expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
 }, 30_000);
 
+test("sessions linked by a Handoff show where each came from, and a past session links to the one before and after it with the chain's total", async () => {
+  fake.script(
+    { chunks: ["Found it."], usage: { input: 1000, output: 100 } },
+    { chunks: ["## Goal\nRename it."], usage: { input: 1000, output: 100 } },
+    { chunks: ["Renamed."], usage: { input: 1000, output: 100 } },
+    { chunks: ["## Goal\nCheck it."], usage: { input: 1000, output: 100 } },
+  );
+  const before = new Set(box.recordFiles());
+  // The second session drafts a Handoff too, and quits: that one is not started.
+  const result = await box.run([...SONNET, "--permissions", "allow-edits"], "find it\n/handoff\ns\n\n\n\n\n/handoff\nq\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(result.code).toBe(0);
+  const ids = box.recordFiles().filter((f) => !before.has(f)).map((f) => basename(f, ".jsonl"));
+  const next = ids.find((id) => readFileSync(join(box.home, "sessions", `${id}.jsonl`), "utf8").includes('"started_from"'))!;
+  const first = ids.find((id) => id !== next)!;
+  core = await serve(box);
+
+  await page.goto(core.open);
+  const row = page.locator("#sessions tbody tr", { hasText: `${next}` }).filter({ has: page.getByRole("link", { name: next, exact: true }) });
+  await row.waitFor();
+  expect(await row.textContent()).toContain(first);
+  expect(await row.textContent()).toContain("Handoff not started");
+  // The first session is named in the second's "from" cell too, so its row is found by its own cell.
+  const firstRow = page.locator("#sessions tbody tr").filter({ has: page.locator("td:nth-child(2)", { hasText: first }) });
+  expect(await firstRow.textContent()).not.toContain("Handoff not started");
+
+  await row.getByRole("link", { name: next, exact: true }).click();
+  const links = page.locator("#chain-links");
+  await links.waitFor();
+  expect(await links.textContent()).toContain("next: none");
+  // Four turns of 1,000 input and 100 output at $3 and $15 per million: $0.018, one total.
+  expect(await page.locator("#chain-totals").textContent()).toContain("total: $0.018000 (anthropic, USD) over 2 sessions");
+
+  await links.getByRole("link", { name: first }).click();
+  await page.locator("h2", { hasText: `Session ${first}` }).waitFor();
+  expect(await page.locator("#chain-links").getByRole("link", { name: next }).count()).toBe(1);
+}, 30_000);
+
 test("the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes", async () => {
   await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
   fake.script(
@@ -158,6 +195,8 @@ test("a session started from the form streams its reply and shows the turn's usa
 
   await page.getByRole("button", { name: "End session" }).click();
   await page.locator("#live").getByText("session ended (user_exit)").waitFor();
+  // The header says so too: it was written while the session ran.
+  expect(await page.locator(".facts").textContent()).toEndWith(", ended (user_exit)");
 }, 30_000);
 
 test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
@@ -250,7 +289,7 @@ test("suggestions are shown with their figures and a link to the session they ca
 
   const suggestion = page.locator(".suggestion").first();
   await suggestion.waitFor();
-  expect(await suggestion.textContent()).toContain("new session on claude-3-haiku-20240307");
+  expect(await suggestion.textContent()).toContain("hand off to claude-3-haiku-20240307");
   expect(await suggestion.locator(".figures").textContent()).toContain("$0.027500 (anthropic, USD)");
   expect(await suggestion.getByRole("note").textContent()).toContain("cannot tell whether");
   await suggestion.getByRole("link", { name: id }).click();
@@ -278,4 +317,111 @@ test("the page without the token shows no sessions and says why", async () => {
   await page.getByRole("alert").waitFor();
   expect(await page.getByRole("alert").textContent()).toContain("token");
   expect(await page.content()).not.toContain(id);
+}, 30_000);
+
+const HANDOFF = [
+  "## Goal\nRename the widget.",
+  "## Done so far\nFound the widget in src/widget.ts.",
+  "## Decisions made\nNone.",
+  "## Files involved\nsrc/widget.ts",
+  "## Next steps\nRename it.",
+  "## Open questions\nNone.",
+].join("\n\n");
+
+/** Start a session from the new-session form and send it one message. */
+async function liveSession(message: string, reply: string): Promise<void> {
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Permissions").selectOption("allow-edits");
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByLabel("Message").fill(message);
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.locator("#live").getByText(reply).waitFor();
+}
+
+test("a Handoff drafted from the app is edited, started on another model, and the new session's first reply shown", async () => {
+  fake.script(
+    { chunks: ["Found it in src/widget.ts."], usage: { input: 1000, output: 100 } },
+    { chunks: [HANDOFF], usage: { input: 1200, output: 300 } },
+    { chunks: ["Renaming it to gadget."], usage: { input: 900, output: 50 } },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  await liveSession("find the widget", "Found it in src/widget.ts.");
+  const first = basename(box.recordFiles()[0]!, ".jsonl");
+
+  await page.getByRole("button", { name: "Hand off" }).click();
+  const live = page.locator("#live");
+  await live.getByText("Handoff requested by Quartermaster").waitFor();
+  const text = page.getByLabel("Handoff text");
+  await text.waitFor();
+  expect(await text.inputValue()).toBe(HANDOFF);
+  await live.getByText("session ended (handoff)").waitFor();
+  expect(await page.locator(".facts").first().textContent()).toEndWith(", ended (handoff)");
+  // The defaults are the old session's; another model is offered with its context limit.
+  expect(await page.getByLabel("Model").inputValue()).toBe("claude-sonnet-4-5");
+  expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);
+  expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
+  expect(await page.getByLabel("Model").locator("option[value='claude-haiku-4-5']").textContent()).toBe("claude-haiku-4-5 (200,000 tokens)");
+
+  const edited = HANDOFF.replace("Rename it.", "Rename it to gadget.");
+  await text.fill(edited);
+  await page.getByLabel("Model").selectOption("claude-haiku-4-5");
+  await page.getByRole("button", { name: "Start new session" }).click();
+
+  await page.locator("#live").getByText("Renaming it to gadget.").waitFor();
+  const second = box.recordFiles().map((f) => basename(f, ".jsonl")).find((id) => id !== first)!;
+  expect(await page.getByRole("heading", { name: `Session ${second}` }).count()).toBe(1);
+  expect(await page.locator(".facts").textContent()).toContain("claude-haiku-4-5");
+  // Its first message was the edited Handoff, on the model chosen.
+  expect(fake.requests[2]!.json.model).toBe("claude-haiku-4-5");
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Rename it to gadget.");
+}, 30_000);
+
+test("a drafting failure in the app offers retry and the rules; the rule-built Handoff is marked so", async () => {
+  fake.script(
+    { chunks: ["Found it in src/widget.ts."] },
+    { chunks: [], status: 400, errorType: "invalid_request_error", errorMessage: "fake: malformed request" },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0" });
+  await page.goto(core.open);
+  await liveSession("find the widget", "Found it in src/widget.ts.");
+
+  await page.getByRole("button", { name: "Hand off" }).click();
+  await page.getByText("fake: malformed request").first().waitFor();
+  expect(await page.getByRole("button", { name: "Retry drafting" }).count()).toBe(1);
+  await page.getByRole("button", { name: "Build by fixed rules" }).click();
+
+  await page.getByText("Handoff (rule-built)").waitFor();
+  expect(await page.getByLabel("Handoff text").inputValue()).toContain("## Goal\nfind the widget");
+}, 30_000);
+
+test("a past session whose Handoff was never started shows it, and starts it from its view", async () => {
+  fake.script(
+    { chunks: ["Found it in src/widget.ts."], usage: { input: 1000, output: 100 } },
+    { chunks: [HANDOFF], usage: { input: 1200, output: 300 } },
+    { chunks: ["Picking it up."], usage: { input: 900, output: 50 } },
+  );
+  const id = await session("find the widget\n/handoff\nq\n");
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+
+  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+  const text = page.getByLabel("Handoff text");
+  await text.waitFor();
+  expect(await text.inputValue()).toBe(HANDOFF);
+  // The drafting message in the exchange is Quartermaster's, not the developer's.
+  expect(await page.locator("#exchange").textContent()).toContain("Handoff requested by Quartermaster");
+  await page.getByRole("button", { name: "Start new session" }).click();
+  await page.locator("#live").getByText("Picking it up.").waitFor();
+
+  // Back on the old session: started, and the start is not offered again.
+  await page.getByRole("link", { name: "Quartermaster" }).click();
+  // Both the old session's row and the new one's "from" link open the old session.
+  await page.locator("#sessions").getByRole("link", { name: id, exact: true }).first().click();
+  await page.getByText("This Handoff started session").waitFor();
+  expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
 }, 30_000);
