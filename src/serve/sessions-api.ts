@@ -16,35 +16,42 @@ import { ApiError, json, type Router } from "./router.ts";
  * this core is running has `status: "running"` (its record has no end yet).
  */
 export function addSessionRoutes(router: Router, live?: LiveSessions): void {
-  const withStatus = (entry: SessionListEntry): SessionListEntry => (live?.get(entry.id) ? { ...entry, status: "running" } : entry);
-
   router.get("/api/sessions", () => {
     const list = sessionList();
-    return json({ ...list, sessions: list.sessions.map(withStatus) });
+    return json({ ...list, sessions: list.sessions.map((entry) => withStatus(entry, live)) });
   });
 
   router.get("/api/sessions/:id", ({ params }) => {
-    const record = openRecord(params.id!);
+    const record = openRecord(params.id!, live);
     return json({
-      session: withStatus(listEntry(record.summary)),
+      session: record.session,
       ...(record.notice ? { notice: record.notice } : {}),
       exchange: exchange(record.events),
     });
   });
 
   router.get("/api/sessions/:id/cost", ({ params }) => {
-    const record = openRecord(params.id!);
-    return json(costReport(record.summary));
+    const record = openRecord(params.id!, live);
+    return json({ ...costReport(record.summary), session: record.session });
   });
 }
+
+/** A list entry as this core sees it: `running` when this core is running the session (its record has no end yet). */
+function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): SessionListEntry {
+  return live?.get(entry.id) ? { ...entry, status: "running" } : entry;
+}
+
+/** A session's record, with its summary as every per-session view reports it. */
+export type OpenedRecord = ReadSession & { session: SessionListEntry };
 
 /**
  * A session's record by id, read strictly (`readSession`): an incomplete
  * last line is left out with a notice; any other unreadable line is a
  * damaged record, answered with 422 and the line, and nothing from the
- * record is shown.
+ * record is shown. `session` is the one summary every per-session view
+ * returns, `running` when `live` is running the session.
  */
-export function openRecord(id: string): ReadSession {
+export function openRecord(id: string, live?: LiveSessions): OpenedRecord {
   // A session id is letters, digits and dashes; anything else (a path) is no session.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
   let path: string;
@@ -55,7 +62,8 @@ export function openRecord(id: string): ReadSession {
     throw error;
   }
   try {
-    return readSession(path);
+    const record = readSession(path);
+    return { ...record, session: withStatus(listEntry(record.summary), live) };
   } catch (error) {
     if (error instanceof DamagedRecordError) throw new ApiError(422, error.message, { line: error.line });
     throw error;

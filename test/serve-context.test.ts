@@ -129,6 +129,27 @@ test("the largest parts of the session's last request are listed by size, the bi
   expect(report.largestParts.find((p: any) => p.category === "system_prompt").turn).toBe(1);
 }, 30_000);
 
+test("the largest parts carry the inspector's cache figures, a part the cache ended inside showing its estimated cached tokens", async () => {
+  const long = "the long message ".repeat(6000).trim();
+  fake.script(
+    { chunks: ["One."], usage: { input: 100, output: 5, cacheWrite: 9900 } },
+    { chunks: ["Two."], usage: { input: 5000, output: 5, cacheRead: 5000 } },
+  );
+  const id = await session(SONNET, `${long}\nbeta\n`);
+
+  core = await serve(box);
+  const report = await core.json(`/api/sessions/${id}/context`);
+  const inspected = await core.json(`/api/sessions/${id}/requests/${report.lastRequest}`);
+
+  const [largest] = report.largestParts;
+  expect(largest).toMatchObject({ category: "user_message", cached: false, partlyCached: true });
+  expect(largest.cachedTokens).toBeGreaterThan(0);
+  for (const part of report.largestParts) {
+    const same = inspected.parts[part.position];
+    expect(part).toMatchObject({ estimatedTokens: same.estimatedTokens, cached: same.cached, partlyCached: same.partlyCached, cachedTokens: same.cachedTokens });
+  }
+}, 30_000);
+
 test("with no context limit known the share is left out, and a turn whose response reported no usage is marked as counted locally", async () => {
   // The user's price table names the model without a context limit: the limit is unknown.
   mkdirSync(join(box.home, "prices"), { recursive: true });

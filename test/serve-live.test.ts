@@ -332,6 +332,22 @@ test("running sessions are in the session list as running, and open with their e
   expect(one.exchange.map((i: any) => i.kind)).toEqual(["user", "reply", "turn_usage"]);
 }, 30_000);
 
+test("every per-session view of a running session says it is running, as the session list does", async () => {
+  fake.script({ chunks: ["Hi there."], usage: { input: 1000, output: 200 } });
+  await startCore();
+  const { id } = await start();
+  const events = await stream(id);
+  await post(`/api/sessions/${id}/messages`, { text: "hello" });
+  await events.until(turnEnded(1));
+
+  const context = await core!.json(`/api/sessions/${id}/context`);
+  expect(context.session).toMatchObject({ id, status: "running" });
+  const repriced = await core!.json(`/api/sessions/${id}/reprice?provider=anthropic&model=claude-sonnet-4-5`);
+  expect(repriced.session).toMatchObject({ id, status: "running" });
+  const cost = await core!.json(`/api/sessions/${id}/cost`);
+  expect(cost.session).toMatchObject({ id, status: "running" });
+}, 30_000);
+
 test("a session cannot start in a folder that does not exist, or with an unknown provider or level", async () => {
   await startCore();
   const missing = await post("/api/sessions", { ...SONNET, cwd: join(box.work, "nowhere"), permissionLevel: "ask" });

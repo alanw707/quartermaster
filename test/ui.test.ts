@@ -103,6 +103,28 @@ test("the inspector opens on a request from the session's request list, with its
   expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
 });
 
+test("the inspector shows a part the cache ended inside as partly cached, with its estimated cached tokens", async () => {
+  const long = "the long message ".repeat(6000).trim();
+  fake.script(
+    { chunks: ["One."], usage: { input: 100, output: 5, cacheWrite: 9900 } },
+    { chunks: ["Two."], usage: { input: 5000, output: 5, cacheRead: 5000 } },
+  );
+  const id = await session(`${long}\nbeta\n`);
+  core = await serve(box);
+  const inspected = await core.json(`/api/sessions/${id}/requests/2`);
+  const message = inspected.parts[2];
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
+
+  const row = page.locator("#parts tbody tr").nth(2);
+  await row.waitFor();
+  const cached = message.cachedTokens.toLocaleString("en-US");
+  expect(await row.textContent()).toContain(`partly cached (about ${cached})`);
+  expect(await page.locator("#cache").textContent()).toContain(`ends inside part 2 (user_message), about ${cached} of its`);
+});
+
 test("a session started from the form streams its reply and shows the turn's usage, and shows as running in the list", async () => {
   fake.script({ chunks: ["Hello ", "from ", "the app."], usage: { input: 1000, output: 200 } });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });

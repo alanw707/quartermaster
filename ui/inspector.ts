@@ -40,12 +40,18 @@ function usageLine(response: any): string {
 
 function cacheLine(cache: any, parts: any[]): string {
   if (!cache.reported) return `cached prefix: ${cache.label}`;
+  const inside = cache.endsInside;
   const where =
     cache.parts === 0
-      ? "nothing read from cache"
+      ? inside
+        ? "no part cached whole"
+        : "nothing read from cache"
       : `the cached prefix covers parts 0 to ${cache.endsAfter} (${parts[cache.endsAfter]?.category})`;
+  const partly = inside
+    ? `${cache.parts === 0 ? "; it" : " and"} ends inside part ${inside.position} (${parts[inside.position]?.category}), about ${count(inside.cachedTokens)} of its ${count(parts[inside.position]?.estimatedTokens ?? 0)} estimated tokens cached`
+    : "";
   const broke = cache.shorterThanBefore ? `; fewer tokens read from cache than the request before's ${count(cache.cachedReadTokensBefore)}: the cache broke here` : "";
-  return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${broke}`;
+  return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${partly}${broke}`;
 }
 
 /** One request taken apart. */
@@ -80,7 +86,7 @@ export async function showInspector(id: string, n: number, nav: Nav): Promise<vo
     count(p.estimatedTokens),
     total > 0 ? `${((p.estimatedTokens / total) * 100).toFixed(1)}%` : "-",
     p.change,
-    p.cached ? "cached" : "",
+    p.cached ? "cached" : p.partlyCached ? `partly cached (about ${count(p.cachedTokens)})` : "",
   ]);
   const parts = table(["#", "part", "characters", "tokens (estimated)", "share", "change", "cache"], rows, { id: "parts", numeric: [0, 2, 3, 4] });
   parts.prepend(el("caption", {}, `${r.split.label}: ${count(total)} tokens`));

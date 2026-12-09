@@ -211,8 +211,12 @@ function verifiedBody(events: SessionEvent[], index: number): { ok: true; body: 
 export type SplitPart = Part & {
   /** This part's share of `split.total`, in whole tokens. An estimate, never the provider's own count. */
   estimatedTokens: number;
-  /** Inside the cached prefix. */
+  /** Wholly inside the cached prefix. */
   cached: boolean;
+  /** The cached prefix ends inside this part: some of it was read from cache, the rest not. */
+  partlyCached: boolean;
+  /** Of `estimatedTokens`, how many were read from cache: all of a cached part, some of a partly cached one, else 0. An estimate. */
+  cachedTokens: number;
 };
 
 /**
@@ -223,10 +227,16 @@ export type CachedPrefix =
   | {
       reported: true;
       cachedReadTokens: number;
-      /** How many leading parts the prefix covers; 0 when nothing was read from cache. */
+      /** How many leading parts the prefix covers whole; 0 when none. */
       parts: number;
-      /** Position of the last part in the prefix, or null when it is empty. */
+      /** Position of the last part wholly in the prefix, or null when there is none. */
       endsAfter: number | null;
+      /**
+       * The part the prefix ends inside, with its estimated cached tokens;
+       * null when it ends on a part boundary (the provider caches in blocks,
+       * so it rarely does).
+       */
+      endsInside: { position: number; cachedTokens: number } | null;
       /**
        * This request read fewer tokens from cache than the request before:
        * something broke the cache. Judged on the provider's cached-token
@@ -327,24 +337,26 @@ function splitTokens<P extends { characters: number }>(parts: P[], reported: Tok
 }
 
 /**
- * The leading parts covered by the provider's cache: those whose cumulative
- * estimated tokens fit within the reported cached-read tokens. Returns how
- * many parts that is.
+ * Each part's estimated tokens read from cache: the reported cached-read
+ * tokens laid over the parts' estimated tokens from the start. Leading parts
+ * that fit are cached whole; the part where the count runs out is cached in
+ * part; the parts after it not at all.
  */
-function cachedPrefixLength(parts: { estimatedTokens: number }[], cachedReadTokens: number): number {
-  let sum = 0;
-  let covered = 0;
-  for (const part of parts) {
-    sum += part.estimatedTokens;
-    if (sum > cachedReadTokens) break;
-    covered += 1;
-  }
-  return covered;
+function cachedTokensByPart(parts: { estimatedTokens: number }[], cachedReadTokens: number): PartCache[] {
+  let left = cachedReadTokens;
+  return parts.map((part) => {
+    const reached = left > 0;
+    const tokens = Math.min(part.estimatedTokens, Math.max(0, left));
+    left -= part.estimatedTokens;
+    return { cached: reached && tokens === part.estimatedTokens, partlyCached: reached && tokens < part.estimatedTokens, cachedTokens: tokens };
+  });
 }
+
+type PartCache = Pick<SplitPart, "cached" | "partlyCached" | "cachedTokens">;
 
 /** One request analysed on its own, before comparing it with the request before. */
 type Analysis =
-  | { ok: true; hash: string; wire: Wire; parts: Omit<SplitPart, "change" | "cached">[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; prefix: number; cachedReadTokens: number }
+  | { ok: true; hash: string; wire: Wire; parts: Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens">[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number }
   | Unverified;
 
 function analyse(events: SessionEvent[], place: Placement): Analysis {
@@ -364,8 +376,8 @@ function analyse(events: SessionEvent[], place: Placement): Analysis {
   const turnUsage = events.find((e) => e.type === "turn_usage" && Number(e.turn) === place.turn);
   const cacheReported = split.basis === "reported" && turnUsage?.cacheReported !== false;
   const cachedReadTokens = cacheReported ? response!.tokens.cacheRead : 0;
-  const prefix = cacheReported ? cachedPrefixLength(parts, cachedReadTokens) : 0;
-  return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, prefix, cachedReadTokens };
+  const cache = cachedTokensByPart(parts, cachedReadTokens);
+  return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens };
 }
 
 /**
@@ -390,8 +402,11 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   const previous = before?.ok ? before.parts : [];
   const parts: SplitPart[] = analysis.parts.map((part) => {
     const old = previous[part.position];
-    return { ...part, change: !old ? "new" : old.hash === part.hash ? "same" : "changed", cached: part.position < analysis.prefix };
+    return { ...part, change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
+  const whole = parts.findIndex((p) => !p.cached);
+  const prefix = whole === -1 ? parts.length : whole;
+  const inside = parts.find((p) => p.partlyCached);
 
   let cache: CachedPrefix;
   if (!analysis.cacheReported) {
@@ -401,8 +416,9 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     cache = {
       reported: true,
       cachedReadTokens: analysis.cachedReadTokens,
-      parts: analysis.prefix,
-      endsAfter: analysis.prefix > 0 ? analysis.prefix - 1 : null,
+      parts: prefix,
+      endsAfter: prefix > 0 ? prefix - 1 : null,
+      endsInside: inside ? { position: inside.position, cachedTokens: inside.cachedTokens } : null,
       shorterThanBefore: cachedReadTokensBefore !== undefined && analysis.cachedReadTokens < cachedReadTokensBefore,
       ...(cachedReadTokensBefore !== undefined ? { cachedReadTokensBefore } : {}),
     };

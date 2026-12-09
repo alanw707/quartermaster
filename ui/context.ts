@@ -41,6 +41,7 @@ export async function contextView(id: string, back: Node): Promise<Node[]> {
     String(p.turn),
     labelOf(p.category),
     count(p.estimatedTokens),
+    p.cached ? "cached" : p.partlyCached ? `partly cached (about ${count(p.cachedTokens)})` : "",
     count(p.characters),
     p.excerpt,
   ]);
@@ -61,7 +62,7 @@ export async function contextView(id: string, back: Node): Promise<Node[]> {
     el("h3", {}, report.lastRequest === null ? "Largest parts" : `Largest parts of request ${report.lastRequest}`),
     report.largestParts.length === 0
       ? el("p", {}, "No successful request.")
-      : table(["turn", "category", "tokens (estimated)", "characters", "excerpt"], parts, { id: "largest-parts", numeric: [0, 2, 3] }),
+      : table(["turn", "category", "tokens (estimated)", "cache", "characters", "excerpt"], parts, { id: "largest-parts", numeric: [0, 2, 4] }),
   ];
 }
 
