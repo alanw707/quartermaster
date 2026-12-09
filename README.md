@@ -51,7 +51,9 @@ From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML
 
 The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
 
-Building it needs, besides Bun and git, the Rust toolchain for MSVC (`rustup`, target `x86_64-pc-windows-msvc`), the Visual Studio Build Tools with the C++ workload and a Windows SDK, and WebView2 (part of Windows 11). Then:
+**You do not need Rust to get the app.** GitHub Actions builds it (`.github/workflows/app.yml`) on Windows runners that already have the Rust toolchain and the MSVC tools. Push a tag such as `v0.1.0` and the installer and `qm.exe` are published as a GitHub release; or run the "App" workflow by hand from the Actions tab and download them from the run's `quartermaster-windows` artifact. Running the app needs neither Rust nor Bun.
+
+To build it on your own machine instead, you need, besides Bun and git, the Rust toolchain for MSVC (`rustup`, target `x86_64-pc-windows-msvc`), the Visual Studio Build Tools with the C++ workload and a Windows SDK, and WebView2 (part of Windows 11). Then:
 
 ```
 bun install

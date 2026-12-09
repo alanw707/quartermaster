@@ -14,3 +14,5 @@ All Chromium-based shells render alike on Windows (Electron bundles Chromium; Ta
 ## Consequences
 
 The UI knows only the localhost API, so the shell can be swapped later by redoing a thin layer. Tests drive `qm serve` over HTTP with the fake providers, as milestone one drove `qm run`; a few Playwright tests drive the real window. The app adds a small Rust layer and depends on the WebView2 version installed with Windows.
+
+Building that layer needs the Rust toolchain and the MSVC build tools, which some work machines cannot install. The app and its installer are therefore built in GitHub Actions on Windows runners that carry both (added 2026-12-09); no developer machine needs Rust, and running the app needs neither Rust nor Bun.
