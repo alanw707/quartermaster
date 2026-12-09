@@ -8,6 +8,8 @@ import { scriptedProvider, type ScriptedProvider } from "./fake-provider.ts";
  * Claude models, Anthropic messages). Chat replies are scripted on
  * `fake.chat`, exactly as on the plain fake provider; a chat request whose
  * token is not current is answered 401 before it reaches the script.
+ * `contextOverflow()` fails in Copilot's shape on its chat paths (400,
+ * `model_max_prompt_tokens_exceeded`) and in Anthropic's on `/v1/messages`.
  */
 export type FakeCopilotRequest = {
   method: string;

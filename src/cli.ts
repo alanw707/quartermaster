@@ -10,7 +10,7 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
-import { requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
+import { buildHandoffByRules, requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
@@ -103,16 +103,32 @@ async function run(args: string[]) {
     const text = line.trim();
     if (text === "/exit") break;
     if (text === "/handoff") {
-      const request = await requestHandoff(session);
+      let request = await requestHandoff(session);
+      // Any failure but the context limit (which the core answers with the rules): the developer chooses.
+      let chosen = false;
+      while (!request.ok && request.reason === "failed") {
+        const choice = await chooseAfterFailure(input);
+        if (choice === "retry") request = await requestHandoff(session);
+        else if (choice === "rules") {
+          chosen = true;
+          request = { ok: true, handoff: buildHandoffByRules(session) };
+        } else break;
+      }
       if (!request.ok) {
         console.error(`qm: no Handoff was drafted (${NO_HANDOFF[request.reason]}); the session carries on.`);
       } else {
         const { handoff } = request;
+        const ruleBuilt = handoff.drafted === "rules";
         // The session has ended: Ctrl+C from here on is the default, which quits.
         interrupts.stop();
         // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
-        process.stdout.write(`\n--- Handoff ---\n${handoff.text}\n---\n`);
-        console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
+        process.stdout.write(`\n--- Handoff${ruleBuilt ? " (rule-built)" : ""} ---\n${handoff.text}\n---\n`);
+        console.error(
+          ruleBuilt
+            ? `qm: Handoff built by fixed rules from the record${chosen ? "" : " (the drafting request failed at the context limit)"}; ` +
+                `Decisions made, Next steps and Open questions are left empty. Session ${handoff.sessionId} ended.`
+            : `qm: Handoff drafted; session ${handoff.sessionId} ended.`,
+        );
         if (!(await chooseStart(input))) return;
         let started;
         try {
@@ -141,6 +157,20 @@ const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string
   interrupted: "the drafting turn was interrupted",
   no_text: "the reply had no text",
 };
+
+/**
+ * After a drafting request failed (not at the context limit), with its retries:
+ * `[r]etry drafting · [b]uild by fixed rules`. Input ending is undefined: no Handoff.
+ */
+async function chooseAfterFailure(input: LineReader): Promise<"retry" | "rules" | undefined> {
+  while (true) {
+    process.stdout.write("\n[r]etry drafting · [b]uild by fixed rules ");
+    const answer = (await input.next())?.trim().toLowerCase();
+    if (answer === undefined) return undefined;
+    if (answer === "r" || answer === "retry") return "retry";
+    if (answer === "b" || answer === "build") return "rules";
+  }
+}
 
 /** After a Handoff: `[s]tart · [q]uit`. True to start; quit, or input ending, is false. */
 async function chooseStart(input: LineReader): Promise<boolean> {
