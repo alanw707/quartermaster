@@ -3,10 +3,19 @@ import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
 import { exchange } from "../exchange.ts";
 import { readEvents } from "../record.ts";
-import type { EndReason, RunnerEvent } from "../events.ts";
+import type { EndReason } from "../events.ts";
 import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
-import { PromptAlreadyDecided, SessionEnded, TurnRunning, UnknownPrompt, type LiveSession, type LiveSessions } from "./live-sessions.ts";
+import {
+  PromptAlreadyDecided,
+  SessionEnded,
+  TurnRunning,
+  UnknownPrompt,
+  type HandoffEvent,
+  type LiveSession,
+  type LiveSessions,
+  type StreamEvent,
+} from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -39,6 +48,7 @@ export function loginCommand(message: string): string | undefined {
   return /Run: (qm login \S+)/.exec(message)?.[1];
 }
 
+/** A request's JSON object body; 400 when it is not JSON or not an object. */
 export async function body(request: Request): Promise<Record<string, unknown>> {
   let parsed: unknown;
   try {
@@ -106,16 +116,24 @@ export function liveEntry(live: LiveSession) {
     // The permission prompt waiting for an answer, if any.
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
     // A Handoff being drafted, or a drafting failure waiting for the developer's choice (ticket 07).
-    ...(live.pendingHandoff ? { handoff: live.pendingHandoff } : {}),
+    ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
   };
 }
 
+/** The session this core is running with this id; 404 when it is not running. */
+export function runningSession(sessions: LiveSessions, id: string): LiveSession {
+  const live = sessions.get(id);
+  if (!live) throw new ApiError(404, `no running session "${id}"`);
+  return live;
+}
+
+/** Whether a stream event is one of a session's Handoff events, sent as it is. */
+function isHandoffEvent(event: StreamEvent): event is HandoffEvent {
+  return event.type.startsWith("handoff_");
+}
+
 export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
-  const running = (id: string): LiveSession => {
-    const live = sessions.get(id);
-    if (!live) throw new ApiError(404, `no running session "${id}"`);
-    return live;
-  };
+  const running = (id: string) => runningSession(sessions, id);
 
   router.post("/api/sessions", async ({ request }) => {
     const { provider, model, cwd, permissionLevel } = await body(request);
@@ -140,10 +158,10 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)) });
         stop = live.subscribe((event) => {
           // The end, and the Handoff events (ticket 07), go as they are.
-          if (event.type === "session_ended" || event.type.startsWith("handoff_")) send(event);
+          if (event.type === "session_ended" || isHandoffEvent(event)) send(event);
           else {
             // What the command line prints for the event, so the page shows the same words.
-            const cli = cliText(event as RunnerEvent);
+            const cli = cliText(event);
             send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
           }
           if (event.type === "session_ended") controller.close();

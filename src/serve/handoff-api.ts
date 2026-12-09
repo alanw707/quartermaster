@@ -1,5 +1,5 @@
 import { HandoffAlreadyStarted, handoffOf, startedFromHandoffOf, type Handoff } from "../handoff.ts";
-import { body, checkSettings, liveEntry, reachProvider } from "./live-api.ts";
+import { body, checkSettings, liveEntry, reachProvider, runningSession } from "./live-api.ts";
 import { NoDraftingFailure, SessionEnded, TurnRunning, type HandoffChoices, type HandoffView, type LiveSessions } from "./live-sessions.ts";
 import { openRecord } from "./sessions-api.ts";
 import { ApiError, json, type Router } from "./router.ts";
@@ -43,6 +43,7 @@ function handoffOfSession(id: string, live: LiveSessions): { sessionId: string; 
   }
 }
 
+/** The Handoff routes above, over the sessions this core runs. */
 export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
   router.get("/api/sessions/:id/handoff", ({ params }) => {
     const { sessionId, handoff } = handoffOfSession(params.id!, sessions);
@@ -51,8 +52,7 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
   });
 
   router.post("/api/sessions/:id/handoff", ({ params }) => {
-    const live = sessions.get(params.id!);
-    if (!live) throw new ApiError(404, `no running session "${params.id}"`);
+    const live = runningSession(sessions, params.id!);
     try {
       live.requestHandoff();
     } catch (error) {
@@ -63,8 +63,7 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
   });
 
   router.post("/api/sessions/:id/handoff/rules", ({ params }) => {
-    const live = sessions.get(params.id!);
-    if (!live) throw new ApiError(404, `no running session "${params.id}"`);
+    const live = runningSession(sessions, params.id!);
     try {
       return json({ handoff: view(live.buildByRules()) });
     } catch (error) {
@@ -78,6 +77,10 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
     if (!handoff) throw new ApiError(404, `session ${params.id} has no Handoff to start from`);
     const fields = await body(request);
     const choices: HandoffChoices = checkSettings(fields, false);
+    // The old model belongs to the old provider: another provider needs its model named, as `qm run` asks for one.
+    if (choices.provider !== undefined && choices.provider !== handoff.provider && choices.model === undefined) {
+      throw new ApiError(400, `name a model of ${choices.provider}`);
+    }
     if (fields.text !== undefined) {
       if (typeof fields.text !== "string" || fields.text.trim().length === 0) throw new ApiError(400, "the Handoff text is empty");
       // Ends trimmed, as `qm run` trims the edited text.

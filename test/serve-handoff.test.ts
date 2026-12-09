@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { basename, join } from "node:path";
-import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { contextOverflow, failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { HANDOFF_INSTRUCTION, HANDOFF_INSTRUCTION_VERSION } from "../src/handoff.ts";
 
@@ -265,6 +265,8 @@ test("a start with bad settings is refused and starts nothing", async () => {
   for (const bad of [
     { text: "   " },
     { provider: "nobody" },
+    // Another provider without a model: the old model is the old provider's.
+    { provider: "copilot" },
     { model: "" },
     { permissionLevel: "everything" },
     { cwd: "relative/folder" },
@@ -330,6 +332,17 @@ test("after a drafting failure, build by fixed rules ends the session with a rul
   expect(ready.handoff).toEqual(body.handoff);
   await events.until((e) => e.type === "session_ended" && e.reason === "handoff");
   expect(recordOf(id).filter((e) => e.type === "handoff")).toEqual([expect.objectContaining({ drafted: "rules", text: RULE_BUILT })]);
+}, 30_000);
+
+test("a drafting request refused at the context limit is answered with a rule-built Handoff at once, flagged as such", async () => {
+  fake.script({ chunks: ["Found it in src/widget.ts."] }, contextOverflow());
+  await startCore();
+  const { id, events } = await sessionWithOneTurn();
+  await post(`/api/sessions/${id}/handoff`, {});
+  const ready = await events.until((e) => e.type === "handoff_ready");
+  expect(ready.contextLimit).toBe(true);
+  expect(ready.handoff).toMatchObject({ drafted: "rules", text: RULE_BUILT });
+  expect(events.events.some((e) => e.type === "handoff_not_drafted")).toBe(false);
 }, 30_000);
 
 test("an interrupt during drafting records no Handoff and leaves the session open for the next message", async () => {

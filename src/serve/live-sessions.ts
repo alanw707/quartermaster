@@ -1,6 +1,6 @@
 import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
-import type { Connection } from "../gateway.ts";
+import type { Connection, ProviderName } from "../gateway.ts";
 import { describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
 import {
   buildHandoffByRules,
@@ -38,8 +38,12 @@ export type HandoffEvent =
   /** No Handoff came of the drafting turn; the session is still open. After `failed` or `no_text` a choice waits (`pendingHandoff`). */
   | { type: "handoff_not_drafted"; reason: "failed"; error: string }
   | { type: "handoff_not_drafted"; reason: "no_text" | "interrupted" }
-  /** The Handoff is recorded; `session_ended` `"handoff"` follows. */
-  | { type: "handoff_ready"; handoff: HandoffView }
+  /**
+   * The Handoff is recorded; `session_ended` `"handoff"` follows. `contextLimit` when the drafting request
+   * failed at the context limit and the Handoff was built by fixed rules in its place. `startedSessionId`
+   * is null here; `handoff_started` follows when auto-continue starts a session from it.
+   */
+  | { type: "handoff_ready"; handoff: HandoffView; contextLimit?: true }
   /** Auto-continue started a session from the Handoff at once (ticket 06), before `session_ended`. */
   | { type: "handoff_started"; startedSessionId: string; auto: true };
 
@@ -90,12 +94,12 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
 type Hooks = { onEvent: RunnerEventListener; readAnswer: (signal?: AbortSignal) => Promise<string | undefined> };
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
-type Made = { session: Session; provider: string; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
+type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
 
 export class LiveSession {
   readonly id: string;
   readonly record: string;
-  readonly provider: string;
+  readonly provider: ProviderName;
   readonly model: string;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
@@ -112,7 +116,7 @@ export class LiveSession {
   private readonly asked = new Set<string>();
   private handoff: PendingHandoff | undefined;
 
-  constructor(make: (hooks: Hooks) => Made, private readonly owner: LiveSessions) {
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom">) {
     const made = make({
       onEvent: (event) => {
         if (event.type === "permission_asked") {
@@ -242,7 +246,14 @@ export class LiveSession {
   private async draft(trigger?: HandoffTrigger): Promise<void> {
     this.handoff = { state: "drafting" };
     this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: HANDOFF_INSTRUCTION, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
-    const result = await requestHandoff(this.session);
+    let result;
+    try {
+      result = await requestHandoff(this.session);
+    } catch (error) {
+      // Not a provider failure (those come back as results): nothing is being drafted any more.
+      this.handoff = undefined;
+      throw error;
+    }
     if (!result.ok) {
       if (result.reason === "failed") {
         this.handoff = { state: "failed", reason: "failed", error: result.error };
@@ -253,8 +264,10 @@ export class LiveSession {
       }
       return;
     }
-    this.handedOff(result.handoff);
-    const started = trigger ? await this.owner.continueFrom(result.handoff, trigger) : undefined;
+    // Ended at the context limit with no question asked: a Handoff by fixed rules from `requestHandoff` itself.
+    this.handedOff(result.handoff, result.handoff.drafted === "rules");
+    // Only an automatic Handoff auto-continues, and not once the developer has ended the session meanwhile.
+    const started = trigger && this.ended === "handoff" ? await this.owner.continueFrom(result.handoff, trigger) : undefined;
     if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
     this.close("handoff");
   }
@@ -275,10 +288,10 @@ export class LiveSession {
   }
 
   /** The Handoff is recorded and the runner session has ended with it: the streams hear it before `session_ended`. */
-  private handedOff(handoff: Handoff): void {
+  private handedOff(handoff: Handoff, contextLimit = false): void {
     this.handoff = undefined;
     this.ended ??= "handoff";
-    this.broadcast({ type: "handoff_ready", handoff: { ...handoff, startedSessionId: null } });
+    this.broadcast({ type: "handoff_ready", handoff: { ...handoff, startedSessionId: null }, ...(contextLimit ? { contextLimit: true as const } : {}) });
   }
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
@@ -344,15 +357,20 @@ export class LiveSessions {
   async startFromHandoff(handoff: Handoff, choices: HandoffChoices): Promise<LiveSession> {
     // The core makes the runner session itself, so its events reach the live
     // session through a relay; any sent before the live session exists are kept for it.
+    // A permission prompt asked in that moment waits for the live session too, rather than be denied.
     let relay: Hooks | undefined;
     const early: RunnerEvent[] = [];
+    const relayed = Promise.withResolvers<void>();
     const started = await startFromHandoff(handoff, {
       ...choices,
       onEvent: (event) => {
         if (relay) relay.onEvent(event);
         else early.push(event);
       },
-      readAnswer: (signal) => (relay ? relay.readAnswer(signal) : Promise.resolve(undefined)),
+      readAnswer: async (signal) => {
+        await relayed.promise;
+        return relay!.readAnswer(signal);
+      },
     });
     const live = new LiveSession((hooks) => {
       relay = hooks;
@@ -366,6 +384,7 @@ export class LiveSessions {
       };
     }, this);
     for (const event of early) relay!.onEvent(event);
+    relayed.resolve();
     this.sessions.set(live.id, live);
     return live;
   }

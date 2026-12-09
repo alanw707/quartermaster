@@ -19,6 +19,9 @@ export const NO_HANDOFF: Record<string, string> = {
 
 const base = (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/handoff`;
 
+/** A Handoff's heading, marked when it was built by fixed rules. */
+const heading = (handoff: any) => el("h3", {}, handoff.drafted === "rules" ? "Handoff (rule-built)" : "Handoff");
+
 /**
  * A Handoff not yet started: its text to edit, marked rule-built when it is,
  * the provider, model, folder and permission level to start with, and Start
@@ -35,7 +38,7 @@ export async function handoffPanel(handoff: any): Promise<HTMLElement> {
   const panel = el(
     "form",
     { id: "handoff-panel" },
-    el("h3", {}, ruleBuilt ? "Handoff (rule-built)" : "Handoff"),
+    heading(handoff),
     ...(ruleBuilt ? [el("p", { class: "notice" }, "Built by fixed rules from the record: Decisions made, Next steps and Open questions are left empty.")] : []),
     field("Handoff text", text),
     ...settings.fields,
@@ -54,7 +57,7 @@ export async function handoffPanel(handoff: any): Promise<HTMLElement> {
     }
   });
   leave.addEventListener("click", () => {
-    panel.replaceWith(el("p", { class: "facts" }, "Handoff left unstarted. Start it later from this session's view."));
+    panel.replaceWith(el("p", { class: "facts" }, "Handoff left unstarted. It can be started later from this session's view."));
   });
   return panel;
 }
@@ -64,7 +67,7 @@ export function handoffStarted(handoff: any): HTMLElement {
   return el(
     "div",
     { id: "handoff-started" },
-    el("h3", {}, handoff.drafted === "rules" ? "Handoff (rule-built)" : "Handoff"),
+    heading(handoff),
     el("p", {}, "This Handoff started session ", sessionLink(handoff.startedSessionId), "."),
     el("details", {}, el("summary", {}, "Handoff as drafted"), el("pre", {}, handoff.text)),
   );

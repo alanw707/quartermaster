@@ -13,6 +13,7 @@ import { draftingChoices, handoffPanel, NO_HANDOFF } from "./handoff.ts";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
+/** A labelled form field; its id comes from the label. */
 export function field(label: string, control: HTMLElement): HTMLElement {
   const id = `field-${label.toLowerCase().replace(/\W+/g, "-")}`;
   control.id = id;
@@ -171,7 +172,7 @@ export async function showLive(id: string): Promise<void> {
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) ask(event.session.permission);
         // A drafting failure still waiting for the developer's choice.
-        if (event.session.handoff?.state === "failed") offerChoices(event.session.handoff);
+        if (event.session.pendingHandoff?.state === "failed") offerChoices(event.session.pendingHandoff);
         return setBusy(event.session.busy);
       case "text_delta":
         if (!reply) {
@@ -210,7 +211,13 @@ export async function showLive(id: string): Promise<void> {
         return offerChoices(event);
       case "handoff_ready":
         log.querySelector("#drafting-choices")?.remove();
-        line("meta", event.handoff.drafted === "rules" ? "Handoff built by fixed rules from the record." : "Handoff drafted.");
+        // As `qm run` says it.
+        line(
+          "meta",
+          event.handoff.drafted === "rules"
+            ? `Handoff built by fixed rules from the record${event.contextLimit ? " (the drafting request failed at the context limit)" : ""}.`
+            : "Handoff drafted.",
+        );
         handoffPanel(event.handoff).then(
           (panel) => {
             handoffArea.replaceChildren(panel);
