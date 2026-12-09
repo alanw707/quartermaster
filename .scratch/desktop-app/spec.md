@@ -1,6 +1,6 @@
 # Milestone two: the desktop app, the inspector and the reports
 
-Status: done (2026-12-08; implemented on `milestone-2-desktop-app`. Ticket 11, the manual check against a real provider including running the installer, is ready-for-human)
+Status: done (2026-12-09; tickets 01–12 done, including the manual check against real Copilot in ticket 11)
 
 ## Problem Statement
 
