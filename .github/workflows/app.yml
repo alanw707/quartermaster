@@ -1,0 +1,60 @@
+# Builds qm.exe, the desktop app and its installer on GitHub's Windows
+# runners, which already carry the Rust toolchain and the MSVC build tools,
+# so no developer machine needs them (ADR-0009). A `v*` tag publishes the
+# installer and qm.exe as a GitHub release; any run keeps them as artifacts.
+name: App
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "app/**"
+      - "scripts/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/app.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run build:app
+
+      - name: Collect the installer and qm.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item app/src-tauri/target/release/bundle/nsis/*-setup.exe out/
+          Copy-Item dist/qm.exe out/
+          Get-ChildItem out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quartermaster-windows
+          path: out/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          fail_on_unmatched_files: true
