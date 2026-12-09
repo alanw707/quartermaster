@@ -35,22 +35,30 @@ export function configPath(): string {
 }
 
 /**
- * The warning thresholds: the defaults, with any set under `warnings` in the
- * config file replacing them. Throws, naming the file, when the file cannot be used.
+ * One top-level section of the config file (`warnings`, `handoff`):
+ * undefined when the file or the section is missing. `bad` makes an error
+ * that names the file. Throws, naming the file, when it is not valid JSON.
  */
-export function loadWarningSettings(): WarningSettings {
+export function readConfigSection(name: string): { section: unknown; bad: (what: string) => Error } {
   const path = configPath();
-  const settings: WarningSettings = { turnCost: { ...DEFAULT_WARNINGS.turnCost }, contextShare: DEFAULT_WARNINGS.contextShare };
-  if (!existsSync(path)) return settings;
   const bad = (what: string) => new Error(`the config file ${path} ${what}`);
-
+  if (!existsSync(path)) return { section: undefined, bad };
   let config: unknown;
   try {
     config = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     throw bad(`is not valid JSON: ${(error as Error).message}`);
   }
-  const warnings = (config as { warnings?: unknown } | null)?.warnings;
+  return { section: (config as Record<string, unknown> | null)?.[name], bad };
+}
+
+/**
+ * The warning thresholds: the defaults, with any set under `warnings` in the
+ * config file replacing them. Throws, naming the file, when the file cannot be used.
+ */
+export function loadWarningSettings(): WarningSettings {
+  const settings: WarningSettings = { turnCost: { ...DEFAULT_WARNINGS.turnCost }, contextShare: DEFAULT_WARNINGS.contextShare };
+  const { section: warnings, bad } = readConfigSection("warnings");
   if (warnings === undefined) return settings;
   if (typeof warnings !== "object" || warnings === null) throw bad(`has a "warnings" that is not an object`);
   const { turnCost, contextShare } = warnings as Record<string, unknown>;
