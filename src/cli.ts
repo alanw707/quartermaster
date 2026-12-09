@@ -10,7 +10,16 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
-import { requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
+import {
+  HandoffAlreadyStarted,
+  readHandoff,
+  requestHandoff,
+  startedFromHandoffOf,
+  startFromHandoff,
+  type Handoff,
+  type HandoffRequest,
+} from "./handoff.ts";
+import { chooseSettings, chooseStart, editText, showHandoff } from "./handoff-cli.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
@@ -26,6 +35,7 @@ const USAGE = `qm, the Quartermaster command line
   qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")})
       --permissions <level>                ask (default): ask before every write, edit and command;
                                            allow-edits: writes and edits go ahead, commands still ask
+  qm run --from <session>                  start a new session from a past session's Handoff, if not yet started
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
   qm sessions                              list past sessions, newest first, with their cost
@@ -65,23 +75,18 @@ async function login(args: string[]) {
 async function run(args: string[]) {
   const { values } = parseArgs({
     args,
-    options: { provider: { type: "string" }, model: { type: "string" }, "tool-output-cap": { type: "string" }, permissions: { type: "string" } },
+    options: {
+      provider: { type: "string" },
+      model: { type: "string" },
+      "tool-output-cap": { type: "string" },
+      permissions: { type: "string" },
+      from: { type: "string" },
+    },
   });
-  const permissionLevel = values.permissions ?? DEFAULT_PERMISSION_LEVEL;
-  if (!isPermissionLevel(permissionLevel)) fail(`unknown permission level "${permissionLevel}". Known: ${PERMISSION_LEVELS.join(", ")}`);
   const capText = values["tool-output-cap"];
   const toolOutputCap = capText === undefined ? undefined : Number(capText);
   if (toolOutputCap !== undefined && !(Number.isInteger(toolOutputCap) && toolOutputCap > 0)) {
     fail("--tool-output-cap takes a whole number of characters above zero");
-  }
-  const provider = requireProvider(values.provider);
-  if (!values.model) fail("name a model with --model");
-  let connection;
-  try {
-    connection = await connect(provider, values.model);
-  } catch (error) {
-    if (error instanceof GatewayError) fail(error.message);
-    throw error;
   }
 
   // One reader for turns and permission answers, so neither takes the other's line.
@@ -89,13 +94,76 @@ async function run(args: string[]) {
   const say = (text: string) => process.stderr.write(text);
   const onEvent = (event: RunnerEvent) => printEvent(event, (text) => process.stdout.write(text), say);
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
-  let session = new Session({ connection, cwd: process.cwd(), onEvent, toolOutputCap, permissionLevel, readAnswer });
-  let interrupts = handleInterrupts(session, say);
-  const announce = (provider: string, model: string) => {
-    console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${process.cwd()}`);
+  let session!: Session;
+  let interrupts!: ReturnType<typeof handleInterrupts>;
+  const announce = (provider: string, model: string, cwd: string) => {
+    console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${cwd}`);
     console.error(`Record: ${session.record.path}`);
   };
-  announce(provider, values.model);
+
+  /**
+   * Show a Handoff and offer `[s]tart · [e]dit · [q]uit`; on start, ask the
+   * new session's settings and start it, running its first turn. False when
+   * the developer quits (or input ends) and no session was started.
+   */
+  const offerStart = async (handoff: Handoff): Promise<boolean> => {
+    // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
+    let text = handoff.text;
+    showHandoff(text);
+    for (let choice = await chooseStart(input); choice !== "start"; choice = await chooseStart(input)) {
+      if (choice === "quit") return false;
+      text = await editText(text);
+      showHandoff(text);
+    }
+    const settings = await chooseSettings(handoff, input);
+    if (!settings) return false;
+    let started;
+    try {
+      started = await startFromHandoff(handoff, { onEvent, readAnswer, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
+    } catch (error) {
+      if (error instanceof GatewayError || error instanceof HandoffAlreadyStarted) fail(error.message);
+      throw error;
+    }
+    session = started.session;
+    interrupts = handleInterrupts(session, say);
+    announce(settings.provider, settings.model, settings.cwd);
+    console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
+    await started.firstTurn;
+    return true;
+  };
+
+  if (values.from !== undefined) {
+    if (values.provider !== undefined || values.model !== undefined || values.permissions !== undefined) {
+      fail("--from starts with the Handoff's settings; choose the provider, model and permission level when starting");
+    }
+    let handoff;
+    try {
+      handoff = readHandoff(values.from);
+    } catch (error) {
+      if (error instanceof ReprintError) fail(error.message);
+      throw error;
+    }
+    if (!handoff) fail(`session ${values.from} has no Handoff to start from`);
+    // Refused before anything is asked; `startFromHandoff` checks again when it starts.
+    const already = startedFromHandoffOf(handoff.sessionId);
+    if (already !== undefined) fail(new HandoffAlreadyStarted(handoff.sessionId, already).message);
+    if (!(await offerStart(handoff))) return;
+  } else {
+    const permissionLevel = values.permissions ?? DEFAULT_PERMISSION_LEVEL;
+    if (!isPermissionLevel(permissionLevel)) fail(`unknown permission level "${permissionLevel}". Known: ${PERMISSION_LEVELS.join(", ")}`);
+    const provider = requireProvider(values.provider);
+    if (!values.model) fail("name a model with --model");
+    let connection;
+    try {
+      connection = await connect(provider, values.model);
+    } catch (error) {
+      if (error instanceof GatewayError) fail(error.message);
+      throw error;
+    }
+    session = new Session({ connection, cwd: process.cwd(), onEvent, toolOutputCap, permissionLevel, readAnswer });
+    interrupts = handleInterrupts(session, say);
+    announce(provider, values.model, process.cwd());
+  }
 
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await input.next(); line !== undefined; line = await input.next()) {
@@ -107,25 +175,10 @@ async function run(args: string[]) {
       if (!request.ok) {
         console.error(`qm: no Handoff was drafted (${NO_HANDOFF[request.reason]}); the session carries on.`);
       } else {
-        const { handoff } = request;
         // The session has ended: Ctrl+C from here on is the default, which quits.
         interrupts.stop();
-        // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
-        process.stdout.write(`\n--- Handoff ---\n${handoff.text}\n---\n`);
-        console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
-        if (!(await chooseStart(input))) return;
-        let started;
-        try {
-          started = await startFromHandoff(handoff, { onEvent, readAnswer });
-        } catch (error) {
-          if (error instanceof GatewayError) fail(error.message);
-          throw error;
-        }
-        session = started.session;
-        interrupts = handleInterrupts(session, say);
-        announce(handoff.provider, handoff.model);
-        console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
-        await started.firstTurn;
+        console.error(`qm: Handoff drafted; session ${request.handoff.sessionId} ended.`);
+        if (!(await offerStart(request.handoff))) return;
       }
     } else if (text) {
       await session.turn(text);
@@ -141,16 +194,6 @@ const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string
   interrupted: "the drafting turn was interrupted",
   no_text: "the reply had no text",
 };
-
-/** After a Handoff: `[s]tart · [q]uit`. True to start; quit, or input ending, is false. */
-async function chooseStart(input: LineReader): Promise<boolean> {
-  while (true) {
-    process.stdout.write("\n[s]tart · [q]uit ");
-    const answer = (await input.next())?.trim().toLowerCase();
-    if (answer === undefined || answer === "q" || answer === "quit") return false;
-    if (answer === "s" || answer === "start") return true;
-  }
-}
 
 const [command, ...rest] = process.argv.slice(2);
 switch (command) {

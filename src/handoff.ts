@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import type { RunnerEventListener } from "./events.ts";
 import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
+import { recordPaths } from "./sessions.ts";
 import { Session } from "./runner.ts";
 
 /**
@@ -144,6 +146,44 @@ export function readHandoff(sessionId: string): Handoff | undefined {
   return handoffOf(readEvents(findRecord(sessionId)));
 }
 
+/**
+ * A start from a Handoff that has already started a session: a Handoff starts
+ * at most one (ADR-0002, amended). `qm serve` answers it with 409.
+ */
+export class HandoffAlreadyStarted extends Error {
+  constructor(
+    /** The session whose Handoff it is. */
+    readonly sessionId: string,
+    /** The session already started from it. */
+    readonly startedSessionId: string,
+  ) {
+    super(`the Handoff of session ${sessionId} has already started session ${startedSessionId}`);
+  }
+}
+
+/**
+ * The session started from this session's Handoff, if any: found by scanning
+ * every record for a `started_from` naming it, since the old record never
+ * names its successor. `started_from` is always a record's second event, so
+ * only each record's first two lines are read.
+ */
+export function startedFromHandoffOf(sessionId: string): string | undefined {
+  for (const path of recordPaths()) {
+    const [first, second] = readFileSync(path, "utf8").split("\n", 2).map(parsed);
+    if (second?.type === "started_from" && second.sessionId === sessionId) return String(first?.sessionId);
+  }
+  return undefined;
+}
+
+/** A record line as an event, or undefined when it is not one (an incomplete or damaged line). */
+function parsed(line: string): SessionEvent | undefined {
+  try {
+    return JSON.parse(line) as SessionEvent;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a client gives to start from a Handoff. Each setting left out defaults to the old session's. */
 export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
@@ -164,12 +204,16 @@ export type StartFromHandoff = {
  * first user message, so its first request is the system prompt, the tool
  * definitions and the Handoff alone. The old record is not touched. Returns
  * the new session at once and its first turn, still running. Throws
- * `GatewayError` when the provider cannot be reached (no credentials).
+ * `HandoffAlreadyStarted` when a session has already started from this
+ * Handoff, before connecting, and `GatewayError` when the provider cannot be
+ * reached (no credentials).
  */
 export async function startFromHandoff(
   handoff: Handoff,
   options: StartFromHandoff,
 ): Promise<{ session: Session; firstTurn: Promise<boolean> }> {
+  const started = startedFromHandoffOf(handoff.sessionId);
+  if (started !== undefined) throw new HandoffAlreadyStarted(handoff.sessionId, started);
   const text = options.text ?? handoff.text;
   const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
   const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;

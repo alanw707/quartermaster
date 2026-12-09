@@ -123,7 +123,7 @@ for (const variant of VARIANTS) {
 
       // The Handoff itself is printed, as recorded, and the choices offered.
       expect(result.stdout).toContain(`--- Handoff ---\n${HANDOFF}\n---`);
-      expect(result.stdout).toContain("[s]tart · [q]uit");
+      expect(result.stdout).toContain("[s]tart · [e]dit · [q]uit");
     });
 
     test("the Exchange shows the drafting message as requested by Quartermaster, and the Inspector opens the drafting request", async () => {
@@ -180,7 +180,7 @@ for (const variant of VARIANTS) {
       await setUp();
       fake.chat.script({ chunks: ["Found it."] }, { chunks: [HANDOFF] }, { chunks: ["Renaming now."] }, { chunks: ["Done."] });
 
-      const result = await box.run(variant.run, "find the widget\n/handoff\ns\nanything else?\n", fake.env);
+      const result = await box.run(variant.run, "find the widget\n/handoff\ns\n\n\n\n\nanything else?\n", fake.env);
 
       expect(result.code).toBe(0);
       expect(result.stdout).toContain("Renaming now.");
