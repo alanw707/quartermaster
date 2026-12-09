@@ -52,6 +52,22 @@ test("Copilot's models come from its listing, with the context limit a session w
   for (const model of body.models) expect(printed.stdout).toContain(model.id);
 });
 
+test("a Copilot model the account's policy disables is not offered to start on; qm models still lists it, marked", async () => {
+  fake.models.push({ id: "claude-opus-5", contextWindow: 264000, maxPrompt: 200000, maxOutput: 64000, policy: "disabled" });
+  fake.models.push({ id: "claude-haiku-4.5", contextWindow: 200000, maxPrompt: 128000, maxOutput: 32000, policy: "enabled" });
+  await box.run(["login", "copilot"], "", fake.env);
+  const printed = await box.run(["models", "copilot"], "", fake.env);
+  core = await serve(box, fake.env);
+
+  const body = await core.json("/api/providers/copilot/models");
+
+  const ids = body.models.map((m: any) => m.id);
+  expect(ids).not.toContain("claude-opus-5");
+  expect(ids).toContain("claude-haiku-4.5");
+  expect(ids).toContain("gpt-4.1");
+  expect(printed.stdout).toMatch(/claude-opus-5 .* disabled/);
+});
+
 test("a provider with no login answers with an error that names the login command", async () => {
   core = await serve(box, fake.env);
 

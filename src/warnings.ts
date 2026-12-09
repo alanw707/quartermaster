@@ -159,8 +159,14 @@ export class TurnWarnings {
     this.last = body;
   }
 
-  /** The warnings for a finished turn, in the order they are printed. */
-  endTurn(usage: TurnUsage): Warning[] {
+  /**
+   * The warnings for a finished turn, in the order they are printed. `handoff`
+   * says how the turn stands to a Handoff: `next` when the automatic trigger
+   * fires after it (the context warning says so rather than ask to wrap up),
+   * `drafting` for the drafting turn itself, which ends the session and is not
+   * warned about the context it filled.
+   */
+  endTurn(usage: TurnUsage, handoff?: "next" | "drafting"): Warning[] {
     const warnings: Warning[] = [];
     const { turn } = usage;
 
@@ -183,7 +189,7 @@ export class TurnWarnings {
 
     const share = this.settings.contextShare;
     const { tokens, limit } = usage.context;
-    if (share !== null && limit && tokens / limit > share) {
+    if (share !== null && limit && tokens / limit > share && handoff !== "drafting") {
       warnings.push({
         kind: "context_share",
         turn,
@@ -191,7 +197,7 @@ export class TurnWarnings {
         threshold: share,
         text:
           `warning: turn ${turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%` +
-          `${usage.context.countedLocally ? ", counted locally" : ""}), past the ${+(share * 100).toFixed(2)}% threshold. Time to wrap up this session.`,
+          `${usage.context.countedLocally ? ", counted locally" : ""}), past the ${+(share * 100).toFixed(2)}% threshold. ${handoff === "next" ? "A Handoff is drafted next." : "Time to wrap up this session."}`,
       });
     }
 

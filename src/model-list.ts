@@ -10,14 +10,17 @@ export type ListedModel = { id: string; name: string; contextLimit: ContextLimit
  * A provider's models, from the same sources as `qm models`: Copilot's and
  * Codex's listings for the account (hidden Codex models left out), and Pi's
  * table for the Anthropic API, which has no listing. Used by the app's
- * new-session form and by the start choices after a Handoff.
+ * new-session form and by the start choices after a Handoff. Copilot models
+ * the account's policy disables are left out.
  *
  * Throws `CopilotError` or `CodexError` as their listings do, and
  * `GatewayError` when there is no Anthropic API key.
  */
 export async function listModels(provider: ProviderName): Promise<ListedModel[]> {
   if (provider === COPILOT) {
-    return (await listCopilotModels()).map((m) => ({
+    // A model the account's policy disables would be refused at its first request;
+    // `qm models` still lists it, marked, for the developer to enable it in Copilot's settings.
+    return (await listCopilotModels()).filter((m) => m.policy !== "disabled").map((m) => ({
       id: m.id,
       name: m.name,
       contextLimit: listedContextLimit(COPILOT, m) ?? null,

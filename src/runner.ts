@@ -266,13 +266,13 @@ export class Session {
     const usage = this.meter.endTurn();
     this.record.append("turn_usage", usage);
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
-    for (const warning of this.warnings.endTurn(usage)) {
-      this.record.append("warning", warning);
-      this.emit({ type: "warning", warning });
-    }
     // Judged only here, once the turn has ended: never between its tool calls.
     // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
     this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage);
+    for (const warning of this.warnings.endTurn(usage, marker ? "drafting" : this.due ? "next" : undefined)) {
+      this.record.append("warning", warning);
+      this.emit({ type: "warning", warning });
+    }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns });
     } else if (!ok) {

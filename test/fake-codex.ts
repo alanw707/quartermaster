@@ -12,7 +12,7 @@ import type { Sandbox } from "./harness.ts";
  * current, or whose account id does not match, is answered 401 first. It
  * also accepts WebSocket upgrades, only to count them: qm must never open one.
  * `contextOverflow()` fails as the Codex backend does: inside a 200 stream,
- * a `response.failed` event with `code: "context_length_exceeded"`.
+ * an `error` event with `code: "context_length_exceeded"`, as the real backend sent it (ticket 10).
  */
 export type FakeCodexRequest = { method: string; path: string; search?: string; headers: Record<string, string>; body: string };
 

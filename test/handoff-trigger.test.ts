@@ -117,8 +117,13 @@ test("the context warning keeps its own share: warned at 70%, handed off at 85%"
   const result = await box.run(RUN, "one\ntwo\nq\n", env);
 
   expect(result.code).toBe(0);
-  expect(result.stderr).toContain("warning: turn 1 context is 151,000 of 200,000 tokens (75.5%), past the 70% threshold.");
-  expect(result.stderr).toContain("warning: turn 2 context is 172,000 of 200,000 tokens (86.0%), past the 70% threshold.");
+  expect(result.stderr).toContain("warning: turn 1 context is 151,000 of 200,000 tokens (75.5%), past the 70% threshold. Time to wrap up this session.");
+  // On the turn that fires the trigger, the warning says what happens next rather than asking to wrap up.
+  expect(result.stderr).toContain("warning: turn 2 context is 172,000 of 200,000 tokens (86.0%), past the 70% threshold. A Handoff is drafted next.");
+  // The drafting turn, which ends the session, is not warned about the context it filled.
+  expect(result.stderr).not.toContain("warning: turn 3 context");
+  const warned = box.records()[0]!.filter((e: any) => e.type === "warning" && e.kind === "context_share").map((e: any) => e.turn);
+  expect(warned).toEqual([1, 2]);
   expect(result.stderr).toContain("qm: turn 2 context is 172,000 of 200,000 tokens (86.0%), at or past handoff.contextShare of 85%: drafting a Handoff.");
   expect(result.stderr.split(TRIGGERED)).toHaveLength(2);
   expect(fake.requests).toHaveLength(3);

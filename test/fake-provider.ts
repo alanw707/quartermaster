@@ -56,9 +56,9 @@ export const failure = (fields: Omit<Script, "chunks">): Script => ({ chunks: []
  *   - Copilot (`/chat/completions`, `/responses`): 400 with
  *     `code: "model_max_prompt_tokens_exceeded"`, "prompt token count of N
  *     exceeds the limit of M".
- *   - Codex (`/codex/responses`): a 200 stream whose `response.failed` event
- *     carries `code: "context_length_exceeded"`, "Your input exceeds the
- *     context window of this model."
+ *   - Codex (`/codex/responses`): a 200 stream whose `error` event carries
+ *     `code: "context_length_exceeded"`, "Your input exceeds the context
+ *     window of this model." (the real shape, seen in ticket 10).
  */
 export const contextOverflow = (): Script => ({ chunks: [], overflow: true });
 
@@ -126,8 +126,12 @@ export function scriptedProvider(): ScriptedProvider {
       }
       if (url.pathname === CODEX_RESPONSES_PATH) {
         const id = `resp_fake_${requests.length}`;
-        const error = { code: "context_length_exceeded", message: "Your input exceeds the context window of this model. Please adjust your input and try again." };
-        const stream = dataLine({ type: "response.created", response: { id, status: "in_progress" } }) + dataLine({ type: "response.failed", response: { id, status: "failed", error } });
+        // As the real backend sent it on 2026-12-09 (ticket 10): a 200 stream whose third event is an `error`.
+        const error = { message: "Your input exceeds the context window of this model. Please adjust your input and try again.", type: "invalid_request_error", param: "input", code: "context_length_exceeded" };
+        const stream =
+          dataLine({ type: "response.created", sequence_number: 1, response: { id, status: "in_progress" } }) +
+          dataLine({ type: "response.in_progress", sequence_number: 2, response: { id, status: "in_progress" } }) +
+          dataLine({ type: "error", sequence_number: 3, error });
         return new Response(stream, { headers: { "content-type": "text/event-stream" } });
       }
       return Response.json(

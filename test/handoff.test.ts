@@ -124,6 +124,9 @@ for (const variant of VARIANTS) {
       // The Handoff itself is printed, as recorded, and the choices offered.
       expect(result.stdout).toContain(`--- Handoff ---\n${HANDOFF}\n---`);
       expect(result.stdout).toContain("[s]tart · [e]dit · [q]uit");
+      // Printed once: the drafting reply is not streamed as well; a line says it is being drafted.
+      expect(result.stdout.split(HANDOFF)).toHaveLength(2);
+      expect(result.stderr).toContain("qm: drafting a Handoff (Ctrl+C stops it).");
     });
 
     test("the Exchange shows the drafting message as requested by Quartermaster, and the Inspector opens the drafting request", async () => {

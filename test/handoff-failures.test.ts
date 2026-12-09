@@ -120,6 +120,16 @@ for (const variant of VARIANTS) {
       expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "handoff" });
     });
 
+    test("a turn past the context limit says so, in each provider's real error shape", async () => {
+      await setUp();
+      fake.chat.script(contextOverflow());
+
+      const result = await box.run(variant.run, "too much\n/exit\n", fake.env);
+
+      expect(result.code).toBe(0);
+      expect(result.stderr).toContain("The request is larger than the model's context window. Nothing was compacted (ADR-0002): start a new session to go on.");
+    });
+
     test("another drafting failure offers retry or rules; retry drafts with the model", async () => {
       await setUp();
       fake.chat.script(...WRITE_TURN, failure({ status: 400, errorType: "invalid_request_error", errorMessage: "fake: malformed request" }), { chunks: [HANDOFF] });
@@ -219,7 +229,12 @@ describe("anthropic only", () => {
     const err = watch(child.stderr);
     child.stdin.write("write the notes\n/handoff\n");
     child.stdin.flush();
-    await out.until("## Goal");
+    // The drafting reply is not streamed to stdout (it is printed once, whole); its request reaching
+    // the provider says the drafting turn is under way.
+    await err.until("drafting a Handoff");
+    for (const end = Date.now() + 10_000; fake.requests.length < WRITE_TURN.length + 1; await Bun.sleep(10)) {
+      if (Date.now() > end) throw new Error(`the drafting request never came; ${fake.requests.length} requests`);
+    }
     writeFileSync(trigger, "");
     await err.until("interrupted");
     child.stdin.write("carry on\n");

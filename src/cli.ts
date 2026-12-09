@@ -96,7 +96,12 @@ async function run(args: string[]) {
   // One reader for turns and permission answers, so neither takes the other's line.
   const input = new LineReader();
   const say = (text: string) => process.stderr.write(text);
-  const onEvent = (event: RunnerEvent) => printEvent(event, (text) => process.stdout.write(text), say);
+  /** True while a Handoff is drafted: its reply is printed once, whole, by `showHandoff`, not streamed as well. */
+  let drafting = false;
+  const onEvent = (event: RunnerEvent) => {
+    if (drafting && event.type === "text_delta") return;
+    printEvent(event, (text) => process.stdout.write(text), say);
+  };
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
   let session!: Session;
   let interrupts!: ReturnType<typeof handleInterrupts>;
@@ -193,13 +198,25 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
   const handOff = async (why: "automatic" | "asked"): Promise<"quit" | "carry_on"> => {
     // Read before the session ends: the old session holds the count so far.
     const auto: AutoContinue = why === "automatic" ? session.autoContinueDecision : { do: "wait" };
-    let request = await requestHandoff(session);
+    // The automatic trigger has said it is drafting; `/handoff` and a retry say it here.
+    let said = why === "automatic";
+    const draft = async () => {
+      if (!said) console.error("qm: drafting a Handoff (Ctrl+C stops it).");
+      said = false;
+      drafting = true;
+      try {
+        return await requestHandoff(session);
+      } finally {
+        drafting = false;
+      }
+    };
+    let request = await draft();
     // Any failure but the context limit (which the core answers with the rules), or a reply
     // with no text: the developer chooses.
     let rulesChosen = false;
     while (!request.ok && request.reason !== "interrupted") {
       const choice = await chooseAfterFailure(input);
-      if (choice === "retry") request = await requestHandoff(session);
+      if (choice === "retry") request = await draft();
       else if (choice === "rules") {
         rulesChosen = true;
         request = { ok: true, handoff: buildHandoffByRules(session) };

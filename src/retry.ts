@@ -1,4 +1,4 @@
-import type { AssistantMessage } from "@mariozechner/pi-ai";
+import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
 import type { SessionRecord } from "./record.ts";
 import type { Fetch } from "./request-routing.ts";
 
@@ -393,10 +393,11 @@ function kind(failure: Failure): string {
   return failure.sent ? "a dropped connection" : "an unreachable provider";
 }
 
+/** What to do about a request past the model's context window. */
+const CONTEXT_ADVICE = "The request is larger than the model's context window. Nothing was compacted (ADR-0002): start a new session to go on.";
+
 function rejectionAdvice(failure: Failure): string {
-  if (failure.contextTooLong) {
-    return "The request is larger than the model's context window. Nothing was compacted (ADR-0002): start a new session to go on.";
-  }
+  if (failure.contextTooLong) return CONTEXT_ADVICE;
   switch (failure.status) {
     case 401:
       return "The provider refused the credentials: log in again (qm login <provider>).";
@@ -497,6 +498,11 @@ export class AttemptLog implements AttemptReporter {
       return `the provider request was not sent: ${sentence(oneLine(reason))} Nothing reached the provider.`;
     }
     const replied = (message?.content ?? []).some((block) => block.type === "text" && block.text.length > 0);
+    // An overflow reported inside the stream (Codex sends an `error` event in a 200
+    // response), read as Pi reads it, the same check the Handoff's fallback uses.
+    if (message?.stopReason === "error" && !replied && isContextOverflow(message)) {
+      return `the provider request failed before the reply began: ${sentence(oneLine(reason))} ${CONTEXT_ADVICE}`;
+    }
     if (message?.stopReason === "error" && !replied) {
       return (
         `the provider request failed before the reply began: ${sentence(oneLine(reason))} It was not retried. ` +
