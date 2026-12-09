@@ -64,7 +64,8 @@ beforeAll(async () => {
     const ids = await newRecords(() =>
       box.run(
         ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "allow-edits"],
-        "find the widget\n/handoff\ns\n/handoff\nq\n",
+        // "s", then the four start settings at their defaults.
+        "find the widget\n/handoff\ns\n\n\n\n\n/handoff\nq\n",
         { QM_ANTHROPIC_BASE_URL: anthropic.url },
       ),
     );

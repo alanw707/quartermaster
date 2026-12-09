@@ -82,7 +82,7 @@ test("sessions linked by a Handoff show where each came from, and a past session
   );
   const before = new Set(box.recordFiles());
   // The second session drafts a Handoff too, and quits: that one is not started.
-  const result = await box.run([...SONNET, "--permissions", "allow-edits"], "find it\n/handoff\ns\n/handoff\nq\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  const result = await box.run([...SONNET, "--permissions", "allow-edits"], "find it\n/handoff\ns\n\n\n\n\n/handoff\nq\n", { QM_ANTHROPIC_BASE_URL: fake.url });
   expect(result.code).toBe(0);
   const ids = box.recordFiles().filter((f) => !before.has(f)).map((f) => basename(f, ".jsonl"));
   const next = ids.find((id) => readFileSync(join(box.home, "sessions", `${id}.jsonl`), "utf8").includes('"started_from"'))!;
