@@ -73,6 +73,43 @@ test("the page opened with the token lists a past session, and opens its exchang
   expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
 }, 30_000);
 
+test("sessions linked by a Handoff show where each came from, and a past session links to the one before and after it with the chain's total", async () => {
+  fake.script(
+    { chunks: ["Found it."], usage: { input: 1000, output: 100 } },
+    { chunks: ["## Goal\nRename it."], usage: { input: 1000, output: 100 } },
+    { chunks: ["Renamed."], usage: { input: 1000, output: 100 } },
+    { chunks: ["## Goal\nCheck it."], usage: { input: 1000, output: 100 } },
+  );
+  const before = new Set(box.recordFiles());
+  // The second session drafts a Handoff too, and quits: that one is not started.
+  const result = await box.run([...SONNET, "--permissions", "allow-edits"], "find it\n/handoff\ns\n/handoff\nq\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(result.code).toBe(0);
+  const ids = box.recordFiles().filter((f) => !before.has(f)).map((f) => basename(f, ".jsonl"));
+  const next = ids.find((id) => readFileSync(join(box.home, "sessions", `${id}.jsonl`), "utf8").includes('"started_from"'))!;
+  const first = ids.find((id) => id !== next)!;
+  core = await serve(box);
+
+  await page.goto(core.open);
+  const row = page.locator("#sessions tbody tr", { hasText: `${next}` }).filter({ has: page.getByRole("link", { name: next, exact: true }) });
+  await row.waitFor();
+  expect(await row.textContent()).toContain(first);
+  expect(await row.textContent()).toContain("Handoff not started");
+  // The first session is named in the second's "from" cell too, so its row is found by its own cell.
+  const firstRow = page.locator("#sessions tbody tr").filter({ has: page.locator("td:nth-child(2)", { hasText: first }) });
+  expect(await firstRow.textContent()).not.toContain("Handoff not started");
+
+  await row.getByRole("link", { name: next, exact: true }).click();
+  const links = page.locator("#chain-links");
+  await links.waitFor();
+  expect(await links.textContent()).toContain("next: none");
+  // Four turns of 1,000 input and 100 output at $3 and $15 per million: $0.018, one total.
+  expect(await page.locator("#chain-totals").textContent()).toContain("total: $0.018000 (anthropic, USD) over 2 sessions");
+
+  await links.getByRole("link", { name: first }).click();
+  await page.locator("h2", { hasText: `Session ${first}` }).waitFor();
+  expect(await page.locator("#chain-links").getByRole("link", { name: next }).count()).toBe(1);
+}, 30_000);
+
 test("the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes", async () => {
   await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
   fake.script(
