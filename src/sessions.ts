@@ -32,6 +32,10 @@ export type SessionSummary = {
   endReason?: string;
   /** Lines that could not be parsed, normally one torn last line. */
   unreadableLines: number;
+  /** The session this one was started from, by its `started_from` event (ADR-0002). */
+  from?: string;
+  /** True when the record holds a Handoff (`handoff`), started or not. */
+  handoff: boolean;
 };
 
 /** Read a record, skipping lines that are not valid JSON instead of failing on them. */
@@ -55,6 +59,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
   const end = events.find((e) => e.type === "session_end");
   const turns = events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[];
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const from = text(events.find((e) => e.type === "started_from")?.sessionId);
   return {
     id: text(start?.sessionId) ?? basename(path, ".jsonl"),
     path,
@@ -66,10 +71,12 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     total: sessionTotal(turns),
     endReason: end ? String(end.reason ?? "ended") : undefined,
     unreadableLines,
+    ...(from ? { from } : {}),
+    handoff: events.some((e) => e.type === "handoff"),
   };
 }
 
-function summariseFile(path: string): SessionSummary {
+export function summariseFile(path: string): SessionSummary {
   const { events, unreadableLines } = readRecordTolerant(path);
   return summarise(path, events, unreadableLines);
 }
@@ -97,6 +104,13 @@ export type SessionListEntry = {
   costText: string;
   countedLocally: boolean;
   cacheUnreported: boolean;
+  /** The session this one was started from by a Handoff. */
+  from?: string;
+  /**
+   * True when the session drafted a Handoff that no session was started from.
+   * Only in the session list, which scans every record; absent elsewhere.
+   */
+  handoffNotStarted?: boolean;
 };
 
 /** A total over sessions of one provider and unit, real or notional, never mixed. */
@@ -174,6 +188,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     costText: costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
     countedLocally: s.total.countedLocally,
     cacheUnreported: s.total.cacheUnreported,
+    ...(s.from ? { from: s.from } : {}),
   };
 }
 
@@ -205,12 +220,24 @@ export function readSession(path: string): ReadSession {
 
 /** Every past session, newest first, with totals per provider and unit. */
 export function sessionList(): SessionList {
-  const dir = sessionsDir();
   const sessions = recordPaths().map(summariseFile);
+  // A Handoff is started when some record's `started_from` names its session.
+  const started = new Set(sessions.flatMap((s) => (s.from ? [s.from] : [])));
+  return {
+    dir: sessionsDir(),
+    sessions: sessions.map((s) => ({ ...listEntry(s), handoffNotStarted: s.handoff && !started.has(s.id) })),
+    ...costTotals(sessions),
+  };
+}
 
-  // Totals are kept apart by provider and unit: Copilot's costs and Anthropic's
-  // dollars are never added, even where both are in dollars. Notional costs
-  // (Codex) are kept apart from real ones even within one provider and unit.
+/**
+ * Totals over sessions, kept apart by provider and unit: Copilot's costs and
+ * Anthropic's dollars are never added, even where both are in dollars.
+ * Notional costs (Codex) are kept apart from real ones even within one
+ * provider and unit. Sessions with usage but no price are counted per
+ * provider, in no total.
+ */
+export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionList, "totals" | "unpriced"> {
   const groups = new Map<string, Omit<CostTotal, "text" | "provider" | "unit" | "notional">>();
   const unpriced = new Map<string, number>();
   for (const s of sessions) {
@@ -233,8 +260,6 @@ export function sessionList(): SessionList {
   }
   const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
   return {
-    dir,
-    sessions: sessions.map(listEntry),
     totals: [...groups.values()].map((g) => ({
       provider: g.cost.provider,
       unit: g.cost.unit,
@@ -314,16 +339,18 @@ export function listSessions(): string {
   const rows = list.sessions.map((s) => [
     startedCell(s.started),
     s.id,
+    s.from ?? "-",
     s.provider ?? "?",
     s.model ?? "?",
     String(s.turns),
     s.costText,
-    s.status,
+    s.handoffNotStarted ? `${s.status}, Handoff not started` : s.status,
     s.cwd ?? "?",
   ]);
   const columns: Column[] = [
     { title: "started (UTC)", align: "left" },
     { title: "session", align: "left" },
+    { title: "from", align: "left" },
     { title: "provider", align: "left" },
     { title: "model", align: "left" },
     { title: "turns", align: "right" },
@@ -342,6 +369,11 @@ export function listSessions(): string {
 /** `qm cost <session>`: one row per turn and a total row. Notes about the record's state go to `notes`. */
 export function costTable(session: string): { output: string; notes: string[] } {
   const report = costReport(summariseFile(findRecord(session)));
+  return { output: sessionCostTable(report, "total"), notes: report.notes };
+}
+
+/** One session's heading and per-turn table, its last row labelled `totalLabel`. */
+export function sessionCostTable(report: CostReport, totalLabel: string): string {
   const s = report.session;
   const columns: Column[] = [
     { title: "turn", align: "right" },
@@ -353,9 +385,9 @@ export function costTable(session: string): { output: string; notes: string[] } 
   ];
   const tokenCells = (t: Tokens) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
   const rows = report.turns.map((turn) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
-  rows.push(["total", ...tokenCells(report.total.tokens), report.total.costText]);
+  rows.push([totalLabel, ...tokenCells(report.total.tokens), report.total.costText]);
 
   const heading =
     `Session ${s.id} (${s.provider ?? "?"}, ${s.model ?? "?"}) started ${startedCell(s.started)} UTC in ${s.cwd ?? "?"}\n\n`;
-  return { output: heading + table(columns, rows), notes: report.notes };
+  return heading + table(columns, rows);
 }

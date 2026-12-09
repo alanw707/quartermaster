@@ -1,3 +1,4 @@
+import { chainReport } from "../chain.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
@@ -11,6 +12,7 @@ import { ApiError, json, type Router } from "./router.ts";
  *   GET /api/sessions             the session list, as `qm sessions`
  *   GET /api/sessions/:id         one session and its exchange
  *   GET /api/sessions/:id/cost    its per-turn cost table, as `qm cost`
+ *   GET /api/sessions/:id/chain   its Session Chain costed, as `qm cost --chain`
  *
  * `:id` is a session id or a prefix that fits only one session. A session
  * this core is running has `status: "running"` (its record has no end yet).
@@ -33,6 +35,13 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/sessions/:id/cost", ({ params }) => {
     const record = openRecord(params.id!, live);
     return json({ ...costReport(record.summary), session: record.session });
+  });
+
+  router.get("/api/sessions/:id/chain", ({ params }) => {
+    // Opened strictly first, so a missing or damaged record answers as the other views do.
+    const record = openRecord(params.id!, live);
+    const chain = chainReport(record.session.id);
+    return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
 }
 

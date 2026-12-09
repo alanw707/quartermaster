@@ -13,6 +13,7 @@ import { Session } from "./runner.ts";
 import { requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
+import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
 
@@ -30,6 +31,7 @@ const USAGE = `qm, the Quartermaster command line
   qm request <session> <number>            print a request a past session sent, verified
   qm sessions                              list past sessions, newest first, with their cost
   qm cost <session>                        print a past session's tokens and cost, turn by turn
+  qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
 `;
 
@@ -189,8 +191,10 @@ switch (command) {
     break;
   case "cost":
     try {
-      if (!rest[0]) fail("usage: qm cost <session>");
-      const { output, notes } = costTable(rest[0]);
+      const chain = rest.includes("--chain");
+      const [id, ...extra] = rest.filter((arg) => arg !== "--chain");
+      if (!id || extra.length > 0 || id.startsWith("-")) fail("usage: qm cost <session> [--chain]");
+      const { output, notes } = chain ? chainCostTable(id) : costTable(id);
       process.stdout.write(output);
       for (const note of notes) console.error(`qm: note: ${note}`);
     } catch (error) {
