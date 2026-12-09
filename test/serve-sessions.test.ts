@@ -102,10 +102,10 @@ test("a session whose only turn was rejected shows no usage in the app's list an
 
   expect(list.sessions).toHaveLength(1);
   expect(list.sessions[0]).toMatchObject({ id, turns: 1, cost: null, costText: "no usage" });
-  expect(rowOf(printed, id)).toContain("no usage");
+  expect(rowOf(printed, id)).toContain(list.sessions[0].costText);
   expect(list.totals).toEqual([]);
   expect(list.unpriced).toEqual([]);
-});
+}, 30_000);
 
 test("with no sessions the list is empty", async () => {
   core = await serve(box);

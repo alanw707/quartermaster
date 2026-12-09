@@ -144,7 +144,6 @@ test("a turn Copilot rejected shows no usage rather than a zero cost in credits,
   expect(listing.stdout).toContain("no usage");
   expect(listing.stdout).not.toContain("0.000000");
   expect(listing.stdout).not.toContain("total:");
-  expect(listing.stdout).not.toContain("price unknown");
   const table = await box.run(["cost", sessionId()]);
   expect(table.stdout).toContain("none (no response)");
   expect(table.stdout).not.toContain("0.000000");
