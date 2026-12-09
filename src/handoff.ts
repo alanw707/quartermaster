@@ -1,8 +1,10 @@
+import { closeSync, openSync, readSync } from "node:fs";
 import type { RunnerEventListener } from "./events.ts";
 import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
+import { recordPaths } from "./sessions.ts";
 import { Session } from "./runner.ts";
 
 /**
@@ -144,6 +146,69 @@ export function readHandoff(sessionId: string): Handoff | undefined {
   return handoffOf(readEvents(findRecord(sessionId)));
 }
 
+/**
+ * A start from a Handoff that has already started a session: a Handoff starts
+ * at most one (ADR-0002, amended). Thrown by `startFromHandoff`; the serve API
+ * is to answer it with 409 (ticket 07).
+ */
+export class HandoffAlreadyStarted extends Error {
+  constructor(
+    /** The session whose Handoff it is. */
+    readonly sessionId: string,
+    /** The session already started from it. */
+    readonly startedSessionId: string,
+  ) {
+    super(`the Handoff of session ${sessionId} has already started session ${startedSessionId}`);
+  }
+}
+
+/**
+ * The session started from this session's Handoff, if any: found by scanning
+ * every record for a `started_from` naming it, since the old record never
+ * names its successor. The runner writes `started_from` as a record's second
+ * event, so only each record's first two lines are read.
+ */
+export function startedFromHandoffOf(sessionId: string): string | undefined {
+  for (const path of recordPaths()) {
+    const [first, second] = firstLines(path, 2).map(parseEvent);
+    if (first && second?.type === "started_from" && second.sessionId === sessionId) return String(first.sessionId);
+  }
+  return undefined;
+}
+
+/** Up to `count` whole lines from the start of a file, read a piece at a time rather than whole. */
+function firstLines(path: string, count: number): string[] {
+  const file = openSync(path, "r");
+  try {
+    const piece = Buffer.alloc(64 * 1024);
+    const pieces: Buffer[] = [];
+    let newlines = 0;
+    for (let read = readSync(file, piece); read > 0 && newlines < count; read = readSync(file, piece)) {
+      const got = Buffer.from(piece.subarray(0, read));
+      pieces.push(got);
+      for (const byte of got) if (byte === 0x0a) newlines++;
+    }
+    return Buffer.concat(pieces).toString("utf8").split("\n", count);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** A record line as an event, or undefined when it is not one (an incomplete or damaged line). */
+function parseEvent(line: string): SessionEvent | undefined {
+  try {
+    return JSON.parse(line) as SessionEvent;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Throw `HandoffAlreadyStarted` when a session has already started from this session's Handoff. */
+function refuseSecondStart(sessionId: string): void {
+  const started = startedFromHandoffOf(sessionId);
+  if (started !== undefined) throw new HandoffAlreadyStarted(sessionId, started);
+}
+
 /** What a client gives to start from a Handoff. Each setting left out defaults to the old session's. */
 export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
@@ -164,15 +229,23 @@ export type StartFromHandoff = {
  * first user message, so its first request is the system prompt, the tool
  * definitions and the Handoff alone. The old record is not touched. Returns
  * the new session at once and its first turn, still running. Throws
- * `GatewayError` when the provider cannot be reached (no credentials).
+ * `HandoffAlreadyStarted` when a session has already started from this
+ * Handoff, and `GatewayError` when the provider cannot be reached (no
+ * credentials).
  */
 export async function startFromHandoff(
   handoff: Handoff,
   options: StartFromHandoff,
 ): Promise<{ session: Session; firstTurn: Promise<boolean> }> {
+  // Refused before connecting, so a refusal costs nothing...
+  refuseSecondStart(handoff.sessionId);
   const text = options.text ?? handoff.text;
   const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
   const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;
+  // ...and checked again after it: `new Session` writes `started_from` synchronously,
+  // so no other start in this process (two `qm serve` requests) can come between
+  // this scan and that write. Starts in two processes at once are not guarded.
+  refuseSecondStart(handoff.sessionId);
   const session = new Session({
     connection,
     cwd: options.cwd ?? handoff.cwd,
