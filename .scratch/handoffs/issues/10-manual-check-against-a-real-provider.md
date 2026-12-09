@@ -27,7 +27,8 @@ Run with the compiled `qm.exe` (built at 12dd11c) against the user's real Copilo
 - [x] The same flow in the app: `qm serve` driven over its API as the window does, and its page in the in-app browser: a waiting Handoff edited and started from the panel, the new session's reply shown live, Hand off from the live view, the panel, Leave.
 - [x] `qm cost --chain` and `GET /api/sessions/:id/chain`: three sessions with subtotals; "price unknown (copilot)" kept out of any total.
 - [x] The installed app (built and installed per-user from this tree): it starts its own `qm.exe serve`, opens the Quartermaster window, and on close exits 0 with no `qm.exe` left. The page it shows was driven in the in-app browser above.
-- [ ] Left for a person: clicking through the installed window itself (the request for computer-use access went unanswered), and a terminal editor such as vim as `$EDITOR` (keystrokes cannot be sent to a console by the tools available). See "Terminal editors" below for what the code does.
+- [x] A terminal editor as `$EDITOR`: real vim (Git for Windows' build) through `qm run` against Copilot, with keys typed while vim ran (`G`, `o`, a line, Esc, `:wq`); the edited Handoff held the typed line. Driven over pipes, not a console. See "Terminal editors" below: this found a defect, now fixed.
+- [ ] Left for a person: clicking through the installed window itself (the request for computer-use access went unanswered).
 
 ## Comments
 
@@ -52,7 +53,7 @@ Taken to finish the milestone, each with tests; easy to revisit.
 
 ### Terminal editors
 
-`editText` runs `$EDITOR` with the console inherited, and `qm`'s `LineReader` reads stdin only while a caller waits on it. When the editor starts, the last read (the "e" answer) has completed and nothing waits, so the editor should own the console. One edge case: a read abandoned by Ctrl+C at a permission prompt stays in flight and could take the editor's first keystrokes. Not seen; to be checked by hand with vim.
+**Defect found and fixed.** `editText` runs `$EDITOR` with stdin inherited, but `qm`'s `LineReader` read `Bun.stdin.stream()`, which goes on reading ahead once a reader exists: a terminal editor got none of the keys typed while it ran, and `qm` took them as answers to its next prompt. A test editor that reads its edit from stdin (`test/fake-terminal-editor.ts`) showed it: it waited 10 s and gave up, while `[s]tart · [e]dit · [q]uit` was asked again with its line. `LineReader` now reads `process.stdin` only while a caller waits, and pauses as soon as a piece arrives; a caller that gives up (Ctrl+C at a permission prompt) calls its read off, which also closes the edge case of an abandoned read in flight. Test: "a terminal editor gets the keys typed while it runs" in `test/handoff-start.test.ts`; real vim confirmed it afterwards.
 
 - **Earlier list, now decided (see above):**
   - In `qm run` the Handoff is printed twice: as the drafting reply streams, then again under `--- Handoff ---` before the choices.

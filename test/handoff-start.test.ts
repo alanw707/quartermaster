@@ -83,6 +83,50 @@ test("edit runs $EDITOR on the Handoff, shows the edited text, and the new sessi
   expect(textIn(first.messages[0].content)).toBe(EDITED);
 });
 
+/** A child's output as it comes, and a way to wait for some text in it. */
+function watch(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  const seen = { text: "", done: false };
+  const finished = (async () => {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) seen.text += decoder.decode(chunk.value, { stream: true });
+    seen.done = true;
+  })();
+  const until = async (fits: () => boolean, what: string, ms = 15_000) => {
+    for (const end = Date.now() + ms; !fits(); await Bun.sleep(20)) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}:\n${seen.text}`);
+    }
+  };
+  return { seen, finished, until };
+}
+
+test("a terminal editor gets the keys typed while it runs: qm holds no read on stdin while $EDITOR runs", async () => {
+  await setUp();
+  const started = join(box.home, "editor-started");
+  const editor = { EDITOR: `"${process.execPath}" "${join(import.meta.dir, "fake-terminal-editor.ts")}"`, QM_TEST_EDITOR_STARTED: started };
+  anthropic.script({ chunks: ["Found it."] }, { chunks: [HANDOFF] });
+
+  const child = box.spawn(RUN, { ...env(), ...editor });
+  const out = watch(child.stdout);
+  const err = watch(child.stderr);
+  child.stdin.write("find the widget\n/handoff\ne\n");
+  child.stdin.flush();
+  await out.until(() => existsSync(started), "the editor to start");
+  // Typed while the editor runs: it is the editor's, not qm's.
+  child.stdin.write("Typed in the editor.\n");
+  child.stdin.flush();
+  await out.until(() => out.seen.text.includes("Typed in the editor.\n---"), "the edited Handoff to be shown").catch((error) => {
+    throw new Error(`${(error as Error).message}\nstderr:\n${err.seen.text}`);
+  });
+  child.stdin.write("q\n");
+  child.stdin.end();
+
+  expect(await child.exited).toBe(0);
+  await Promise.all([out.finished, err.finished]);
+  expect(err.seen.text).not.toContain("the editor");
+  expect(out.seen.text).toContain(`--- Handoff ---\n${HANDOFF}\n\nTyped in the editor.\n---`);
+}, 30_000);
+
 test("start on another model of the same provider, with the models and their context limits listed", async () => {
   await setUp();
   anthropic.script({ chunks: ["Found it."] }, { chunks: [HANDOFF] }, { chunks: ["On Haiku now."] });
