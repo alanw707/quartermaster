@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from "node:fs";
+import type { EndReason } from "./events.ts";
 
 /**
  * Interrupts: how Ctrl+C reaches a session.
@@ -44,7 +45,7 @@ export type InterruptOutcome =
 /** Something that can be interrupted and ended: the session runner. */
 export type Interruptible = {
   interrupt(): InterruptOutcome;
-  end(reason: string): void;
+  end(reason: EndReason): void;
 };
 
 /** What `handleInterrupts` hands back to the command loop. */

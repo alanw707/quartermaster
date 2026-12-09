@@ -3,6 +3,7 @@ import { createAssistantMessageEventStream, getModels, streamSimple, type Api, t
 import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels, type CopilotModel } from "./copilot.ts";
 import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexModels, type CodexModel } from "./codex.ts";
 import { getCredential } from "./credentials.ts";
+import { routeRequests, withSessionFetch } from "./request-routing.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
 import { scanResponses, type ResponseScan } from "./response-scan.ts";
 import { retryRequests, type AttemptReporter, type ProviderRetries, type Renew } from "./retry.ts";
@@ -32,6 +33,25 @@ export class GatewayError extends Error {}
 /** A context limit the provider stated at runtime, and where it came from. */
 export type ContextLimit = { tokens: number; source: string };
 
+/**
+ * The context limit a session on a model of the account's listing measures
+ * its context share against, from that listing; undefined when it gives
+ * none. Copilot refuses a prompt over max_prompt_tokens even when the model's
+ * window is larger, so that comes first; the window only when no prompt
+ * limit is given. Used by `connect` and the new-session form alike.
+ */
+export function listedContextLimit(
+  provider: typeof COPILOT | typeof CODEX,
+  listed: { maxPromptTokens?: number; contextWindow?: number | null },
+): ContextLimit | undefined {
+  if (provider === COPILOT) {
+    if (listed.maxPromptTokens) return { tokens: listed.maxPromptTokens, source: "Copilot model listing: max_prompt_tokens" };
+    if (listed.contextWindow) return { tokens: listed.contextWindow, source: "Copilot model listing: max_context_window_tokens" };
+    return undefined;
+  }
+  return listed.contextWindow ? { tokens: listed.contextWindow, source: "Codex model listing: context_window" } : undefined;
+}
+
 /** What a session holds of its provider. */
 export type Connection = {
   provider: ProviderName;
@@ -46,14 +66,16 @@ export type Connection = {
   stream: StreamFn;
   /**
    * Report every request before it is sent (with credentials left out), every
-   * failed attempt, and what each response said about usage. `settled`
-   * resolves once every response so far has been read.
+   * failed attempt, and what each response said about usage, for requests
+   * made inside `within` (a session's turn). Requests made anywhere else,
+   * another session's turns included, are not reported. `settled` resolves
+   * once every response so far has been read.
    */
   watch(
     listener: (request: SentRequest) => void,
     attempts: AttemptReporter & { refused?(reason: string): void },
     responses: (scan: ResponseScan) => void,
-  ): { settled(): Promise<void> };
+  ): { settled(): Promise<void>; within<T>(work: () => T): T };
 };
 
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -201,11 +223,7 @@ async function connectCodex(modelId: string): Promise<Connection> {
   const known = getModels("openai-codex").some((m) => m.id === modelId);
   const model = codexModel(modelId);
   if (listed?.contextWindow) model.contextWindow = listed.contextWindow;
-  const contextLimit: ContextLimit | undefined = listed?.contextWindow
-    ? { tokens: listed.contextWindow, source: "Codex model listing: context_window" }
-    : known
-      ? { tokens: model.contextWindow, source: "Pi's Codex model table" }
-      : undefined;
+  const contextLimit = (listed && listedContextLimit(CODEX, listed)) ?? (known ? { tokens: model.contextWindow, source: "Pi's Codex model table" } : undefined);
   return connection(
     CODEX,
     model,
@@ -274,11 +292,12 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
     },
     watch(listener, attempts, responses) {
       attemptLog = attempts;
-      captureRequests(model.baseUrl, access.secrets, listener);
-      // Installed outside the capture, so each retry is recorded as its own request.
-      retryRequests(model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
+      const captured = captureRequests(routeRequests(), model.baseUrl, access.secrets, listener);
+      // Outside the capture, so each retry is recorded as its own request.
+      const retried = retryRequests(captured, model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
       // Outside the retries, so only the response handed to Pi is read.
-      return scanResponses(model.baseUrl, responses);
+      const scanned = scanResponses(retried, model.baseUrl, responses);
+      return { settled: scanned.settled, within: (work) => withSessionFetch(scanned.fetch, work) };
     },
   };
 }
@@ -306,14 +325,7 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
     if (!listed) {
       throw new GatewayError(`Copilot does not offer the model "${modelId}" to this account. Run: qm models`);
     }
-    // The context share is measured against the most a request may carry:
-    // Copilot refuses a prompt over max_prompt_tokens even when the model's
-    // window is larger. The window is used only when no prompt limit is given.
-    const contextLimit: ContextLimit | undefined = listed.maxPromptTokens
-      ? { tokens: listed.maxPromptTokens, source: "Copilot model listing: max_prompt_tokens" }
-      : listed.contextWindow
-        ? { tokens: listed.contextWindow, source: "Copilot model listing: max_context_window_tokens" }
-        : undefined;
+    const contextLimit = listedContextLimit(COPILOT, listed);
     return connection(
       provider,
       copilotModel(modelId, first.baseUrl, listed),

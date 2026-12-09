@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type SessionTotal, type TurnUsage } from "./cost.ts";
+import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
-import type { SessionEvent } from "./record.ts";
+import { readRecord, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 
 /**
@@ -10,10 +10,15 @@ import { findRecord } from "./reprint.ts";
  * per-turn cost table (`qm cost <session>`). Both read the JSONL files
  * directly; there is no index in this milestone. A record whose last line was
  * torn by a killed process, or which has no `session_end`, still reads.
+ *
+ * Each view is plain data first (`sessionList`, `costReport`), which
+ * `qm serve` returns as JSON, and text second (`listSessions`, `costTable`),
+ * laid out from the same data, so the app and the command line never
+ * disagree on a figure.
  */
 
 /** One session, summarised from its record. */
-type SessionSummary = {
+export type SessionSummary = {
   id: string;
   path: string;
   /** ISO time of the `session_start` event, if the record has one. */
@@ -44,8 +49,8 @@ function readRecordTolerant(path: string): { events: SessionEvent[]; unreadableL
   return { events, unreadableLines };
 }
 
-function summarise(path: string): SessionSummary {
-  const { events, unreadableLines } = readRecordTolerant(path);
+/** A session's summary from its events (however they were read). */
+export function summarise(path: string, events: readonly SessionEvent[], unreadableLines: number): SessionSummary {
   const start = events.find((e) => e.type === "session_start");
   const end = events.find((e) => e.type === "session_end");
   const turns = events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[];
@@ -61,6 +66,217 @@ function summarise(path: string): SessionSummary {
     total: sessionTotal(turns),
     endReason: end ? String(end.reason ?? "ended") : undefined,
     unreadableLines,
+  };
+}
+
+function summariseFile(path: string): SessionSummary {
+  const { events, unreadableLines } = readRecordTolerant(path);
+  return summarise(path, events, unreadableLines);
+}
+
+// ---------------------------------------------------------------------------
+// Data
+// ---------------------------------------------------------------------------
+
+/** One session as the list shows it. */
+export type SessionListEntry = {
+  id: string;
+  /** ISO time the session started. */
+  started?: string;
+  provider?: string;
+  model?: string;
+  /** The project folder the session ran in. */
+  cwd?: string;
+  turns: number;
+  /** "interrupted" when the record has no `session_end`: killed, or still running in another process. "running": a session `qm serve` is running now. */
+  status: "ended" | "interrupted" | "running";
+  endReason?: string;
+  /** Null when there is no priced cost: unknown price, no turns or no usage. */
+  cost: Cost | null;
+  /** The cost as `qm sessions` prints it, or why there is none. */
+  costText: string;
+  countedLocally: boolean;
+  cacheUnreported: boolean;
+};
+
+/** A total over sessions of one provider and unit, real or notional, never mixed. */
+export type CostTotal = {
+  provider: string;
+  unit: string;
+  notional: boolean;
+  cost: Cost;
+  sessions: number;
+  countedLocally: boolean;
+  cacheUnreported: boolean;
+  /** As `qm sessions` prints it, e.g. `total: $0.016455 (anthropic, USD) over 2 sessions`. */
+  text: string;
+};
+
+export type SessionList = {
+  dir: string;
+  /** Newest first. */
+  sessions: SessionListEntry[];
+  totals: CostTotal[];
+  /** Sessions with usage but no price, per provider; in no total. */
+  unpriced: { provider: string; sessions: number; text: string }[];
+};
+
+export type CostRow = {
+  turn: number;
+  tokens: Tokens;
+  /** Null when the turn got no response or its price is unknown. */
+  cost: Cost | null;
+  /** As `qm cost` prints it. */
+  costText: string;
+  countedLocally: boolean;
+  cacheUnreported: boolean;
+};
+
+export type CostReport = {
+  session: SessionListEntry;
+  turns: CostRow[];
+  total: { tokens: Tokens; cost: Cost | null; costText: string };
+  /** Notes about the record's state, as `qm cost` prints them on stderr. */
+  notes: string[];
+};
+
+/**
+ * A cost cell: the labelled amount (and the same cost in any other unit the
+ * provider's table gives, such as Copilot credits and dollars), or why there
+ * is none. Counted-locally figures and unreported cache figures stay marked.
+ */
+function costCell(
+  cost: Cost | null,
+  countedLocally: boolean,
+  provider: string | undefined,
+  turns: number,
+  responded: number,
+  cacheUnreported = false,
+  noResponse = "no usage",
+): string {
+  if (cost) return formatCost(cost, countedLocally, cacheUnreported);
+  if (turns === 0) return "no turns";
+  if (responded === 0) return noResponse;
+  return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
+}
+
+export function listEntry(s: SessionSummary): SessionListEntry {
+  return {
+    id: s.id,
+    started: s.started,
+    provider: s.provider,
+    model: s.model,
+    cwd: s.cwd,
+    turns: s.total.turns,
+    status: s.endReason ? "ended" : "interrupted",
+    endReason: s.endReason,
+    cost: s.total.cost,
+    costText: costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
+    countedLocally: s.total.countedLocally,
+    cacheUnreported: s.total.cacheUnreported,
+  };
+}
+
+/** The path of every session record, newest first. */
+export function recordPaths(): string[] {
+  const dir = sessionsDir();
+  const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".jsonl")) : [];
+  // Session ids start with the UTC start time, so names sort by start time.
+  return files
+    .sort()
+    .reverse()
+    .map((name) => join(dir, name));
+}
+
+/** A session record read strictly, with its summary. */
+export type ReadSession = { events: SessionEvent[]; summary: SessionSummary; notice?: string };
+
+/**
+ * A session's record, read strictly: an incomplete last line is left out
+ * with a notice; any other unreadable line throws `DamagedRecordError`.
+ */
+export function readSession(path: string): ReadSession {
+  let notice: string | undefined;
+  const events = readRecord(path, (text) => {
+    notice = text.replace(/^qm: /, "");
+  });
+  return { events, summary: summarise(path, events, notice ? 1 : 0), ...(notice ? { notice } : {}) };
+}
+
+/** Every past session, newest first, with totals per provider and unit. */
+export function sessionList(): SessionList {
+  const dir = sessionsDir();
+  const sessions = recordPaths().map(summariseFile);
+
+  // Totals are kept apart by provider and unit: Copilot's costs and Anthropic's
+  // dollars are never added, even where both are in dollars. Notional costs
+  // (Codex) are kept apart from real ones even within one provider and unit.
+  const groups = new Map<string, Omit<CostTotal, "text" | "provider" | "unit" | "notional">>();
+  const unpriced = new Map<string, number>();
+  for (const s of sessions) {
+    const cost = s.total.cost;
+    if (!cost) {
+      if (s.total.responded > 0) unpriced.set(s.provider ?? "?", (unpriced.get(s.provider ?? "?") ?? 0) + 1);
+      continue;
+    }
+    const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { cost, sessions: 1, countedLocally: s.total.countedLocally, cacheUnreported: s.total.cacheUnreported });
+      continue;
+    }
+    // Same provider and unit, so this cannot be null.
+    group.cost = addCosts(group.cost, cost)!;
+    group.sessions += 1;
+    group.countedLocally ||= s.total.countedLocally;
+    group.cacheUnreported ||= s.total.cacheUnreported;
+  }
+  const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
+  return {
+    dir,
+    sessions: sessions.map(listEntry),
+    totals: [...groups.values()].map((g) => ({
+      provider: g.cost.provider,
+      unit: g.cost.unit,
+      notional: Boolean(g.cost.notional),
+      ...g,
+      text: `total: ${formatCost(g.cost, g.countedLocally, g.cacheUnreported)} over ${plural(g.sessions)}`,
+    })),
+    unpriced: [...unpriced].map(([provider, n]) => ({ provider, sessions: n, text: `price unknown (${provider}) for ${plural(n)}, not in any total` })),
+  };
+}
+
+/** One turn's row of the cost table, from its `turn_usage` event. */
+export function costRow(turn: TurnUsage): CostRow {
+  const cost = respondedTo(turn) ? turn.cost : null;
+  const cacheUnreported = turn.cacheReported === false;
+  return {
+    turn: turn.turn,
+    tokens: turn.tokens,
+    cost,
+    costText: costCell(cost, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, cacheUnreported, "none (no response)"),
+    countedLocally: turn.countedLocally,
+    cacheUnreported,
+  };
+}
+
+/** One session's tokens and cost, turn by turn, with a total. */
+export function costReport(s: SessionSummary): CostReport {
+  const turns = s.turns.map(costRow);
+  const notes: string[] = [];
+  if (!s.endReason) notes.push(`the record has no session_end: the session was interrupted or is still running.`);
+  if (s.unreadableLines > 0) {
+    notes.push(`skipped ${s.unreadableLines} unreadable line${s.unreadableLines === 1 ? "" : "s"} (a torn write from a killed process).`);
+  }
+  return {
+    session: listEntry(s),
+    turns,
+    total: {
+      tokens: s.total.tokens,
+      cost: s.total.cost,
+      costText: costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
+    },
+    notes,
   };
 }
 
@@ -83,26 +299,6 @@ function table(columns: Column[], rows: string[][]): string {
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/**
- * A cost cell: the labelled amount (and the same cost in any other unit the
- * provider's table gives, such as Copilot credits and dollars), or why there
- * is none. Counted-locally figures and unreported cache figures stay marked.
- */
-function costCell(
-  cost: Cost | null,
-  countedLocally: boolean,
-  provider: string | undefined,
-  turns: number,
-  responded: number,
-  cacheUnreported = false,
-  noResponse = "no usage",
-): string {
-  if (cost) return formatCost(cost, countedLocally, cacheUnreported);
-  if (turns === 0) return "no turns";
-  if (responded === 0) return noResponse;
-  return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
-}
-
 /** `2026-12-08T14:30:52.123Z` as `2026-12-08 14:30` (UTC). */
 const startedCell = (iso: string | undefined) => (iso ? iso.replace("T", " ").slice(0, 16) : "?");
 
@@ -112,24 +308,17 @@ const startedCell = (iso: string | undefined) => (iso ? iso.replace("T", " ").sl
 
 /** `qm sessions`: every past session, newest first, with per-provider-and-unit totals. */
 export function listSessions(): string {
-  const dir = sessionsDir();
-  const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".jsonl")) : [];
-  if (files.length === 0) return `No sessions yet in ${dir}.\n`;
+  const list = sessionList();
+  if (list.sessions.length === 0) return `No sessions yet in ${list.dir}.\n`;
 
-  // Session ids start with the UTC start time, so names sort by start time.
-  const sessions = files
-    .sort()
-    .reverse()
-    .map((name) => summarise(join(dir, name)));
-
-  const rows = sessions.map((s) => [
+  const rows = list.sessions.map((s) => [
     startedCell(s.started),
     s.id,
     s.provider ?? "?",
     s.model ?? "?",
-    String(s.total.turns),
-    costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
-    s.endReason ? "ended" : "interrupted",
+    String(s.turns),
+    s.costText,
+    s.status,
     s.cwd ?? "?",
   ]);
   const columns: Column[] = [
@@ -142,36 +331,7 @@ export function listSessions(): string {
     { title: "status", align: "left" },
     { title: "folder", align: "left" },
   ];
-
-  // Totals are kept apart by provider and unit: Copilot's costs and Anthropic's
-  // dollars are never added, even where both are in dollars. Notional costs
-  // (Codex) are kept apart from real ones even within one provider and unit.
-  const groups = new Map<string, { cost: Cost; sessions: number; countedLocally: boolean; cacheUnreported: boolean }>();
-  const unpriced = new Map<string, number>();
-  for (const s of sessions) {
-    const cost = s.total.cost;
-    if (!cost) {
-      if (s.total.responded > 0) unpriced.set(s.provider ?? "?", (unpriced.get(s.provider ?? "?") ?? 0) + 1);
-      continue;
-    }
-    const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
-    const group = groups.get(key);
-    if (!group) {
-      groups.set(key, { cost, sessions: 1, countedLocally: s.total.countedLocally, cacheUnreported: s.total.cacheUnreported });
-      continue;
-    }
-    // Same provider and unit, so this cannot be null.
-    group.cost = addCosts(group.cost, cost)!;
-    group.sessions += 1;
-    group.countedLocally ||= s.total.countedLocally;
-    group.cacheUnreported ||= s.total.cacheUnreported;
-  }
-  const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
-  const totals = [...groups.values()].map(
-    (g) => `total: ${formatCost(g.cost, g.countedLocally, g.cacheUnreported)} over ${plural(g.sessions)}`,
-  );
-  for (const [provider, n] of unpriced) totals.push(`price unknown (${provider}) for ${plural(n)}, not in any total`);
-
+  const totals = [...list.totals.map((t) => t.text), ...list.unpriced.map((u) => u.text)];
   return table(columns, rows) + (totals.length > 0 ? "\n" + totals.join("\n") + "\n" : "");
 }
 
@@ -181,7 +341,8 @@ export function listSessions(): string {
 
 /** `qm cost <session>`: one row per turn and a total row. Notes about the record's state go to `notes`. */
 export function costTable(session: string): { output: string; notes: string[] } {
-  const s = summarise(findRecord(session));
+  const report = costReport(summariseFile(findRecord(session)));
+  const s = report.session;
   const columns: Column[] = [
     { title: "turn", align: "right" },
     { title: "input", align: "right" },
@@ -190,20 +351,11 @@ export function costTable(session: string): { output: string; notes: string[] } 
     { title: "cache-write", align: "right" },
     { title: "cost", align: "left" },
   ];
-  const tokenCells = (t: TurnUsage["tokens"]) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
-  const rows = s.turns.map((turn) => [
-    String(turn.turn),
-    ...tokenCells(turn.tokens),
-    costCell(respondedTo(turn) ? turn.cost : null, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, turn.cacheReported === false, "none (no response)"),
-  ]);
-  rows.push(["total", ...tokenCells(s.total.tokens), costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported)]);
+  const tokenCells = (t: Tokens) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
+  const rows = report.turns.map((turn) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
+  rows.push(["total", ...tokenCells(report.total.tokens), report.total.costText]);
 
   const heading =
     `Session ${s.id} (${s.provider ?? "?"}, ${s.model ?? "?"}) started ${startedCell(s.started)} UTC in ${s.cwd ?? "?"}\n\n`;
-  const notes: string[] = [];
-  if (!s.endReason) notes.push(`the record has no session_end: the session was interrupted or is still running.`);
-  if (s.unreadableLines > 0) {
-    notes.push(`skipped ${s.unreadableLines} unreadable line${s.unreadableLines === 1 ? "" : "s"} (a torn write from a killed process).`);
-  }
-  return { output: heading + table(columns, rows), notes };
+  return { output: heading + table(columns, rows), notes: report.notes };
 }

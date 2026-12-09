@@ -53,6 +53,18 @@ export function readEvents(path: string): SessionEvent[] {
   return readRecord(path, (text) => console.error(text));
 }
 
+/** A line other than the last cannot be read: the record cannot be trusted. */
+export class DamagedRecordError extends Error {
+  constructor(
+    readonly path: string,
+    /** The damaged line, counted from 1. */
+    readonly line: number,
+    reason: string,
+  ) {
+    super(`the session record ${path} is damaged at line ${line}: ${reason}`);
+  }
+}
+
 /** `readEvents` with the notice about an incomplete last line sent to `notice`. */
 export function readRecord(path: string, notice: (text: string) => void): SessionEvent[] {
   const lines = readFileSync(path, "utf8").split("\n");
@@ -63,7 +75,7 @@ export function readRecord(path: string, notice: (text: string) => void): Sessio
       events.push(JSON.parse(line) as SessionEvent);
     } catch (error) {
       const last = lines.slice(i + 1).every((rest) => rest.length === 0);
-      if (!last) throw new Error(`the session record ${path} is damaged at line ${i + 1}: ${(error as Error).message}`);
+      if (!last) throw new DamagedRecordError(path, i + 1, (error as Error).message);
       notice(
         `qm: the last line of ${path} is incomplete (${line.length} characters), most likely because qm stopped while writing it; it was ignored.`,
       );

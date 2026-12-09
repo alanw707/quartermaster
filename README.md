@@ -35,6 +35,33 @@ To install, copy `qm.exe` to any folder on the target Windows machine and add th
 
 For tests, every provider address can be redirected: `QM_ANTHROPIC_BASE_URL`; `QM_GITHUB_BASE_URL`, `QM_GITHUB_API_BASE_URL`, `QM_COPILOT_BASE_URL`; `QM_OPENAI_AUTH_BASE_URL`, `QM_CODEX_BASE_URL` and `QM_CODEX_CALLBACK_PORT` (0 picks a free port). `QM_NO_BROWSER` stops `qm login codex` from opening a browser.
 
+## The core for the desktop app: `qm serve`
+
+`qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:
+
+```
+{"address":"http://127.0.0.1:53117","open":"http://127.0.0.1:53117/#token=..."}
+```
+
+Open the `open` address in a browser to use the page during development; it lists past sessions and opens one (its exchange and its cost table). The token in the fragment is made fresh at each launch and is needed by every API request; requests from any other `Host` or `Origin` are refused (ADR-0010). `qm serve` runs until its stdin closes, so stop it with Ctrl+Z then Enter (Windows) or Ctrl+D, or Ctrl+C. Set `QM_SERVE_TOKEN` to fix the token (the tests do).
+
+From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML and CSS) and is bundled with Bun's bundler when `qm` starts from source, or once at `bun run build`, so `qm.exe` serves it with no files beside it. Restart `qm serve` to see a change to the page.
+
+## The desktop app
+
+The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
+
+Building it needs, besides Bun and git, the Rust toolchain for MSVC (`rustup`, target `x86_64-pc-windows-msvc`), the Visual Studio Build Tools with the C++ workload and a Windows SDK, and WebView2 (part of Windows 11). Then:
+
+```
+bun install
+bun run build:app
+```
+
+This builds `dist/qm.exe`, copies it into the Tauri project as the sidecar (`app/src-tauri/binaries/qm-<target triple>.exe`), and runs `tauri build`, which writes the app to `app/src-tauri/target/release/quartermaster.exe` (with `qm.exe` beside it) and the installer to `app/src-tauri/target/release/bundle/nsis/Quartermaster_<version>_x64-setup.exe`. The first build fetches the Rust crates and the NSIS tools and takes several minutes. `~/.cargo/bin` is put on `PATH` for the build if it is not there already.
+
+The installer installs for the current user (no administrator rights), under `%LOCALAPPDATA%\Quartermaster`, with a Start menu entry. It is not signed, so Windows SmartScreen may warn on first run. The app shares credentials, sessions and price tables with the command line under the Quartermaster home folder; log in with `qm login <provider>` on the command line.
+
 ## Tests
 
 To run the test suite against the executable instead of the source:
@@ -44,3 +71,5 @@ bun run test:exe
 ```
 
 This rebuilds and then runs `bun test` with `QM_CLI` pointing at `dist/qm.exe`. Set `QM_CLI` yourself to test any other copy.
+
+The page's tests (`test/ui.test.ts`) drive the page that `qm serve` serves in the installed Microsoft Edge, through Playwright's library (`playwright-core`, `channel: "msedge"`); no browser is downloaded. They run with `bun test` like every other test, and `bun run test:ui` runs them alone. They need Edge installed.

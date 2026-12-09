@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { printEvent } from "./cli-output.ts";
 import { codexLogin } from "./codex-commands.ts";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
 import { setCredential } from "./credentials.ts";
@@ -9,6 +10,7 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
+import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
 
@@ -26,6 +28,7 @@ const USAGE = `qm, the Quartermaster command line
   qm request <session> <number>            print a request a past session sent, verified
   qm sessions                              list past sessions, newest first, with their cost
   qm cost <session>                        print a past session's tokens and cost, turn by turn
+  qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
 `;
 
 function fail(message: string): never {
@@ -84,7 +87,7 @@ async function run(args: string[]) {
   const session = new Session({
     connection,
     cwd: process.cwd(),
-    write: (text) => process.stdout.write(text),
+    onEvent: (event) => printEvent(event, (text) => process.stdout.write(text), (text) => process.stderr.write(text)),
     toolOutputCap,
     permissionLevel,
     readAnswer: (signal) => input.next(signal),
@@ -118,6 +121,13 @@ switch (command) {
   case "run":
     await run(rest);
     break;
+  case "serve": {
+    const { values } = parseArgs({ args: rest, options: { port: { type: "string" } } });
+    const port = values.port === undefined ? 0 : Number(values.port);
+    if (!(Number.isInteger(port) && port >= 0 && port < 65536)) fail("--port takes a port number");
+    await serve({ port });
+    break;
+  }
   case "version":
   case "--version":
     console.log(versionLine());

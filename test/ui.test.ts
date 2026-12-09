@@ -1,0 +1,281 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * The page served by `qm serve`, driven in the installed Edge through
+ * Playwright's library (no browser is downloaded). The core is the real
+ * `qm serve`, from source or the executable under QM_CLI. Layout is not
+ * asserted; what a user can read and click is.
+ *
+ * `bun run test:ui` runs only these tests.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+const SONNET = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+});
+
+afterEach(async () => {
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+async function session(input: string): Promise<string> {
+  const before = new Set(box.recordFiles());
+  const result = await box.run(SONNET, input, { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(result.code).toBe(0);
+  return basename(box.recordFiles().find((f) => !before.has(f))!, ".jsonl");
+}
+
+test("the page opened with the token lists a past session, and opens its exchange and cost table", async () => {
+  fake.script({ chunks: ["Hello from the fake."], usage: { input: 1000, output: 200, cacheRead: 5100, cacheWrite: 300 } });
+  const id = await session("say hello\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+
+  const row = page.locator("#sessions tbody tr", { hasText: id });
+  await row.waitFor();
+  expect(await row.textContent()).toContain("$0.008655 (anthropic, USD)");
+  // The token does not stay in the address bar.
+  expect(page.url()).not.toContain(core.token);
+
+  await row.getByRole("link", { name: id }).click();
+  await page.locator("#exchange").getByText("Hello from the fake.").waitFor();
+  expect(await page.locator("#exchange").textContent()).toContain("say hello");
+  const total = page.locator("#cost tbody tr", { hasText: "total" });
+  expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
+}, 30_000);
+
+test("the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes", async () => {
+  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+  fake.script(
+    { chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } }, usage: { input: 1000, output: 20 } },
+    { chunks: ["Read it."], usage: { input: 1100, output: 10, cacheRead: 900 } },
+  );
+  const id = await session("read the notes\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
+  await request.getByRole("link").click();
+
+  const parts = page.locator("#parts tbody tr");
+  await parts.first().waitFor();
+  expect(await parts.count()).toBe(5);
+  expect(await page.locator("#parts").textContent()).toContain("tool_result");
+  expect(await page.locator("#parts").textContent()).toContain("estimated");
+  expect(await page.locator("#cache").textContent()).toContain("900");
+  expect(await page.locator("#usage").textContent()).toContain("1,100");
+
+  await parts.filter({ hasText: "tool_result" }).getByRole("link").click();
+  await page.locator("#part").getByText("second line").waitFor();
+
+  await page.getByRole("link", { name: "raw bytes" }).click();
+  await page.locator("#verification").getByText("Verified: request 2 of 2").waitFor();
+  expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
+});
+
+test("the inspector shows a part the cache ended inside as partly cached, with its estimated cached tokens", async () => {
+  const long = "the long message ".repeat(6000).trim();
+  fake.script(
+    { chunks: ["One."], usage: { input: 100, output: 5, cacheWrite: 9900 } },
+    { chunks: ["Two."], usage: { input: 5000, output: 5, cacheRead: 5000 } },
+  );
+  const id = await session(`${long}\nbeta\n`);
+  core = await serve(box);
+  const inspected = await core.json(`/api/sessions/${id}/requests/2`);
+  const message = inspected.parts[2];
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
+
+  const row = page.locator("#parts tbody tr").nth(2);
+  await row.waitFor();
+  const cached = message.cachedTokens.toLocaleString("en-US");
+  expect(await row.textContent()).toContain(`partly cached (about ${cached})`);
+  expect(await page.locator("#cache").textContent()).toContain(`ends inside part 2 (user_message), about ${cached} of its`);
+});
+
+test("a session started from the form streams its reply and shows the turn's usage, and shows as running in the list", async () => {
+  fake.script({ chunks: ["Hello ", "from ", "the app."], usage: { input: 1000, output: 200 } });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Permissions").selectOption("allow-edits");
+  await page.getByRole("button", { name: "Start" }).click();
+
+  await page.getByLabel("Message").fill("say hello");
+  await page.getByRole("button", { name: "Send" }).click();
+
+  const live = page.locator("#live");
+  await live.getByText("Hello from the app.").waitFor();
+  await live.getByText("turn 1 cost: $0.006000 (anthropic, USD)").waitFor();
+  expect(await live.textContent()).toContain("say hello");
+  expect(await live.textContent()).toContain("context: 1,200 of 200,000 tokens (0.6%)");
+
+  // Back to the list: the session is there, running; and it opens live again.
+  await page.getByRole("link", { name: "Quartermaster" }).click();
+  const id = basename(box.recordFiles()[0]!, ".jsonl");
+  const row = page.locator("#sessions tbody tr", { hasText: id });
+  await row.waitFor();
+  expect(await row.textContent()).toContain("running");
+  await row.getByRole("link", { name: id }).click();
+  await page.locator("#live").getByText("Hello from the app.").waitFor();
+
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.locator("#live").getByText("session ended (user_exit)").waitFor();
+}, 30_000);
+
+test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "from-page.txt", content: "allowed\n" } } },
+    { chunks: ["File written."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Permissions").selectOption("ask");
+  await page.getByRole("button", { name: "Start" }).click();
+  expect(await page.getByRole("button", { name: "Interrupt" }).isDisabled()).toBe(true);
+
+  await page.getByLabel("Message").fill("write the file");
+  await page.getByRole("button", { name: "Send" }).click();
+  const live = page.locator("#live");
+  await live.getByText("Permission needed to write from-page.txt (8 characters):").waitFor();
+  expect(await page.getByRole("button", { name: "Interrupt" }).isEnabled()).toBe(true);
+  await page.getByRole("button", { name: "Allow" }).click();
+
+  await live.getByText("File written.").waitFor();
+  expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
+  expect(await live.textContent()).toContain("write: allowed (by user)");
+  expect(await page.getByRole("button", { name: "Allow" }).count()).toBe(0);
+  await page.getByRole("button", { name: "Interrupt" }).and(page.locator(":disabled")).waitFor();
+  expect(readFileSync(join(box.work, "from-page.txt"), "utf8")).toBe("allowed\n");
+}, 30_000);
+
+test("a past session repriced against a model picked from another provider's table", async () => {
+  fake.script({ chunks: ["Hello from the fake."], usage: { input: 1000, output: 200, cacheRead: 5100, cacheWrite: 300 } });
+  const id = await session("say hello\n");
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+
+  await page.getByRole("link", { name: "Reprice" }).click();
+  await page.getByLabel("Model").selectOption({ label: "copilot / claude-haiku-4.5" });
+  await page.getByRole("button", { name: "Reprice" }).click();
+
+  const total = page.locator("#repricing tbody tr", { hasText: "total" });
+  await total.waitFor();
+  // 1000*100 + 200*500 + 5100*10 + 300*125 credits per million, beside the session's own cost.
+  expect(await total.textContent()).toContain("0.288500 (copilot, credits) = $0.002885 (copilot, USD)");
+  expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
+  expect(await page.getByRole("note").first().textContent()).toContain("cannot tell whether claude-haiku-4.5 would have done the work as well");
+
+  // An unpriced model is not offered.
+  expect(await page.getByLabel("Model").locator("option", { hasText: "gpt-5.3-codex-spark" }).count()).toBe(0);
+}, 30_000);
+
+test("a past session's context usage report: per-turn table and bars by category, and the largest parts, all labelled estimated", async () => {
+  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+  fake.script(
+    { chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } }, usage: { input: 1000, output: 20 } },
+    { chunks: ["Read it."], usage: { input: 1100, output: 10, cacheRead: 900 } },
+  );
+  const id = await session("read the notes\n");
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+
+  await page.getByRole("link", { name: "Context usage" }).click();
+
+  const turn = page.locator("#context-turns tbody tr").first();
+  await turn.waitFor();
+  // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000.
+  expect(await turn.textContent()).toContain("2,000");
+  expect(await turn.textContent()).toContain("1.0%");
+  expect(await page.locator("#context-turns").textContent()).toContain("tool results");
+  expect(await page.locator(".context-bar").count()).toBe(1);
+  expect(await page.locator("#largest-parts tbody tr").count()).toBe(5);
+  expect(await page.locator("#largest-parts").textContent()).toContain("first line");
+  expect(await page.getByRole("note").first().textContent()).toContain("estimated");
+}, 30_000);
+
+test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {
+  // Sonnet at $0.33 for these tokens; claude-3-haiku-20240307 at $0.0275.
+  fake.script({ chunks: ["Done."], usage: { input: 100000, output: 2000 } });
+  const id = await session("do it\n");
+  core = await serve(box);
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "Suggestions" }).click();
+
+  const suggestion = page.locator(".suggestion").first();
+  await suggestion.waitFor();
+  expect(await suggestion.textContent()).toContain("new session on claude-3-haiku-20240307");
+  expect(await suggestion.locator(".figures").textContent()).toContain("$0.027500 (anthropic, USD)");
+  expect(await suggestion.getByRole("note").textContent()).toContain("cannot tell whether");
+  await suggestion.getByRole("link", { name: id }).click();
+  await page.locator("#exchange").waitFor();
+
+  // A later session on the cheapest model trips nothing: over the one most recent session, nothing to suggest.
+  await Bun.sleep(1100);
+  fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
+  const cheap = ["run", "--provider", "anthropic", "--model", "claude-3-haiku-20240307"];
+  expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
+  await page.getByRole("link", { name: "Suggestions" }).click();
+  await page.getByLabel("Recent sessions").fill("1");
+  await page.getByRole("button", { name: "Show" }).click();
+  await page.getByText("Nothing to suggest").waitFor();
+  expect(await page.locator(".suggestion").count()).toBe(0);
+}, 30_000);
+
+test("the page without the token shows no sessions and says why", async () => {
+  fake.script({ chunks: ["Hi."], usage: { input: 10, output: 2 } });
+  const id = await session("hi\n");
+  core = await serve(box);
+
+  await page.goto(core.address + "/");
+
+  await page.getByRole("alert").waitFor();
+  expect(await page.getByRole("alert").textContent()).toContain("token");
+  expect(await page.content()).not.toContain(id);
+}, 30_000);

@@ -1,6 +1,6 @@
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
-import { formatTurnUsage, UsageMeter } from "./cost.ts";
+import { UsageMeter } from "./cost.ts";
 import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
 import type { Connection } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
@@ -10,6 +10,8 @@ import { shellProgram } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
+import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
+import { textOf } from "./message-text.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -21,8 +23,8 @@ export type SessionOptions = {
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
   connection: Connection;
   cwd: string;
-  /** Where streamed reply text goes. */
-  write: (text: string) => void;
+  /** Hears everything the runner has to say; the runner prints nothing itself. See events.ts. */
+  onEvent: RunnerEventListener;
   /** Characters of one tool result let through to the model. */
   toolOutputCap?: number;
   /** Fixed for the session. Defaults to asking before every write, edit and command. */
@@ -44,7 +46,7 @@ export class Session {
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
   private readonly attempts: AttemptLog;
-  private readonly responses: { settled(): Promise<void> };
+  private readonly responses: { settled(): Promise<void>; within<T>(work: () => T): T };
   private turns = 0;
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
@@ -82,7 +84,7 @@ export class Session {
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record);
     // Failed attempts and retries are recorded too, each retry as a request of its own.
-    this.attempts = new AttemptLog(this.record, () => requests.lastIndex);
+    this.attempts = new AttemptLog(this.record, () => requests.lastIndex, (text) => this.emit({ type: "retry", text }));
     this.responses = connection.watch(
       (request) => {
         requests.write(request);
@@ -93,6 +95,10 @@ export class Session {
     );
   }
 
+  private emit(event: RunnerEvent): void {
+    this.options.onEvent(event);
+  }
+
   private get permissionLevel(): PermissionLevel {
     return this.options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
   }
@@ -101,13 +107,14 @@ export class Session {
   private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
     // A call reached after Ctrl+C does not run, and nobody is asked about it.
     if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
-    const { write, readAnswer } = this.options;
+    const ask = (description: string) => this.emit({ type: "permission_asked", toolCallId, name, arguments: args, description });
     this.phase = { during: "permission", toolCallId };
-    const decision = await decide({ level: this.permissionLevel, write, readAnswer, signal }, name, args);
+    const decision = await decide({ level: this.permissionLevel, ask, readAnswer: this.options.readAnswer, signal }, name, args);
     this.phase = { during: "tool", toolCallId };
     if (!decision) return undefined;
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...decision });
+    this.emit({ type: "permission_decided", toolCallId, name, ...decision });
     if (decision.by === "interrupt") return { block: true, reason: INTERRUPTED_REASON };
     return decision.decision === "denied" ? { block: true, reason: deniedReason(name) } : undefined;
   }
@@ -143,12 +150,12 @@ export class Session {
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-        this.options.write(event.assistantMessageEvent.delta);
+        this.emit({ type: "text_delta", text: event.assistantMessageEvent.delta });
       }
       if (event.type === "tool_execution_start") {
         // Recorded before the tool runs: the loop awaits this before executing.
         this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, arguments: event.args });
-        this.options.write(`\n[${event.toolName}] ${JSON.stringify(event.args)}\n`);
+        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, arguments: event.args });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
       if (event.type === "tool_execution_end") {
@@ -167,10 +174,12 @@ export class Session {
       } else if (message.role === "toolResult") {
         // Recorded before the loop sends it back to the model in the next request.
         this.record.append("tool_result", { message });
+        this.emit({ type: "tool_result", toolCallId: message.toolCallId, name: message.toolName, text: textOf(message.content), isError: message.isError });
       }
     };
 
-    const newMessages = await runAgentLoop([prompt], context, {
+    // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
+    const newMessages = await this.responses.within(() => runAgentLoop([prompt], context, {
       model: this.model,
       convertToLlm: (messages) => messages as Message[],
       // Hidden retries would send requests the record never sees (ADR-0003).
@@ -183,32 +192,31 @@ export class Session {
       afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
       shouldStopAfterTurn: () => controller.signal.aborted,
-    }, emit, controller.signal, this.options.connection.stream);
+    }, emit, controller.signal, this.options.connection.stream));
     this.current = undefined;
     const interrupted = controller.signal.aborted;
 
     this.messages.push(...newMessages);
-    this.options.write("\n");
     // Every response of the turn has been read for what it said about usage.
     await this.responses.settled();
     const usage = this.meter.endTurn();
     this.record.append("turn_usage", usage);
-    // On stderr, so stdout carries the reply and nothing else.
-    process.stderr.write(formatTurnUsage(usage, this.meter.total()));
+    this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     for (const warning of this.warnings.endTurn(usage)) {
       this.record.append("warning", warning);
-      process.stderr.write(warning.text + "\n");
+      this.emit({ type: "warning", warning });
     }
     if (interrupted) {
-      console.error("qm: the turn was interrupted.");
+      this.emit({ type: "interrupted", turn: this.turns });
     } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
-      console.error(`qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}`);
+      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
     }
+    this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted });
     return ok;
   }
 
-  end(reason: string): void {
+  end(reason: EndReason): void {
     this.record.append("session_end", { reason });
   }
 }

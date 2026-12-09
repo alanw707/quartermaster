@@ -1,0 +1,129 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setCredential } from "../src/credentials.ts";
+import type { RunnerEvent } from "../src/events.ts";
+import { connect } from "../src/gateway.ts";
+import { Session } from "../src/runner.ts";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+
+// The runner in-process, as `qm serve` will drive it: everything it has to say comes as events.
+
+let fake: FakeProvider;
+let root: string;
+const saved = { home: process.env.QM_HOME, base: process.env.QM_ANTHROPIC_BASE_URL };
+
+beforeEach(() => {
+  fake = startFakeProvider();
+  root = mkdtempSync(join(tmpdir(), "qm-events-"));
+  process.env.QM_HOME = join(root, "home");
+  process.env.QM_ANTHROPIC_BASE_URL = fake.url;
+  setCredential("anthropic", { kind: "api-key", key: "sk-ant-test-0000-not-a-real-key" });
+});
+
+afterEach(async () => {
+  await fake.stop();
+  process.env.QM_HOME = saved.home;
+  process.env.QM_ANTHROPIC_BASE_URL = saved.base;
+  if (saved.home === undefined) delete process.env.QM_HOME;
+  if (saved.base === undefined) delete process.env.QM_ANTHROPIC_BASE_URL;
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function session(answers: (string | undefined)[] = []) {
+  const events: RunnerEvent[] = [];
+  const s = new Session({
+    connection: await connect("anthropic", "claude-sonnet-4-5"),
+    cwd: root,
+    onEvent: (event) => events.push(event),
+    readAnswer: async () => answers.shift(),
+  });
+  return { s, events };
+}
+
+test("a turn's reply arrives as text deltas, then its usage, then the end of the turn", async () => {
+  fake.script({ chunks: ["Hello ", "there."], usage: { input: 42, output: 7 } });
+  const { s, events } = await session();
+
+  expect(await s.turn("hi")).toBe(true);
+
+  expect(events.filter((e) => e.type === "text_delta").map((e) => (e as any).text)).toEqual(["Hello ", "there."]);
+  expect(events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["turn_usage", "turn_ended"]);
+  const usage = events.find((e) => e.type === "turn_usage") as Extract<RunnerEvent, { type: "turn_usage" }>;
+  expect(usage.usage.turn).toBe(1);
+  expect(usage.usage.tokens.input).toBe(42);
+  expect(usage.total.turns).toBe(1);
+  expect(events.at(-1)).toEqual({ type: "turn_ended", turn: 1, ok: true, interrupted: false });
+});
+
+test("a tool call that needs permission reports the call, the question with its description, and the decision", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "call_1", name: "write", input: { path: "a.txt", content: "hi" } } },
+    { chunks: ["Done."] },
+  );
+  const { s, events } = await session(["y"]);
+
+  await s.turn("write it");
+
+  const shown = events.filter((e) => e.type !== "text_delta" && e.type !== "turn_usage" && e.type !== "turn_ended");
+  expect(shown).toEqual([
+    { type: "tool_call", toolCallId: "call_1", name: "write", arguments: { path: "a.txt", content: "hi" } },
+    {
+      type: "permission_asked",
+      toolCallId: "call_1",
+      name: "write",
+      arguments: { path: "a.txt", content: "hi" },
+      description: "Permission needed to write a.txt (2 characters):\n  | hi",
+    },
+    { type: "permission_decided", toolCallId: "call_1", name: "write", decision: "allowed", by: "user" },
+    { type: "tool_result", toolCallId: "call_1", name: "write", text: "Created a.txt (2 characters).", isError: false },
+  ]);
+});
+
+test("a prompt with no one to answer is decided as denied for end of input", async () => {
+  fake.script({ chunks: [], toolUse: { id: "call_1", name: "shell", input: { command: "echo x" } } }, { chunks: ["Ok."] });
+  const { s, events } = await session([]);
+
+  await s.turn("run it");
+
+  expect(events.find((e) => e.type === "permission_decided")).toEqual({
+    type: "permission_decided",
+    toolCallId: "call_1",
+    name: "shell",
+    decision: "denied",
+    by: "end_of_input",
+  });
+});
+
+test("a failed turn reports the failure line in the words the command line prints", async () => {
+  // Nothing scripted, so the fake rejects the request.
+  const { s, events } = await session();
+
+  expect(await s.turn("hi")).toBe(false);
+
+  const failure = events.find((e) => e.type === "failure") as Extract<RunnerEvent, { type: "failure" }>;
+  expect(failure.text).toStartWith("qm: the provider request failed");
+  expect(events.at(-1)).toMatchObject({ type: "turn_ended", ok: false, interrupted: false });
+});
+
+test("the runner writes nothing to stdout or stderr itself", async () => {
+  fake.script({ chunks: [], toolUse: { id: "call_1", name: "shell", input: { command: "echo x" } } }, { chunks: ["Ok."] });
+  const writes: string[] = [];
+  const out = process.stdout.write;
+  const err = process.stderr.write;
+  const log = console.error;
+  process.stdout.write = ((text: string) => (writes.push(text), true)) as typeof out;
+  process.stderr.write = ((text: string) => (writes.push(text), true)) as typeof err;
+  console.error = (...args: unknown[]) => void writes.push(args.join(" "));
+  try {
+    const { s } = await session(["n"]);
+    await s.turn("run it");
+    await s.turn("and fail");
+  } finally {
+    process.stdout.write = out;
+    process.stderr.write = err;
+    console.error = log;
+  }
+  expect(writes).toEqual([]);
+});

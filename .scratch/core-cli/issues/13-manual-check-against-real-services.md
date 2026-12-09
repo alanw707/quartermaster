@@ -4,7 +4,7 @@
 
 **Blocked by:** 05, 06, 08, 10, 11, 12
 
-**Status:** ready-for-human
+**Status:** done (Anthropic run and billing comparisons deferred, see Comments)
 
 **Covers stories:** none directly; it confirms the milestone as a whole
 
@@ -54,3 +54,10 @@ Still to do for this ticket: Anthropic (section B); Codex (section C, after tick
 - **The `atob` patch: needed in general, not for this token.** This account's real payload has no `-` or `_`, so Pi's plain `atob` would have worked here. Whether a payload contains them depends on its bytes, so some accounts' tokens will fail without the patch. The patch stays.
 - **Cost: price unknown, context limit unknown** for every model the account can use, because `prices/codex.json` and Pi's table hold only the refused models. Reading the listing fixes the limit; the notional price for `gpt-6-*` still needs OpenAI's API prices.
 - **Same output faults as on Copilot:** a rejected turn prints `$0.000000 (codex, USD, notional)` rather than "no usage", and the rejection line ends with `..`.
+
+**2026-12-08, closed with two items deferred** (the user's decision). The milestone closes on the Copilot and Codex runs. Two items are not done and are carried forward, not dropped:
+
+- **Section B, the Anthropic API run** (B.1 to B.4): a session through S.1 to S.8 on `claude-sonnet-4-6`, its requests verified, and a second turn's cached-read tokens checked. The Anthropic wire stays covered by the fake-provider tests only. It is the one billing style with separate cache-write pricing not yet checked against a real invoice.
+- **The billing comparisons** (A.7 and B.4): `qm`'s totals set against GitHub's and Anthropic's own usage pages. On the Copilot Free account the comparison is moot (`credits_used: 0`), so it needs a paid account or an API key.
+
+The unticked boxes above are those two items. Run them whenever a key or a paid account is at hand; `manual-check.md` still holds the steps.

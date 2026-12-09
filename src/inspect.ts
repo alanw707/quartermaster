@@ -1,0 +1,455 @@
+import { countTokensLocally, type Tokens } from "./cost.ts";
+import type { SessionEvent } from "./record.ts";
+import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
+
+/**
+ * The Inspector (GLOSSARY): pure functions of a session's events that list
+ * the requests a session sent and take one apart. Nothing here reads files
+ * or writes to the record (ADR-0003); the serve API returns what these
+ * return, and the Context Usage Report builds on `inspectRequest`.
+ */
+
+/** One request in a session's list. */
+export type RequestSummary = {
+  /** The request's number in the session, from 1. */
+  index: number;
+  /** The turn that sent it, from 1. */
+  turn: number;
+  /** Bytes sent, or null when the body could not be captured. */
+  byteLength: number | null;
+  /** The provider refused it, the connection failed, or its reply ended in an error. */
+  failed: boolean;
+  /** It resent the request before it, which had failed. */
+  retry: boolean;
+};
+
+/** Where each request sits in the record, and what followed it. */
+type Placement = {
+  event: SessionEvent;
+  index: number;
+  turn: number;
+  failed: boolean;
+  retry: boolean;
+  /** The assistant message that answered it, if any. */
+  response: Record<string, any> | undefined;
+};
+
+/**
+ * Read the record in order: a request belongs to the turn after the last
+ * `turn_usage` before it; it is answered by the first `assistant_message`
+ * after it and before the next request; `request_failed` and
+ * `request_retry` name the request they are about.
+ */
+function placements(events: SessionEvent[]): Placement[] {
+  const placed: Placement[] = [];
+  const failed = new Set<number>();
+  const retried = new Set<number>();
+  let turn = 1;
+  let current: Placement | undefined;
+  for (const event of events) {
+    if (event.type === "turn_usage") {
+      turn = Number(event.turn) + 1;
+      current = undefined;
+    } else if (event.type === "request") {
+      current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined };
+      placed.push(current);
+    } else if (event.type === "request_failed") {
+      failed.add(Number(event.request));
+    } else if (event.type === "request_retry") {
+      retried.add(Number(event.request));
+    } else if (event.type === "assistant_message" && current && !current.response) {
+      current.response = event.message as Record<string, any>;
+    }
+  }
+  for (const p of placed) {
+    const stop = p.response?.stopReason;
+    p.failed = failed.has(p.index) || stop === "error" || stop === "aborted";
+    p.retry = retried.has(p.index - 1);
+  }
+  return placed;
+}
+
+const summaryOf = (p: Placement): RequestSummary => ({
+  index: p.index,
+  turn: p.turn,
+  byteLength: typeof p.event.byteLength === "number" ? p.event.byteLength : null,
+  failed: p.failed,
+  retry: p.retry,
+});
+
+/** Every request the session sent, in order. */
+export function listRequests(events: SessionEvent[]): RequestSummary[] {
+  return placements(events).map(summaryOf);
+}
+
+// ------------------------------------------------------------------ parts
+
+/** What a part of a request is, as the Context Usage Report groups them. */
+export type PartCategory = "system_prompt" | "tool_definitions" | "user_message" | "model_reply" | "tool_result";
+
+/** The wire format a body was read as, recognised from its shape. */
+export type Wire = "anthropic-messages" | "openai-completions" | "openai-responses";
+
+/** One part of a request, as read from its rebuilt body. */
+export type Part = {
+  /** Position in the request, from 0: system prompt, tool definitions, then each input item in order. */
+  position: number;
+  category: PartCategory;
+  /** Characters of the part's JSON, with the provider's cache markers left out. */
+  characters: number;
+  /** SHA-256 of that JSON. Two parts with the same hash are the same content. */
+  hash: string;
+  /** Against the part at the same position in the request before: none there, a different hash, or the same. */
+  change: "new" | "changed" | "same";
+  /** The part in full, readable: its text when it is only text, otherwise its JSON. */
+  text: string;
+};
+
+type Json = any;
+
+const isObject = (value: Json): value is Record<string, Json> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The value with every `cache_control` key left out: the marker moves from request to request, the content does not. */
+function withoutCacheMarks(value: Json): Json {
+  if (Array.isArray(value)) return value.map(withoutCacheMarks);
+  if (!isObject(value)) return value;
+  const out: Record<string, Json> = {};
+  for (const [key, inner] of Object.entries(value)) if (key !== "cache_control") out[key] = withoutCacheMarks(inner);
+  return out;
+}
+
+const TEXT_TYPES = new Set(["text", "input_text", "output_text"]);
+
+/** The text of a value made only of text (a string, or text blocks), or undefined. */
+function plainText(value: Json): string | undefined {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const texts = value.map((block) => (isObject(block) && TEXT_TYPES.has(block.type) && typeof block.text === "string" ? block.text : undefined));
+  return texts.every((t) => t !== undefined) ? texts.join("\n") : undefined;
+}
+
+/** A readable form of a part: a message's text, a tool result's output, a system prompt's text, or else its JSON. */
+function readable(value: Json): string {
+  const direct = plainText(value);
+  if (direct !== undefined) return direct;
+  if (isObject(value)) {
+    if (value.type === "function_call_output") return plainText(value.output) ?? JSON.stringify(value.output, null, 2);
+    if (value.role === "tool") return plainText(value.content) ?? JSON.stringify(value.content, null, 2);
+    const blocks = value.content;
+    if (Array.isArray(blocks) && blocks.length === 1 && isObject(blocks[0]) && blocks[0].type === "tool_result") {
+      return plainText(blocks[0].content) ?? JSON.stringify(blocks[0].content, null, 2);
+    }
+    if (!value.tool_calls && value.type !== "function_call") {
+      const text = plainText(blocks);
+      if (text !== undefined) return text;
+    }
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+/** The category of one input item, in any of the three wire formats. */
+function categoryOf(item: Json): PartCategory {
+  if (!isObject(item)) return "user_message";
+  if (item.type === "function_call_output" || item.role === "tool") return "tool_result";
+  if (item.type === "function_call" || item.type === "reasoning" || item.role === "assistant") return "model_reply";
+  if (item.role === "system" || item.role === "developer") return "system_prompt";
+  if (Array.isArray(item.content) && item.content.some((block: Json) => isObject(block) && block.type === "tool_result")) return "tool_result";
+  return "user_message";
+}
+
+/** The wire format of a request body, from its shape. */
+export function wireOf(body: Json): Wire {
+  if (Array.isArray(body?.input)) return "openai-responses";
+  if (isObject(body) && "system" in body) return "anthropic-messages";
+  return "openai-completions";
+}
+
+/**
+ * A request body's parts, in a fixed order whatever the wire: the system
+ * prompt (Anthropic `system`, responses `instructions`), the tool
+ * definitions, then each input item (Anthropic and chat completions
+ * `messages`, responses `input`). Leading system messages among the input
+ * items (chat completions) are the system prompt, so they come first too.
+ */
+export function bodyParts(body: Json): { category: PartCategory; value: Json }[] {
+  const parts: { category: PartCategory; value: Json }[] = [];
+  const system = body?.system ?? body?.instructions;
+  if (system !== undefined) parts.push({ category: "system_prompt", value: system });
+  const items: Json[] = Array.isArray(body?.input) ? body.input : Array.isArray(body?.messages) ? body.messages : [];
+  let first = 0;
+  while (first < items.length && categoryOf(items[first]) === "system_prompt") parts.push({ category: "system_prompt", value: items[first++] });
+  if (body?.tools !== undefined) parts.push({ category: "tool_definitions", value: body.tools });
+  for (const item of items.slice(first)) parts.push({ category: categoryOf(item), value: item });
+  return parts;
+}
+
+/** A body's parts measured and hashed, not yet compared. */
+function measure(body: Json): Omit<Part, "change">[] {
+  return bodyParts(body).map(({ category, value }, position) => {
+    const content = withoutCacheMarks(value);
+    const json = JSON.stringify(content);
+    return { position, category, characters: json.length, hash: sha256(json), text: readable(content) };
+  });
+}
+
+type Unverified = { ok: false; reason: string; expected?: string; actual?: string };
+
+/** The rebuilt, verified body of a request, or why there is none. */
+function verifiedBody(events: SessionEvent[], index: number): { ok: true; body: Json; hash: string } | Unverified {
+  const rebuilt = rebuildRequest(events, index);
+  if (!rebuilt.ok) return rebuilt;
+  try {
+    return { ok: true, body: JSON.parse(new TextDecoder().decode(rebuilt.bytes)), hash: rebuilt.hash };
+  } catch {
+    return { ok: false, reason: "the request body is not JSON, so it cannot be split into parts" };
+  }
+}
+
+// ---------------------------------------------------------------- inspect
+
+/** A part with its share of the request's tokens. */
+export type SplitPart = Part & {
+  /** This part's share of `split.total`, in whole tokens. An estimate, never the provider's own count. */
+  estimatedTokens: number;
+  /** Wholly inside the cached prefix. */
+  cached: boolean;
+  /** The cached prefix ends inside this part: some of it was read from cache, the rest not. */
+  partlyCached: boolean;
+  /** Of `estimatedTokens`, how many were read from cache: all of a cached part, some of a partly cached one, else 0. An estimate. */
+  cachedTokens: number;
+};
+
+/**
+ * Where the cached prefix ended. With `reported: false` the provider did not
+ * say how many tokens came from cache, which is not the same as none.
+ */
+export type CachedPrefix =
+  | {
+      reported: true;
+      cachedReadTokens: number;
+      /** How many leading parts the prefix covers whole; 0 when none. */
+      parts: number;
+      /** Position of the last part wholly in the prefix, or null when there is none. */
+      endsAfter: number | null;
+      /**
+       * The part the prefix ends inside, with its estimated cached tokens;
+       * null when it ends on a part boundary (the provider caches in blocks,
+       * so it rarely does).
+       */
+      endsInside: { position: number; cachedTokens: number } | null;
+      /**
+       * This request read fewer tokens from cache than the request before:
+       * something broke the cache. Judged on the provider's cached-token
+       * counts, never on the parts of two estimated splits.
+       */
+      shorterThanBefore: boolean;
+      /** The request before's cached-read tokens, when it reported its cache. */
+      cachedReadTokensBefore?: number;
+    }
+  | { reported: false; label: string };
+
+/** How the parts' token figures were made (the Estimated Split, GLOSSARY). */
+export type Split = {
+  estimated: true;
+  /**
+   * `reported`: the response's reported input total (input + cached-read +
+   * cache-write) shared out in proportion to characters. `counted_locally`:
+   * no usage was reported, so each part is counted locally (a token per four
+   * characters) and the total is their sum.
+   */
+  basis: "reported" | "counted_locally";
+  total: number;
+  /** A label to show beside the figures. */
+  label: string;
+};
+
+/** What the response to the request reported. */
+export type ResponseUsage = {
+  /** As reported; all zero when the response carried no usage. */
+  tokens: Tokens;
+  stopReason?: string;
+  errorMessage?: string;
+};
+
+export type Inspection = RequestSummary &
+  (
+    | {
+        verified: true;
+        hash: string;
+        /** The statement `qm request` prints for this request. */
+        verification: string;
+        wire: Wire;
+        parts: SplitPart[];
+        split: Split;
+        /** Null when nothing answered the request. */
+        response: ResponseUsage | null;
+        cache: CachedPrefix;
+      }
+    | { verified: false; reason: string; expected?: string; actual?: string }
+  );
+
+const tokensOf = (usage: Record<string, unknown> | undefined): Tokens => ({
+  input: Number(usage?.input ?? 0),
+  output: Number(usage?.output ?? 0),
+  cacheRead: Number(usage?.cacheRead ?? 0),
+  cacheWrite: Number(usage?.cacheWrite ?? 0),
+});
+
+/**
+ * `total` shared out over `weights` in proportion, in whole numbers that add
+ * up to `total` exactly (largest remainder first).
+ */
+export function shareOut(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (sum === 0) return weights.map(() => 0);
+  const exact = weights.map((w) => (total * w) / sum);
+  const shares = exact.map(Math.floor);
+  let left = total - shares.reduce((a, b) => a + b, 0);
+  const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (const [, i] of order) {
+    if (left <= 0) break;
+    shares[i]! += 1;
+    left -= 1;
+  }
+  return shares;
+}
+
+/** The Estimated Split of a request's parts, from the response's reported tokens. */
+function splitTokens<P extends { characters: number }>(parts: P[], reported: Tokens | undefined): { parts: (P & { estimatedTokens: number })[]; split: Split } {
+  const total = reported ? reported.input + reported.cacheRead + reported.cacheWrite : 0;
+  if (total > 0) {
+    const shares = shareOut(total, parts.map((p) => p.characters));
+    return {
+      parts: parts.map((p, i) => ({ ...p, estimatedTokens: shares[i]! })),
+      split: { estimated: true, basis: "reported", total, label: "estimated split of the provider's reported input total, by characters" },
+    };
+  }
+  const local = parts.map((p) => ({ ...p, estimatedTokens: countTokensLocally(p.characters) }));
+  return {
+    parts: local,
+    split: {
+      estimated: true,
+      basis: "counted_locally",
+      total: local.reduce((sum, p) => sum + p.estimatedTokens, 0),
+      label: "estimated, counted locally: the response reported no usage",
+    },
+  };
+}
+
+/**
+ * Each part's estimated tokens read from cache: the reported cached-read
+ * tokens laid over the parts' estimated tokens from the start. Leading parts
+ * that fit are cached whole; the part where the count runs out is cached in
+ * part; the parts after it not at all.
+ */
+function cachedTokensByPart(parts: { estimatedTokens: number }[], cachedReadTokens: number): PartCache[] {
+  let left = cachedReadTokens;
+  return parts.map((part) => {
+    const reached = left > 0;
+    const tokens = Math.min(part.estimatedTokens, Math.max(0, left));
+    left -= part.estimatedTokens;
+    return { cached: reached && tokens === part.estimatedTokens, partlyCached: reached && tokens < part.estimatedTokens, cachedTokens: tokens };
+  });
+}
+
+type PartCache = Pick<SplitPart, "cached" | "partlyCached" | "cachedTokens">;
+
+/** One request analysed on its own, before comparing it with the request before. */
+type Analysis =
+  | { ok: true; hash: string; wire: Wire; parts: Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens">[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number }
+  | Unverified;
+
+function analyse(events: SessionEvent[], place: Placement): Analysis {
+  const rebuilt = verifiedBody(events, place.index);
+  if (!rebuilt.ok) return rebuilt;
+  const message = place.response;
+  const response: ResponseUsage | null = message
+    ? {
+        tokens: tokensOf(message.usage),
+        ...(typeof message.stopReason === "string" ? { stopReason: message.stopReason } : {}),
+        ...(typeof message.errorMessage === "string" ? { errorMessage: message.errorMessage } : {}),
+      }
+    : null;
+  const { parts, split } = splitTokens(measure(rebuilt.body), response?.tokens);
+  // The cache is reported when the response carried usage and its turn did
+  // not note a response without a cached-token count (see TurnUsage.cacheReported).
+  const turnUsage = events.find((e) => e.type === "turn_usage" && Number(e.turn) === place.turn);
+  const cacheReported = split.basis === "reported" && turnUsage?.cacheReported !== false;
+  const cachedReadTokens = cacheReported ? response!.tokens.cacheRead : 0;
+  const cache = cachedTokensByPart(parts, cachedReadTokens);
+  return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens };
+}
+
+/**
+ * Request `index` (from 1) of a session, taken apart; undefined when the
+ * session sent no such request. The request is rebuilt from the record and
+ * checked against the hash of the bytes sent; when that fails the answer
+ * says why and carries no parts.
+ */
+export function inspectRequest(events: SessionEvent[], index: number): Inspection | undefined {
+  const all = placements(events);
+  const place = all.find((p) => p.index === index);
+  if (!place) return undefined;
+  const summary = summaryOf(place);
+  const analysis = analyse(events, place);
+  if (!analysis.ok) {
+    const { ok: _, ...why } = analysis;
+    return { ...summary, verified: false, ...why };
+  }
+
+  const beforePlace = all.find((p) => p.index === index - 1);
+  const before = beforePlace ? analyse(events, beforePlace) : undefined;
+  const previous = before?.ok ? before.parts : [];
+  const parts: SplitPart[] = analysis.parts.map((part) => {
+    const old = previous[part.position];
+    return { ...part, change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
+  });
+  const whole = parts.findIndex((p) => !p.cached);
+  const prefix = whole === -1 ? parts.length : whole;
+  const inside = parts.find((p) => p.partlyCached);
+
+  let cache: CachedPrefix;
+  if (!analysis.cacheReported) {
+    cache = { reported: false, label: "cached tokens not reported" };
+  } else {
+    const cachedReadTokensBefore = before?.ok && before.cacheReported ? before.cachedReadTokens : undefined;
+    cache = {
+      reported: true,
+      cachedReadTokens: analysis.cachedReadTokens,
+      parts: prefix,
+      endsAfter: prefix > 0 ? prefix - 1 : null,
+      endsInside: inside ? { position: inside.position, cachedTokens: inside.cachedTokens } : null,
+      shorterThanBefore: cachedReadTokensBefore !== undefined && analysis.cachedReadTokens < cachedReadTokensBefore,
+      ...(cachedReadTokensBefore !== undefined ? { cachedReadTokensBefore } : {}),
+    };
+  }
+  const { hash, wire, split, response } = analysis;
+  const verification = verifiedStatement(index, all.length, sessionIdOf(events), hash, Number(place.event.byteLength));
+  return { ...summary, verified: true, hash, verification, wire, parts, split, response, cache };
+}
+
+const sessionIdOf = (events: SessionEvent[]) => String(events.find((e) => e.type === "session_start")?.sessionId ?? "?");
+
+/**
+ * The raw bytes of request `index` as sent, rebuilt and verified, with the
+ * statement `qm request` prints; or, when verification fails, the failure
+ * statement and no bytes. Undefined when the session sent no such request.
+ */
+export function rawRequest(
+  events: SessionEvent[],
+  index: number,
+): { ok: true; bytes: Uint8Array; statement: string } | { ok: false; statement: string; expected?: string; actual?: string } | undefined {
+  const count = requestEvents(events).length;
+  if (!requestEvents(events).some((e) => e.index === index)) return undefined;
+  const rebuilt = rebuildRequest(events, index);
+  const sessionId = sessionIdOf(events);
+  if (!rebuilt.ok) {
+    return {
+      ok: false,
+      statement: failedStatement(index, sessionId, rebuilt.reason),
+      ...(rebuilt.expected ? { expected: rebuilt.expected } : {}),
+      ...(rebuilt.actual ? { actual: rebuilt.actual } : {}),
+    };
+  }
+  return { ok: true, bytes: rebuilt.bytes, statement: verifiedStatement(index, count, sessionId, rebuilt.hash, rebuilt.bytes.length) };
+}

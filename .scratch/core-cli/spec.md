@@ -1,6 +1,6 @@
 # Milestone one: command-line core
 
-Status: ready-for-agent
+Status: done (2026-12-08; the Anthropic manual run and the billing comparisons are deferred, see ticket 13)
 
 ## Problem Statement
 
@@ -108,3 +108,4 @@ Open facts this milestone must settle:
 
 - Whether Copilot's responses include token usage, including cached tokens. If not, cost is counted locally and marked as such. **Settled 2026-12-08 (ticket 13):** yes on chat completions (`gpt-4.1`): usage and `cached_tokens` are reported, and a second turn read 7,424 tokens from cache. The Anthropic-messages and responses wires on Copilot are not yet confirmed, because no model on that wire was usable on the test account.
 - Whether Pi's provider packages run cleanly on Bun on Windows. If not, the fallback is to run the core on Node, or to write the Copilot provider ourselves.
+- **Milestone closed 2026-12-08** with two items deferred: the manual run against the Anthropic API, and comparing `qm`'s cost totals with each provider's billing page. Ticket 13 records both.

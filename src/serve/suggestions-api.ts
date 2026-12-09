@@ -1,0 +1,42 @@
+import { basename } from "node:path";
+import { DamagedRecordError } from "../record.ts";
+import { readSession, recordPaths } from "../sessions.ts";
+import { NOTHING_TO_SUGGEST, priceTables, sessionFacts, suggest, THRESHOLDS, type SessionFacts } from "../suggestions.ts";
+import { loadWarningSettings } from "../warnings.ts";
+import { ApiError, json, type Router } from "./router.ts";
+
+/**
+ * Suggestions:
+ *
+ *   GET /api/suggestions?recent=N   suggestions over the N most recent sessions (default 20)
+ *
+ * Records are read, never written. A damaged record is skipped and listed.
+ */
+export function addSuggestionRoutes(router: Router): void {
+  router.get("/api/suggestions", ({ url }) => {
+    const asked = url.searchParams.get("recent");
+    const recent = asked === null ? THRESHOLDS.recentSessions : Number(asked);
+    if (!Number.isInteger(recent) || recent < 1) throw new ApiError(400, `"recent" must be a whole number of sessions, 1 or more`);
+
+    const tables = priceTables();
+    const facts: SessionFacts[] = [];
+    const skipped: { id: string; reason: string }[] = [];
+    for (const path of recordPaths().slice(0, recent)) {
+      try {
+        facts.push(sessionFacts(readSession(path), tables));
+      } catch (error) {
+        if (!(error instanceof DamagedRecordError)) throw error;
+        skipped.push({ id: basename(path, ".jsonl"), reason: error.message.replace(/^qm: /, "") });
+      }
+    }
+
+    const suggestions = suggest(facts, { contextShare: loadWarningSettings().contextShare });
+    return json({
+      recent,
+      sessions: facts.map((f) => f.id),
+      skipped,
+      suggestions,
+      ...(suggestions.length === 0 ? { message: NOTHING_TO_SUGGEST } : {}),
+    });
+  });
+}

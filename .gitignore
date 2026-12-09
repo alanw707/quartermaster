@@ -3,3 +3,6 @@ dist/
 *.exe
 *.tsbuildinfo
 .claude/
+app/src-tauri/target/
+app/src-tauri/binaries/
+app/src-tauri/gen/

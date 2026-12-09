@@ -25,8 +25,8 @@ const EDITS = new Set(["write", "edit"]);
 
 export type PermissionCheck = {
   level: PermissionLevel;
-  /** Shows text to the developer. */
-  write: (text: string) => void;
+  /** Puts the question to the developer: the whole of what will be written or run. */
+  ask: (description: string) => void;
   /** Reads the developer's answer; undefined when input has ended or `signal` aborted. Without it every asked call is denied. */
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** The turn's abort signal. An interrupt while the prompt waits denies the call. */
@@ -42,16 +42,10 @@ export async function decide(check: PermissionCheck, toolName: string, args: unk
   if (NO_PERMISSION_NEEDED.has(toolName)) return undefined;
   if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level" };
 
-  check.write(`${describeCall(toolName, args)}\nAllow? [y/n] `);
+  check.ask(describeCall(toolName, args));
   const answer = await check.readAnswer?.(check.signal);
-  if (check.signal?.aborted) {
-    check.write("\n(interrupted: denied)\n");
-    return { decision: "denied", by: "interrupt" };
-  }
-  if (answer === undefined) {
-    check.write("\n(no answer: denied)\n");
-    return { decision: "denied", by: "end_of_input" };
-  }
+  if (check.signal?.aborted) return { decision: "denied", by: "interrupt" };
+  if (answer === undefined) return { decision: "denied", by: "end_of_input" };
   const yes = /^(y|yes)$/i.test(answer.trim());
   return { decision: yes ? "allowed" : "denied", by: "user" };
 }
