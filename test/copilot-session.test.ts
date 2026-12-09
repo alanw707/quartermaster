@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
+import { failure } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 
 /**
@@ -122,6 +123,31 @@ test("each turn is costed in credits and in dollars from Copilot's table, labell
   expect(first.cost.alsoIn[0].unit).toBe("USD");
   expect(first.cost.alsoIn[0].amount).toBeCloseTo(0.008655, 12);
   await expectAllVerified();
+});
+
+test("a turn Copilot rejected shows no usage rather than a zero cost in credits, and is not a priced session anywhere", async () => {
+  // As milestone one's real run saw it: a 400 whose message ends with a full stop.
+  await login();
+  fake.chat.script(failure({ status: 400, errorType: "invalid_request_error", errorMessage: "The requested model is not supported." }));
+
+  const result = await run(SONNET, "hello\n");
+
+  expect(result.stderr).toContain("400 invalid_request_error: The requested model is not supported. ");
+  expect(result.stderr).not.toContain("..");
+  expect(result.stderr).toContain("turn 1 cost: none (no response)\n");
+  expect(result.stderr).toContain("session cost: no usage over 1 turn");
+  expect(result.stderr).not.toContain("0.000000");
+  const [usage] = events("turn_usage");
+  expect([usage.requests, usage.cost]).toEqual([0, null]);
+
+  const listing = await box.run(["sessions"]);
+  expect(listing.stdout).toContain("no usage");
+  expect(listing.stdout).not.toContain("0.000000");
+  expect(listing.stdout).not.toContain("total:");
+  expect(listing.stdout).not.toContain("price unknown");
+  const table = await box.run(["cost", sessionId()]);
+  expect(table.stdout).toContain("none (no response)");
+  expect(table.stdout).not.toContain("0.000000");
 });
 
 test("the context share is measured against the limit in Copilot's model listing, not the native model's", async () => {
