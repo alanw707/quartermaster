@@ -250,7 +250,7 @@ test("suggestions are shown with their figures and a link to the session they ca
 
   const suggestion = page.locator(".suggestion").first();
   await suggestion.waitFor();
-  expect(await suggestion.textContent()).toContain("new session on claude-3-haiku-20240307");
+  expect(await suggestion.textContent()).toContain("hand off to claude-3-haiku-20240307");
   expect(await suggestion.locator(".figures").textContent()).toContain("$0.027500 (anthropic, USD)");
   expect(await suggestion.getByRole("note").textContent()).toContain("cannot tell whether");
   await suggestion.getByRole("link", { name: id }).click();
