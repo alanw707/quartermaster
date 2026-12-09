@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** done (running the installer is left to a human; see the last box)
+**Status:** done
 
 **Covers stories:** 1, 6, 63
 
@@ -12,7 +12,7 @@
 - [x] The window opens the address from `qm serve`'s first stdout line, token included in the fragment, and allows only that origin.
 - [x] Closing the window closes the sidecar's stdin and waits for it to exit, so running sessions are ended as `app_closed`.
 - [x] A build script builds `qm.exe` and then the app and its installer; README says how.
-- [ ] Checked by hand: the installer installs; the app starts, lists past sessions, runs a session; closing it leaves no `qm` process. (All but the installer checked by script, see Comments; running the installer and clicking through the window is for a human, best done with ticket 11.)
+- [x] Checked: the installer installs (silent per-user install, `/S`, into `%LOCALAPPDATA%Quartermaster`); the installed app starts its own `qm.exe` on 127.0.0.1 and serves the page; closing the window exits 0 and leaves no `qm` process (ticket 11). Not done: clicking through the installer screens and the window by hand.
 
 ## Comments
 
