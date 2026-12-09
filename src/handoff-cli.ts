@@ -73,6 +73,9 @@ function commandWords(command: string): string[] {
   return [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
 }
 
+/** An answer taken (`ok`), or why it is asked again. */
+type Checked<T> = { ok: T } | { again: string };
+
 /** What the developer chose for the new session. */
 export type StartSettings = { provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel };
 
@@ -84,72 +87,55 @@ export type StartSettings = { provider: ProviderName; model: string; cwd: string
  * login) or an unknown answer is asked again. Undefined when input ends.
  */
 export async function chooseSettings(handoff: Handoff, input: LineReader): Promise<StartSettings | undefined> {
-  const ask = async (question: string, fallback: string | undefined) => {
-    process.stdout.write(fallback === undefined ? `${question}: ` : `${question} [${fallback}]: `);
-    const answer = await input.next();
-    return answer === undefined ? undefined : answer.trim() || fallback;
-  };
-
-  let provider: ProviderName;
-  let models: ListedModel[];
-  while (true) {
-    const answer = await ask(`Provider (${PROVIDERS.join(", ")})`, handoff.provider);
-    if (answer === undefined) return undefined;
-    if (!isProvider(answer)) {
-      console.error(`qm: unknown provider "${answer}". Known: ${PROVIDERS.join(", ")}`);
-      continue;
+  /**
+   * Ask until `check` takes the answer (an empty one is `fallback`, when there
+   * is one). `check` returns the value, or a note for stderr to ask again.
+   * Undefined when input ends.
+   */
+  async function askUntil<T>(question: string, fallback: string | undefined, check: (answer: string) => Promise<Checked<T>>) {
+    while (true) {
+      process.stdout.write(fallback === undefined ? `${question}: ` : `${question} [${fallback}]: `);
+      const line = await input.next();
+      if (line === undefined) return undefined;
+      const answer = line.trim() || fallback;
+      const checked = answer === undefined ? { again: "give an answer." } : await check(answer);
+      if ("ok" in checked) return checked.ok;
+      console.error(`qm: ${checked.again}`);
     }
+  }
+
+  const listed = await askUntil(`Provider (${PROVIDERS.join(", ")})`, handoff.provider, async (answer) => {
+    if (!isProvider(answer)) return { again: `unknown provider "${answer}". Known: ${PROVIDERS.join(", ")}` };
     try {
-      models = await listModels(answer);
+      return { ok: { provider: answer, models: await listModels(answer) } };
     } catch (error) {
       if (!(error instanceof GatewayError || error instanceof CopilotError || error instanceof CodexError)) throw error;
-      console.error(`qm: ${error.message}`);
-      continue;
+      return { again: error.message };
     }
-    provider = answer;
-    break;
-  }
+  });
+  if (!listed) return undefined;
+  const { provider, models } = listed;
   process.stdout.write(`\n${formatModels(provider, models)}\n`);
 
   // The old model stays the default on its own provider, even when the listing leaves it out.
   const sameProvider = provider === handoff.provider;
-  const offered = (id: string) => models.some((m) => m.id === id) || (sameProvider && id === handoff.model);
-  let model: string;
-  while (true) {
-    const answer = await ask("Model", sameProvider ? handoff.model : models[0]?.id);
-    if (answer === undefined) return undefined;
-    if (!answer || !offered(answer)) {
-      console.error(answer ? `qm: ${provider} does not list the model "${answer}".` : "qm: name a model.");
-      continue;
-    }
-    model = answer;
-    break;
-  }
+  const model = await askUntil("Model", sameProvider ? handoff.model : models[0]?.id, async (answer) =>
+    models.some((m) => m.id === answer) || (sameProvider && answer === handoff.model)
+      ? { ok: answer }
+      : { again: `${provider} does not list the model "${answer}".` },
+  );
+  if (model === undefined) return undefined;
 
-  let cwd: string;
-  while (true) {
-    const answer = await ask("Folder", handoff.cwd);
-    if (answer === undefined) return undefined;
+  const cwd = await askUntil("Folder", handoff.cwd, async (answer) => {
     const folder = resolve(process.cwd(), answer);
-    if (!existsSync(folder) || !statSync(folder).isDirectory()) {
-      console.error(`qm: no such folder: ${folder}`);
-      continue;
-    }
-    cwd = folder;
-    break;
-  }
+    return existsSync(folder) && statSync(folder).isDirectory() ? { ok: folder } : { again: `no such folder: ${folder}` };
+  });
+  if (cwd === undefined) return undefined;
 
-  let permissionLevel: PermissionLevel;
-  while (true) {
-    const answer = await ask(`Permission level (${PERMISSION_LEVELS.join(", ")})`, handoff.permissionLevel);
-    if (answer === undefined) return undefined;
-    if (!isPermissionLevel(answer)) {
-      console.error(`qm: unknown permission level "${answer}". Known: ${PERMISSION_LEVELS.join(", ")}`);
-      continue;
-    }
-    permissionLevel = answer;
-    break;
-  }
+  const permissionLevel = await askUntil(`Permission level (${PERMISSION_LEVELS.join(", ")})`, handoff.permissionLevel, async (answer) =>
+    isPermissionLevel(answer) ? { ok: answer } : { again: `unknown permission level "${answer}". Known: ${PERMISSION_LEVELS.join(", ")}` },
+  );
+  if (permissionLevel === undefined) return undefined;
 
   return { provider, model, cwd, permissionLevel };
 }
