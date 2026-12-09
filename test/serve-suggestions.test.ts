@@ -127,7 +127,7 @@ test("tool results over half of the last turn's context get a suggestion; a smal
   expect(figure(s, "tool_result_share")).toBeGreaterThan(0.5);
 }, 30_000);
 
-test("context above the configured warning share gets a suggestion to start a new session sooner; context below it does not", async () => {
+test("context above the configured warning share gets a suggestion to lower handoff.contextShare, naming its value; context below it does not", async () => {
   // claude-3-haiku-20240307's limit is 200,000 tokens; the default warning share is 80%.
   fake.script({ chunks: ["Full."], usage: { input: 170000, output: 20 } });
   const full = await session(CHEAPEST, "fill\n");
@@ -140,6 +140,7 @@ test("context above the configured warning share gets a suggestion to start a ne
   expect(body.suggestions).toHaveLength(1);
   const [s] = byRule(body, "context_near_limit");
   expect(s.sessionIds).toEqual([full]);
+  expect(s.advice).toContain("lower handoff.contextShare (now 80%)");
   expect(s.advice).toContain("new session");
   expect(figure(s, "turn")).toBe(1);
   expect(figure(s, "context_tokens")).toBe(170000);
@@ -148,12 +149,20 @@ test("context above the configured warning share gets a suggestion to start a ne
   expect(figure(s, "warning_share")).toBe(0.8);
   await core.stop();
 
-  // With the warning set at 70% in the config file, the roomier session trips it too.
-  writeFileSync(join(box.home, "config.json"), JSON.stringify({ warnings: { contextShare: 0.7 } }));
+  // With the warning set at 70% in the config file, the roomier session trips it too; the advice names the configured handoff share.
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ warnings: { contextShare: 0.7 }, handoff: { contextShare: 0.75 } }));
   core = await serve(box);
   const stricter = await core.json("/api/suggestions");
   expect(byRule(stricter, "context_near_limit").map((x: any) => x.sessionIds[0])).toEqual([roomy, full]);
   expect(figure(byRule(stricter, "context_near_limit")[0], "warning_share")).toBe(0.7);
+  expect(byRule(stricter, "context_near_limit")[0].advice).toContain("lower handoff.contextShare (now 75%)");
+  await core.stop();
+
+  // With the automatic Handoff off, the advice says to set the share rather than lower it.
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ handoff: { contextShare: null } }));
+  core = await serve(box);
+  const [off] = byRule(await core.json("/api/suggestions"), "context_near_limit");
+  expect(off.advice).toContain("set handoff.contextShare (now off)");
 }, 30_000);
 
 /** A Sonnet session big enough that a cheaper model saves a material amount: $0.33 on Sonnet, $0.0275 on claude-3-haiku-20240307. */
@@ -190,8 +199,9 @@ test("expensive sessions on one model that a priced model of the same provider w
   expect(body.suggestions).toHaveLength(1);
   const [s] = byRule(body, "cheaper_model");
   expect(s.sessionIds).toEqual([second, first]);
-  expect(s.advice).toContain("new session on claude-3-haiku-20240307");
-  expect(s.advice).toContain("not by switching");
+  expect(s.advice).toContain("hand off to claude-3-haiku-20240307");
+  expect(s.advice).toContain("a new session");
+  expect(s.advice).toContain("not a switch");
   expect(s.notice).toContain("cannot tell whether claude-3-haiku-20240307 would have done the work as well");
   expect(figure(s, "model")).toBe("claude-sonnet-4-5");
   expect(figure(s, "cheaper_model")).toBe("claude-3-haiku-20240307");

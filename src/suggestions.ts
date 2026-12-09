@@ -50,6 +50,8 @@ export type SessionFacts = {
 export type RuleSettings = {
   /** The configured context warning share (`warnings.contextShare`); null turns the rule off. */
   contextShare: number | null;
+  /** The configured automatic Handoff share (`handoff.contextShare`), named in the advice; null when the trigger is off. */
+  handoffShare: number | null;
 };
 
 export type Figure = { name: string; label: string; value: number | string | null };
@@ -128,7 +130,11 @@ export function toolResultsFillContext(session: SessionFacts): Suggestion[] {
   ];
 }
 
-/** Context past the configured warning share in some turn, by the context usage report; the fullest turn is shown. */
+/**
+ * Context past the configured warning share in some turn, by the context
+ * usage report; the fullest turn is shown. The advice is to hand off sooner,
+ * by lowering `handoff.contextShare` (or setting it, when it is off).
+ */
 export function contextNearLimit(session: SessionFacts, settings: RuleSettings): Suggestion[] {
   const threshold = settings.contextShare;
   const limit = session.context.limit.tokens;
@@ -139,12 +145,13 @@ export function contextNearLimit(session: SessionFacts, settings: RuleSettings):
     if (t.share > threshold && (!fullest || t.share > fullest.share)) fullest = { turn: t.turn, total: t.total, share: t.share };
   }
   if (!fullest) return [];
+  const shareAdvice = settings.handoffShare === null ? "set handoff.contextShare (now off)" : `lower handoff.contextShare (now ${percent(settings.handoffShare)})`;
   return [
     {
       rule: "context_near_limit",
       advice:
         `Turn ${fullest.turn} used ${percent(fullest.share)} of the ${count(limit)}-token context, past the ${percent(threshold)} warning: ` +
-        `start a new session sooner, before the context fills, so each request carries less context.`,
+        `${shareAdvice} so a Handoff carries the work to a new session before the context fills, and each request carries less context.`,
       figures: [
         { name: "turn", label: "fullest turn", value: fullest.turn },
         { name: "context_tokens", label: "context tokens", value: fullest.total },
@@ -190,8 +197,8 @@ function cheaperFor(session: SessionFacts): Repricing | undefined {
  * exceeded could not have taken the session and is left out; of the rest,
  * the cheapest is named. Sessions are gathered by their model and the
  * cheaper one: one suggestion per pair, with the sessions' totals. The
- * advice points to a new session on that model, never a switch mid-session
- * (ADR-0008).
+ * advice is to hand off to that model: a new session on it, never a switch
+ * mid-session (ADR-0008).
  */
 export function cheaperModel(sessions: readonly SessionFacts[]): Suggestion[] {
   const pairs = new Map<string, { model: string | undefined; best: Repricing; own: Cost; cost: Cost; sessionIds: string[] }>();
@@ -220,7 +227,7 @@ export function cheaperModel(sessions: readonly SessionFacts[]): Suggestion[] {
       rule: "cheaper_model" as const,
       advice:
         `${across}, the same tokens on ${model} would have cost ${formatCost(pair.cost)} against ${formatCost(pair.own)} on ${sessionModel ?? "the sessions' model"} ` +
-        `(${percent(ratio)}): for similar work, start a new session on ${model}, not by switching a running session, which would discard its prompt cache.`,
+        `(${percent(ratio)}): for similar work, hand off to ${model}: a new session on it, not a switch of the running session, which would discard its prompt cache.`,
       figures: [
         { name: "model", label: "sessions' model", value: sessionModel ?? null },
         { name: "cheaper_model", label: "cheaper model", value: model },

@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { loadHandoffSettings } from "../handoff-settings.ts";
 import { DamagedRecordError } from "../record.ts";
 import { readSession, recordPaths } from "../sessions.ts";
 import { NOTHING_TO_SUGGEST, priceTables, sessionFacts, suggest, THRESHOLDS, type SessionFacts } from "../suggestions.ts";
@@ -30,7 +31,7 @@ export function addSuggestionRoutes(router: Router): void {
       }
     }
 
-    const suggestions = suggest(facts, { contextShare: loadWarningSettings().contextShare });
+    const suggestions = suggest(facts, { contextShare: loadWarningSettings().contextShare, handoffShare: loadHandoffSettings().contextShare });
     return json({
       recent,
       sessions: facts.map((f) => f.id),
