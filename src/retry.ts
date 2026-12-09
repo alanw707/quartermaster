@@ -144,10 +144,10 @@ const UNREACHABLE = new Set(["ECONNREFUSED", "ConnectionRefused", "FailedToOpenS
  * A rejection at the context limit, read from the error type, code and
  * message: Anthropic's "prompt is too long", OpenAI's `context_length_exceeded`
  * and "exceeds the context window", Copilot's `model_max_prompt_tokens_exceeded`
- * and "exceeds the limit of N".
+ * and "prompt token count of N exceeds the limit of M".
  */
 const CONTEXT_TOO_LONG =
-  /prompt is too long|context window|context[ _]length|maximum context|too many (input )?tokens|request_too_large|max_prompt_tokens|exceeds the limit of \d+/i;
+  /prompt is too long|context window|context[ _]length|maximum context|too many (input )?tokens|request_too_large|max_prompt_tokens_exceeded|prompt token count of \d+ exceeds the limit of \d+/i;
 
 function oneLine(text: string, max = 300): string {
   // Bun's network errors end with a hint about its own fetch options; it is noise here.

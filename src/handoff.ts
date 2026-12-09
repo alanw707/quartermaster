@@ -85,7 +85,7 @@ export type Handoff = {
  * Handoff was built by fixed rules in its place.
  *
  * Without one, nothing more was recorded and the session is still open;
- * `reason` says why, so a client can offer what fits. After `failed` that is
+ * `reason` says why, so a client can offer what fits. After `failed` or `no_text` that is
  * retrying (`requestHandoff` again) or `buildHandoffByRules`; `error` is the
  * provider's reason, after any retries.
  */
@@ -142,25 +142,36 @@ const WRITING_TOOLS = new Set(["write", "edit"]);
 
 /**
  * A Handoff built from a record by fixed rules, in the drafting instruction's
- * sections: Goal is the first message the developer wrote; Done so far the
- * model's last reply outside a drafting turn; Files involved each file a
- * `write` or `edit` call changed, once, in the order first touched. Decisions
+ * sections: Goal is the first message the developer wrote (in a session
+ * started from a Handoff, that Handoff's Goal); Done so far the model's last
+ * whole reply; Files involved each file a `write` or `edit` call changed,
+ * once, in the order first touched. Drafting turns count for none of them. Decisions
  * made, Next steps and Open questions are left empty for the developer to
  * fill. A section with nothing in it is its heading alone.
  */
 export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
-  let goal = "";
+  let goal: string | undefined;
   let doneSoFar = "";
   const files: string[] = [];
   const paths = new Map<string, string>();
   let drafting = false;
+  const startedFrom = events.find((event) => event.type === "started_from");
   for (const event of events) {
     if (event.type === "user_message") {
       drafting = isHandoffRequest(event);
-      if (!drafting && !goal) goal = textOf((event.message as { content?: unknown })?.content).trim();
-    } else if (event.type === "assistant_message" && !drafting) {
-      const text = textOf((event.message as { content?: unknown })?.content).trim();
-      if (text) doneSoFar = text;
+      if (!drafting && goal === undefined) {
+        const text = contentText(event.message);
+        // A session started from a Handoff: its first message is that Handoff, whose Goal carries on.
+        goal = startedFrom && text === String(startedFrom.text).trim() ? (sectionOf(text, "Goal") ?? text) : text;
+      }
+    } else if (drafting) {
+      // Nothing a drafting turn did is part of the work.
+      continue;
+    } else if (event.type === "assistant_message") {
+      // A reply cut off by an error or Ctrl+C is not the model's last word.
+      const message = event.message as { stopReason?: unknown } | undefined;
+      const text = contentText(event.message);
+      if (text && message?.stopReason !== "error" && message?.stopReason !== "aborted") doneSoFar = text;
     } else if (event.type === "tool_call" && WRITING_TOOLS.has(String(event.name))) {
       const path = (event.arguments as { path?: unknown } | undefined)?.path;
       if (typeof path === "string") paths.set(String(event.toolCallId), path);
@@ -171,7 +182,7 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
     }
   }
   const sections: [string, string][] = [
-    ["Goal", goal],
+    ["Goal", goal ?? ""],
     ["Done so far", doneSoFar],
     ["Decisions made", ""],
     ["Files involved", files.map((file) => `- ${file}`).join("\n")],
@@ -179,6 +190,20 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
     ["Open questions", ""],
   ];
   return sections.map(([heading, body]) => (body ? `## ${heading}\n${body}` : `## ${heading}`)).join("\n\n");
+}
+
+/** The text of a recorded message's content, trimmed. */
+function contentText(message: unknown): string {
+  return textOf((message as { content?: unknown } | undefined)?.content).trim();
+}
+
+/** The body of a Handoff's level-two section, trimmed; undefined when it has no such heading. */
+function sectionOf(text: string, heading: string): string | undefined {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start < 0) return undefined;
+  const end = lines.findIndex((line, i) => i > start && line.startsWith("## "));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
 }
 
 /**
@@ -189,7 +214,7 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
  * error that came inside the reply stream (Codex's `response.failed`), which
  * Pi's `isContextOverflow` reads from the turn's last reply.
  */
-export function draftingFailure(events: readonly SessionEvent[]): { contextLimit: boolean; error: string } {
+function draftingFailure(events: readonly SessionEvent[]): { contextLimit: boolean; error: string } {
   const start = events.findLastIndex((event) => isHandoffRequest(event));
   const turn = events.slice(start + 1);
   const failed = turn.filter((event) => event.type === "request_failed");

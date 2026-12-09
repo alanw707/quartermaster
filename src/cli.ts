@@ -104,13 +104,14 @@ async function run(args: string[]) {
     if (text === "/exit") break;
     if (text === "/handoff") {
       let request = await requestHandoff(session);
-      // Any failure but the context limit (which the core answers with the rules): the developer chooses.
-      let chosen = false;
-      while (!request.ok && request.reason === "failed") {
+      // Any failure but the context limit (which the core answers with the rules), or a reply
+      // with no text: the developer chooses.
+      let rulesChosen = false;
+      while (!request.ok && request.reason !== "interrupted") {
         const choice = await chooseAfterFailure(input);
         if (choice === "retry") request = await requestHandoff(session);
         else if (choice === "rules") {
-          chosen = true;
+          rulesChosen = true;
           request = { ok: true, handoff: buildHandoffByRules(session) };
         } else break;
       }
@@ -125,7 +126,7 @@ async function run(args: string[]) {
         process.stdout.write(`\n--- Handoff${ruleBuilt ? " (rule-built)" : ""} ---\n${handoff.text}\n---\n`);
         console.error(
           ruleBuilt
-            ? `qm: Handoff built by fixed rules from the record${chosen ? "" : " (the drafting request failed at the context limit)"}; ` +
+            ? `qm: Handoff built by fixed rules from the record${rulesChosen ? "" : " (the drafting request failed at the context limit)"}; ` +
                 `Decisions made, Next steps and Open questions are left empty. Session ${handoff.sessionId} ended.`
             : `qm: Handoff drafted; session ${handoff.sessionId} ended.`,
         );
@@ -159,7 +160,7 @@ const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string
 };
 
 /**
- * After a drafting request failed (not at the context limit), with its retries:
+ * After a drafting request failed (not at the context limit), with its retries, or its reply had no text:
  * `[r]etry drafting · [b]uild by fixed rules`. Input ending is undefined: no Handoff.
  */
 async function chooseAfterFailure(input: LineReader): Promise<"retry" | "rules" | undefined> {

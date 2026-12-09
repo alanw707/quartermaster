@@ -184,6 +184,17 @@ describe("anthropic only", () => {
     expect(ofType(box.records()[0]!, "handoff")).toEqual([expect.objectContaining({ drafted: "rules" })]);
   });
 
+  test("a drafting reply with no text offers the same choice", async () => {
+    await setUp();
+    fake.script(...WRITE_TURN, { chunks: [] });
+
+    const result = await box.run(run, "write the notes\n/handoff\nb\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("[r]etry drafting · [b]uild by fixed rules");
+    expect(ofType(box.records()[0]!, "handoff")).toEqual([expect.objectContaining({ text: RULE_BUILT, drafted: "rules" })]);
+  });
+
   test("input ending at the choice records no Handoff, and the session ends as usual", async () => {
     await setUp();
     fake.script(...WRITE_TURN, failure({ status: 400, errorType: "invalid_request_error", errorMessage: "fake: malformed request" }));
@@ -247,14 +258,28 @@ describe("ruleBuiltHandoff", () => {
       user("and now?"),
       reply("All done."),
       user("Write a Handoff", drafting),
+      call("6", "write", "drafted.md"), result("6"),
       reply("## Goal\npartial", "aborted"),
       user("Write a Handoff", drafting),
       reply("", "error"),
+      user("try once more"),
+      reply("Half a rep", "error"),
     ] as unknown as SessionEvent[];
 
     expect(ruleBuiltHandoff(events)).toBe(
       ["## Goal\nrename the widget", "## Done so far\nAll done.", "## Decisions made", "## Files involved\n- a.ts\n- b.ts", "## Next steps", "## Open questions"].join("\n\n"),
     );
+  });
+
+  test("in a session started from a Handoff, Goal is that Handoff's Goal, not the whole Handoff", () => {
+    const earlier = ["## Goal\nRename the widget.", "## Done so far\nFound it.", "## Open questions\nNone."].join("\n\n");
+    const events = [
+      { type: "session_start" },
+      { type: "started_from", sessionId: "old", text: earlier },
+      user(earlier),
+      reply("Renamed it."),
+    ] as unknown as SessionEvent[];
+    expect(ruleBuiltHandoff(events)).toStartWith("## Goal\nRename the widget.\n\n## Done so far\nRenamed it.\n\n");
   });
 
   test("leaves a section empty when the record has nothing for it", () => {
