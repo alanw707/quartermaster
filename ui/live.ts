@@ -169,6 +169,11 @@ export async function showLive(id: string): Promise<void> {
       case "stream_opened":
         // The exchange so far, as the stream opened: nothing said since the view was fetched is missed.
         log.replaceChildren(...event.exchange.map(exchangeItem));
+        // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
+        if (event.replying) {
+          reply = el("pre", {}, event.replying);
+          add(el("div", { class: "item reply" }, el("div", { class: "who" }, "model"), reply));
+        }
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) ask(event.session.permission);
         // A drafting failure still waiting for the developer's choice.

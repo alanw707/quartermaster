@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -169,6 +169,26 @@ test("a second start from the same Handoff is refused, naming the session alread
   }
   expect(box.records()).toHaveLength(2);
 });
+
+test("two qm run --from started at once on the same Handoff start one session between them", async () => {
+  await setUp();
+  const oldId = await unstartedHandoff();
+  // A reply for each, so a second start, if it happened, would run and be recorded.
+  anthropic.script({ chunks: ["Picking it up."] }, { chunks: ["Picking it up too."] });
+
+  const results = await Promise.all([
+    box.run(["run", "--from", oldId], `s\n${DEFAULTS}`, env()),
+    box.run(["run", "--from", oldId], `s\n${DEFAULTS}`, env()),
+  ]);
+
+  const started = box.records().filter(isStarted);
+  expect(started).toHaveLength(1);
+  expect(results.map((r) => r.code).sort()).toEqual([0, 1]);
+  const refused = results.find((r) => r.code === 1)!;
+  expect(refused.stderr).toContain(idOf(started[0]!));
+  // No claim is left behind.
+  expect(readdirSync(join(box.home, "sessions")).filter((name) => !name.endsWith(".jsonl"))).toEqual([]);
+}, 30_000);
 
 test("qm run --from on a session with no Handoff is refused with a clear message", async () => {
   await setUp();

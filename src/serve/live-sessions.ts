@@ -158,6 +158,11 @@ export class LiveSession {
     return { toolCallId, name, description };
   }
 
+  /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */
+  get replyInProgress(): string {
+    return this.session.replyInProgress;
+  }
+
   /** The Handoff being drafted, or the drafting failure waiting for the developer's choice, if any. */
   get pendingHandoff(): PendingHandoff | undefined {
     return this.handoff;

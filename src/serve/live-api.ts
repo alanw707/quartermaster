@@ -22,7 +22,7 @@ import { ApiError, json, type Router } from "./router.ts";
  * Running sessions (ticket 04):
  *
  *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel } → 201 { id, record, session }
- *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange }`
+ *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange, replying }`
  *                                        (the exchange so far, from the record),
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
  *                                        each runner event also carries `cli: { out, err }`, what `qm run` prints for it
@@ -155,7 +155,9 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         // the turn's first event. With it, the exchange so far, read in the
         // same step as the subscription below, so no event falls between the
         // two (a session started from a Handoff is already in its first turn).
-        send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)) });
+        // And the reply streamed so far that the record does not hold yet: its
+        // further pieces come as text deltas after this.
+        send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
         stop = live.subscribe((event) => {
           // The end, and the Handoff events (ticket 07), go as they are.
           if (event.type === "session_ended" || isHandoffEvent(event)) send(event);

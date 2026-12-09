@@ -69,7 +69,7 @@ The serve side has a seam: `new LiveSessions({ autoContinue })` with `AutoContin
   - build the hook from `loadHandoffSettings()` (`autoContinue`, `autoContinueLimit`);
   - read the count from the old session (its `started_from.autoContinueCount`, reset when the developer types a message; `LiveSession.send` is where a typed message arrives);
   - return the choices with the new count. `HandoffChoices` is `StartFromHandoff` without the hooks, so any field 06 adds there passes through.
-- Not covered: reply text streamed by an auto-continued session's first turn before the page subscribes. The page sees the whole reply once it is recorded, not as it streams.
+- ~~Not covered: reply text streamed by an auto-continued session's first turn before the page subscribes.~~ Closed 2026-12-09: `stream_opened` carries `replying`, the reply streamed so far and not yet recorded (`Session.replyInProgress`, cleared when its `assistant_message` is recorded); the page starts the reply with it and the deltas add to it. Test in `test/serve-live.test.ts`.
 
 ### Page
 

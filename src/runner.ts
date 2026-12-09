@@ -79,6 +79,16 @@ export class Session {
   private endReason: EndReason | undefined;
   /** Whether Ctrl+C stopped the last turn that ran. */
   private interruptedLast = false;
+  /** The reply streamed so far and not yet recorded; see `replyInProgress`. */
+  private streaming = "";
+  /**
+   * The text of the reply being streamed that is not in the record yet: empty
+   * once its `assistant_message` is recorded. A client that opens mid-reply
+   * reads the record and this in one step, and so sees every piece of the reply once.
+   */
+  get replyInProgress(): string {
+    return this.streaming;
+  }
   get lastTurnInterrupted(): boolean {
     return this.interruptedLast;
   }
@@ -197,6 +207,7 @@ export class Session {
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+        this.streaming += event.assistantMessageEvent.delta;
         this.emit({ type: "text_delta", text: event.assistantMessageEvent.delta });
       }
       if (event.type === "tool_execution_start") {
@@ -219,6 +230,7 @@ export class Session {
         promptRecorded = true;
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
+        this.streaming = "";
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
       } else if (message.role === "toolResult") {
         // Recorded before the loop sends it back to the model in the next request.
@@ -243,6 +255,8 @@ export class Session {
       shouldStopAfterTurn: () => controller.signal.aborted,
     }, emit, controller.signal, this.options.connection.stream));
     this.current = undefined;
+    // A reply cut off before it was recorded is not in progress any more.
+    this.streaming = "";
     const interrupted = controller.signal.aborted;
     this.interruptedLast = interrupted;
 

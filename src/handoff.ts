@@ -7,6 +7,7 @@ import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
+import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type StartedFrom } from "./runner.ts";
 
 /**
@@ -364,22 +365,24 @@ export async function startFromHandoff(
   const text = options.text ?? handoff.text;
   const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
   const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;
-  // ...and checked again after it: `new Session` writes `started_from` synchronously,
-  // so no other start in this process (two `qm serve` requests) can come between
-  // this scan and that write. Starts in two processes at once are not guarded.
-  refuseSecondStart(handoff.sessionId);
-  const session = new Session({
-    connection,
-    cwd: options.cwd ?? handoff.cwd,
-    permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
-    onEvent: options.onEvent,
-    ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
-    ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
-    startedFrom: {
-      sessionId: handoff.sessionId,
-      text,
-      ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
-    },
+  // ...and checked again after it, under the claim (handoff-claim.ts): `new Session`
+  // writes `started_from` synchronously, so no other start, in this process or
+  // another, can come between this scan and that write.
+  const session = await withHandoffClaim(handoff.sessionId, () => {
+    refuseSecondStart(handoff.sessionId);
+    return new Session({
+      connection,
+      cwd: options.cwd ?? handoff.cwd,
+      permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
+      onEvent: options.onEvent,
+      ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+      ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
+      startedFrom: {
+        sessionId: handoff.sessionId,
+        text,
+        ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
+      },
+    });
   });
   return { session, firstTurn: session.turn(text) };
 }

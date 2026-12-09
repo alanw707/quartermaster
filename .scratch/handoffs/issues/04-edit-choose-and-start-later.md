@@ -36,3 +36,5 @@
 
 - Notepad as the default editor (it would open a window).
 - A terminal editor such as vim while `qm`'s `LineReader` holds stdin: check by hand in ticket 10.
+
+**2026-12-09, closed: two processes starting the same Handoff.** `startFromHandoff` now makes its second check and writes `started_from` while it holds a claim, `<old-id>.start-claim` beside the records, created only if it does not exist (`src/handoff-claim.ts`). A start in another process waits for the claim and is then refused with `HandoffAlreadyStarted`; a claim older than 10 s, left by a start that died, is taken over. Tests: `test/handoff-claim.test.ts`, and two `qm run --from` at once in `test/handoff-start.test.ts`.

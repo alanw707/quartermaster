@@ -227,6 +227,31 @@ test("a message is refused while a turn runs, and taken once it has ended", asyn
   expect(recordOf(id).filter((e) => e.type === "user_message")).toHaveLength(2);
 }, 30_000);
 
+test("a stream opened during a reply gets the text streamed so far, and the rest as deltas; once recorded, the reply is in the exchange only", async () => {
+  fake.script({ chunks: ["Slow ", "reply."], holdLast: true });
+  await startCore();
+  const { id } = await start();
+  const first = await stream(id);
+  expect((await post(`/api/sessions/${id}/messages`, { text: "first" })).status).toBe(202);
+  await first.until((e) => e.type === "text_delta");
+
+  // A page opened mid-reply: the text so far is not in the record yet, so it comes as `replying`.
+  const late = await stream(id);
+  const opened = await late.until((e) => e.type === "stream_opened");
+  expect(opened.replying).toBe("Slow ");
+  expect(opened.exchange.filter((item: any) => item.kind === "reply")).toEqual([]);
+
+  fake.release();
+  await late.until(turnEnded(1));
+  const deltas = late.events.filter((e) => e.type === "text_delta").map((e) => e.text).join("");
+  expect(opened.replying + deltas).toBe("Slow reply.");
+
+  // After the turn: the reply is recorded, and nothing is streaming.
+  const after = await (await stream(id)).until((e) => e.type === "stream_opened");
+  expect(after.replying).toBe("");
+  expect(JSON.stringify(after.exchange)).toContain("Slow reply.");
+}, 30_000);
+
 test("a message with no text is refused", async () => {
   await startCore();
   const { id } = await start();
