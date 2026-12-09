@@ -1,11 +1,10 @@
-import type { SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import {
   costReport,
   costTotals,
+  plural,
   recordPaths,
   sessionCostTable,
-  summarise,
   summariseFile,
   type CostReport,
   type SessionList,
@@ -31,18 +30,14 @@ export type SessionChain = {
 };
 
 /**
- * The chain of the session `id`, oldest first, from every session record.
- * A `started_from` naming a session with no record ends the chain there, with
- * a notice. Throws when `id` names none of the records.
+ * The chain of the session `id`, oldest first, from the summaries of every
+ * session record (`summarise`, a pure read of a record's events). A
+ * `started_from` naming a session with no record ends the chain there, with
+ * a notice. A loop or a fork, which only a damaged or hand-edited record can
+ * make (one start per Handoff, ADR-0002), is cut with a notice too. Throws
+ * when `id` names none of the sessions.
  */
-export function chainOf(records: readonly { path: string; events: readonly SessionEvent[] }[], id: string): SessionChain {
-  return chainOfSummaries(
-    records.map((r) => summarise(r.path, r.events, 0)),
-    id,
-  );
-}
-
-function chainOfSummaries(summaries: readonly SessionSummary[], id: string): SessionChain {
+export function chainOf(summaries: readonly SessionSummary[], id: string): SessionChain {
   const byId = new Map(summaries.map((s) => [s.id, s]));
   const start = byId.get(id);
   if (!start) throw new Error(`no session "${id}" among the records`);
@@ -83,7 +78,10 @@ function chainOfSummaries(summaries: readonly SessionSummary[], id: string): Ses
       );
     }
     const next = after[0]!;
-    if (seen.has(next.id)) break;
+    if (seen.has(next.id)) {
+      notices.push(`session ${next.id} was started from session ${last.id}, which is later in the chain; the chain ends here.`);
+      break;
+    }
     seen.add(next.id);
     chain.push(next);
     last = next;
@@ -96,26 +94,30 @@ function chainOfSummaries(summaries: readonly SessionSummary[], id: string): Ses
 export type ChainReport = {
   /** The session asked about. */
   id: string;
+  /** Where it stands in the chain, from 1. */
+  position: number;
   /** The session before it in the chain, or null at the start. */
   previous: string | null;
   /** The session after it, or null at the end. */
   next: string | null;
   /** Every session of the chain, oldest first, each with its turns and subtotal. */
   sessions: CostReport[];
-  /** Never across providers, units, or notional and real cost. */
+  /** One per provider, unit and real or notional cost; never added across them. */
   totals: SessionList["totals"];
+  /** Sessions with usage but no price, per provider; in no total. */
   unpriced: SessionList["unpriced"];
+  /** From `chainOf`: what cut the chain short, such as a missing record. */
   notices: string[];
 };
 
 /** The chain of a session given by id or prefix. Throws `ReprintError` for no such session. */
 export function chainReport(session: string): ChainReport {
-  const path = findRecord(session);
-  const id = summariseFile(path).id;
-  const chain = chainOfSummaries(recordPaths().map(summariseFile), id);
+  const id = summariseFile(findRecord(session)).id;
+  const chain = chainOf(recordPaths().map(summariseFile), id);
   const at = chain.sessions.findIndex((s) => s.id === id);
   return {
     id,
+    position: at + 1,
     previous: chain.sessions[at - 1]?.id ?? null,
     next: chain.sessions[at + 1]?.id ?? null,
     sessions: chain.sessions.map(costReport),
@@ -124,16 +126,19 @@ export function chainReport(session: string): ChainReport {
   };
 }
 
-const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
-
 /** `qm cost <session> --chain`: each session's table with a subtotal, then the chain's totals. Notes go to `notes`. */
 export function chainCostTable(session: string): { output: string; notes: string[] } {
   const report = chainReport(session);
   const ids = report.sessions.map((s) => s.session.id);
-  const heading = `Chain of ${plural(ids.length)}, from ${ids[0]} to ${ids.at(-1)}\n\n`;
+  const chain = `Chain of ${plural(ids.length)}`;
   const tables = report.sessions.map((s) => sessionCostTable(s, "subtotal")).join("\n");
-  const totals = [...report.totals.map((t) => t.text), ...report.unpriced.map((u) => u.text)];
-  const footer = `\nChain of ${plural(ids.length)}, by provider and unit:\n` + (totals.length > 0 ? totals.join("\n") : "no usage") + "\n";
+  const totals = [...report.totals, ...report.unpriced].map((t) => t.text);
+  const output =
+    `${chain}, from ${ids[0]} to ${ids.at(-1)}\n\n` +
+    tables +
+    `\n${chain}, by provider and unit:\n` +
+    (totals.length > 0 ? totals.join("\n") : "no usage") +
+    "\n";
   const notes = [...report.notices, ...report.sessions.flatMap((s) => s.notes.map((note) => `session ${s.session.id}: ${note}`))];
-  return { output: heading + tables + footer, notes };
+  return { output, notes };
 }

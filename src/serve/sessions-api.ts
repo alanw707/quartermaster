@@ -47,7 +47,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 
 /** A list entry as this core sees it: `running` when this core is running the session (its record has no end yet). */
 function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): SessionListEntry {
-  return live?.get(entry.id) ? { ...entry, status: "running" } : entry;
+  return live?.get(entry.id) ? { ...entry, status: "running", statusText: "running" } : entry;
 }
 
 /** A session's record, with its summary as every per-session view reports it. */

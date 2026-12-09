@@ -39,24 +39,28 @@ function showError(error: unknown): void {
 const when = (iso: string | undefined) => (iso ? iso.replace("T", " ").slice(0, 16) : "?");
 const count = (n: number) => n.toLocaleString("en-US");
 
+/** A link to a session: its live view when this core is running it, else the past-session view. */
+function sessionLink(id: string, status?: string): HTMLAnchorElement {
+  return link(id, () => run(() => (status === "running" ? showLive(id) : showSession(id))));
+}
+
 async function showSessions(): Promise<void> {
   const list = await api("/api/sessions");
   if (list.sessions.length === 0) {
     show(el("h2", {}, "Sessions"), el("p", {}, `No sessions yet in ${list.dir}.`));
     return;
   }
-  const open = (id: string, status?: string) => link(id, () => run(() => (status === "running" ? showLive(id) : showSession(id))));
   const statusOf = new Map(list.sessions.map((s: any) => [s.id, s.status]));
   const rows = list.sessions.map((s: any) => [
     when(s.started),
-    open(s.id, s.status),
+    sessionLink(s.id, s.status),
     // A session named in started_from may have no record; then it is shown, not linked.
-    s.from ? (statusOf.has(s.from) ? open(s.from, statusOf.get(s.from) as string) : s.from) : "-",
+    s.from ? (statusOf.has(s.from) ? sessionLink(s.from, statusOf.get(s.from) as string) : s.from) : "-",
     s.provider ?? "?",
     s.model ?? "?",
     String(s.turns),
     s.costText,
-    s.handoffNotStarted ? `${s.status}, Handoff not started` : s.status,
+    s.statusText,
     s.cwd ?? "?",
   ]);
   const totals = [...list.totals, ...list.unpriced].map((t: any) => el("li", {}, t.text));
@@ -144,8 +148,9 @@ async function showSession(id: string): Promise<void> {
  */
 function chainSection(chain: any): Node[] {
   if (chain.sessions.length < 2 && chain.notices.length === 0) return [];
+  const statusOf = (id: string) => chain.sessions.find((s: any) => s.session.id === id)?.session.status;
   const step = (label: string, id: string | null) =>
-    id ? el("span", {}, `${label}: `, link(id, () => run(() => showSession(id)))) : el("span", {}, `${label}: none`);
+    id ? el("span", {}, `${label}: `, sessionLink(id, statusOf(id))) : el("span", {}, `${label}: none`);
   const totals = [...chain.totals, ...chain.unpriced].map((t: any) => el("li", {}, t.text));
   return [
     el("h3", {}, "Session Chain"),
@@ -155,7 +160,7 @@ function chainSection(chain: any): Node[] {
       step("previous", chain.previous),
       " · ",
       step("next", chain.next),
-      ` (session ${chain.sessions.findIndex((s: any) => s.session.id === chain.id) + 1} of ${chain.sessions.length})`,
+      ` (session ${chain.position} of ${chain.sessions.length})`,
     ),
     ...chain.notices.map((notice: string) => el("p", { class: "notice" }, `note: ${notice}`)),
     el("ul", { class: "totals", id: "chain-totals" }, ...totals),

@@ -76,6 +76,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
   };
 }
 
+/** A session's summary from its record file, read tolerantly (as the session list reads it). */
 export function summariseFile(path: string): SessionSummary {
   const { events, unreadableLines } = readRecordTolerant(path);
   return summarise(path, events, unreadableLines);
@@ -97,6 +98,8 @@ export type SessionListEntry = {
   turns: number;
   /** "interrupted" when the record has no `session_end`: killed, or still running in another process. "running": a session `qm serve` is running now. */
   status: "ended" | "interrupted" | "running";
+  /** The status as `qm sessions` prints it, with "Handoff not started" when that is so. */
+  statusText: string;
   endReason?: string;
   /** Null when there is no priced cost: unknown price, no turns or no usage. */
   cost: Cost | null;
@@ -175,6 +178,7 @@ function costCell(
 }
 
 export function listEntry(s: SessionSummary): SessionListEntry {
+  const status = s.endReason ? "ended" : "interrupted";
   return {
     id: s.id,
     started: s.started,
@@ -182,7 +186,8 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     model: s.model,
     cwd: s.cwd,
     turns: s.total.turns,
-    status: s.endReason ? "ended" : "interrupted",
+    status,
+    statusText: status,
     endReason: s.endReason,
     cost: s.total.cost,
     costText: costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
@@ -191,6 +196,14 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     ...(s.from ? { from: s.from } : {}),
   };
 }
+
+/** An entry marked with whether its Handoff is still to be started, which only a scan of every record can tell. */
+function withHandoffState(entry: SessionListEntry, notStarted: boolean): SessionListEntry {
+  return { ...entry, handoffNotStarted: notStarted, statusText: notStarted ? `${entry.status}, Handoff not started` : entry.status };
+}
+
+/** "1 session", "2 sessions". */
+export const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
 
 /** The path of every session record, newest first. */
 export function recordPaths(): string[] {
@@ -225,7 +238,7 @@ export function sessionList(): SessionList {
   const started = new Set(sessions.flatMap((s) => (s.from ? [s.from] : [])));
   return {
     dir: sessionsDir(),
-    sessions: sessions.map((s) => ({ ...listEntry(s), handoffNotStarted: s.handoff && !started.has(s.id) })),
+    sessions: sessions.map((s) => withHandoffState(listEntry(s), s.handoff && !started.has(s.id))),
     ...costTotals(sessions),
   };
 }
@@ -258,7 +271,6 @@ export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionLis
     group.countedLocally ||= s.total.countedLocally;
     group.cacheUnreported ||= s.total.cacheUnreported;
   }
-  const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
   return {
     totals: [...groups.values()].map((g) => ({
       provider: g.cost.provider,
@@ -344,7 +356,7 @@ export function listSessions(): string {
     s.model ?? "?",
     String(s.turns),
     s.costText,
-    s.handoffNotStarted ? `${s.status}, Handoff not started` : s.status,
+    s.statusText,
     s.cwd ?? "?",
   ]);
   const columns: Column[] = [
@@ -373,7 +385,7 @@ export function costTable(session: string): { output: string; notes: string[] } 
 }
 
 /** One session's heading and per-turn table, its last row labelled `totalLabel`. */
-export function sessionCostTable(report: CostReport, totalLabel: string): string {
+export function sessionCostTable(report: CostReport, totalLabel: "total" | "subtotal"): string {
   const s = report.session;
   const columns: Column[] = [
     { title: "turn", align: "right" },

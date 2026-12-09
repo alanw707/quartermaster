@@ -23,6 +23,9 @@ const HANDOFF = "## Goal\nRename the widget.\n\n## Next steps\nRename it.";
 
 let box: Sandbox;
 let A: string, B: string, C: string, D: string;
+/** A session started from GONE, which has no record; BROKEN is the notice for it. */
+let X: string, BROKEN: string;
+const GONE = "20260101-000000-gone";
 /** `qm sessions` before C was joined to B: B's Handoff was not started then. */
 let sessionsBeforeJoin: string;
 
@@ -97,6 +100,17 @@ beforeAll(async () => {
     await codex.stop();
   }
   joinTo(D!, C!);
+
+  // X: a session whose started_from names a session with no record.
+  const anthropicAgain = startFakeProvider();
+  try {
+    anthropicAgain.script({ chunks: ["Hello."], usage: { input: 1000, output: 100 } });
+    X = (await newRecords(() => box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "hi\n", { QM_ANTHROPIC_BASE_URL: anthropicAgain.url })))[0]!;
+  } finally {
+    await anthropicAgain.stop();
+  }
+  joinTo(X, GONE);
+  BROKEN = `session ${X} was started from session ${GONE}, whose record is missing; the chain starts here.`;
 }, 60_000);
 
 afterAll(() => box.cleanup());
@@ -137,26 +151,12 @@ describe("qm cost --chain", () => {
   });
 
   test("a session started from a missing record begins the chain, with a notice", async () => {
-    const anthropic = startFakeProvider();
-    let X: string;
-    try {
-      anthropic.script({ chunks: ["Hello."], usage: { input: 1000, output: 100 } });
-      X = (
-        await newRecords(() =>
-          box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "hi\n", { QM_ANTHROPIC_BASE_URL: anthropic.url }),
-        )
-      )[0]!;
-    } finally {
-      await anthropic.stop();
-    }
-    joinTo(X!, "20260101-000000-gone");
-
-    const result = await box.run(["cost", X!, "--chain"]);
+    const result = await box.run(["cost", X, "--chain"]);
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("Chain of 1 session");
-    expect(result.stdout).toContain(`Session ${X!}`);
-    expect(result.stderr).toContain(`session ${X!} was started from session 20260101-000000-gone, whose record is missing; the chain starts here.`);
+    expect(result.stdout).toContain(`Session ${X}`);
+    expect(result.stderr).toContain(`qm: note: ${BROKEN}`);
   });
 });
 
@@ -207,6 +207,12 @@ describe("the serve API", () => {
       expect(entry(C).from).toBe(B);
       expect(entry(A).from).toBeUndefined();
       expect(entry(B).handoffNotStarted).toBe(false);
+      expect(entry(B).statusText).toBe("ended");
+
+      const broken = await core.json(`/api/sessions/${X}/chain`);
+      expect(broken.sessions.map((s: any) => s.session.id)).toEqual([X]);
+      expect(broken).toMatchObject({ position: 1, previous: null, next: null, notices: [BROKEN] });
+      expect(chain.position).toBe(2);
     } finally {
       await core.stop();
     }
