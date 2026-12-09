@@ -9,7 +9,7 @@ import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
-import { Session } from "./runner.ts";
+import { Session, type AutoContinue } from "./runner.ts";
 import { describeTrigger } from "./handoff-settings.ts";
 import {
   buildHandoffByRules,
@@ -111,24 +111,35 @@ async function run(args: string[]) {
   /**
    * Show a Handoff and offer `[s]tart · [e]dit · [q]uit`; on start, ask the
    * new session's settings and start it, running its first turn. False when
-   * the developer quits (or input ends) and no session was started.
+   * the developer quits (or input ends) and no session was started. With
+   * `autoContinueCount` (auto-continue), nothing is asked: the new session
+   * starts at once on the Handoff's settings, with the Handoff as drafted.
    */
-  const offerStart = async (handoff: Handoff): Promise<boolean> => {
+  const offerStart = async (handoff: Handoff, autoContinueCount?: number): Promise<boolean> => {
     // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
     let text = handoff.text;
     showHandoff(text, handoff.drafted === "rules");
-    for (let choice = await chooseStart(input); choice !== "start"; choice = await chooseStart(input)) {
-      if (choice === "quit") return false;
-      text = await editText(text);
-      showHandoff(text, handoff.drafted === "rules");
+    let settings;
+    if (autoContinueCount !== undefined) {
+      const { provider, model, cwd, permissionLevel } = handoff;
+      settings = { provider, model, cwd, permissionLevel, autoContinueCount };
+    } else {
+      for (let choice = await chooseStart(input); choice !== "start"; choice = await chooseStart(input)) {
+        if (choice === "quit") return false;
+        text = await editText(text);
+        showHandoff(text, handoff.drafted === "rules");
+      }
+      settings = await chooseSettings(handoff, input);
+      if (!settings) return false;
     }
-    const settings = await chooseSettings(handoff, input);
-    if (!settings) return false;
     let started;
     try {
       started = await startFromHandoff(handoff, { onEvent, readAnswer, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
     } catch (error) {
-      if (error instanceof GatewayError || error instanceof HandoffAlreadyStarted) fail(error.message);
+      if (error instanceof HandoffAlreadyStarted) fail(error.message);
+      // The Handoff stays unstarted: it can be started later.
+      if (error instanceof GatewayError) fail(`${error.message}
+qm: the Handoff is not started; start it later with qm run --from ${handoff.sessionId}`);
       throw error;
     }
     session = started.session;
@@ -175,9 +186,13 @@ async function run(args: string[]) {
   /**
    * Draft a Handoff and, if the developer says so, start a new session from
    * it. `quit` when they leave; `carry_on` when no Handoff was drafted or a
-   * new session was started, whose first turn has run.
+   * new session was started, whose first turn has run. An `automatic`
+   * Handoff (the trigger) starts at once when auto-continue allows it; an
+   * `asked` one (`/handoff`) always waits for the developer.
    */
-  const handOff = async (): Promise<"quit" | "carry_on"> => {
+  const handOff = async (why: "automatic" | "asked"): Promise<"quit" | "carry_on"> => {
+    // Read before the session ends: the old session holds the count so far.
+    const auto: AutoContinue = why === "automatic" ? session.autoContinueDecision : { do: "wait" };
     let request = await requestHandoff(session);
     // Any failure but the context limit (which the core answers with the rules), or a reply
     // with no text: the developer chooses.
@@ -203,7 +218,14 @@ async function run(args: string[]) {
             `Decisions made, Next steps and Open questions are left empty. Session ${handoff.sessionId} ended.`
         : `qm: Handoff drafted; session ${handoff.sessionId} ended.`,
     );
-    return (await offerStart(handoff)) ? "carry_on" : "quit";
+    if (auto.do === "start") {
+      console.error(`qm: auto-continue: starting a new session from the Handoff (${auto.count} of ${auto.limit} in a row).`);
+    } else if (auto.do === "limit") {
+      console.error(
+        `qm: auto-continue stopped after ${auto.limit} automatic Handoff${auto.limit === 1 ? "" : "s"} in a row, the limit set by handoff.autoContinueLimit; the Handoff waits for you.`,
+      );
+    }
+    return (await offerStart(handoff, auto.do === "start" ? auto.count : undefined)) ? "carry_on" : "quit";
   };
 
   if (process.stdin.isTTY) process.stdout.write("> ");
@@ -212,7 +234,7 @@ async function run(args: string[]) {
     const text = line.trim();
     if (text === "/exit") break;
     if (text === "/handoff") {
-      if ((await handOff()) === "quit") return;
+      if ((await handOff("asked")) === "quit") return;
     } else if (text) {
       await session.turn(text);
     }
@@ -220,7 +242,7 @@ async function run(args: string[]) {
     // handoff.contextShare. A new session's first turn can reach it too.
     for (let due = session.handoffDue; due; due = session.handoffDue) {
       console.error(`qm: ${describeTrigger(due)}: drafting a Handoff.`);
-      if ((await handOff()) === "quit") return;
+      if ((await handOff("automatic")) === "quit") return;
     }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }
