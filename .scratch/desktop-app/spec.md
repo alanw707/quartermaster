@@ -2,6 +2,8 @@
 
 Status: done (2026-12-09; tickets 01–12 done, including the manual check against real Copilot in ticket 11)
 
+Labels: ready-for-agent
+
 ## Problem Statement
 
 Milestone one gave me `qm`, which records every request a session sends and prints what each turn cost. But the record is a JSONL file and the figures are lines on stderr. To learn where a session's tokens went I still have to reprint requests one at a time and read raw JSON. I cannot see at a glance which part of a request is large, what changed since the last one, where the provider's cache stopped helping, or how the context window filled up over a session. I cannot ask what the same session would have cost on another model. And I can run only one session per terminal, with no view I would want to keep open all day.
@@ -156,7 +158,7 @@ Everything shown is derived from the session record, which stays the source of t
 ## Further Notes
 
 - Seams and breakdown: built under the user's instruction to run the workflow end to end, then confirmed by the user on 2026-12-09: one new seam (`qm serve` over HTTP) plus a thin Playwright layer for the page, and the 12-ticket breakdown as built.
-- The Rust toolchain is not installed on the development machine. The shell ticket cannot be built until it is.
+- The shell needs the Rust toolchain to build. Developer machines need not have it: the app and its installer are built in GitHub Actions (ADR-0009).
 
 ### Review fixes
 
