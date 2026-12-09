@@ -10,6 +10,8 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { Session } from "./runner.ts";
+import { requestHandoff, startFromHandoff, type HandoffRequest } from "./handoff.ts";
+import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
@@ -84,27 +86,70 @@ async function run(args: string[]) {
 
   // One reader for turns and permission answers, so neither takes the other's line.
   const input = new LineReader();
-  const session = new Session({
-    connection,
-    cwd: process.cwd(),
-    onEvent: (event) => printEvent(event, (text) => process.stdout.write(text), (text) => process.stderr.write(text)),
-    toolOutputCap,
-    permissionLevel,
-    readAnswer: (signal) => input.next(signal),
-  });
-  const interrupts = handleInterrupts(session, (text) => process.stderr.write(text));
-  console.error(`Session ${session.record.sessionId} (${provider}, ${values.model}) in ${process.cwd()}`);
-  console.error(`Record: ${session.record.path}`);
+  const say = (text: string) => process.stderr.write(text);
+  const onEvent = (event: RunnerEvent) => printEvent(event, (text) => process.stdout.write(text), say);
+  const readAnswer = (signal?: AbortSignal) => input.next(signal);
+  let session = new Session({ connection, cwd: process.cwd(), onEvent, toolOutputCap, permissionLevel, readAnswer });
+  let interrupts = handleInterrupts(session, say);
+  const announce = (provider: string, model: string) => {
+    console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${process.cwd()}`);
+    console.error(`Record: ${session.record.path}`);
+  };
+  announce(provider, values.model);
 
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await input.next(); line !== undefined; line = await input.next()) {
     interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
-    if (text) await session.turn(text);
+    if (text === "/handoff") {
+      const request = await requestHandoff(session);
+      if (!request.ok) {
+        console.error(`qm: no Handoff was drafted (${NO_HANDOFF[request.reason]}); the session carries on.`);
+      } else {
+        const { handoff } = request;
+        // The session has ended: Ctrl+C from here on is the default, which quits.
+        interrupts.stop();
+        // The Handoff as recorded: what the new session will be sent, whatever streamed before it.
+        process.stdout.write(`\n--- Handoff ---\n${handoff.text}\n---\n`);
+        console.error(`qm: Handoff drafted; session ${handoff.sessionId} ended.`);
+        if (!(await chooseStart(input))) return;
+        let started;
+        try {
+          started = await startFromHandoff(handoff, { onEvent, readAnswer });
+        } catch (error) {
+          if (error instanceof GatewayError) fail(error.message);
+          throw error;
+        }
+        session = started.session;
+        interrupts = handleInterrupts(session, say);
+        announce(handoff.provider, handoff.model);
+        console.error(`Started from the Handoff of session ${handoff.sessionId}.`);
+        await started.firstTurn;
+      }
+    } else if (text) {
+      await session.turn(text);
+    }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }
   session.end("user_exit");
+}
+
+/** Why `/handoff` drafted nothing, as `qm run` says it. */
+const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string> = {
+  failed: "the drafting request failed",
+  interrupted: "the drafting turn was interrupted",
+  no_text: "the reply had no text",
+};
+
+/** After a Handoff: `[s]tart · [q]uit`. True to start; quit, or input ending, is false. */
+async function chooseStart(input: LineReader): Promise<boolean> {
+  while (true) {
+    process.stdout.write("\n[s]tart · [q]uit ");
+    const answer = (await input.next())?.trim().toLowerCase();
+    if (answer === undefined || answer === "q" || answer === "quit") return false;
+    if (answer === "s" || answer === "start") return true;
+  }
 }
 
 const [command, ...rest] = process.argv.slice(2);
