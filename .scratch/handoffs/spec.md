@@ -1,6 +1,6 @@
 # Milestone three: Handoffs
 
-Status: specified (2026-12-08); not broken into tickets yet
+Status: specified (2026-12-08); broken into tickets 01–10 under `issues/`, none started
 
 Labels: ready-for-agent
 
@@ -116,4 +116,20 @@ A session that fills its model's context window warns me and then fails at the p
 
 ## Further Notes
 
+- Tickets (2026-12-08), each a thin slice through the core and a client, tested at the existing seams:
+
+  | # | Ticket | Blocked by | Stories |
+  | --- | --- | --- | --- |
+  | 01 | Carry-over fixes from milestone one | none | 36–38 |
+  | 02 | A Handoff on demand in `qm run` (tracer bullet; the three core operations) | none | 4, 7–12, 16, 17, 20–22 |
+  | 03 | The automatic trigger and its settings | 02 | 1–3, 5, 6 |
+  | 04 | Edit the Handoff, choose the model, start later | 02 | 17–21, 23–25 |
+  | 05 | When drafting fails: interrupts and the rule-built fallback | 02 | 13–15 |
+  | 06 | Auto-continue | 03, 04 | 27–29 |
+  | 07 | Handoffs in the app | 04, 05 | 4, 11, 14, 15, 17, 18, 20, 21, 23, 24, 26 |
+  | 08 | Session Chains in listings, views and `qm cost --chain` | 02 | 30–33 |
+  | 09 | Suggestions name the Handoff | 03 | 34, 35 |
+  | 10 | Manual check against a real provider | 01–09 | none directly |
+
+  After 02, tickets 03, 04, 05 and 08 can run in parallel; 01 can run at any time.
 - Design settled with the user on 2026-12-08 (grilling session, 21 decisions). GLOSSARY.md gained **Session Chain** and a sharper **Handoff**; ADR-0002 gained an amendment on who drafts and on one start per Handoff.
