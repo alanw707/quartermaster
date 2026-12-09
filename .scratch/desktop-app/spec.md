@@ -155,7 +155,7 @@ Everything shown is derived from the session record, which stays the source of t
 
 ## Further Notes
 
-- Seams were chosen without a separate check-in, by the user's instruction to run the workflow end to end: one new seam (`qm serve` over HTTP), plus a thin Playwright layer for the page.
+- Seams and breakdown: built under the user's instruction to run the workflow end to end, then confirmed by the user on 2026-12-09: one new seam (`qm serve` over HTTP) plus a thin Playwright layer for the page, and the 12-ticket breakdown as built.
 - The Rust toolchain is not installed on the development machine. The shell ticket cannot be built until it is.
 
 ### Review fixes
