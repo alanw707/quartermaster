@@ -50,3 +50,6 @@ caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
 .figures { display: grid; grid-template-columns: max-content auto; gap: 0.1em 1em; margin: 0.3em 0; }
 .figures dd { margin: 0; }
 
+.item.user.quartermaster { border-color: #64748b; }
+#handoff-panel textarea { width: 100%; max-width: 60rem; }
+#handoff-panel .field:has(textarea) label { display: block; }

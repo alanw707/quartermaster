@@ -1,22 +1,36 @@
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
+import { exchange } from "../exchange.ts";
+import { readEvents } from "../record.ts";
 import type { EndReason } from "../events.ts";
-import { connect, GatewayError, isProvider, PROVIDERS } from "../gateway.ts";
-import { isPermissionLevel, PERMISSION_LEVELS } from "../permissions.ts";
-import { PromptAlreadyDecided, SessionEnded, TurnRunning, UnknownPrompt, type LiveSession, type LiveSessions } from "./live-sessions.ts";
+import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
+import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
+import {
+  PromptAlreadyDecided,
+  SessionEnded,
+  TurnRunning,
+  UnknownPrompt,
+  type HandoffEvent,
+  type LiveSession,
+  type LiveSessions,
+  type StreamEvent,
+} from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
  * Running sessions (ticket 04):
  *
  *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel } → 201 { id, record, session }
- *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session }`,
+ *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange }`
+ *                                        (the exchange so far, from the record),
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
  *                                        each runner event also carries `cli: { out, err }`, what `qm run` prints for it
  *                                        (`cliText`), and `turn_usage` carries `text`, the usage lines alone
  *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
+ *
+ * The stream also carries a session's Handoff events (`HandoffEvent`, ticket 07; see handoff-api.ts) as they are.
  *
  * Permission prompts and interrupts (ticket 05):
  *
@@ -34,7 +48,8 @@ export function loginCommand(message: string): string | undefined {
   return /Run: (qm login \S+)/.exec(message)?.[1];
 }
 
-async function body(request: Request): Promise<Record<string, unknown>> {
+/** A request's JSON object body; 400 when it is not JSON or not an object. */
+export async function body(request: Request): Promise<Record<string, unknown>> {
   let parsed: unknown;
   try {
     parsed = await request.json();
@@ -43,6 +58,49 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new ApiError(400, "the request body is not a JSON object");
   return parsed as Record<string, unknown>;
+}
+
+/** A session's settings as a client gives them. */
+export type Settings = { provider?: ProviderName; model?: string; cwd?: string; permissionLevel?: PermissionLevel };
+
+/**
+ * Check the settings a session is started with: each must be given when
+ * `required`, otherwise only those present are checked. 400 for any that
+ * will not do; the folder must be named by its full path and exist.
+ */
+export function checkSettings(fields: Record<string, unknown>, required: boolean): Settings {
+  const { provider, model, cwd, permissionLevel } = fields;
+  const given = (value: unknown) => required || value !== undefined;
+  if (given(provider) && (typeof provider !== "string" || !isProvider(provider))) throw new ApiError(400, `name a provider: ${PROVIDERS.join(", ")}`);
+  if (given(model) && (typeof model !== "string" || model.length === 0)) throw new ApiError(400, "name a model");
+  if (given(permissionLevel) && (typeof permissionLevel !== "string" || !isPermissionLevel(permissionLevel))) {
+    throw new ApiError(400, `name a permission level: ${PERMISSION_LEVELS.join(", ")}`);
+  }
+  if (given(cwd)) {
+    if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new ApiError(400, "name the project folder by its full path");
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new ApiError(400, `the folder ${cwd} does not exist`);
+  }
+  return {
+    ...(provider !== undefined ? { provider: provider as ProviderName } : {}),
+    ...(model !== undefined ? { model: model as string } : {}),
+    ...(cwd !== undefined ? { cwd: cwd as string } : {}),
+    ...(permissionLevel !== undefined ? { permissionLevel: permissionLevel as PermissionLevel } : {}),
+  };
+}
+
+/**
+ * Run `reach`, which connects to a provider, answering a `GatewayError`:
+ * 409 with the `login` command when one is named, 400 otherwise. Nothing is
+ * recorded when it is refused.
+ */
+export async function reachProvider<T>(reach: () => Promise<T>): Promise<T> {
+  try {
+    return await reach();
+  } catch (error) {
+    if (!(error instanceof GatewayError)) throw error;
+    const login = loginCommand(error.message);
+    throw new ApiError(login ? 409 : 400, error.message, login ? { login } : {});
+  }
 }
 
 /** What the API says about a running session. */
@@ -57,35 +115,31 @@ export function liveEntry(live: LiveSession) {
     busy: live.busy,
     // The permission prompt waiting for an answer, if any.
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
+    // A Handoff being drafted, or a drafting failure waiting for the developer's choice (ticket 07).
+    ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
   };
 }
 
+/** The session this core is running with this id; 404 when it is not running. */
+export function runningSession(sessions: LiveSessions, id: string): LiveSession {
+  const live = sessions.get(id);
+  if (!live) throw new ApiError(404, `no running session "${id}"`);
+  return live;
+}
+
+/** Whether a stream event is one of a session's Handoff events, sent as it is. */
+function isHandoffEvent(event: StreamEvent): event is HandoffEvent {
+  return event.type.startsWith("handoff_");
+}
+
 export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
-  const running = (id: string): LiveSession => {
-    const live = sessions.get(id);
-    if (!live) throw new ApiError(404, `no running session "${id}"`);
-    return live;
-  };
+  const running = (id: string) => runningSession(sessions, id);
 
   router.post("/api/sessions", async ({ request }) => {
     const { provider, model, cwd, permissionLevel } = await body(request);
-    if (typeof provider !== "string" || !isProvider(provider)) throw new ApiError(400, `name a provider: ${PROVIDERS.join(", ")}`);
-    if (typeof model !== "string" || model.length === 0) throw new ApiError(400, "name a model");
-    if (typeof permissionLevel !== "string" || !isPermissionLevel(permissionLevel)) {
-      throw new ApiError(400, `name a permission level: ${PERMISSION_LEVELS.join(", ")}`);
-    }
-    if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new ApiError(400, "name the project folder by its full path");
-    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new ApiError(400, `the folder ${cwd} does not exist`);
-
-    let connection;
-    try {
-      connection = await connect(provider, model);
-    } catch (error) {
-      if (!(error instanceof GatewayError)) throw error;
-      const login = loginCommand(error.message);
-      throw new ApiError(login ? 409 : 400, error.message, login ? { login } : {});
-    }
-    const live = sessions.start({ connection, cwd, permissionLevel });
+    const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
+    const connection = await reachProvider(() => connect(settings.provider!, settings.model!));
+    const live = sessions.start({ connection, cwd: settings.cwd!, permissionLevel: settings.permissionLevel! });
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 
@@ -98,10 +152,13 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         const send = (event: unknown) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
         // First, the session as it stands: the client learns whether a turn
         // is running, and the response's headers go out now rather than with
-        // the turn's first event.
-        send({ type: "stream_opened", session: liveEntry(live) });
+        // the turn's first event. With it, the exchange so far, read in the
+        // same step as the subscription below, so no event falls between the
+        // two (a session started from a Handoff is already in its first turn).
+        send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)) });
         stop = live.subscribe((event) => {
-          if (event.type === "session_ended") send(event);
+          // The end, and the Handoff events (ticket 07), go as they are.
+          if (event.type === "session_ended" || isHandoffEvent(event)) send(event);
           else {
             // What the command line prints for the event, so the page shows the same words.
             const cli = cliText(event);
