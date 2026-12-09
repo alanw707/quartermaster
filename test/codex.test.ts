@@ -377,6 +377,24 @@ test("a rejected request is neither retried by qm nor by Pi", async () => {
   expect(events("request_retry")).toHaveLength(0);
 });
 
+test("a rejected turn shows no usage rather than a zero notional cost, and its sentence ends once", async () => {
+  // As milestone one's real run saw it on Codex: the message ends with a full stop.
+  await login();
+  fake.chat.script(failure({ status: 400, errorType: "invalid_request_error", errorMessage: "The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account." }));
+
+  const result = await qm(RUN, "hi\n");
+
+  expect(result.stderr).toContain("with a ChatGPT account. ");
+  expect(result.stderr).not.toContain("..");
+  expect(result.stderr).toContain("turn 1 cost: none (no response)\n");
+  expect(result.stderr).toContain("session cost: no usage over 1 turn");
+  expect(result.stderr).not.toContain("$0.000000");
+  expect(events("turn_usage")[0].cost).toBeNull();
+  const listing = await qm(["sessions"]);
+  expect(listing.stdout).toContain("no usage");
+  expect(listing.stdout).not.toContain("total:");
+});
+
 test("a failure Pi gives up on by itself (a named usage limit) is recorded as final, with no retry announced", async () => {
   await login();
   fake.chat.script(failure({ status: 529, errorType: "usage_limit_reached", errorMessage: "The usage limit has been reached" }), { chunks: ["never"] });
