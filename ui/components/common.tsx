@@ -1,0 +1,114 @@
+/** Small pieces every view uses. Text is always rendered as text, never as HTML. */
+import { cloneElement, type ComponentChildren, type JSX } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import type { Problem } from "../state/start-settings.ts";
+import { fail, openSessionView } from "../state/route.ts";
+
+/** A link that runs `action` instead of navigating. */
+export function Link({ action, children }: { action: () => void; children: ComponentChildren }) {
+  return (
+    <a
+      href="#"
+      onClick={(event) => {
+        event.preventDefault();
+        action();
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** A link to a session: its live view when this core is running it, else the past-session view. */
+export function SessionLink({ id, status }: { id: string; status?: string }) {
+  return <Link action={() => openSessionView(id, status)}>{id}</Link>;
+}
+
+/** A table with a header row. `numeric` columns are right-aligned. */
+export function Table({
+  headings,
+  rows,
+  id,
+  numeric = [],
+  caption,
+}: {
+  headings: string[];
+  rows: ComponentChildren[][];
+  id?: string;
+  numeric?: number[];
+  caption?: string;
+}) {
+  const num = (i: number) => (numeric.includes(i) ? "num" : undefined);
+  return (
+    <table id={id}>
+      {caption !== undefined && <caption>{caption}</caption>}
+      <thead>
+        <tr>
+          {headings.map((h, i) => (
+            <th class={num(i)}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr>
+            {row.map((c, i) => (
+              <td class={num(i)}>{c}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** A labelled form field: `children` is the control; its id comes from the label. */
+export function Field({ label, children }: { label: string; children: JSX.Element }) {
+  const id = `field-${label.toLowerCase().replace(/\W+/g, "-")}`;
+  return (
+    <p class="field">
+      <label for={id}>{label}</label>
+      {cloneElement(children, { id })}
+    </p>
+  );
+}
+
+/** A paragraph for problems, hidden while there is none. */
+export function ProblemLine({ problem }: { problem: Problem }) {
+  return (
+    <p class="error" role="alert" hidden={!problem.value}>
+      {problem.value ?? ""}
+    </p>
+  );
+}
+
+/** A notice paragraph per note, as `note: ...`. */
+export function Notes({ notes }: { notes: string[] }) {
+  return (
+    <>
+      {notes.map((note) => (
+        <p class="notice">note: {note}</p>
+      ))}
+    </>
+  );
+}
+
+/**
+ * A view's data, loaded once as it mounts: undefined until it arrives, so the
+ * view shows complete or not at all. A failure replaces the view with the
+ * page's error, as it always has.
+ */
+export function useLoad<T>(load: () => Promise<T>): T | undefined {
+  const [data, setData] = useState<{ value: T }>();
+  useEffect(() => {
+    let current = true;
+    load().then(
+      (value) => current && setData({ value }),
+      (error) => current && fail(error),
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  return data?.value;
+}
