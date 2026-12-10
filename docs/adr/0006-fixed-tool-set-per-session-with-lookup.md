@@ -7,3 +7,7 @@ Tool definitions sit at the front of every request, so sending them all is the c
 ## Consequences
 
 The first use of a non-core tool costs an extra round trip. A tool used in most sessions can be promoted to the core by explicit configuration only. Enabling an MCP server or extension mid-session takes effect in the next session.
+
+## Amendment (2026-12-09, milestone five)
+
+The lookup is designed in ADR-0014: `tool_search` and a `use_tool` wrapper, a catalogue line in `tool_search`'s description, `tools.core` and `tools.lookup` in config, and MCP servers that start only when used.
