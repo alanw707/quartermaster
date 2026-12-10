@@ -64,8 +64,22 @@ declare module "@quartermaster/extension" {
 
   /** What an extension's default export is called with. */
   export type ExtensionApi = {
-    /** Add a tool to the session's tool set. `core` asks for it to be sent in full; config decides. */
-    registerTool<Params = any>(tool: ExtensionTool<Params>, options?: { core?: boolean }): void;
+    /**
+     * Add a tool to the session's tool set. `core` asks for it to be sent in full; config decides.
+     * `source` names what `tool_search`'s catalogue line lists it under; the extension's name by default.
+     */
+    registerTool<Params = any>(tool: ExtensionTool<Params>, options?: { core?: boolean; source?: string }): void;
+    /**
+     * Add a source of tools not known yet: the session's first `tool_search` calls `list`, and the tools it
+     * gives join the lookup for the rest of the session. The MCP bridge uses it for a server with no catalogue.
+     */
+    registerToolSource(name: string, list: () => Promise<ExtensionTool[]>): void;
+    /** Run `cleanup` when the session ends: stop what the extension started. Errors are ignored. */
+    registerCleanup(cleanup: () => void | Promise<void>): void;
+    /** Record a warning naming the extension, and show it. One given while the factory runs is recorded once the session starts. */
+    warn(text: string): void;
+    /** Name a file under `.quartermaster/` the extension read, so the session lists it among its project files. */
+    useProjectFile(...parts: string[]): void;
     /** Add a slash command, listed and run by the app's composer and by `qm run`. */
     registerCommand(name: string, command: ExtensionCommand): void;
     readonly session: ExtensionSession;

@@ -139,8 +139,8 @@ export class Session {
   readonly skillNotices: string[];
   /** The extensions loaded at start, in `session_start` order, with what they registered. */
   readonly extensions: SessionExtensions;
-  /** The extension tools that run without asking. */
-  private readonly readOnlyTools: ReadonlySet<string>;
+  /** The extension tools that run without asking; a late source's join when a search lists them (ticket 08). */
+  private readonly readOnlyTools: Set<string>;
   /** `tool_search` and `use_tool`, over the tools behind them (ADR-0014); undefined when nothing is behind the lookup. */
   private readonly lookup: Lookup | undefined;
   /** The tools behind the lookup, by name, in catalogue order, as `session_start.lookup` records them. */
@@ -244,9 +244,27 @@ export class Session {
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
     this.extensions = options.extensions;
     const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
-    const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.by ?? BUILTIN_SOURCE;
+    const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
     this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
     const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
+    // Sources whose tools the first search lists (ticket 08): they join the lookup then, recorded as
+    // `lookup_added`, so a continued session rebuilds the same lookup. A tool named like one sent is left out.
+    const late = {
+      sources: options.extensions.toolSources.map((source) => ({
+        name: source.name,
+        list: async () =>
+          (await source.list())
+            .filter((tool) => !this.tools.some((sent) => sent.name === tool.name))
+            .map(({ readOnly, ...tool }) => {
+              if (readOnly) this.readOnlyTools.add(tool.name);
+              return { tool: tool as AgentTool<any>, source: source.name };
+            }),
+      })),
+      added: (source: string, tools: { tool: { name: string } }[]) => {
+        if (tools.length > 0) this.record.append("lookup_added", { source, tools: tools.map((entry) => entry.tool.name) });
+      },
+    };
+    const lateNames = late.sources.map((source) => source.name);
     if (recorded) {
       // A continued session never reads its prompt files again for what it sends: the system
       // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
@@ -267,7 +285,7 @@ export class Session {
       });
       const recordedDescription = (name: string) => recorded.tools.find((definition) => definition.name === name)?.description ?? "";
       const lookup = recorded.tools.some((definition) => definition.name === TOOL_SEARCH)
-        ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) })
+        ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) }, late)
         : undefined;
       this.lookup = lookup;
       this.hiddenNames = recorded.lookup;
@@ -284,12 +302,13 @@ export class Session {
       const split = splitTools(available, extensionTools, settings.tools);
       this.hiddenNames = split.hidden.map((tool) => tool.name);
       // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
-      const lookupNames = split.hidden.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+      // A late source counts: its tools are there to be listed (ticket 08).
+      const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
         tools: [...available.map((tool) => tool.name), ...lookupNames],
-        catalogue: catalogueText(sourced(split.hidden)),
+        catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
       });
@@ -297,7 +316,8 @@ export class Session {
       this.systemPrompt = this.prompts.systemPrompt;
       const descriptions = this.prompts.toolDescriptions;
       const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
-      this.lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
+      this.lookup =
+        lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
       // Sent in full: the built-ins, the extension tools `tools.core` names, then the lookup's two.
       this.tools = [...sent, ...(this.lookup?.tools ?? [])];
     }
@@ -366,6 +386,11 @@ export class Session {
     options.extensions.close();
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
+    // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
+    options.extensions.warnings.attach((warning) => {
+      this.record.append("warning", warning);
+      this.emit({ type: "warning", warning });
+    });
     if (options.startedFrom && !earlier) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
@@ -662,6 +687,8 @@ export class Session {
     this.extensions.dialogs.end();
     this.endReason = reason;
     this.record.append("session_end", { reason });
+    // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
+    void this.extensions.cleanup();
   }
 
   /** The recall note for a developer message; none when the index fails, which must not stop the turn. */
@@ -711,7 +738,9 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   const permissionLevel = String(start.permissionLevel);
   if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
   const startedFrom = events.find((event) => event.type === "started_from");
-  const lookup = Array.isArray(start.lookup) ? start.lookup.filter((name): name is string => typeof name === "string") : [];
+  // The tools behind the lookup: those at start, then those a late source's search added (ticket 08).
+  const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : []);
+  const lookup = [...names(start.lookup), ...events.filter((event) => event.type === "lookup_added").flatMap((event) => names(event.tools))];
   return {
     lookup,
     sessionId: start.sessionId,
