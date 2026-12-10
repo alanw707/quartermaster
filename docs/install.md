@@ -11,10 +11,10 @@ Nothing needs to be built or installed first: no Rust, no Visual Studio or MSVC 
 With Node 18 or later on the machine:
 
 ```powershell
-npx @alanw707/quartermaster
+npx @alanw707/quartermaster@latest
 ```
 
-This opens the app once without installing it. To keep it, install it globally. That gives two commands: `quartermaster` opens the app, and `qm` is the command line.
+This opens the app once without installing it. Keep the `@latest`: npx caches what it downloads, and without it a later run can reuse an older copy. To keep it, install it globally. That gives two commands: `quartermaster` opens the app, and `qm` is the command line.
 
 ```powershell
 npm install -g @alanw707/quartermaster
@@ -22,7 +22,13 @@ npm install -g @alanw707/quartermaster
 
 The exes come from npm as `@alanw707/quartermaster-win32-x64`, an optional dependency the launcher package names, so a company npm mirror works the same as the public registry. Nothing is fetched from github.com. Files npm writes carry no download mark, so SmartScreen does not prompt.
 
-To update, close the app first (Windows will not replace a running exe), then run `npm install -g @alanw707/quartermaster@latest`. If an install says the platform package is missing, npm was told to skip optional dependencies (`--omit=optional` or `omit=optional` in `.npmrc`); reinstall without that.
+To update, close the app first (Windows will not replace a running exe), then run `npm install -g @alanw707/quartermaster@latest`. `qm --version` shows the version you have. To uninstall, run `npm uninstall -g @alanw707/quartermaster` (see **Uninstall** for your data).
+
+If something goes wrong:
+
+- **The platform package is missing:** npm was told to skip optional dependencies (`--omit=optional`, or `omit=optional` in `.npmrc`). Reinstall without that.
+- **`EBADPLATFORM` or no exes:** the machine is not Windows x64. Quartermaster is built for Windows x64 only.
+- **A 404 or `E401` behind a company registry:** the mirror may not carry the `@alanw707` scope yet. Ask for it to be added, or install one time from the public registry with `--registry https://registry.npmjs.org`.
 
 Then go to **3. Sign in**. Steps 1 and 2 are the route without npm.
 
@@ -30,7 +36,7 @@ Then go to **3. Sign in**. Steps 1 and 2 are the route without npm.
 
 Download from one of these:
 
-- **A release:** on the repository's **Releases** page, pick the newest `v*` release.
+- **A release:** on the [Releases page](https://github.com/alanw707/quartermaster/releases), pick the newest `v*` release.
 - **A one-off build:** on **Actions → App**, run the workflow (or open a recent run), then download the `quartermaster-windows` artifact. It is a zip of the same files.
 
 With the GitHub CLI, `gh release download --repo alanw707/quartermaster --pattern "*-setup.exe"` does the same.
@@ -66,17 +72,25 @@ If the network needs a proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`) in your user 
 
 ## Uninstall
 
-Use **Settings → Apps → Installed apps → Quartermaster → Uninstall**. This leaves `%USERPROFILE%\.quartermaster` in place; delete that folder too to remove sessions and credentials.
+How to remove the app depends on how you installed it:
+
+- **npm:** `npm uninstall -g @alanw707/quartermaster`. A copy that `npx` ran is only in npm's cache. `npm cache clean --force` clears it, but there is no need to.
+- **The installer:** **Settings → Apps → Installed apps → Quartermaster → Uninstall**.
+- **The portable zip:** delete the folder.
+
+Each way leaves `%USERPROFILE%\.quartermaster` in place. Delete that folder too to remove your sessions and credentials.
 
 ## Cutting a release (on the development machine)
 
 ```powershell
-bun run version 0.1.0
-git commit -am "Release 0.1.0"
-git tag v0.1.0
-git push origin main v0.1.0
+bun run version X.Y.Z
+git commit -am "Version X.Y.Z"
+git tag -a vX.Y.Z -m "Quartermaster X.Y.Z"
+git push origin main vX.Y.Z
 ```
 
-The App workflow checks that the tag names the version in the four version files, builds the app, publishes the GitHub release, then publishes both npm packages (about 5–13 minutes). A version such as `0.2.0-rc.1` goes to npm under the `next` dist-tag, so `@latest` stays on the last full release.
+The App workflow checks that the tag names the version in the four version files, builds the app, publishes the GitHub release, then publishes both npm packages (about 5–13 minutes). It publishes `@alanw707/quartermaster-win32-x64` first, so the launcher never names a platform package that is not there yet. A version such as `0.2.0-rc.1` goes to npm under the `next` dist-tag, so `@latest` stays on the last full release. A version that is already on npm cannot be published again: if a release fails after the npm step, bump the version instead of moving the tag.
 
-Publishing to npm needs the repository secret `NPM_TOKEN`, a granular npm access token with read and write access to the `@alanw707` scope. `bun run npm:stage` builds the two packages into `dist/npm/` locally; `npm pack` there shows exactly what would be published.
+Publishing to npm uses the repository secret `NPM_TOKEN`. It is a granular npm access token with read and write access to packages, and with "bypass 2FA" ticked so that CI can use it. It expires, so renew it with `gh secret set NPM_TOKEN -R alanw707/quartermaster` before a release if needed. npm is restricting tokens that bypass 2FA from January 2027; before then, the workflow should move to npm's Trusted Publishing, which needs no token.
+
+`bun run npm:stage` builds the two packages into `dist/npm/` locally; `npm pack` there shows exactly what would be published.
