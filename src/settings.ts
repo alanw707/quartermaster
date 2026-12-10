@@ -54,6 +54,10 @@ export type Settings = {
   memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
   extensions: { off: string[] };
+  /** Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`. */
+  skills: { off: string[] };
+  /** MCP servers (ticket 08). `off`: names of `mcp.json` servers to leave out (ticket 11). Replaced whole. */
+  mcp: { off: string[] };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,6 +73,8 @@ export const DEFAULT_SETTINGS: Settings = {
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
+  skills: { off: [] },
+  mcp: { off: [] },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -124,6 +130,12 @@ const SCHEMA = {
   },
   extensions: {
     off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
+  },
+  skills: {
+    off: names("skill names", '["review"]'),
+  },
+  mcp: {
+    off: names("MCP server names", '["github"]'),
   },
 } satisfies Schema;
 

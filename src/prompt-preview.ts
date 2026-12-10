@@ -1,17 +1,24 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { loadExtensions } from "./extensions.ts";
+import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL } from "./lookup.ts";
+import { userMemoryDir } from "./memory/files.ts";
+import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
 import { ConfigError, loadSettings } from "./settings.ts";
-import { SessionMemory } from "./memory/session.ts";
+import { discoverSkills } from "./skills.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
 
 /**
  * What a new session in a folder would be told (Settings' Prompts tab, story
- * 45): the system prompt and tool definitions exactly as its first request
- * would send them, with the source of every part. Built the way the Session
- * constructor (runner.ts) builds them for a new session: the folder's
- * settings choose the shell and the tools, `sessionPrompts` resolves the
- * texts. A test holds the two equal byte for byte. Reads every file afresh.
+ * 45; milestone five, ticket 11): the system prompt and tool definitions
+ * exactly as its first request would send them, with the source of every
+ * part. Built the way the Session constructor (runner.ts) builds them for a
+ * new session: the folder's settings choose the shell and the tools, its
+ * extensions are loaded (their factories run, as at a start) for their tools
+ * and the lookup, the skills and memory are found, and `sessionPrompts`
+ * resolves the texts. A test holds the two equal byte for byte. Reads every
+ * file afresh.
  */
 
 /** A part of the system prompt or a tool's description, and where it came from. */
@@ -27,10 +34,20 @@ export type PromptPreview = {
   system: PreviewSource;
   appendSystem: PreviewSource[];
   instructions: { path: string; layer: "user" | "folder" }[];
-  /** The skills a session would find, in clash order (ticket 06); `{{skills}}` lists those not command-only. */
+  /** The skills a session would find, in clash order (ticket 06); `{{skills}}` lists those not command-only. `skills.off` ones are left out. */
   skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean }[];
+  /** What `{{memory}}` stands for (ticket 09), and the memories it lists and pins, each with its layer. */
+  memory: { text: string; index: PreviewMemory[]; pinned: PreviewMemory[] };
+  /**
+   * What `tool_search`'s `{{catalogue}}` stands for (ticket 02), and its lines' sources: each source of
+   * the tools behind the lookup with their count, and the MCP servers whose tools a search lists later.
+   * Null when nothing is behind the lookup, so neither `tool_search` nor `use_tool` is sent.
+   */
+  catalogue: { text: string; sources: { source: string; by?: string; tools: string[] }[]; late: { source: string; by: string }[] } | null;
+  /** The extensions a session would load, in order (ticket 01). */
+  extensions: { name: string; layer: PromptLayer; path: string }[];
   environment: Record<string, string>;
-  /** Each tool's description file, by tool name. */
+  /** Each tool's description: its prompt file, or for an extension's tool the extension (`name` is the extension's). */
   toolSources: Record<string, PreviewSource>;
   /** Every prompt file there is, resolved for this folder, with the user's and the project's place for it. */
   files: PromptFile[];
@@ -39,6 +56,8 @@ export type PromptPreview = {
   /** Warning lines (unknown placeholders, unknown settings). */
   notices: string[];
 };
+
+export type PreviewMemory = { id: string; path: string; layer: "user" | "project" };
 
 /** A prompt file by name: where it resolves from now, and the file at each layer that could replace the built-in. */
 export type PromptFile = {
@@ -59,8 +78,16 @@ const isFile = (path: string) => {
   }
 };
 
-/** The prompt preview for a new session in `cwd`, now. Throws a `ConfigError` for a config file that cannot be used, as a session start would. */
-export function previewPrompts(cwd: string, now?: Date): PromptPreview {
+/** Whose memory a file is: the user's when it is in the user's folder, otherwise the project's. */
+const memoryLayer = (path: string): "user" | "project" =>
+  resolve(dirname(path)).toLowerCase() === resolve(userMemoryDir()).toLowerCase() ? "user" : "project";
+
+/**
+ * The prompt preview for a new session in `cwd`, now. Throws a `ConfigError`
+ * for a config file that cannot be used, and an `ExtensionError` for an
+ * extension that cannot be loaded, as a session start would.
+ */
+export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPreview> {
   const loaded = loadSettings(cwd);
   const { settings } = loaded;
   let shell = chooseShell(settings.shell);
@@ -69,26 +96,73 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
     const file = (loaded.sources.shell === "project" && loaded.files.project) || loaded.files.user;
     throw new ConfigError(file, `has a "shell" that ${GIT_BASH_NOT_FOUND}`);
   }
-  const available = undescribedTools({ cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore }, { on: settings.tools, shell });
-  // `{{memory}}` as a session starting now would have it.
-  const memory = new SessionMemory({ cwd, ...settings.memory });
-  const memoryText = memory.start(now).text;
-  const prompts = sessionPrompts({ cwd, shell: shell.label, tools: available.map((tool) => tool.name), memory: memoryText, ...(now ? { now } : {}) });
-  const tools = toolDefinitions(describeTools(available, (name) => prompts.toolDescriptions[name]!));
-  return {
-    cwd,
-    systemPrompt: prompts.systemPrompt,
-    tools,
-    system: sourceOf(prompts.system),
-    appendSystem: prompts.appendSystem.map(sourceOf),
-    instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
-    skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly })),
-    environment: { ...prompts.environment },
-    toolSources: Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])),
-    files: promptFiles(cwd),
-    projectFiles: [...loaded.projectFiles, ...prompts.projectFiles],
-    notices: [...loaded.notices, ...prompts.notices, ...memory.notices],
-  };
+  const extensions = await loadExtensions({ cwd, settings: loaded, model: "preview", sessionId: "prompt-preview" });
+  try {
+    const available = undescribedTools({ cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore }, { on: settings.tools, shell });
+    // `{{memory}}` as a session starting now would have it.
+    const memory = new SessionMemory({ cwd, ...settings.memory });
+    const memoryStart = memory.start(now);
+    const found = discoverSkills(cwd, settings.skills.off);
+    // The tool set as the Session constructor makes it: extension tools after the built-ins, behind the
+    // lookup unless `tools.core` names them, and `tool_search` and `use_tool` when anything is behind it.
+    const extensionTools = extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+    const toolSource = (name: string) => extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
+    const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: toolSource(tool.name) }));
+    const lateNames = extensions.toolSources.map((source) => source.name);
+    const split = splitTools(available, extensionTools, settings.tools);
+    const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+    const catalogue = catalogueText(sourced(split.hidden), lateNames);
+    const prompts = sessionPrompts({
+      cwd,
+      shell: shell.label,
+      tools: [...available.map((tool) => tool.name), ...lookupNames],
+      catalogue,
+      skills: found,
+      memory: memoryStart.text,
+      ...(now ? { now } : {}),
+    });
+    const descriptions = prompts.toolDescriptions;
+    const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
+    const lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
+    const tools = toolDefinitions([...sent, ...(lookup?.tools ?? [])]);
+
+    const extensionOf = (by: string) => extensions.sources.find((source) => source.name === by);
+    const extensionToolSources = Object.fromEntries(
+      extensions.tools
+        .filter((tool) => tools.some((definition) => definition.name === tool.name))
+        .flatMap((tool) => {
+          const extension = extensionOf(tool.by);
+          return extension ? [[tool.name, { name: extension.name, source: extension.path, layer: extension.layer }]] : [];
+        }),
+    );
+    const bySource = new Map<string, { source: string; by?: string; tools: string[] }>();
+    for (const { tool, source } of sourced(split.hidden)) {
+      const entry = bySource.get(source) ?? { source, ...(extensions.tools.find((t) => t.name === tool.name) ? { by: extensions.tools.find((t) => t.name === tool.name)!.by } : {}), tools: [] };
+      entry.tools.push(tool.name);
+      bySource.set(source, entry);
+    }
+    const memoryRefs = (refs: readonly { id: string; path: string }[]) => refs.map(({ id, path }) => ({ id, path, layer: memoryLayer(path) }));
+    return {
+      cwd,
+      systemPrompt: prompts.systemPrompt,
+      tools,
+      system: sourceOf(prompts.system),
+      appendSystem: prompts.appendSystem.map(sourceOf),
+      instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
+      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly })),
+      memory: { text: memoryStart.text, index: memoryRefs(memoryStart.recorded.index), pinned: memoryRefs(memoryStart.recorded.pinned) },
+      catalogue: lookupNames.length > 0 ? { text: catalogue, sources: [...bySource.values()], late: extensions.toolSources.map(({ name, by }) => ({ source: name, by })) } : null,
+      extensions: extensions.sources.map(({ name, layer, path }) => ({ name, layer, path })),
+      environment: { ...prompts.environment },
+      toolSources: { ...Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])), ...extensionToolSources },
+      files: promptFiles(cwd),
+      projectFiles: [...loaded.projectFiles, ...prompts.projectFiles, ...extensions.projectFiles],
+      notices: [...loaded.notices, ...prompts.notices, ...memory.notices],
+    };
+  } finally {
+    extensions.close();
+    await extensions.cleanup();
+  }
 }
 
 /** Every prompt file (each built-in's name), resolved for `cwd`. */

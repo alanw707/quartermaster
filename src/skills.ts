@@ -69,9 +69,10 @@ const sameFolder = (a: string, b: string) => (process.platform === "win32" ? a.t
  * searched recursively for folders holding `SKILL.md`; a skill's own
  * subfolders are its files, never more skills. Within a folder, paths are
  * taken in order. On a name clash the first found wins; the other is warned
- * about and skipped, as is a skill whose frontmatter is not valid.
+ * about and skipped, as is a skill whose frontmatter is not valid. A skill
+ * named in `off` (`skills.off`, ticket 11) is left out, silently.
  */
-export function discoverSkills(cwd: string): FoundSkills {
+export function discoverSkills(cwd: string, off: readonly string[] = []): FoundSkills {
   const skills: Skill[] = [];
   const notices: string[] = [];
   const seenRoots: string[] = [];
@@ -93,7 +94,7 @@ export function discoverSkills(cwd: string): FoundSkills {
       skills.push(read);
     }
   }
-  return { skills, notices };
+  return { skills: skills.filter((skill) => !off.includes(skill.name)), notices };
 }
 
 /** The `SKILL.md` files below `root`, in path order. */
