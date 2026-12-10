@@ -20,14 +20,16 @@ export function steersFromInput(): boolean {
 
 /**
  * Reads lines as steers while a turn runs. It shares the one `LineReader`
- * with the permission prompts, so it stops reading while a prompt waits and
- * the answer is never taken as a steer. A line it cannot queue (the turn
+ * with the permission prompts and the extensions' dialogs (ticket 04), so it
+ * stops reading while any of them waits and an answer is never taken as a steer. A line it cannot queue (the turn
  * stopped taking messages, or a command such as `/exit`) is put back, for
  * the prompt loop after the turn.
  */
 export class SteeringInput {
   private reader: AbortController | undefined;
   private turnRunning = false;
+  /** The prompts waiting for a typed answer: the permission prompt, and each open dialog by id. */
+  private readonly waiting = new Set<string>();
 
   constructor(
     private readonly input: LineReader,
@@ -35,17 +37,28 @@ export class SteeringInput {
     private readonly say: (text: string) => void,
   ) {}
 
-  /** Every runner event: a permission prompt pauses reading until it is decided. */
+  /** Every runner event: a permission prompt or a dialog pauses reading until every one waiting is answered. */
   hear(event: RunnerEvent): void {
-    if (!this.turnRunning) return;
-    if (event.type === "permission_asked") this.pause();
-    if (event.type === "permission_decided") this.listen();
+    if (event.type === "permission_asked") this.wait("permission");
+    if (event.type === "permission_decided") this.answered("permission");
+    if (event.type === "dialog_asked") this.wait(`dialog:${event.dialogId}`);
+    if (event.type === "dialog_answered") this.answered(`dialog:${event.dialogId}`);
+  }
+
+  private wait(prompt: string): void {
+    this.waiting.add(prompt);
+    this.pause();
+  }
+
+  private answered(prompt: string): void {
+    this.waiting.delete(prompt);
+    if (this.turnRunning && this.waiting.size === 0) this.listen();
   }
 
   /** Run a turn, reading steers while it runs. */
   async during<T>(turn: () => Promise<T>): Promise<T> {
     this.turnRunning = true;
-    this.listen();
+    if (this.waiting.size === 0) this.listen();
     try {
       return await turn();
     } finally {

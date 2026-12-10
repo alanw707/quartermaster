@@ -238,3 +238,42 @@ test("the Exchange shows each recorded dialog: who asked, what, and the answer",
     { time: "t", kind: "dialog", by: "ask", dialog: "input", title: "Name", ended: true },
   ]);
 });
+
+test("qm run with steering on: a line typed while a tool's dialog waits answers the dialog, not the steering queue", async () => {
+  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "check", input: {} } }, { chunks: ["Done."] });
+  const child = box.spawn(RUN, { ...env, QM_TEST_STEERING: "1" });
+  let out = "";
+  let err = "";
+  const decoder = new TextDecoder();
+  const reading = Promise.all([
+    (async () => { for await (const chunk of child.stdout) out += decoder.decode(chunk, { stream: true }); })(),
+    (async () => { for await (const chunk of child.stderr) err += decoder.decode(chunk, { stream: true }); })(),
+  ]);
+  const until = async (read: () => string, wanted: string) => {
+    const start = Date.now();
+    while (!read().includes(wanted)) {
+      if (Date.now() - start > 15_000) throw new Error(`timed out waiting for "${wanted}":\n${read()}`);
+      await Bun.sleep(20);
+    }
+  };
+
+  try {
+    child.stdin.write("check\n");
+    child.stdin.flush();
+    await until(() => out, "[ask] Carry on?");
+    child.stdin.write("y\n");
+    child.stdin.flush();
+    await until(() => out, "Done.");
+    child.stdin.end();
+    expect(await child.exited).toBe(0);
+    await reading;
+  } finally {
+    // A hung qm would hold the sandbox folder open at cleanup.
+    child.kill();
+  }
+
+  expect(err).not.toContain("queued");
+  const toolResult = box.records()[0]!.find((e) => e.type === "tool_result") as any;
+  expect(toolResult.message.content).toEqual([{ type: "text", text: "confirmed: true" }]);
+  expect(dialogsIn(box.records()[0]!)).toEqual([{ type: "dialog", by: "ask", kind: "confirm", title: "Carry on?", answer: true }]);
+}, 30_000);
