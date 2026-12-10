@@ -1,6 +1,6 @@
 /** Small pieces every view uses. Text is always rendered as text, never as HTML. */
-import { cloneElement, type ComponentChildren, type JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { cloneElement, createContext, type ComponentChildren, type JSX } from "preact";
+import { useContext, useEffect, useState } from "preact/hooks";
 import type { Problem } from "../state/start-settings.ts";
 import { fail, openSessionView } from "../state/route.ts";
 
@@ -94,17 +94,24 @@ export function Notes({ notes }: { notes: string[] }) {
 }
 
 /**
+ * Where a load's failure goes, for views shown outside the middle pane (the
+ * drawer): left unset, a failure replaces the middle pane's view.
+ */
+export const LoadFailure = createContext<((error: unknown) => void) | undefined>(undefined);
+
+/**
  * A view's data, loaded once as it mounts: undefined until it arrives, so the
  * view shows complete or not at all. A failure replaces the view with the
- * page's error, as it always has.
+ * page's error, as it always has (or goes where `LoadFailure` says).
  */
 export function useLoad<T>(load: () => Promise<T>): T | undefined {
   const [data, setData] = useState<{ value: T }>();
+  const failed = useContext(LoadFailure) ?? fail;
   useEffect(() => {
     let current = true;
     load().then(
       (value) => current && setData({ value }),
-      (error) => current && fail(error),
+      (error) => current && failed(error),
     );
     return () => {
       current = false;

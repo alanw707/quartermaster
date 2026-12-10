@@ -55,6 +55,9 @@ fn show_failure(window: &WebviewWindow, detail: &str) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        // The folder dialog. The page (the core's origin) may call only its `open`:
+        // capabilities/folder-picker.json grants `dialog:allow-open` and nothing else.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Quartermaster")

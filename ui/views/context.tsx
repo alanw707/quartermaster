@@ -18,7 +18,8 @@ const CATEGORIES: [key: string, label: string][] = [
 ];
 const labelOf = (key: string) => CATEGORIES.find(([k]) => k === key)?.[1] ?? key;
 
-export function ContextView({ id }: { id: string }) {
+/** The report of session `id`; `embedded` (in the drawer) leaves out the way back to the session. */
+export function ContextView({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const report = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/context`));
   if (!report) return null;
   const limit: number | null = report.limit.tokens;
@@ -50,7 +51,7 @@ export function ContextView({ id }: { id: string }) {
 
   return (
     <>
-      <BackToSession id={id} />
+      {!embedded && <BackToSession id={id} />}
       <h2>{`Context usage of session ${id}`}</h2>
       <p class="notice" role="note">{`All token figures are an ${report.label}.`}</p>
       {report.notice && (

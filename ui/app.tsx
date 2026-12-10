@@ -1,4 +1,8 @@
-/** The page's views, one per route (state/route.ts). */
+/** The page's layout, and its views, one per route (state/route.ts). */
+import { Drawer } from "./components/drawer.tsx";
+import { Sidebar } from "./components/sidebar.tsx";
+import { TabBar } from "./components/tabs.tsx";
+import { drawerOpen } from "./state/drawer.ts";
 import { route, type Route } from "./state/route.ts";
 import { ContextView } from "./views/context.tsx";
 import { InspectorScreen } from "./views/inspector.tsx";
@@ -38,8 +42,23 @@ function View({ route }: { route: Route }) {
   }
 }
 
+/**
+ * The three panes: the sessions sidebar, the middle pane (the open sessions'
+ * tabs over the current view), and the drawer when it is open.
+ */
 export function App() {
   const { seq, route: current } = route.value;
-  // Keyed by the navigation, so every `go()` mounts its view afresh.
-  return <View key={seq} route={current} />;
+  return (
+    <>
+      <Sidebar />
+      <main id="main">
+        <TabBar />
+        <div id="view">
+          {/* Keyed by the navigation, so every `go()` mounts its view afresh. */}
+          <View key={seq} route={current} />
+        </div>
+      </main>
+      {drawerOpen.value && <Drawer />}
+    </>
+  );
 }

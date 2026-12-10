@@ -9,8 +9,10 @@
  *   sessions and their event streams, Handoffs and start settings. Views
  *   render it and call its actions; they hold no state of their own beyond
  *   what a form is editing.
- * - `views/` has one component per route; `app.tsx` picks it.
- * - `components/` has the pieces several views share.
+ * - `views/` has one component per route; `app.tsx` picks it for the middle
+ *   pane, between the sessions sidebar and the drawer (three panes).
+ * - `components/` has the pieces several views share, and the panes around
+ *   the views: sidebar, tabs, drawer.
  *
  * To add a view: add its route to `state/route.ts`, write its component in
  * `views/` (loading its data with `useLoad`), and add it to `app.tsx`.
@@ -19,6 +21,7 @@ import { render } from "preact";
 import { takeToken } from "./api.ts";
 import { App } from "./app.tsx";
 import { go } from "./state/route.ts";
+import { followSessionList } from "./state/session-list.ts";
 
 /** The header's links, in index.html. */
 function onClick(id: string, action: () => void): void {
@@ -34,5 +37,8 @@ onClick("suggestions-link", () => go({ view: "suggestions" }));
 
 render(<App />, document.getElementById("app")!);
 
-if (takeToken()) go({ view: "sessions" });
-else go({ view: "error", message: "This page needs the address qm serve printed, with its token." });
+if (takeToken()) {
+  go({ view: "sessions" });
+  // The sidebar's list, kept live for as long as the page is open.
+  followSessionList();
+} else go({ view: "error", message: "This page needs the address qm serve printed, with its token." });

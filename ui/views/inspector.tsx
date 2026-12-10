@@ -11,10 +11,13 @@ import { Link, Table, useLoad } from "../components/common.tsx";
 
 export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
 
-/** The session's requests (`requests` as `GET .../requests` lists them), each linking to the inspector. */
-export function RequestsSection({ id, requests }: { id: string; requests: any[] }) {
+/**
+ * The session's requests (`requests` as `GET .../requests` lists them), each
+ * linking to the inspector: its view, or `open(n)` where given (the drawer).
+ */
+export function RequestsSection({ id, requests, open }: { id: string; requests: any[]; open?: (n: number) => void }) {
   const rows = requests.map((r: any) => [
-    <Link action={() => go({ view: "inspector", id, n: r.index })}>{String(r.index)}</Link>,
+    <Link action={() => (open ? open(r.index) : go({ view: "inspector", id, n: r.index }))}>{String(r.index)}</Link>,
     String(r.turn),
     r.byteLength === null ? "?" : count(r.byteLength),
     [r.failed ? "failed" : "", r.retry ? "retry" : ""].filter(Boolean).join(", "),

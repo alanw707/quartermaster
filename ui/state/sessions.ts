@@ -3,8 +3,9 @@
  * running session's state. A session is opened by id (its record fetched, and
  * its stream followed while this core runs it) and stays open, its stream
  * connected, until it is closed; views only render what is here and call its
- * actions. Several can be open at once (`openSessions`), so a view that hides
- * a session need not close it.
+ * actions. Several can be open at once (`openSessions`): they are the page's
+ * tabs, and a tab not shown keeps its stream, so switching back to it shows
+ * what arrived meanwhile.
  *
  * The stream's events become entries in the order they arrive: reply text as
  * it streams, tool calls and their results, permission prompts and decisions,
@@ -14,6 +15,7 @@ import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
+import { go, route } from "./route.ts";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -61,6 +63,14 @@ export class LiveSession {
   ) {
     this.session = body.session;
     this.entries = signal(body.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item })));
+  }
+
+  /**
+   * Why the session ended, whether while it was open or before it was opened;
+   * undefined while it runs, and for a record with no end (interrupted).
+   */
+  get endReason(): string | undefined {
+    return this.ended.value ?? (this.session.status === "ended" ? this.session.endReason : undefined);
   }
 
   /** The session is running in this core and has not ended: it takes messages. */
@@ -269,7 +279,12 @@ export class LiveSession {
   }
 }
 
-/** The sessions open in the page, by id. */
+/**
+ * The sessions open in the page, by id, in the order their tabs show: the
+ * open sessions are the tabs. A session is opened as its tab is first shown
+ * (`openSession`) and closed with its tab (`closeTab`); in between, its
+ * stream stays connected whichever view is shown.
+ */
 export const openSessions = signal<ReadonlyMap<string, LiveSession>>(new Map());
 
 /**
@@ -296,4 +311,40 @@ export function closeSession(session: LiveSession): void {
   const rest = new Map(openSessions.value);
   rest.delete(session.id);
   openSessions.value = rest;
+}
+
+/**
+ * Close a session's tab. When it was the tab shown, the tab beside it is
+ * shown instead, or the session list when it was the last.
+ */
+export function closeTab(id: string): void {
+  const ids = [...openSessions.value.keys()];
+  const session = openSessions.value.get(id);
+  if (session) closeSession(session);
+  const current = route.value.route;
+  if (current.view !== "live" || current.id !== id) return;
+  const at = ids.indexOf(id);
+  const next = ids[at + 1] ?? ids[at - 1];
+  go(next && next !== id ? { view: "live", id: next } : { view: "sessions" });
+}
+
+/**
+ * Continue an ended session (`POST /api/sessions/:id/continue`, ticket 06)
+ * and show it in its tab: a tab already open on it is reopened in place, its
+ * stream connected again, and keeps its place among the tabs. Throws with the
+ * core's refusal (a session that ended in a Handoff goes on through its
+ * Handoff instead).
+ */
+export async function continueSession(id: string): Promise<void> {
+  const base = `/api/sessions/${encodeURIComponent(id)}`;
+  await post(`${base}/continue`, {});
+  const fresh = new LiveSession(id, await api(base));
+  const old = openSessions.value.get(id);
+  const next = new Map<string, LiveSession>();
+  for (const [key, session] of openSessions.value) next.set(key, key === id ? fresh : session);
+  next.set(id, fresh);
+  old?.close();
+  openSessions.value = next;
+  if (fresh.session.status === "running") fresh.follow();
+  go({ view: "live", id });
 }

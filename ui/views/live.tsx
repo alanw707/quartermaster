@@ -3,35 +3,29 @@
  * (held by the open session in state/sessions.ts), with the composer to send
  * a message, interrupt the running turn, hand off or end the session.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { fail, go } from "../state/route.ts";
-import { closeSession, openSession, type LiveEntry, type LiveSession } from "../state/sessions.ts";
+import { openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
+import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Field, ProblemLine } from "../components/common.tsx";
 import { ExchangeItem } from "../components/exchange.tsx";
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 
 /**
- * The live view of session `id`. The session is opened as the view mounts and
- * closed (its stream disconnected) as it unmounts.
+ * The tab of session `id`: the session is opened (its tab added) the first
+ * time it is shown, and stays open, its stream connected, when another view
+ * is shown, until its tab is closed (`closeTab`). A session reopened in place
+ * (continued) is shown as soon as it is.
  */
 export function LiveView({ id }: { id: string }) {
-  const [session, setSession] = useState<LiveSession>();
   useEffect(() => {
-    let opened: LiveSession | undefined;
     let current = true;
-    openSession(id).then(
-      (s) => {
-        opened = s;
-        if (current) setSession(s);
-        else closeSession(s);
-      },
-      (error) => current && fail(error),
-    );
+    openSession(id).catch((error) => current && fail(error));
     return () => {
       current = false;
-      if (opened) closeSession(opened);
     };
   }, [id]);
+  const session = openSessions.value.get(id);
   return session ? <Live session={session} /> : null;
 }
 
@@ -52,6 +46,7 @@ export function Live({ session }: { session: LiveSession }) {
       <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${ended === undefined ? s.status : `ended (${ended})`}`}</p>
       <Log session={session} />
       {session.running && <Composer session={session} />}
+      {!session.running && <ContinueOffer id={s.id} endReason={session.endReason} />}
       {/* Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */}
       <div id="handoff">
         {ready && <HandoffPanel ready={ready} reveal />}

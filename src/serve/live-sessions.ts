@@ -13,6 +13,7 @@ import {
 import type { PermissionLevel } from "../permissions.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 import { continueSession } from "../continue.ts";
+import { useFolder } from "../recent-folders.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -99,6 +100,25 @@ export type PendingPrompt = { toolCallId: string; name: string; description: str
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
 
+/**
+ * Where a running session stands, for the app's session list (ticket 08):
+ * `waiting` while a permission prompt waits for the developer, else
+ * `running`; `busy` while a turn (or a drafting turn) runs.
+ */
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean };
+
+export function liveStatus(live: LiveSession): LiveStatus {
+  return { status: live.pendingPrompt ? "waiting" : "running", busy: live.busy };
+}
+
+/** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
+export type LiveChange =
+  | { type: "started"; live: LiveSession }
+  | ({ type: "status"; live: LiveSession } & LiveStatus)
+  | { type: "ended"; live: LiveSession; reason: EndReason };
+
+export type LiveChangeListener = (change: LiveChange) => void;
+
 /** How the runner reaches its live session. */
 type Hooks = { onEvent: RunnerEventListener; readAnswer: (signal?: AbortSignal) => Promise<string | undefined> };
 
@@ -125,7 +145,7 @@ export class LiveSession {
   private readonly asked = new Set<string>();
   private handoff: PendingHandoff | undefined;
 
-  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom">) {
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed">) {
     const made = make({
       onEvent: (event) => {
         if (event.type === "permission_asked") {
@@ -134,6 +154,7 @@ export class LiveSession {
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         this.broadcast(event);
+        if (event.type === "permission_asked" || event.type === "permission_decided") this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
     });
@@ -229,8 +250,10 @@ export class LiveSession {
       )
       .finally(() => {
         this.running = undefined;
+        this.owner.changed(this);
       });
     this.running = turn;
+    this.owner.changed(this);
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
@@ -344,15 +367,51 @@ export class LiveSession {
     this.closed = true;
     this.broadcast({ type: "session_ended", reason });
     this.listeners.clear();
-    this.owner.forget(this);
+    this.owner.forget(this, reason);
   }
 }
 
 /** Every session this core is running, by id. */
 export class LiveSessions {
   private readonly sessions = new Map<string, LiveSession>();
+  private readonly watchers = new Set<LiveChangeListener>();
+  /** The status each running session was last told as, so a change is told once. */
+  private readonly told = new Map<string, string>();
 
   constructor(private readonly options: { autoContinue?: AutoContinue } = {}) {}
+
+  /**
+   * Hear every session this core starts (from scratch, from a Handoff or by
+   * continuing one), each change in where one stands, and each end. Returns
+   * the function that stops listening.
+   */
+  watch(listener: LiveChangeListener): () => void {
+    this.watchers.add(listener);
+    return () => this.watchers.delete(listener);
+  }
+
+  private tell(change: LiveChange): void {
+    for (const watcher of this.watchers) watcher(change);
+  }
+
+  /** A session now running in this core: kept, its folder counted as used, and told. */
+  private register(live: LiveSession): LiveSession {
+    this.sessions.set(live.id, live);
+    this.told.set(live.id, JSON.stringify(liveStatus(live)));
+    useFolder(live.cwd);
+    this.tell({ type: "started", live });
+    return live;
+  }
+
+  /** Called by a live session when its turn starts or ends, or a prompt is asked or decided. */
+  changed(live: LiveSession): void {
+    if (this.sessions.get(live.id) !== live) return;
+    const status = liveStatus(live);
+    const key = JSON.stringify(status);
+    if (this.told.get(live.id) === key) return;
+    this.told.set(live.id, key);
+    this.tell({ type: "status", live, ...status });
+  }
 
   start(options: StartOptions): LiveSession {
     const { connection, cwd, permissionLevel } = options;
@@ -366,8 +425,7 @@ export class LiveSessions {
       }),
       this,
     );
-    this.sessions.set(live.id, live);
-    return live;
+    return this.register(live);
   }
 
   /**
@@ -407,8 +465,7 @@ export class LiveSessions {
     }, this);
     for (const event of early) relay!.onEvent(event);
     relayed.resolve();
-    this.sessions.set(live.id, live);
-    return live;
+    return this.register(live);
   }
 
   /**
@@ -430,8 +487,7 @@ export class LiveSessions {
       relay = hooks;
       return { session, ...session.runsOn };
     }, this);
-    this.sessions.set(live.id, live);
-    return live;
+    return this.register(live);
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
@@ -448,8 +504,11 @@ export class LiveSessions {
   }
 
   /** Called by a live session once it has ended. */
-  forget(live: LiveSession): void {
+  forget(live: LiveSession, reason: EndReason): void {
+    if (this.sessions.get(live.id) !== live) return;
     this.sessions.delete(live.id);
+    this.told.delete(live.id);
+    this.tell({ type: "ended", live, reason });
   }
 
   /** The running session with this id, or undefined. */
