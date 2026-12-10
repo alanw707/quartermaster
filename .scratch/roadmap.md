@@ -46,7 +46,7 @@ Spec: `.scratch/daily-driver/spec.md`.
 - **Permissions.**
   - "Always allow" rules per project.
   - A per-session yolo switch, shown and recorded.
-  - Project files (`.quartermaster/`) are used only once the folder is trusted. Trust is kept in `~/.quartermaster/`.
+  - Every folder is trusted: project files (`.quartermaster/`) always apply, and each session records which ones did.
 - **Logins in the app.** A Providers screen for Copilot, Codex and Anthropic.
 - **Composer.** Multi-line (Enter sends, Shift+Enter adds a new line), `@file` completion, ↑ history, slash commands.
 - **Shell.** PowerShell by default; Git Bash by setting.

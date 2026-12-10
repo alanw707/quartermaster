@@ -1,8 +1,8 @@
 # Milestone four: Daily driver
 
-Status: draft for review (2026-12-09)
+Status: approved (2026-12-09); tickets 01–13 under `issues/`, none started
 
-Labels: needs-triage
+Labels: ready-for-agent
 
 ## Problem Statement
 
@@ -23,7 +23,7 @@ Quartermaster records everything a session sends and what it costs, and the app 
 The app becomes the place I work.
 
 - **The engine (`qm`)** gives the model my project's instructions and a real system prompt. It adds read-only search tools, and it lets me continue an ended session.
-- **Configuration.** Every text the model reads is a file I can override, per user or per project. Every setting is layered: defaults, then user, then project. Project files are used only once I trust the folder.
+- **Configuration.** Every text the model reads is a file I can override, per user or per project. Every setting is layered: defaults, then user, then project. Every folder is trusted: a project's files always apply, and each session shows which ones did.
 - **Inspection.** Every model request stays recorded and verifiable, and a network log records every other provider call with its secrets masked.
 - **Permissions.** Rules that always allow a tool or command in a project, and a recorded yolo switch, cut the prompts down.
 - **The app** is rebuilt on Preact in three panes:
@@ -59,12 +59,12 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
 10. As a developer, I want a session's prompt texts and settings fixed when it starts and written into its record, so that changing a file never changes a running session and every request still rebuilds from the record alone.
 11. As a developer, I want the Handoff drafting turn to record which instruction file (and its content) it used, so that the instruction version is still traceable now that the instruction can be changed.
 
-### Trust
+### Project files
 
-12. As a developer, I want a project's `.quartermaster/` files used only after I trust that folder, so that a cloned repository cannot change my prompts, settings or permissions unasked. The files are its config, prompts and permission rules.
-13. As a developer, I want to be asked to trust a folder the first time I start a session in it that has `.quartermaster/` files, and shown what they contain, so that I decide knowing what I accept.
-14. As a developer, I want trust kept in `~/.quartermaster/` per folder, never in the project, and revocable, so that a repository cannot mark itself trusted.
-15. As a developer, I want `AGENTS.md` and `CLAUDE.md` loaded without trust, so that the instruction files projects already have just work. They are text the model reads and I can see, like any file it reads.
+12. As a developer, I want a project's `.quartermaster/` files (config, prompts, permission rules) always used, with no trust prompt, so that working in any folder or repository never stops to ask. Every folder is trusted (decided 2026-12-09).
+13. As a developer, I want each session's record to list the project files that applied to it, and the session's header to show when any did, so that a project's effect on a session is always visible even without a gate.
+14. As a developer, I want `AGENTS.md` and `CLAUDE.md` loaded the same way, so that the instruction files projects already have just work.
+15. As a developer, I want Settings to mark every value, prompt and rule that comes from the project, so that a repository's changes to my setup are easy to spot and undo.
 
 ### Tools
 
@@ -79,7 +79,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
 ### Permissions
 
 20. As a developer, I want to answer a permission prompt with "always allow", so that I am not asked again for the same thing in this project. It applies to a tool, or for the shell tool to a command prefix (e.g. `bun test`).
-21. As a developer, I want those rules kept in `.quartermaster/permissions.json` (used only when the folder is trusted) and listed and removable in Settings, so that I can see and undo them.
+21. As a developer, I want those rules kept in `.quartermaster/permissions.json` and listed and removable in Settings, so that I can see and undo them.
 22. As a developer, I want a per-session "allow everything" (yolo) switch, shown in the session's header and recorded in its record, so that I can let a session run in a throwaway folder and it is never a surprise later.
 23. As a developer, I want each permission decision recorded with how it was made (asked, rule, yolo, read-only tool), so that the record says why a call ran.
 
@@ -128,7 +128,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
     - Anthropic: takes a pasted key.
 44. As a developer, I want a Settings screen that edits the same config files, showing for each setting the value in effect and where it came from (default, user, project), so that hand-editing and the screen never disagree.
 45. As a developer, I want a Prompts tab showing the exact system prompt and tool definitions a new session in a chosen folder would get, each part labelled with its source file, so that I can check a change before it costs a session.
-46. As a developer, I want trusted folders and "always allow" rules listed in Settings and removable there.
+46. As a developer, I want "always allow" rules, user and project, listed in Settings and removable there.
 
 ### Seeing it grow
 
@@ -140,7 +140,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
   - Built-in defaults live in `prompts/` in the repository and are bundled into `qm.exe`, like `prices/`.
   - Names: `SYSTEM.md`, `HANDOFF.md` (drafting instruction), `HANDOFF-RULES.md` (rule-built template) and `tools/<name>.md` (tool descriptions; parameter descriptions stay in code).
   - One function resolves a name to `{ text, source }`, checking in order:
-    1. the project (if trusted);
+    1. the project;
     2. the user;
     3. the built-in default.
   - `SYSTEM.md` may use a few placeholders for the environment facts (`{{os}}`, `{{shell}}`, `{{cwd}}`, `{{date}}`, `{{gitBranch}}`) and `{{instructions}}` for the loaded `AGENTS.md` files.
@@ -152,10 +152,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
   - One loader merges defaults, user and project into a settings object and keeps the source of each value.
   - It is the only reader of `config.json`. `warnings` and `handoff` move onto it.
   - Unknown keys are kept and reported, not dropped.
-- **Trust.**
-  - `~/.quartermaster/trust.json` maps folder paths to the hash of what was shown when they were trusted (the `.quartermaster/` file list and contents).
-  - When those files change, the app asks again.
-  - The core exposes check, trust and revoke. `qm run` asks on the command line.
+- **Project files.** No trust gate: every folder is trusted, by the user's decision. `.quartermaster/` is read whenever it exists. Its effect is made visible instead: `session_start` lists every project file used (story 13).
 - **Tools.**
   - `grep`, `find` and `ls` are implemented in TypeScript with no external binaries. They confine paths to the session's folder, respect `.gitignore`, and cap output with the existing cap.
   - They are `readOnly` in the permission check, as `read` is.
@@ -179,7 +176,6 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
   - Login flows: Copilot device code; Codex sign-in, whose callback is served by the core; Anthropic key.
   - Config read and write, with sources.
   - The prompt preview.
-  - Trust check, trust and revoke.
   - Permission rules.
   - The network log.
   - All under the existing token and Host/Origin checks (ADR-0010).
@@ -189,7 +185,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
   - Markdown via a small parser with HTML disabled, plus a highlighter loaded for the languages that appear. Diffs via a line-diff library.
   - The folder picker uses Tauri's dialog plugin, with a text box fallback when the page is opened in a browser.
 - **ADRs.**
-  - New: one for prompt files and layered config, recording that nothing the model reads is hard-coded and a session's texts are fixed at start; and one for project trust.
+  - New: one for prompt files and layered config, recording that nothing the model reads is hard-coded and a session's texts are fixed at start. It also records that every folder is trusted, and why.
   - ADR-0006 (fixed tool set) is unchanged: the set is still fixed per session.
 
 ## Testing Decisions
@@ -200,7 +196,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
   - the page through Playwright against `qm serve` with fake providers.
 
   Tests check behaviour at those seams, not internals.
-- **Prompt files and config.** Tests run in a temporary `QM_HOME` and project folder: overrides at each layer, sources reported, untrusted project files ignored, and a session's first request (as the fake provider received it) containing exactly the expected prompt and tool definitions.
+- **Prompt files and config.** Tests run in a temporary `QM_HOME` and project folder: overrides at each layer, sources reported, project files always applied and listed in `session_start`, and a session's first request (as the fake provider received it) containing exactly the expected prompt and tool definitions.
 - **Record checks.** Every new feature's requests rebuild and verify; tests call the existing verify path on the records they make.
 - **Network log.** Run a login and a model listing against the fake providers, and check the log has the calls and no token, key or code from the fakes.
 - **Tools.** Fixture folders with a `.gitignore`, nested files, and a path escaping the folder.
@@ -229,11 +225,11 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
 ## Further Notes
 
 - **Origin.** Scope decided in a grilling session on 2026-12-09; the roadmap is `.scratch/roadmap.md`.
-- **Tickets (draft, for review):**
+- **Tickets** (approved 2026-12-09):
 
   | # | Ticket | Blocked by | Stories |
   | --- | --- | --- | --- |
-  | 01 | Layered config and project trust (core, `qm run`) | none | 9, 12–15 |
+  | 01 | Layered config and project files (core, `qm run`) | none | 9, 12–14 |
   | 02 | Prompt files and project context | 01 | 1–8, 10, 11 |
   | 03 | Search tools, the shell setting, tools on/off | 01 | 16–19 |
   | 04 | Always-allow rules and yolo | 01 | 20–23 |
@@ -244,7 +240,7 @@ See `.scratch/roadmap.md` for where this sits: milestone five adds extensions, s
   | 09 | Markdown, tool cards and diffs | 07 | 36–38 |
   | 10 | The composer: multi-line, `@file`, history, slash commands | 08 | 39–42 |
   | 11 | Providers screen: logins in the app | 05, 08 | 43 |
-  | 12 | Settings screen: sources, Prompts tab, trust, rules, network log | 02, 03, 04, 05, 08 | 21, 26, 44–46 |
+  | 12 | Settings screen: sources, Prompts tab, rules, network log | 02, 03, 04, 05, 08 | 15, 21, 26, 44–46 |
   | 13 | Manual check against real providers, installed app clicked through | all | 24, 47 |
 
 - **After each merged ticket,** `bun run build:app` runs and the installer is run, so the installed app is always the latest milestone branch.
