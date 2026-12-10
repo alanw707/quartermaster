@@ -211,7 +211,7 @@ test("a shell card shows the command, its exit code and its output; read and unk
   // Commands are asked about even with edits allowed: the prompt shows the whole command.
   await live.getByText("Permission needed to run a command:").waitFor();
   expect(await live.locator(".prompt").textContent()).toContain("Write-Output 'hello from the shell'; exit 3");
-  await page.getByRole("button", { name: "Allow" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   const shell = live.locator(".card[data-tool='shell']");
   await shell.locator(".status", { hasText: "exit 3" }).waitFor();
@@ -226,8 +226,13 @@ test("a shell card shows the command, its exit code and its output; read and unk
   const read = live.locator(".card[data-tool='read']");
   expect(await read.locator(".subject").textContent()).toBe("notes.txt");
   expect(await read.locator(".status").textContent()).toBe("2 lines");
-  // grep is not a tool on this branch (ticket 03), so its call fails; its card still says what it looked for.
-  expect(await live.locator(".card[data-tool='grep'] .subject").textContent()).toBe("/sec.nd/ in *.txt");
+  // grep (ticket 03): what it looked for, and its matches in the full output.
+  const grep = live.locator(".card[data-tool='grep']");
+  expect(await grep.locator(".subject").textContent()).toBe("/sec.nd/ in *.txt");
+  expect(await grep.getAttribute("class")).not.toContain("failed");
+  expect(await grep.locator(".result pre").textContent()).toContain("second");
+  // Read-only calls are decided without asking (ticket 04); the log shows no line for that.
+  expect(await live.textContent()).not.toContain("by read_only");
   // A tool Quartermaster does not know: its arguments as formatted JSON.
   const unknown = live.locator(".card[data-tool='frobnicate']");
   expect(JSON.parse((await unknown.locator("pre.arguments").textContent())!)).toEqual({ level: 3, targets: ["a", "b"] });
@@ -272,18 +277,61 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
   await page.locator("#sessions tbody tr", { hasText: "running" }).getByRole("link").first().click();
   const again = page.locator("#live .prompt[data-tool='write']");
   await again.locator("tr.add td.code", { hasText: "BETA" }).waitFor();
-  await page.getByRole("button", { name: "Allow" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   const edit = page.locator("#live .prompt[data-tool='edit']");
   await edit.getByText("Permission needed to edit notes.txt, replacing:").waitFor();
   expect(await edit.locator("tr.del td.code").allTextContents()).toEqual(["gamma"]);
   expect(await edit.locator("tr.add td.code").allTextContents()).toEqual(["delta"]);
-  await page.getByRole("button", { name: "Allow" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   await page.locator("#live").getByText("Both done.").waitFor();
   expect(readFileSync(join(box.work, "notes.txt"), "utf8")).toBe("alpha\nBETA\ndelta\n");
   // Answered, the prompts keep their diffs and lose their buttons.
-  expect(await page.getByRole("button", { name: "Allow" }).count()).toBe(0);
+  expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   expect(await page.locator("#live .prompt table.diff").count()).toBe(2);
-  // "Always allow" lands with ticket 04's route; until then the prompt offers allow and deny only.
+}, 60_000);
+
+test("'always allow' on a prompt saves a rule, shown after it, and the next such call is not asked about", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "a.txt", content: "a\n" } } },
+    { chunks: [], toolUse: { id: "toolu_w2", name: "write", input: { path: "b.txt", content: "b\n" } } },
+    { chunks: [], toolUse: { id: "toolu_s1", name: "shell", input: { command: "Write-Output 'one'" } } },
+    { chunks: [], toolUse: { id: "toolu_s2", name: "shell", input: { command: "Write-Output 'two'" } } },
+    { chunks: ["All done."] },
+  );
+  await liveSession("do it all", "ask");
+  const live = page.locator("#live");
+
+  // A write: one click saves { tool: "write" }.
+  await live.locator(".prompt[data-tool='write']").waitFor();
+  await page.getByRole("button", { name: "Always allow write" }).click();
+
+  // A command: the proposed prefix is offered to confirm or edit first.
+  const shellPrompt = live.locator(".prompt[data-tool='shell']");
+  await shellPrompt.waitFor();
+  await shellPrompt.getByRole("button", { name: "Always allow…" }).click();
+  const prefix = shellPrompt.getByLabel("Always allow commands starting with");
+  expect(await prefix.inputValue()).toBe("Write-Output");
+  // A prefix that chains commands is refused, and said so.
+  await prefix.fill("Write-Output; rm");
+  await shellPrompt.getByRole("button", { name: "Save rule and allow" }).click();
+  await shellPrompt.locator(".error").waitFor();
+  expect(await shellPrompt.locator(".error").textContent()).toContain("chains commands");
+  await prefix.fill("Write-Output");
+  await shellPrompt.getByRole("button", { name: "Save rule and allow" }).click();
+
+  await live.getByText("All done.").waitFor();
+  // Asked once for each tool: the second write and the second command went through by the rules.
+  expect(await live.locator(".prompt").count()).toBe(2);
+  const rulesFile = join(box.work, ".quartermaster", "permissions.json");
+  // The saved rules are shown after their prompts, as the command line words them.
+  const text = (await live.textContent())!;
+  expect(text).toContain(`(always allowed from now on: every write call, saved in ${rulesFile})`);
+  expect(text).toContain(`(always allowed from now on: shell commands starting with "Write-Output", saved in ${rulesFile})`);
+  expect(text).toContain("write: allowed (by rule)");
+  expect(text).toContain("shell: allowed (by rule)");
+  expect(JSON.parse(readFileSync(rulesFile, "utf8")).rules).toEqual([{ tool: "write" }, { tool: "shell", prefix: "Write-Output" }]);
+  expect(readFileSync(join(box.work, "b.txt"), "utf8")).toBe("b\n");
+  expect(await live.locator(".card[data-tool='shell'] pre.output").allTextContents()).toEqual(["one", "two"]);
 }, 60_000);

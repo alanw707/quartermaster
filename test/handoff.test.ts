@@ -3,9 +3,8 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { startFakeCopilot } from "./fake-copilot.ts";
 import { startFakeProvider, type ScriptedProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox } from "./harness.ts";
+import { BUILTIN_HANDOFF_INSTRUCTION, sandbox, serve, type Sandbox } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
-import { HANDOFF_INSTRUCTION_VERSION } from "../src/handoff.ts";
 
 /**
  * A Handoff on demand in `qm run` (ticket 02): `/handoff` drafts a Handoff in
@@ -109,14 +108,14 @@ for (const variant of VARIANTS) {
       expect(users[0].writtenBy).toBeUndefined();
       expect(users[1].writtenBy).toBe("quartermaster");
       expect(users[1].purpose).toBe("handoff");
-      expect(users[1].instructionVersion).toBe(HANDOFF_INSTRUCTION_VERSION);
+      expect(users[1].instruction).toEqual(BUILTIN_HANDOFF_INSTRUCTION);
 
       // The drafting turn is costed like any turn.
       expect(ofType(events, "turn_usage")).toHaveLength(2);
 
       const handoff = ofType(events, "handoff");
       expect(handoff).toHaveLength(1);
-      expect(handoff[0]).toMatchObject({ text: HANDOFF, drafted: "model", instructionVersion: users[1].instructionVersion });
+      expect(handoff[0]).toMatchObject({ text: HANDOFF, drafted: "model", instruction: BUILTIN_HANDOFF_INSTRUCTION });
       const tail = events.filter((e) => e.type !== "block" && e.type !== "request" && e.type !== "warning").slice(-3).map((e) => e.type);
       expect(tail).toEqual(["turn_usage", "handoff", "session_end"]);
       expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "handoff" });

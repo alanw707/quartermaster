@@ -1,0 +1,72 @@
+import { listEntry, sessionList, summariseFile } from "../sessions.ts";
+import type { EndReason } from "../events.ts";
+import type { LiveChange, LiveSessions, LiveStatus } from "./live-sessions.ts";
+import type { Router } from "./router.ts";
+import { withStatus, type ServedListEntry } from "./sessions-api.ts";
+
+/**
+ * The session list's changes, for the app's sidebar (milestone four, ticket 08):
+ *
+ *   GET /api/sessions/events   a server-sent event stream (`text/event-stream`), one `data:` line of JSON per event:
+ *     { type: "snapshot", sessions }        first, the list as GET /api/sessions gives its `sessions` (newest first)
+ *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
+ *     { type: "status", id, status, busy }  where a running session stands: "running" | "waiting" (for permission); `busy` while a turn runs
+ *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
+ *
+ * The snapshot and the subscription are taken in the same step, so no change
+ * falls between them. Sessions run by another process (`qm run`) are in the
+ * snapshot but their changes are not streamed. Registered before the routes
+ * under `/api/sessions/:id`, so "events" is never taken for a session id.
+ */
+
+export type SessionListEvent =
+  | { type: "snapshot"; sessions: ServedListEntry[] }
+  | { type: "started"; session: ServedListEntry }
+  | ({ type: "status"; id: string } & LiveStatus)
+  | { type: "ended"; id: string; reason: EndReason; session: ServedListEntry };
+
+/** A live change as the stream tells it. */
+function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
+  switch (change.type) {
+    case "started":
+      return { type: "started", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
+    case "status":
+      return { type: "status", id: change.live.id, status: change.status, busy: change.busy };
+    case "ended":
+      return { type: "ended", id: change.live.id, reason: change.reason, session: listEntry(summariseFile(change.live.record)) };
+  }
+}
+
+export function addSessionEventRoutes(router: Router, sessions: LiveSessions): void {
+  router.get("/api/sessions/events", () => {
+    const encoder = new TextEncoder();
+    let stop = () => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (event: SessionListEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        const list = sessionList();
+        send({ type: "snapshot", sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });
+        stop = sessions.watch((change) => {
+          let event: SessionListEvent;
+          try {
+            event = eventOf(change, sessions);
+          } catch (error) {
+            // A record unreadable for a moment must not break the session that changed.
+            console.error(`qm serve: the session list stream could not tell a change: ${(error as Error).message ?? error}`);
+            return;
+          }
+          try {
+            send(event);
+          } catch {
+            // The stream has closed under us (the core is stopping): stop listening.
+            stop();
+          }
+        });
+      },
+      cancel() {
+        stop();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" } });
+  });
+}

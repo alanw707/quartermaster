@@ -1,0 +1,39 @@
+/** What an ended session offers: Continue, or its Handoff when it ended in one. */
+import { useSignal } from "@preact/signals";
+import { messageOf } from "../format.ts";
+import { continueSession } from "../state/sessions.ts";
+import { ProblemLine } from "./common.tsx";
+
+/**
+ * An ended session's way on: Continue (`POST /api/sessions/:id/continue`,
+ * ticket 06) when it ended any way but a Handoff, which reopens it in its
+ * tab. One that ended in a Handoff goes on through its Handoff, shown beside
+ * this, so Continue is not offered. Nothing for a session with no recorded
+ * end (`endReason` undefined).
+ */
+export function ContinueOffer({ id, endReason }: { id: string; endReason: string | undefined }) {
+  const problem = useSignal<string | undefined>(undefined);
+  if (endReason === undefined) return null;
+  if (endReason === "handoff") return <p class="continue-offer">This session ended in a Handoff: it goes on through its Handoff, not by continuing.</p>;
+  return (
+    <div class="continue-offer">
+      <p>
+        <button
+          type="button"
+          onClick={async () => {
+            problem.value = undefined;
+            try {
+              await continueSession(id);
+            } catch (error) {
+              problem.value = messageOf(error);
+            }
+          }}
+        >
+          Continue
+        </button>{" "}
+        this session in its own record, on the same model, prompt and tools.
+      </p>
+      <ProblemLine problem={problem} />
+    </div>
+  );
+}

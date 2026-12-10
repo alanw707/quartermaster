@@ -172,7 +172,7 @@ test("an auto-continued session still asks permission, at the old session's leve
   const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "one\ny\n", env);
 
   expect(result.code).toBe(0);
-  expect(result.stdout).toContain("Allow? [y/n] ");
+  expect(result.stdout).toContain("Allow? [y]es · [n]o · [a]lways ");
   const [, second] = chain();
   expect(second![0]).toMatchObject({ permissionLevel: "ask" });
   expect(ofType(second!, "permission")).toEqual([expect.objectContaining({ name: "write", decision: "allowed", by: "user" })]);

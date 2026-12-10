@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "folder-picker",
+  "description": "The page served by qm serve (on 127.0.0.1, at a port chosen at launch) may open the system folder dialog, and nothing else.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*"]
+  },
+  "permissions": ["dialog:allow-open"]
+}

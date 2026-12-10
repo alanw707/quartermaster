@@ -190,7 +190,7 @@ test("Ctrl+C at a permission prompt denies the call, ends the turn, and the next
   const err = watch(child.stderr);
   child.stdin.write("write a file\n");
   child.stdin.flush();
-  await out.until("Allow? [y/n]");
+  await out.until("Allow? [y]es · [n]o · [a]lways");
 
   await interrupt();
   await err.until("interrupted");

@@ -78,7 +78,7 @@ test("a tool call that needs permission reports the call, the question with its 
       description: "Permission needed to write a.txt (2 characters):\n  | hi",
       previous: null,
     },
-    { type: "permission_decided", toolCallId: "call_1", name: "write", decision: "allowed", by: "user" },
+    { type: "permission_decided", toolCallId: "call_1", name: "write", decision: "allowed", by: "user", how: "asked" },
     { type: "tool_result", toolCallId: "call_1", name: "write", text: "Created a.txt (2 characters).", isError: false },
   ]);
 });
@@ -95,6 +95,7 @@ test("a prompt with no one to answer is decided as denied for end of input", asy
     name: "shell",
     decision: "denied",
     by: "end_of_input",
+    how: "asked",
   });
 });
 

@@ -12,7 +12,7 @@
 
 **Blocked by:** 07
 
-**Status:** done (the "always allow" button lands when ticket 04 merges; see Comments)
+**Status:** done
 
 **Covers stories:** 20 (app), 36–38
 
@@ -24,11 +24,26 @@
   - markdown and code rendering;
   - an edit card's diff;
   - a shell card;
-  - a permission prompt's diff ~~and "always allow" making a rule~~ (the "always allow" half waits for ticket 04; see Comments).
+  - a permission prompt's diff and "always allow" making a rule.
 
 ## Comments
 
-**2026-12-09, done, except the "always allow" button.** Ticket 04 is not merged on this branch: `POST /api/sessions/:id/permissions/:toolCallId` still accepts only `allow` and `deny`. The prompt's buttons are in `ui/components/permission-prompt.tsx`, with a comment marked `ALWAYS ALLOW (ticket 04)` where the button goes. When 04 merges, the coordinator wires it there: `LiveSession.answer` in `ui/state/sessions.ts` takes `"always"` and an optional `prefix` and posts them. For a shell call it should propose the command's first word or two as the prefix, as `qm run` does. The Playwright test for "always allow making a rule" goes in `test/ui-rendering.test.ts` beside the prompt test, whose last line marks the spot.
+**2026-12-09, done.** Built first without the "always allow" button, while ticket 04 was not merged. Then `milestone-4-daily-driver` (tickets 01–08) was merged in and the button wired; see "Always allow, after the merge" below.
+
+### Always allow, after the merge
+
+- **The button** (`ui/components/permission-prompt.tsx`). Any call but a shell call gets "Always allow <tool>": one click answers `always`, and the core saves `{ tool }`. A shell call gets "Always allow…". It opens a box labelled "Always allow commands starting with", filled with the core's proposal, to confirm or edit. "Save rule and allow" posts `{ answer: "always", prefix }`, and "Back" returns to the buttons. A refusal is shown under the box, for example the 400 for a prefix that chains commands. A shell command with nothing to propose gets no "Always allow…" button.
+- **The proposal comes from the core.** `permission_asked` for a shell call carries `proposal` (`proposePrefix(command)`, the same function the answer route and `qm run` use), and so does `stream_opened.session.permission`. The page never re-implements the rule. It is a new field on the event, sent to the page only, never to the model.
+- **`LiveSession.answer(toolCallId, answer, prefix?)`** in `ui/state/sessions.ts` posts `"always"` with the optional prefix. It returns the core's refusal so the prompt can show it.
+- **The saved rule is shown afterwards** as the line `qm run` prints: "(always allowed from now on: shell commands starting with "Write-Output", saved in <file>)", from `permission_decided`'s `cli`. A later call let through by the rule shows "shell: allowed (by rule)". The past-session view appends the saved rule to its permission line.
+- **Read-only decisions are hidden.** Since 04, `read`, `grep`, `find` and `ls` get a `permission_decided` (`how: "read_only"`). The live log and the exchange show no line for it: the card already says the call ran.
+- **The Playwright test** is `'always allow' on a prompt saves a rule…` in `test/ui-rendering.test.ts`:
+  - "always allow" on a write;
+  - "always allow" on a shell call: the proposed prefix is checked, a chained prefix is refused and said so, then the rule is saved;
+  - the next write and the next matching command run without a prompt;
+  - both rules are in `.quartermaster/permissions.json` and shown in the log.
+- **Selector change:** two lines of `test/ui.test.ts`, and this ticket's own tests, now find the Allow button with `{ name: "Allow", exact: true }`. Playwright matches names by substring, so "Always allow write" would also match "Allow".
+- **The merge itself:** `previous` capture stays at `tool_execution_start` in the runner, beside ticket 04's decision code and ticket 02's constructor. `PendingPrompt` carries `arguments` (04), `previous` and `proposal`. 08's layout, tabs and drawer use `LiveView`/`Live` and `ExchangeList` unchanged. The bundle split works with them, and `test/ui-layout.test.ts` passes.
 
 ### What was built, and where
 
@@ -61,7 +76,7 @@
 - **The bundle is split** (`src/serve/bundle-ui.ts`): `bun build --splitting` into a temporary folder. `qm serve` serves the entry as `/app.js` and each chunk under `/chunks/` (`src/serve/server.ts`). All of it is still inlined in `qm.exe`. The new tests pass against a `qm.exe` copied alone into an empty folder (`QM_CLI=…`).
 - **Libraries**, pinned exactly in `dependencies`: `markdown-it` 15.0.3, `highlight.js` 11.12.0, `diff` 9.0.0. All three ship their own types.
 - **Tests:**
-  - `test/ui-rendering.test.ts`, six Playwright tests:
+  - `test/ui-rendering.test.ts`, seven Playwright tests (the seventh, "always allow", added after the merge):
     - markdown and highlighted code in a past session, with `<script>`, an `onerror` `<img>`, a `javascript:` link and an image: nothing made, nothing run, only the `typescript` chunk fetched;
     - a streamed reply as markdown;
     - edit and write cards' diffs (an existing file, a new file), the full output a click away, a card folding;
@@ -78,6 +93,7 @@
 |---|---|---|
 | before (ticket 07) | 56,485 | 17,850 |
 | after | 192,898 | 73,378 |
+| after the merge with 01–08 (their own page code included) | 206,673 | 77,268 |
 
 On top of that come 19 language chunks, 77,591 bytes in all (0.6 to 13.5 KB each, 31,382 gzipped). A page fetches only the chunks its replies name.
 
@@ -94,5 +110,5 @@ Most of the growth is markdown-it, about 101 KB alone (42 KB gzipped), largely i
 7. **Results go inside their call's card.** The permission line between them stays in the log's order. The `.result` details keeps its class and summary words, so ticket 07's tests read it unchanged.
 8. **Cards start open.** Collapsing one is the developer's choice. A card for `read`, `grep`, `find` and `ls` is just its heading and the folded full output.
 9. **Shell output** is cut to 20 lines in the card, with CRLF made LF. The full output keeps the text exactly as the model got it.
-10. **`grep`/`find`/`ls` cards** read the parameters on ticket 03's branch: `pattern`, `path`, `glob`. Until 03 merges, such a call fails as an unknown tool, and its card still says what it looked for.
+10. **`grep`/`find`/`ls` cards** read ticket 03's parameters: `pattern`, `path`, `glob`.
 11. **The UI's `PreviousContent` type** repeats `src/tools/previous.ts`. `ui/` cannot import `src/`, which uses Node types.

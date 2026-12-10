@@ -1,7 +1,6 @@
-import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { Type } from "@mariozechner/pi-ai";
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolveInFolder, type ToolContext } from "./context.ts";
+import { resolveInFolder, type ToolContext, type UndescribedTool } from "./context.ts";
 
 const parameters = Type.Object({
   path: Type.String({ description: "Path of the file, relative to the session's folder." }),
@@ -9,11 +8,10 @@ const parameters = Type.Object({
   newText: Type.String({ description: "The text to put in its place." }),
 });
 
-export function editTool(context: ToolContext): AgentTool<typeof parameters> {
+export function editTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "edit",
     label: "Edit",
-    description: "Replace one piece of text in an existing file in the session's folder.",
     parameters,
     async execute(_id, { path, oldText, newText }) {
       const full = resolveInFolder(context, path);

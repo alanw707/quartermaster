@@ -142,7 +142,7 @@ test("a tool call at allow-edits writes the file, with the call and the level's 
       previous: null,
       cli: { out: '\n[write] {"path":"new.txt","content":"fresh\\n"}\n', err: "" },
     },
-    { type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "level", cli: { out: "", err: "" } },
+    { type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "level", how: "level", cli: { out: "", err: "" } },
   ]);
   expect(events.events.filter((e) => e.type === "text_delta").map((e) => e.text).join("")).toBe("Making it.Written.");
 }, 30_000);
@@ -165,7 +165,7 @@ test("a command denied from the app does not run, and the model is told it was d
 
   expect(existsSync(join(box.work, "ran.txt"))).toBe(false);
   expect(events.events.find((e) => e.type === "permission_decided")).toEqual({
-    type: "permission_decided", toolCallId: "toolu_s1", name: "shell", decision: "denied", by: "user", cli: { out: "", err: "" },
+    type: "permission_decided", toolCallId: "toolu_s1", name: "shell", decision: "denied", by: "user", how: "asked", cli: { out: "", err: "" },
   });
   expect(recordOf(id).find((e) => e.type === "permission")).toMatchObject({ toolCallId: "toolu_s1", decision: "denied", by: "user" });
   const result = recordOf(id).find((e) => e.type === "tool_result");
@@ -433,7 +433,7 @@ test("a write asked about is allowed from the app: the prompt carries the CLI's 
     type: "permission_asked", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
     description: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | ",
     previous: null,
-    cli: { out: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | \nAllow? [y/n] ", err: "" },
+    cli: { out: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | \nAllow? [y]es · [n]o · [a]lways ", err: "" },
   });
   // A prompt waiting is part of the session as it stands, for a page opened after it was asked.
   const reopened = await (await stream(id)).until((e) => e.type === "stream_opened");
@@ -453,9 +453,9 @@ test("a write asked about is allowed from the app: the prompt carries the CLI's 
 
   expect(readFileSync(join(box.work, "new.txt"), "utf8")).toBe("fresh\n");
   expect(events.events.find((e) => e.type === "permission_decided")).toEqual({
-    type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user", cli: { out: "", err: "" },
+    type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user", how: "asked", cli: { out: "", err: "" },
   });
-  expect(timeless(recordOf(id).find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user" });
+  expect(timeless(recordOf(id).find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user", how: "asked" });
   expect(events.events.find((e) => e.type === "tool_result")).toEqual({
     type: "tool_result", toolCallId: "toolu_w1", name: "write", text: "Created new.txt (6 characters).", isError: false, cli: { out: "", err: "" },
   });
@@ -515,7 +515,7 @@ test("an interrupt while a prompt waits denies the call as interrupted, and the 
   expect(events.events.find((e) => e.type === "permission_decided")).toMatchObject({ decision: "denied", by: "interrupt", cli: { out: "\n(interrupted: denied)\n", err: "" } });
   const record = recordOf(id);
   expect(timeless(record.find((e) => e.type === "interrupt"))).toEqual({ type: "interrupt", turn: 1, during: "permission", toolCallId: "toolu_w1" });
-  expect(timeless(record.find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "denied", by: "interrupt" });
+  expect(timeless(record.find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "denied", by: "interrupt", how: "asked" });
   expect((await answer(id, "toolu_w1", "allow")).status).toBe(409);
   expect(fake.requests).toHaveLength(1);
 }, 30_000);

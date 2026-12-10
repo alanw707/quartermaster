@@ -51,7 +51,16 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
     case "tool_call":
       return <ToolCard name={item.name} args={item.arguments} previous={item.previous} result={results?.get(item.toolCallId)} />;
     case "permission":
-      return <div class="item meta">{`${item.name}: ${item.decision} (by ${item.by})`}</div>;
+      // A read-only tool's decision (ticket 04) says nothing its card does not.
+      if (item.how === "read_only") return null;
+      return (
+        <div class="item meta">
+          {`${item.name}: ${item.decision} (by ${item.by})`}
+          {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
+          {item.saved &&
+            `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}
+        </div>
+      );
     case "tool_result":
       if (results?.has(item.toolCallId)) return null;
       return (

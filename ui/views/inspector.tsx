@@ -11,10 +11,13 @@ import { Link, Table, useLoad } from "../components/common.tsx";
 
 export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
 
-/** The session's requests (`requests` as `GET .../requests` lists them), each linking to the inspector. */
-export function RequestsSection({ id, requests }: { id: string; requests: any[] }) {
+/**
+ * The session's requests (`requests` as `GET .../requests` lists them), each
+ * linking to the inspector: its view, or `open(n)` where given (the drawer).
+ */
+export function RequestsSection({ id, requests, open }: { id: string; requests: any[]; open?: (n: number) => void }) {
   const rows = requests.map((r: any) => [
-    <Link action={() => go({ view: "inspector", id, n: r.index })}>{String(r.index)}</Link>,
+    <Link action={() => (open ? open(r.index) : go({ view: "inspector", id, n: r.index }))}>{String(r.index)}</Link>,
     String(r.turn),
     r.byteLength === null ? "?" : count(r.byteLength),
     [r.failed ? "failed" : "", r.retry ? "retry" : ""].filter(Boolean).join(", "),
@@ -51,6 +54,42 @@ function cacheLine(cache: any, parts: any[]): string {
     : "";
   const broke = cache.shorterThanBefore ? `; fewer tokens read from cache than the request before's ${count(cache.cachedReadTokensBefore)}: the cache broke here` : "";
   return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${partly}${broke}`;
+}
+
+/**
+ * Where a part's text came from (ADR-0012), from the request's
+ * `promptSources`: for the system prompt, its prompt file, the
+ * APPEND_SYSTEM.md files and each instruction file; for the tool
+ * definitions, each tool's description file. Nothing for other parts, or for
+ * a session recorded before prompt files.
+ */
+function Sources({ category, sources }: { category: string; sources: any }) {
+  if (!sources) return null;
+  const prompts = sources.prompts as Record<string, string>;
+  let items: string[];
+  if (category === "system_prompt") {
+    items = [
+      `SYSTEM.md: ${prompts["SYSTEM.md"] ?? "?"}`,
+      ...sources.appendSystem.map((path: string) => `APPEND_SYSTEM.md: ${path}`),
+      ...sources.instructionFiles.map((path: string) => `instructions: ${path}`),
+    ];
+  } else if (category === "tool_definitions") {
+    items = Object.entries(prompts)
+      .filter(([name]) => name.startsWith("tools/"))
+      .map(([name, source]) => `${name}: ${source}`);
+  } else {
+    return null;
+  }
+  return (
+    <>
+      <p>Sources:</p>
+      <ul id="sources">
+        {items.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    </>
+  );
 }
 
 /** One request taken apart (`r` as `GET .../requests/:n` gives it). */
@@ -113,6 +152,7 @@ export function InspectorView({ id, r }: { id: string; r: any }) {
         {part && (
           <>
             <h3>{`Part ${part.position}: ${part.category}`}</h3>
+            <Sources category={part.category} sources={r.promptSources} />
             <pre>{part.text}</pre>
           </>
         )}

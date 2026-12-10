@@ -17,9 +17,17 @@ export type RunnerEvent =
    * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
    */
   | { type: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
-  /** The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`. The answer comes through the client's `readAnswer`. */
-  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string; previous?: PreviousContent }
-  /** How a call that needed permission was decided, as written to the record. */
+  /**
+   * The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`.
+   * For a shell call, `proposal` is the prefix an "always" answer saves unless another is given (`proposePrefix`). The answer comes through the client's `readAnswer`.
+   */
+  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string }
+  /**
+   * After "always" on a shell call: the prefix of the rule to save is asked for. `proposal` is taken
+   * when the answer is empty; `problem` says why a prefix typed before will not do.
+   */
+  | { type: "permission_prefix_asked"; toolCallId: string; name: string; proposal: string; problem?: string }
+  /** How a call was decided, as written to the record: every call, a read-only one included. */
   | ({ type: "permission_decided"; toolCallId: string; name: string } & PermissionDecision)
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
   | { type: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }

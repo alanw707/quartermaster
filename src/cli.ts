@@ -41,7 +41,10 @@ const USAGE = `qm, the Quartermaster command line
   qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")});
                                            either flag may be left out when config.json sets "provider" and "model"
       --permissions <level>                ask (default): ask before every write, edit and command;
-                                           allow-edits: writes and edits go ahead, commands still ask
+                                           allow-edits: writes and edits go ahead, commands still ask;
+                                           yolo: everything goes ahead, nothing is asked
+                                           At a prompt, [a]lways saves a rule in .quartermaster/permissions.json;
+                                           rules in QM_HOME's permissions.json apply everywhere
   qm run --from <session>                  start a new session from a past session's Handoff, if not yet started
   qm run --continue <session>              continue an ended session (not one ended by a Handoff) in the same record,
                                            on its recorded provider, model, folder and permission level
@@ -54,6 +57,9 @@ const USAGE = `qm, the Quartermaster command line
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
 `;
+
+/** The line `qm run` prints when a session starts at the yolo level. */
+const YOLO_WARNING = "qm: warning: permission level yolo: every write, edit and command runs without asking.";
 
 function fail(message: string): never {
   console.error(`qm: ${message}`);
@@ -120,6 +126,8 @@ async function run(args: string[]) {
     // Every folder is trusted, so a project's files apply without asking; this line says when any did.
     if (session.projectFiles.length > 0) console.error(`Project files: ${session.projectFiles.join(", ")}`);
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
+    for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
+    if (session.permissionLevel === "yolo") console.error(YOLO_WARNING);
     if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
     }
@@ -226,7 +234,13 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       if (error instanceof GatewayError) fail(error.message);
       throw error;
     }
-    session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+    try {
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+    } catch (error) {
+      // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
+      if (error instanceof ConfigError) fail(error.message);
+      throw error;
+    }
     interrupts = handleInterrupts(session, say);
     announce(provider, model, cwd);
   }
