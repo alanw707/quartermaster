@@ -254,9 +254,12 @@ export class Session {
     this.skills = commands.skills;
     // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
     this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
+    // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
+    // one may have recorded them, and only its recorded definitions are sent.
+    const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
     const available = undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
-      { on: recorded ? allOn : settings.tools, shell, memory: this.memory },
+      { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
@@ -924,8 +927,12 @@ export class Session {
     void this.extensions.cleanup();
   }
 
-  /** The recall note for a developer message; none when the index fails, which must not stop the turn. */
+  /**
+   * The recall note for a developer message; none when the index fails, which must not stop the turn,
+   * and none in a session sent without memory_get (ADR-0016): the note tells the model to call it.
+   */
   private recall(text: string) {
+    if (!this.tools.some((tool) => tool.name === "memory_get")) return undefined;
     try {
       return this.memory.recall(text);
     } catch {

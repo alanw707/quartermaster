@@ -5,7 +5,7 @@ import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from
 import { walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
-  path: Type.Optional(Type.String({ description: "The folder to list, relative to the session's folder. Defaults to the session's folder itself." })),
+  path: Type.Optional(Type.String({ description: "Default: the session's folder." })),
 });
 
 export function lsTool(context: ToolContext): UndescribedTool<typeof parameters> {

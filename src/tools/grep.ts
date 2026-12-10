@@ -4,11 +4,11 @@ import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from
 import { globMatcher, walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
-  pattern: Type.String({ description: "The regular expression to search for, in JavaScript syntax. Matched against each line." }),
-  path: Type.Optional(Type.String({ description: "A file or folder to search, relative to the session's folder. Defaults to the whole folder." })),
-  glob: Type.Optional(Type.String({ description: "Only search files whose path matches this glob, such as *.ts or src/**/*.md. A glob without / matches file names at any depth." })),
-  ignoreCase: Type.Optional(Type.Boolean({ description: "Match without regard to case. Defaults to false." })),
-  context: Type.Optional(Type.Integer({ minimum: 0, maximum: 20, description: "Lines to show before and after each match. Defaults to 0." })),
+  pattern: Type.String(),
+  path: Type.Optional(Type.String({ description: "A file or folder. Default: the session's folder." })),
+  glob: Type.Optional(Type.String({ description: "Only files matching it, such as *.ts." })),
+  ignoreCase: Type.Optional(Type.Boolean()),
+  context: Type.Optional(Type.Integer({ minimum: 0, maximum: 20, description: "Lines around each match." })),
 });
 
 /** Files larger than this are not searched. */

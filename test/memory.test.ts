@@ -83,7 +83,7 @@ test("{{memory}} lists the memories, the project's first, then the pinned bodies
   const system = systemOf(fake.requests[0]!);
   expect(system).toContain(
     [
-      "Memories (lasting facts from earlier sessions; read one whole with memory_get):",
+      "Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.",
       "- fake-provider-is-the-only-seam-1d2e3f [project] The fake provider is the only seam for provider tests",
       "- frozen-lockfile-in-a-fresh-worktree-4a5b6c [mistake] Run bun install --frozen-lockfile in a fresh worktree before testing",
       "- quartermaster-is-a-bun-coding-agent-c1c2c3 [project] Quartermaster is a Bun and TypeScript coding agent",
@@ -133,7 +133,9 @@ test("with no memories the system prompt has no memory part, and no note is reca
 
   const system = systemOf(fake.requests[0]!);
   expect(system).not.toContain("Memories (");
-  expect(system.endsWith("read a memory whole with memory_get; notes before a message list memories that may bear on it.")).toBe(true);
+  // Nor the memory tools, or the line on them (ADR-0016): there is nothing for them to find.
+  expect(system).not.toContain("memory_search");
+  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).not.toContain("memory_search");
   const events = records()[0]!;
   expect(start(events).memory).toEqual({ index: [], pinned: [] });
   expect(recallNotes(events)).toEqual([]);

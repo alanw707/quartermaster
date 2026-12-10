@@ -1,1 +1,1 @@
-Find files and folders in the session's folder whose path matches a glob. Returns paths relative to the session's folder, sorted, folders ending in /. Skips what .gitignore ignores and the .git folder.
+Find files and folders by glob; a glob without / matches names at any depth. Returns paths, sorted, folders ending in /. Skips .gitignore'd files and .git.

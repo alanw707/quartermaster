@@ -64,7 +64,7 @@ export function memoryPromptText(docs: readonly IndexedDoc[]): { text: string; r
     pinned.push(ref(doc));
   }
 
-  let text = `Memories (lasting facts from earlier sessions; read one whole with memory_get):\n${lines.join("\n")}`;
+  let text = `Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.\n${lines.join("\n")}`;
   if (bodies.length > 0) text += `\n\nPinned memories:\n\n${bodies.join("\n\n")}`;
   return { text, recorded: { index, pinned } };
 }
@@ -136,6 +136,16 @@ export class SessionMemory {
     const prompt = memoryPromptText(this.withIndex((index) => index.listed(this.cwd, now)));
     for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
     return prompt;
+  }
+
+  /**
+   * Whether there is anything for the memory tools to find at start: a memory
+   * this session may see, or a Handoff of a session in this folder. Without
+   * either, a new session is sent no memory tools (ADR-0016).
+   */
+  exists(now?: Date): boolean {
+    if (!this.usable) return false;
+    return this.withIndex((index) => index.listed(this.cwd, now).length > 0 || index.hasHandoffs(this.cwd));
   }
 
   /**

@@ -74,7 +74,7 @@ test("extensions load from the user's folder then the project's; a project's rep
 
   // Their tools, the async factory's included, sit behind the lookup (ticket 02), which names each extension.
   const tools = fake.requests[0]!.json.tools.map((t: any) => t.name);
-  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "tasks", "tool_search", "use_tool"]);
+  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "tool_search", "use_tool"]);
   expect(fake.requests[0]!.json.tools.find((t: any) => t.name === "tool_search").description).toContain("greet (1 tool): greet\nlater (1 tool): later_tool");
   expect(recorded.tools.map((t: any) => t.name)).toEqual(tools);
 }, 30_000);

@@ -18,7 +18,10 @@ export type { MemoryHost } from "./memory.ts";
 export { Gitignore, matchRules, parseGitignore, type GitignoreRule } from "./gitignore.ts";
 export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
 
-/** What chooses a session's tools: which are on (the `tools` setting), and the shell the shell tool runs. */
+/**
+ * What chooses a session's tools: which are on (the `tools` setting), the shell the shell tool runs,
+ * and the session's memory when it has any: without it the memory tools are not sent (ADR-0016).
+ */
 export type ToolChoices = { on: Record<ToolName, boolean>; shell: ShellChoice; memory?: MemoryHost };
 
 /**
@@ -38,8 +41,9 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
     find: () => findTool(context),
     ls: () => lsTool(context),
   };
-  // The memory tools are core (ADR-0015): sent in every session, after the built-ins, whatever `tools` says.
-  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), memorySearchTool(choices.memory), memoryGetTool(choices.memory)];
+  // The memory tools are core (ADR-0015): sent after the built-ins, whatever `tools` says, in a session given memory (ADR-0016).
+  const memory = choices.memory ? [memorySearchTool(choices.memory), memoryGetTool(choices.memory)] : [];
+  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), ...memory];
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */
