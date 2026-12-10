@@ -15,6 +15,8 @@ import builtinShell from "../prompts/tools/shell.md" with { type: "text" };
 import builtinGrep from "../prompts/tools/grep.md" with { type: "text" };
 import builtinFind from "../prompts/tools/find.md" with { type: "text" };
 import builtinLs from "../prompts/tools/ls.md" with { type: "text" };
+import builtinMemorySearch from "../prompts/tools/memory_search.md" with { type: "text" };
+import builtinMemoryGet from "../prompts/tools/memory_get.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -44,6 +46,8 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/grep.md": builtinGrep,
   "tools/find.md": builtinFind,
   "tools/ls.md": builtinLs,
+  "tools/memory_search.md": builtinMemorySearch,
+  "tools/memory_get.md": builtinMemoryGet,
 };
 
 /** The source recorded for a built-in text. */
@@ -224,7 +228,7 @@ export function environmentOf(cwd: string, shell: string, now = new Date()): Env
 // ------------------------------------------------------------ placeholders
 
 /** The placeholders `SYSTEM.md` and `APPEND_SYSTEM.md` may use. */
-export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions", "skills"] as const;
+export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions", "skills", "memory"] as const;
 /** The placeholders a tool description (`tools/<name>.md`) may use: the environment facts, without the instructions. */
 export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch"] as const;
 /** The placeholders `HANDOFF-RULES.md` may use. */
@@ -240,7 +244,14 @@ const PLACEHOLDER = /\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g;
  */
 export function fillPlaceholders(template: string, values: Readonly<Record<string, string>>, unknown?: (placeholder: string) => void): string {
   const lines: string[] = [];
+  // A line left out between two blank lines takes one of them with it, so no double gap is left.
+  let gapOpen = false;
   for (const line of template.split("\n")) {
+    if (gapOpen && line === "") {
+      gapOpen = false;
+      continue;
+    }
+    gapOpen = false;
     let known = 0;
     let empty = 0;
     let strangers = 0;
@@ -254,7 +265,10 @@ export function fillPlaceholders(template: string, values: Readonly<Record<strin
       if (values[name] === "") empty++;
       return values[name]!;
     });
-    if (known > 0 && empty === known && strangers === 0) continue;
+    if (known > 0 && empty === known && strangers === 0) {
+      gapOpen = lines.length > 0 && lines.at(-1) === "";
+      continue;
+    }
     lines.push(filled);
   }
   return lines.join("\n");
@@ -318,6 +332,8 @@ export type SessionPromptOptions = {
   /** The skills found at start, when the caller has found them already (the runner does, for `read`); otherwise found here. */
   skills?: FoundSkills;
   now?: Date;
+  /** What `{{memory}}` stands for (memory/session.ts); empty when left out. */
+  memory?: string;
 };
 
 /**
@@ -336,7 +352,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const environment = environmentOf(cwd, options.shell, options.now);
   const found = options.skills ?? discoverSkills(cwd);
 
-  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions), skills: skillsText(found.skills) };
+  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions), skills: skillsText(found.skills), memory: options.memory ?? "" };
   const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
   const systemPrompt = filled.join("\n\n");
   const toolDescriptions = Object.fromEntries(

@@ -46,6 +46,8 @@ export type Settings = {
   search: { gitignore: boolean };
   warnings: WarningSettings;
   handoff: HandoffSettings;
+  /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
+  memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
   extensions: { off: string[] };
 };
@@ -59,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
+  memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
 };
@@ -77,6 +80,7 @@ const share = (off: string): Check => (v) =>
     ? undefined
     : `is not a share above 0 and at most 1, such as 0.8 for 80%, or null for ${off}`;
 const boolean: Check = (v) => (typeof v === "boolean" ? undefined : "is not true or false");
+const positiveInteger: Check = (v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3");
 const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
@@ -101,8 +105,11 @@ const SCHEMA = {
   handoff: {
     contextShare: share("off"),
     autoContinue: boolean,
-    autoContinueLimit: (v) =>
-      typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3",
+    autoContinueLimit: positiveInteger,
+  },
+  memory: {
+    recall: boolean,
+    recallCount: positiveInteger,
   },
   extensions: {
     off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),

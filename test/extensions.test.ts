@@ -72,7 +72,7 @@ test("extensions load from the user's folder then the project's; a project's rep
 
   // Their tools come after the built-ins, the async factory's included, with their own descriptions.
   const tools = fake.requests[0]!.json.tools.map((t: any) => t.name);
-  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "greet", "later_tool"]);
+  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "greet", "later_tool"]);
   expect(fake.requests[0]!.json.tools.find((t: any) => t.name === "greet").description).toBe("Greet someone by name.");
   expect(recorded.tools.map((t: any) => t.name)).toEqual(tools);
 }, 30_000);

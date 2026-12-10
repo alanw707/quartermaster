@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
 import { ConfigError, loadSettings } from "./settings.ts";
+import { SessionMemory } from "./memory/session.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
 
 /**
@@ -69,7 +70,10 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
     throw new ConfigError(file, `has a "shell" that ${GIT_BASH_NOT_FOUND}`);
   }
   const available = undescribedTools({ cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore }, { on: settings.tools, shell });
-  const prompts = sessionPrompts({ cwd, shell: shell.label, tools: available.map((tool) => tool.name), ...(now ? { now } : {}) });
+  // `{{memory}}` as a session starting now would have it.
+  const memory = new SessionMemory({ cwd, ...settings.memory });
+  const memoryText = memory.start(now).text;
+  const prompts = sessionPrompts({ cwd, shell: shell.label, tools: available.map((tool) => tool.name), memory: memoryText, ...(now ? { now } : {}) });
   const tools = toolDefinitions(describeTools(available, (name) => prompts.toolDescriptions[name]!));
   return {
     cwd,
@@ -83,7 +87,7 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
     toolSources: Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])),
     files: promptFiles(cwd),
     projectFiles: [...loaded.projectFiles, ...prompts.projectFiles],
-    notices: [...loaded.notices, ...prompts.notices],
+    notices: [...loaded.notices, ...prompts.notices, ...memory.notices],
   };
 }
 

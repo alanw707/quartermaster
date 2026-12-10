@@ -33,6 +33,7 @@ import { CannotContinue, continueSession } from "./continue.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
+import { MemoryIndex } from "./memory/index.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -59,6 +60,8 @@ const USAGE = `qm, the Quartermaster command line
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
+  qm memory reindex                        rebuild the memory index (QM_HOME's index.db) from the memory files and
+                                           session records, for the current folder's project
 `;
 
 /** The line `qm run` prints when a session starts at the yolo level. */
@@ -136,6 +139,7 @@ async function run(args: string[]) {
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
     for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
     for (const notice of session.skillNotices) console.error(`qm: ${notice}`);
+    for (const notice of session.memory.notices) console.error(`qm: ${notice}`);
     if (session.permissionLevel === "yolo") console.error(YOLO_WARNING);
     if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
@@ -432,6 +436,15 @@ switch (command) {
   case "sessions":
     process.stdout.write(listSessions());
     break;
+  case "memory": {
+    if (rest.length !== 1 || rest[0] !== "reindex") fail("usage: qm memory reindex");
+    const index = new MemoryIndex();
+    const { notices, memories, handoffs } = index.rebuild(process.cwd());
+    index.close();
+    for (const notice of notices) console.error(`qm: ${notice}`);
+    console.log(`Memory index rebuilt: ${memories} ${memories === 1 ? "memory" : "memories"} and ${handoffs} ${handoffs === 1 ? "Handoff" : "Handoffs"} for ${process.cwd()}.`);
+    break;
+  }
   case "cost":
     try {
       const chain = rest.includes("--chain");
