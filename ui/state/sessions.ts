@@ -16,6 +16,8 @@ import { api, post, stream } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
+import type { Prompt } from "../components/permission-prompt.tsx";
+import type { PreviousContent } from "../components/tool-card.tsx";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -23,11 +25,12 @@ export type LiveEntry =
   | { kind: "exchange"; item: any }
   /** A reply streaming: its text grows as pieces arrive. */
   | { kind: "reply"; text: Signal<string> }
-  | { kind: "tool"; name: string; arguments: unknown }
+  /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
+  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
   | { kind: "line"; cls: string; text: string }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
-  | { kind: "prompt"; toolCallId: string; description: string; waiting: Signal<boolean> }
+  | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
 
@@ -112,11 +115,12 @@ export class LiveSession {
     this.add({ kind: "reply", text: this.reply });
   }
 
-  private ask(prompt: { toolCallId: string; description: string }): void {
+  private ask(prompt: Prompt): void {
     if (this.waiting.has(prompt.toolCallId)) return;
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
-    this.add({ kind: "prompt", toolCallId: prompt.toolCallId, description: prompt.description, waiting });
+    const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
+    this.add({ kind: "prompt", prompt: { toolCallId, name, description, arguments: args, previous, proposal }, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {
@@ -154,12 +158,14 @@ export class LiveSession {
         this.reply!.value += event.text;
         return;
       case "tool_call":
-        return this.add({ kind: "tool", name: event.name, arguments: event.arguments });
+        return this.add({ kind: "tool", toolCallId: event.toolCallId, name: event.name, arguments: event.arguments, previous: event.previous });
       case "permission_asked":
         return this.ask(event);
       case "tool_result":
         return this.add({ kind: "exchange", item: { ...event, kind: "tool_result" } });
       case "permission_decided":
+        // A read-only tool's decision (ticket 04) says nothing the card does not.
+        if (event.how === "read_only") return;
         // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
         return this.line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.by})`);
       case "retry":
@@ -232,11 +238,17 @@ export class LiveSession {
     }
   }
 
-  async answer(toolCallId: string, answer: "allow" | "deny"): Promise<void> {
+  /**
+   * Answer a prompt. "always" also saves a rule (ticket 04): `prefix` is a shell rule's
+   * prefix, the core's proposal when not given. Returns why the core refused, if it did.
+   */
+  async answer(toolCallId: string, answer: "allow" | "deny" | "always", prefix?: string): Promise<string | undefined> {
     try {
-      await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer });
+      await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer, ...(prefix !== undefined ? { prefix } : {}) });
+      return undefined;
     } catch (error) {
       this.say(error);
+      return messageOf(error);
     }
   }
 

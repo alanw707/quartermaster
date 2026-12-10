@@ -10,6 +10,7 @@ import {
   type StartFromHandoff,
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
+import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 import { continueSession } from "../continue.ts";
@@ -98,7 +99,7 @@ export class NoDraftingFailure extends Error {}
 export type PermissionAnswer = "allow" | "deny" | "always";
 
 /** A permission prompt waiting for the developer's answer. */
-export type PendingPrompt = { toolCallId: string; name: string; description: string };
+export type PendingPrompt = { toolCallId: string; name: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
@@ -153,7 +154,14 @@ export class LiveSession {
       onEvent: (event) => {
         if (event.type === "permission_asked") {
           this.asked.add(event.toolCallId);
-          this.prompt = { toolCallId: event.toolCallId, name: event.name, description: event.description, arguments: event.arguments };
+          this.prompt = {
+            toolCallId: event.toolCallId,
+            name: event.name,
+            description: event.description,
+            arguments: event.arguments,
+            ...(event.previous !== undefined ? { previous: event.previous } : {}),
+            ...(event.proposal !== undefined ? { proposal: event.proposal } : {}),
+          };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         this.broadcast(event);
@@ -179,8 +187,17 @@ export class LiveSession {
   /** The permission prompt waiting for an answer, if any. */
   get pendingPrompt(): PendingPrompt | undefined {
     if (!this.prompt) return undefined;
-    const { toolCallId, name, description } = this.prompt;
-    return { toolCallId, name, description };
+    // The page shows a write's or an edit's prompt as a diff, so it needs the arguments and the file as it was;
+    // for a shell call, the prefix "always" proposes.
+    const { toolCallId, name, description, arguments: args, previous, proposal } = this.prompt;
+    return {
+      toolCallId,
+      name,
+      description,
+      arguments: args,
+      ...(previous !== undefined ? { previous } : {}),
+      ...(proposal !== undefined ? { proposal } : {}),
+    };
   }
 
   /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */

@@ -3,6 +3,7 @@ import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
+import type { PreviousContent } from "./tools/previous.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -18,7 +19,8 @@ export type ExchangeItem = { time: string } & (
   | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
-  | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown }
+  /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. */
+  | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
   | { kind: "permission"; toolCallId: string; name: string; decision: string; by: string; how?: string; rules?: unknown; saved?: unknown }
   | { kind: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }
@@ -72,7 +74,14 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         break;
       }
       case "tool_call":
-        items.push({ time, kind: "tool_call", toolCallId: String(event.toolCallId), name: String(event.name), arguments: event.arguments });
+        items.push({
+          time,
+          kind: "tool_call",
+          toolCallId: String(event.toolCallId),
+          name: String(event.name),
+          arguments: event.arguments,
+          ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
+        });
         break;
       case "permission":
         items.push({

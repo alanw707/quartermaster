@@ -138,6 +138,8 @@ test("a tool call at allow-edits writes the file, with the call and the level's 
   expect(shown).toEqual([
     {
       type: "tool_call", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
+      // new.txt did not exist (ticket 09).
+      previous: null,
       cli: { out: '\n[write] {"path":"new.txt","content":"fresh\\n"}\n', err: "" },
     },
     { type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "level", how: "level", cli: { out: "", err: "" } },
@@ -430,11 +432,19 @@ test("a write asked about is allowed from the app: the prompt carries the CLI's 
   expect(asked).toEqual({
     type: "permission_asked", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
     description: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | ",
+    previous: null,
     cli: { out: "Permission needed to write new.txt (6 characters):\n  | fresh\n  | \nAllow? [y]es · [n]o · [a]lways ", err: "" },
   });
   // A prompt waiting is part of the session as it stands, for a page opened after it was asked.
   const reopened = await (await stream(id)).until((e) => e.type === "stream_opened");
-  expect(reopened.session.permission).toEqual({ toolCallId: "toolu_w1", name: "write", description: asked.description });
+  // With what the page needs to show it as a diff (ticket 09).
+  expect(reopened.session.permission).toEqual({
+    toolCallId: "toolu_w1",
+    name: "write",
+    description: asked.description,
+    arguments: { path: "new.txt", content: "fresh\n" },
+    previous: null,
+  });
 
   const answered = await answer(id, "toolu_w1", "allow");
   expect(answered.status).toBe(200);

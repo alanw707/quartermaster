@@ -95,3 +95,50 @@ caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
 .item.user.quartermaster { border-color: #64748b; }
 #handoff-panel textarea { width: 100%; max-width: 60rem; }
 #handoff-panel .field:has(textarea) label { display: block; }
+
+/* Ticket 09: replies as markdown, tool calls as cards, diffs. */
+:root { --code-bg: #8881; --add-bg: #10b98126; --del-bg: #ef444426; --kw: #a626a4; --str: #50a14f; --num: #986801; --com: #8a8f98; --fn: #4078f2; --typ: #c18401; }
+@media (prefers-color-scheme: dark) { :root { --kw: #c678dd; --str: #98c379; --num: #d19a66; --com: #7f848e; --fn: #61afef; --typ: #e5c07b; } }
+.markdown > :first-child { margin-top: 0.2rem; }
+.markdown > :last-child { margin-bottom: 0.2rem; }
+.markdown p, .markdown ul, .markdown ol, .markdown blockquote, .markdown table { margin: 0.4rem 0; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 0.6rem 0 0.3rem; font-size: 1em; }
+.markdown h1 { font-size: 1.25em; }
+.markdown h2 { font-size: 1.12em; }
+.markdown blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 0.6rem; color: var(--muted); }
+.markdown code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; background: var(--code-bg); padding: 0 0.2em; border-radius: 3px; }
+.markdown pre { background: var(--code-bg); padding: 0.5rem 0.7rem; border-radius: 4px; white-space: pre; overflow-x: auto; }
+.markdown pre code { background: none; padding: 0; font-size: inherit; }
+.markdown th, .markdown td { white-space: normal; }
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-literal { color: var(--kw); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-tag { color: var(--str); }
+.hljs-number, .hljs-symbol, .hljs-variable, .hljs-template-variable { color: var(--num); }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--com); font-style: italic; }
+.hljs-title, .hljs-section, .hljs-name { color: var(--fn); }
+.hljs-type, .hljs-title.class_, .hljs-attr, .hljs-attribute, .hljs-params { color: var(--typ); }
+.hljs-deletion { color: var(--bad); }
+
+.card > summary { cursor: pointer; display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
+.card .tool-name { font-weight: 600; color: #a855f7; }
+.card .subject { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.card .status { color: var(--muted); font-size: 0.9em; }
+.card.failed { border-color: var(--bad); }
+.card.failed .status { color: var(--bad); }
+.card pre.command::before { content: "$ "; color: var(--muted); }
+.card pre.output, .card pre.arguments, .card pre.written { max-height: 20rem; overflow: auto; background: var(--code-bg); padding: 0.3rem 0.5rem; }
+.result > summary { cursor: pointer; color: var(--muted); font-size: 0.9em; }
+.result.failed > summary { color: var(--bad); }
+.result pre { max-height: 30rem; overflow: auto; }
+.note { color: var(--muted); font-size: 0.9em; margin: 0.25rem 0; }
+
+table.diff { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; margin: 0.3rem 0; width: 100%; max-width: 60rem; display: block; max-height: 30rem; overflow: auto; }
+table.diff td { border: none; padding: 0 0.4rem; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
+table.diff td.ln { color: var(--muted); text-align: right; user-select: none; }
+table.diff td.mark { user-select: none; width: 1ch; }
+table.diff td.code { width: 100%; }
+table.diff tr.add { background: var(--add-bg); }
+table.diff tr.del { background: var(--del-bg); }
+table.diff tr.fold td { color: var(--muted); font-style: italic; }
+
+.item.continued { border: none; display: flex; align-items: center; gap: 0.6rem; color: var(--muted); font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.05em; }
+.item.continued::before, .item.continued::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }

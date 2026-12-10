@@ -38,6 +38,8 @@ const STATIC: Record<string, { body: string; type: string }> = {
   "/index.html": { body: PAGE.html, type: "text/html; charset=utf-8" },
   "/app.js": { body: PAGE.js, type: "text/javascript; charset=utf-8" },
   "/style.css": { body: PAGE.css, type: "text/css; charset=utf-8" },
+  // The parts of the page loaded on demand, such as the highlighter's languages (ticket 09).
+  ...Object.fromEntries(Object.entries(PAGE.chunks).map(([path, body]) => [`/${path}`, { body, type: "text/javascript; charset=utf-8" }])),
 };
 
 export type ServeOptions = {

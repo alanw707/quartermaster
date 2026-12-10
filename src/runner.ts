@@ -7,9 +7,10 @@ import { newSessionId, SessionRecord, type SessionEvent } from "./record.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
-import { loadRules, ruleBook } from "./permission-rules.ts";
+import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
 import { TOOL_NAMES, type ToolName } from "./settings.ts";
+import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
@@ -126,6 +127,8 @@ export class Session {
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
   private phase: TurnPhase = { during: "reply" };
+  /** What the file of the `write` call being run held before it, for its prompt (see tools/previous.ts). */
+  private previous: { toolCallId: string; content: PreviousContent } | undefined;
   private endReason: EndReason | undefined;
   /** Whether Ctrl+C stopped the last turn that ran. */
   private interruptedLast = false;
@@ -281,7 +284,12 @@ export class Session {
   private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
     // A call reached after Ctrl+C does not run, and nobody is asked about it.
     if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
-    const ask = (description: string) => this.emit({ type: "permission_asked", toolCallId, name, arguments: args, description });
+    const previous = this.previous?.toolCallId === toolCallId ? { previous: this.previous.content } : {};
+    // For a shell call, the prefix "always" would save, so the app can offer it to confirm or edit.
+    const command = (args as { command?: unknown } | undefined)?.command;
+    const proposal = name === "shell" && typeof command === "string" ? { proposal: proposePrefix(command) } : {};
+    const ask = (description: string) =>
+      this.emit({ type: "permission_asked", toolCallId, name, arguments: args, description, ...previous, ...proposal });
     this.phase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
       this.emit({ type: "permission_prefix_asked", toolCallId, name, proposal, ...(problem ? { problem } : {}) });
@@ -340,8 +348,12 @@ export class Session {
       }
       if (event.type === "tool_execution_start") {
         // Recorded before the tool runs: the loop awaits this before executing.
-        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, arguments: event.args });
-        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, arguments: event.args });
+        // A write's file as it was, for the app's diff: never part of a message, so never sent (ADR-0003).
+        const content = previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
+        this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
+        const previous = content === undefined ? {} : { previous: content };
+        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, arguments: event.args, ...previous });
+        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, arguments: event.args, ...previous });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
       if (event.type === "tool_execution_end") {

@@ -244,12 +244,12 @@ test("a write asked about in a session from the app is allowed from the page, an
   const live = page.locator("#live");
   await live.getByText("Permission needed to write from-page.txt (8 characters):").waitFor();
   expect(await page.getByRole("button", { name: "Interrupt" }).isEnabled()).toBe(true);
-  await page.getByRole("button", { name: "Allow" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   await live.getByText("File written.").waitFor();
   expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
   expect(await live.textContent()).toContain("write: allowed (by user)");
-  expect(await page.getByRole("button", { name: "Allow" }).count()).toBe(0);
+  expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   await page.getByRole("button", { name: "Interrupt" }).and(page.locator(":disabled")).waitFor();
   expect(readFileSync(join(box.work, "from-page.txt"), "utf8")).toBe("allowed\n");
 }, 30_000);
