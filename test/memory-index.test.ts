@@ -42,6 +42,11 @@ const memoryText = (description: string, fields: Record<string, string> = {}, bo
     .filter(([key]) => key !== "type")
     .map(([key, value]) => `${key}: ${value}\n`)
     .join("")}---\n${body}\n`;
+/** A `memory_get` call and its result, as a record holds them. */
+const get = (callId: string, id: string, time: string, isError: boolean) => [
+  { time, type: "tool_call", toolCallId: callId, name: "memory_get", arguments: { id } },
+  { time, type: "tool_result", message: { role: "toolResult", toolCallId: callId, toolName: "memory_get", content: [], isError } },
+];
 /** A session record holding a session_start and the given events, as the index reads records. */
 function record(name: string, cwd: string, events: Record<string, unknown>[]) {
   const lines = [{ seq: 0, time: new Date().toISOString(), type: "session_start", sessionId: name, cwd }, ...events.map((e, i) => ({ seq: i + 1, ...e }))];
@@ -133,11 +138,12 @@ test("ranking: description outweighs body, rarer words outweigh common ones, and
   const old = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString();
   record("20261201-000000-aaaaaa", work, [
     { time: recent, type: "user_message", by: "memory", memories: [{ id: "twin-b-444444", path: "p", hash: "h" }] },
-    { time: recent, type: "tool_call", name: "memory_get", arguments: { id: "twin-b-444444" } },
+    ...get("b1", "twin-b-444444", recent, false),
+    // A read that failed does not count.
+    ...get("a0", "twin-a-333333", recent, true),
     // Uses older than 90 days do not count.
-    { time: old, type: "tool_call", name: "memory_get", arguments: { id: "twin-a-333333" } },
-    { time: old, type: "tool_call", name: "memory_get", arguments: { id: "twin-a-333333" } },
-    { time: old, type: "tool_call", name: "memory_get", arguments: { id: "twin-a-333333" } },
+    ...get("a1", "twin-a-333333", old, false),
+    ...get("a2", "twin-a-333333", old, false),
   ]);
   index.refresh(work);
   const [first, second] = index.search("gizmo", { cwd: work });
@@ -205,7 +211,9 @@ test("a continued session has seen what its record shows: pinned at start, recal
     earlier: [
       { seq: 0, time: "", type: "session_start", memory: { index: [], pinned: [{ id: "windows-paths-in-shell-commands-7c9d01", path: "", hash: "" }] } },
       { seq: 1, time: "", type: "user_message", by: "memory", memories: [{ id: "frozen-lockfile-in-a-fresh-worktree-4a5b6c", path: "", hash: "" }] },
-      { seq: 2, time: "", type: "tool_call", name: "memory_get", arguments: { id: "fake-provider-is-the-only-seam-1d2e3f" } },
+      ...get("c1", "fake-provider-is-the-only-seam-1d2e3f", "", false).map((e, i) => ({ seq: 2 + i, ...e })),
+      // A read that failed has not seen it.
+      ...get("c2", "prefers-bun-for-scripts-and-tests-3f1a2b", "", true).map((e, i) => ({ seq: 4 + i, ...e })),
     ],
   });
   expect(memory.recall("windows shell paths")).toBeUndefined();

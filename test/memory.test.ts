@@ -5,6 +5,8 @@ import { type SessionEvent } from "../src/record.ts";
 import { rebuildRequest, requestEvents, sha256 } from "../src/requests.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
+import { MemoryIndex } from "../src/memory/index.ts";
+import { RECALL_THRESHOLD } from "../src/memory/session.ts";
 
 /**
  * Memory (milestone five, ticket 09, ADR-0015) through `qm run` over pipes
@@ -201,6 +203,12 @@ test("a developer message gets one recall note before it: the best unseen matche
 
 test("a pinned memory is seen from the start and never recalled", async () => {
   copyFixtures();
+  // The message matches the pinned British English memory well above the threshold (memory-index.test.ts searches it).
+  const index = new MemoryIndex(box.home);
+  index.refresh(box.work);
+  expect(index.search("fix the colour of the button", { cwd: box.work })[0]).toMatchObject({ id: "answers-in-british-english-b2e4f6", relevance: expect.any(Number) });
+  expect(index.search("fix the colour of the button", { cwd: box.work })[0]!.relevance).toBeGreaterThan(RECALL_THRESHOLD);
+  index.close();
   fake.script({ chunks: ["Done."] });
 
   await box.run(RUN, "fix the colour of the button\n", env);

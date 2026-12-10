@@ -129,7 +129,8 @@ export class SessionMemory {
     if (!this.index || !this.options.recall || this.options.recallCount < 1) return undefined;
     const matches = this.index
       .search(text, { cwd: this.cwd, kind: "memory", limit: 50, ...(now ? { now } : {}) })
-      .filter((match) => match.score >= RECALL_THRESHOLD && !this.seen.has(match.id))
+      // Eligibility is relevance alone; strength only orders what is eligible.
+      .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
       .slice(0, this.options.recallCount);
     if (matches.length === 0) return undefined;
     for (const match of matches) this.seen.add(match.id);
@@ -158,6 +159,8 @@ export class SessionMemory {
 /** The memories a record shows its session has seen: pinned at start, recalled, or fetched. */
 export function seenIn(events: readonly SessionEvent[]): string[] {
   const seen: string[] = [];
+  // A `memory_get` counts once its result says it read the memory.
+  const gets = new Map<unknown, string>();
   for (const event of events) {
     if (event.type === "session_start") {
       const memory = event.memory as StartMemory | undefined;
@@ -166,7 +169,11 @@ export function seenIn(events: readonly SessionEvent[]): string[] {
       for (const memory of event.memories as MemoryRef[]) seen.push(memory.id);
     } else if (event.type === "tool_call" && event.name === "memory_get") {
       const id = (event.arguments as { id?: unknown } | undefined)?.id;
-      if (typeof id === "string") seen.push(id);
+      if (typeof id === "string") gets.set(event.toolCallId, id);
+    } else if (event.type === "tool_result") {
+      const message = event.message as { toolCallId?: unknown; toolName?: unknown; isError?: unknown } | undefined;
+      const id = message?.toolName === "memory_get" && message.isError === false ? gets.get(message.toolCallId) : undefined;
+      if (id) seen.push(id);
     }
   }
   return seen;

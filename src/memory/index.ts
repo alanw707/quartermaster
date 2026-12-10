@@ -50,7 +50,9 @@ export type IndexedDoc = {
 };
 
 export type Match = IndexedDoc & {
-  /** BM25 relevance, nudged by strength; higher is better. Rounded to two places. */
+  /** BM25 relevance alone; higher is better. The recall threshold is judged on it. */
+  relevance: number;
+  /** BM25 relevance, nudged by strength: what matches are ordered by. Rounded to two places. */
   score: number;
 };
 
@@ -117,6 +119,9 @@ export function nudged(relevance: number, strength: number): number {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
+/** Orders the project's memories before the user's. */
+const projectFirst = (x: IndexedDoc, y: IndexedDoc) => (x.layer === y.layer ? 0 : x.layer === "project" ? -1 : 1);
+
 export class MemoryIndex {
   private readonly db: Database;
   readonly home: string;
@@ -157,10 +162,13 @@ export class MemoryIndex {
     this.db.close();
   }
 
-  private ensureSchema(db = this.db): void {
-    const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
-    if (user_version === SCHEMA_VERSION) return;
+  /** Make the tables when the index is of another version, or always with `afresh`. */
+  private ensureSchema(db = this.db, afresh = false): void {
+    const current = () => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version === SCHEMA_VERSION;
+    if (!afresh && current()) return;
     db.transaction(() => {
+      // Checked again under the write lock: another session may have just made them.
+      if (!afresh && current()) return;
       for (const table of ["fts", "docs", "records", "hits"]) db.run(`DROP TABLE IF EXISTS ${table}`);
       db.run(`CREATE TABLE docs (
         rowid INTEGER PRIMARY KEY,
@@ -196,8 +204,7 @@ export class MemoryIndex {
 
   /** Throw the index away and build it again from the files and records, for a session in `cwd`. */
   rebuild(cwd: string): { notices: string[]; memories: number; handoffs: number } {
-    this.db.run("PRAGMA user_version = 0");
-    this.ensureSchema();
+    this.ensureSchema(this.db, true);
     const { notices } = this.refresh(cwd);
     // What a session in `cwd` can find: live memories, and Handoffs of sessions in that folder.
     const handoffs = (this.db.query("SELECT count(*) AS n FROM docs WHERE kind = 'handoff' AND scope = ?").get(pathKey(cwd)) as { n: number }).n;
@@ -209,7 +216,7 @@ export class MemoryIndex {
    * folder, the project's, and every session record. Returns a notice for each
    * memory file left out for bad frontmatter.
    */
-  refresh(cwd: string): { notices: string[]; bad: BadMemoryFile[] } {
+  refresh(cwd: string): { notices: string[] } {
     const dirs: [string, MemoryLayer][] = [
       [userMemoryDir(this.home), "user"],
       [projectMemoryDir(cwd), "project"],
@@ -226,16 +233,17 @@ export class MemoryIndex {
       const rows = this.db.query("SELECT path, problem FROM docs WHERE dir = ? AND problem IS NOT NULL ORDER BY path").all(pathKey(dir)) as BadMemoryFile[];
       bad.push(...rows);
     }
-    return { notices: bad.map(({ path, problem }) => `warning: the memory file ${path} ${problem}; it was left out.`), bad };
+    return { notices: bad.map(({ path, problem }) => `warning: the memory file ${path} ${problem}; it was left out.`) };
   }
 
   private refreshDir(dir: string, layer: MemoryLayer): void {
     const dirKey = pathKey(dir);
     const scope = layer === "user" ? USER_SCOPE : dirKey;
-    const known = new Map((this.db.query("SELECT * FROM docs WHERE dir = ?").all(dirKey) as DocRow[]).map((row) => [row.path, row]));
+    const known = new Map((this.db.query("SELECT * FROM docs WHERE dir = ?").all(dirKey) as DocRow[]).map((row) => [pathKey(row.path), row]));
     for (const file of memoryFilesIn(dir)) {
-      const row = known.get(file.path);
-      known.delete(file.path);
+      // By the path as Windows compares it: a session may name the same folder in other letter case.
+      const row = known.get(pathKey(file.path));
+      known.delete(pathKey(file.path));
       if (row && row.size === file.size && row.mtime === file.mtimeMs) continue;
       let text: string;
       try {
@@ -353,13 +361,16 @@ export class MemoryIndex {
     let sessionId = basename(path, ".jsonl");
     let cwd: string | undefined;
     const handoffs: { text: string; time: string }[] = [];
+    // A `memory_get` counts once its result says it read the memory: by call id, until then.
+    const gets = new Map<string, { id: string; time: string }>();
     // Only the lines that can matter are parsed: a record holds every request, and most lines are those.
     for (const line of text.split("\n")) {
       const start = line.startsWith('{"seq":') && line.includes('"type":"session_start"');
       const handoff = line.includes('"type":"handoff"');
       const recall = line.includes('"type":"user_message"') && line.includes('"by":"memory"');
       const get = line.includes('"type":"tool_call"') && line.includes('"name":"memory_get"');
-      if (!start && !handoff && !recall && !get) continue;
+      const got = line.includes('"type":"tool_result"') && line.includes('"toolName":"memory_get"');
+      if (!start && !handoff && !recall && !get && !got) continue;
       let event: Record<string, any>;
       try {
         event = JSON.parse(line);
@@ -375,7 +386,10 @@ export class MemoryIndex {
       } else if (event.type === "user_message" && event.by === "memory" && Array.isArray(event.memories)) {
         for (const memory of event.memories) if (typeof memory?.id === "string") this.addHit(path, memory.id, time);
       } else if (event.type === "tool_call" && event.name === "memory_get" && typeof event.arguments?.id === "string") {
-        this.addHit(path, event.arguments.id, time);
+        gets.set(String(event.toolCallId), { id: event.arguments.id, time });
+      } else if (event.type === "tool_result" && event.message?.toolName === "memory_get" && event.message.isError === false) {
+        const call = gets.get(String(event.message.toolCallId));
+        if (call) this.addHit(path, call.id, call.time);
       }
     }
     // A session hands off once; a continued one may again, and its latest Handoff is the one kept.
@@ -434,7 +448,7 @@ export class MemoryIndex {
     if (!query) return [];
     const kind = options.kind ?? "memory";
     const now = options.now ?? new Date();
-    const [a, b] = this.scopes(options.cwd, kind);
+    const [scopeA, scopeB] = this.scopes(options.cwd, kind);
     const rows = this.db
       .query(
         `SELECT docs.*, bm25(fts, ${WEIGHTS.join(", ")}) AS rank FROM fts JOIN docs ON docs.rowid = fts.rowid
@@ -442,14 +456,14 @@ export class MemoryIndex {
            AND (docs.expires IS NULL OR docs.expires >= ?)
          ORDER BY rank LIMIT 100`,
       )
-      .all(query, kind, a, b, localDay(now)) as (DocRow & { rank: number })[];
+      .all(query, kind, scopeA, scopeB, localDay(now)) as (DocRow & { rank: number })[];
     const strengths = this.strengths(now);
     return rows
       .map((row) => {
         const doc = this.toDoc(row, strengths);
-        return { ...doc, score: round(nudged(-row.rank, doc.strength)) };
+        return { ...doc, relevance: -row.rank, score: round(nudged(-row.rank, doc.strength)) };
       })
-      .sort((x, y) => y.score - x.score || (x.layer === y.layer ? 0 : x.layer === "project" ? -1 : 1) || x.id.localeCompare(y.id))
+      .sort((x, y) => y.score - x.score || projectFirst(x, y) || x.id.localeCompare(y.id))
       .slice(0, options.limit ?? 10);
   }
 
@@ -459,17 +473,17 @@ export class MemoryIndex {
    * by id. Superseded, expired and unreadable files are left out.
    */
   listed(cwd: string, now = new Date()): IndexedDoc[] {
-    const [a, b] = this.scopes(cwd, "memory");
+    const [user, project] = this.scopes(cwd, "memory");
     const rows = this.db
       .query(
         `SELECT * FROM docs WHERE kind = 'memory' AND scope IN (?, ?) AND problem IS NULL AND superseded_by IS NULL
            AND (expires IS NULL OR expires >= ?)`,
       )
-      .all(a, b, localDay(now)) as DocRow[];
+      .all(user, project, localDay(now)) as DocRow[];
     const strengths = this.strengths(now);
     return rows
       .map((row) => this.toDoc(row, strengths))
-      .sort((x, y) => (x.layer === y.layer ? 0 : x.layer === "project" ? -1 : 1) || y.strength - x.strength || x.id.localeCompare(y.id));
+      .sort((x, y) => projectFirst(x, y) || y.strength - x.strength || x.id.localeCompare(y.id));
   }
 
   /**

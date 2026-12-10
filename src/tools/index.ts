@@ -14,7 +14,7 @@ export { capResult, DEFAULT_TOOL_OUTPUT_CAP } from "./cap.ts";
 export type { ToolContext, UndescribedTool } from "./context.ts";
 export { chooseShell, GIT_BASH_NOT_FOUND, shellProgram, type ShellChoice } from "./shell.ts";
 export { findGitBash } from "./git-bash.ts";
-export { MEMORY_TOOL_NAMES, type MemoryHost } from "./memory.ts";
+export type { MemoryHost } from "./memory.ts";
 export { Gitignore, matchRules, parseGitignore, type GitignoreRule } from "./gitignore.ts";
 export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
 

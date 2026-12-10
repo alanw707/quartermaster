@@ -11,8 +11,6 @@ import type { SessionMemory } from "../memory/session.ts";
 /** What the memory tools read through: the session's memory. Without one (a prompt preview), calling them fails. */
 export type MemoryHost = Pick<SessionMemory, "search" | "get">;
 
-export const MEMORY_TOOL_NAMES = ["memory_search", "memory_get"] as const;
-
 const unavailable: MemoryHost = {
   search: () => {
     throw new Error("Memory is not available here.");

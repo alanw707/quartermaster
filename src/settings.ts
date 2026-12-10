@@ -76,6 +76,7 @@ const share = (off: string): Check => (v) =>
     ? undefined
     : `is not a share above 0 and at most 1, such as 0.8 for 80%, or null for ${off}`;
 const boolean: Check = (v) => (typeof v === "boolean" ? undefined : "is not true or false");
+const positiveInteger: Check = (v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3");
 const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
@@ -100,12 +101,11 @@ const SCHEMA = {
   handoff: {
     contextShare: share("off"),
     autoContinue: boolean,
-    autoContinueLimit: (v) =>
-      typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3",
+    autoContinueLimit: positiveInteger,
   },
   memory: {
     recall: boolean,
-    recallCount: (v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3"),
+    recallCount: positiveInteger,
   },
 } satisfies Schema;
 
