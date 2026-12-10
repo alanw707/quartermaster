@@ -366,6 +366,22 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 #queue .chip-remove:hover { color: inherit; background: var(--surface-hover); }
 #queue .chip-text { max-width: 30rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #queue input { font: inherit; width: 20rem; }
+
+/* The task list (milestone five, ticket 07): pinned at the top of the docked composer, collapsible, and in its tool card. */
+#tasks { max-width: 60rem; margin: 0 0 var(--s-2); padding: 0 0 var(--s-2); border-bottom: 1px solid var(--line); }
+#tasks .tasks-toggle { background: none; border: 0; padding: var(--s-1) 0; display: flex; align-items: baseline; gap: var(--s-2); width: 100%; text-align: left; min-width: 0; }
+#tasks .tasks-toggle::before { content: "▾"; color: var(--muted); font-size: var(--text-xs); }
+#tasks .tasks-toggle[aria-expanded="false"]::before { content: "▸"; }
+#tasks .tasks-title { font-weight: 600; font-size: var(--text-sm); }
+#tasks .tasks-progress, #tasks .tasks-current { color: var(--muted); font-size: var(--text-xs); }
+#tasks .tasks-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#tasks-items { max-height: 9.5rem; overflow: auto; }
+.tasks { list-style: none; margin: var(--s-1) 0; padding: 0; display: flex; flex-direction: column; gap: 0.125rem; font-size: var(--text-sm); }
+.task { display: flex; gap: var(--s-2); align-items: baseline; }
+.task-status { flex: 0 0 5.5rem; font-size: var(--text-xs); color: var(--muted); }
+.task.in_progress .task-status { color: var(--running); font-weight: 600; }
+.task.in_progress .task-content { font-weight: 600; }
+.task.done .task-content { color: var(--muted); text-decoration: line-through; }
 /* Dialogs (milestone five, ticket 04): a modal over the middle pane, and notifications as toasts. */
 .dialog-backdrop { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6)); }
 .dialog { background: var(--bg-raised); color: var(--text); border: 1px solid var(--raised-line); border-radius: 8px; padding: var(--s-4) var(--s-5); min-width: 20rem; max-width: 40rem; box-shadow: var(--shadow-raised); }

@@ -142,7 +142,7 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
   expect(preview.toolSources.write.layer).toBe("builtin");
   expect(preview.appendSystem.map((p: any) => p.layer)).toEqual(["user"]);
   expect(preview.instructions.at(-1)).toEqual({ path: join(box.work, "AGENTS.md"), layer: "folder" });
-  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls", "memory_search", "memory_get"]);
+  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls", "memory_search", "memory_get", "tasks"]);
   expect(preview.projectFiles).toEqual([".quartermaster/config.json", ".quartermaster/prompts/SYSTEM.md"]);
 
   // A session started in that folder, and its first request as the provider received it.
@@ -276,10 +276,11 @@ test("with extensions, skills, memory and MCP, the preview still equals the firs
   // The tool set as a session makes it: the built-ins, the core extension tool, then the lookup's two.
   expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "tally_count", "tool_search", "use_tool"]);
   expect(preview.toolSources.tally_count).toEqual({ name: "tally", source: join(box.home, "extensions", "tally.ts"), layer: "user" });
-  expect(preview.extensions.map((e: any) => [e.name, e.layer])).toEqual([["mcp", "builtin"], ["tally", "user"]]);
+  expect(preview.extensions.map((e: any) => [e.name, e.layer])).toEqual([["mcp", "builtin"], ["tasks", "builtin"], ["tally", "user"]]);
   // The catalogue's lines, each with its source.
   expect(preview.catalogue.sources).toEqual([
     { source: "fx", by: "mcp", tools: ["mcp__fx__echo"] },
+    { source: "tasks", by: "tasks", tools: ["tasks"] },
     { source: "tally", by: "tally", tools: ["tally_reset"] },
   ]);
   expect(preview.catalogue.late).toEqual([{ source: "later", by: "mcp" }]);

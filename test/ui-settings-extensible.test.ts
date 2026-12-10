@@ -102,7 +102,7 @@ test("Extensions: each with its source, tools and commands; the switches, worked
   const core_ = page.getByRole("switch", { name: "Send tally_count in full" });
   await core_.focus();
   await page.keyboard.press("Enter");
-  await fileHolds(projectConfig(), handEdit({ tools: { core: ["tally_count"] } }));
+  await fileHolds(projectConfig(), handEdit({ tools: { core: ["tasks", "tally_count"] } }));
   await tally.locator('tr[data-tool="tally_count"] .sent', { hasText: "in full (core)" }).waitFor();
 }, 30_000);
 

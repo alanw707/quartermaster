@@ -18,6 +18,7 @@ import { commandChoices, completingAt, fileChoices, type Choice, type Completing
 import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
+import { PinnedTasks } from "./task-list.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
 
@@ -182,6 +183,8 @@ export function Composer({ session }: { session: LiveSession }) {
         void session.submit();
       }}
     >
+      {/* The model's plan (ticket 07), pinned above what is queued and what is being written. */}
+      <PinnedTasks entries={session.entries.value} />
       <QueueChips session={session} />
       <Field label="Message">
         <textarea

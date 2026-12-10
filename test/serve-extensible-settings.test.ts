@@ -53,6 +53,7 @@ test("Extensions: each extension with its layer, on or off, its tools (core or l
   const view = await core.json(`/api/settings/extensions${q(box.work)}`);
   expect(view.extensions.map((e: any) => [e.name, e.layer, e.on])).toEqual([
     ["example", "builtin", false],
+    ["tasks", "builtin", true],
     ["tally", "user", true],
     ["greet", "project", true],
   ]);
@@ -79,19 +80,19 @@ test("Extensions: each extension with its layer, on or off, its tools (core or l
 
   // A tool sent in full, in the project's file.
   switched = await postJson("/api/settings/list", { key: "tools.core", name: "tally_count", included: true, layer: "project", cwd: box.work });
-  expect(switched).toMatchObject({ value: ["tally_count"], source: "project" });
-  expect(readFileSync(projectConfig(), "utf8")).toBe(handEdit({ tools: { core: ["tally_count"] } }));
+  expect(switched).toMatchObject({ value: ["tasks", "tally_count"], source: "project" });
+  expect(readFileSync(projectConfig(), "utf8")).toBe(handEdit({ tools: { core: ["tasks", "tally_count"] } }));
   const after = await core.json(`/api/settings/extensions${q(box.work)}`);
   expect(after.extensions.find((e: any) => e.name === "tally").tools.map((t: any) => t.core)).toEqual([true, false]);
-  expect(after.core).toMatchObject({ value: ["tally_count"], source: "project", project: ["tally_count"] });
+  expect(after.core).toMatchObject({ value: ["tasks", "tally_count"], source: "project", project: ["tasks", "tally_count"] });
 
   // What the switch wrote is what the engine reads.
-  expect(loadSettings(box.work).settings.tools.core).toEqual(["tally_count"]);
+  expect(loadSettings(box.work).settings.tools.core).toEqual(["tasks", "tally_count"]);
 
   // A user change the project's list replaces is written, and said to have no effect there.
   const shadowed = await postJson("/api/settings/list", { key: "tools.core", name: "tally_reset", included: true, layer: "user", cwd: box.work });
   expect(shadowed.notice).toContain("The project's tools.core replaces yours");
-  expect(JSON.parse(readFileSync(userConfig(), "utf8")).tools).toEqual({ core: ["tally_reset"] });
+  expect(JSON.parse(readFileSync(userConfig(), "utf8")).tools).toEqual({ core: ["tasks", "tally_reset"] });
 
   // Refused: an unknown list, a project write without a folder.
   expect((await post("/api/settings/list", { key: "provider", name: "x", included: true, layer: "user" })).status).toBe(400);
