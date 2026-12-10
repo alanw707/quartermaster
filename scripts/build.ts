@@ -29,4 +29,7 @@ const build = Bun.spawnSync(
   { cwd: root, stdout: "inherit", stderr: "inherit" },
 );
 if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);
-console.log(`Built ${outfile} at commit ${commit}`);
+// The extension API's types, beside the executable, for editors (milestone five, ticket 01).
+const types = join(root, "dist", "quartermaster-extension.d.ts");
+await Bun.write(types, Bun.file(join(root, "extensions", "quartermaster-extension.d.ts")));
+console.log(`Built ${outfile} at commit ${commit}, with ${types}`);

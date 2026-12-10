@@ -46,6 +46,8 @@ export type Settings = {
   search: { gitignore: boolean };
   warnings: WarningSettings;
   handoff: HandoffSettings;
+  /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
+  extensions: { off: string[] };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +59,8 @@ export const DEFAULT_SETTINGS: Settings = {
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
+  // The built-in example extension is off until a config's list leaves it out.
+  extensions: { off: ["example"] },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -99,6 +103,9 @@ const SCHEMA = {
     autoContinue: boolean,
     autoContinueLimit: (v) =>
       typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3",
+  },
+  extensions: {
+    off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
   },
 } satisfies Schema;
 

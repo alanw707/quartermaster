@@ -6,6 +6,8 @@ import { setCredential } from "../src/credentials.ts";
 import type { RunnerEvent } from "../src/events.ts";
 import { connect } from "../src/gateway.ts";
 import { Session } from "../src/runner.ts";
+import { noExtensions } from "../src/extensions.ts";
+import { newSessionId } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 
 // The runner in-process, as `qm serve` will drive it: everything it has to say comes as events.
@@ -38,6 +40,7 @@ async function session(answers: (string | undefined)[] = []) {
     cwd: root,
     onEvent: (event) => events.push(event),
     readAnswer: async () => answers.shift(),
+    extensions: noExtensions(newSessionId()),
   });
   return { s, events };
 }

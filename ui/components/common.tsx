@@ -84,12 +84,12 @@ export function ProblemLine({ problem }: { problem: Problem }) {
 }
 
 /** What a session's `session_start` says for its header (`start` of `GET /api/sessions/:id`). */
-export type StartFactsBody = { permissionLevel: string | null; projectFiles: string[] };
+export type StartFactsBody = { permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[] };
 
 /**
  * The header lines from a session's start: the permission level, said
- * loudly when it is yolo (story 22), and the project files that applied
- * (story 13). Nothing for a body without `start`.
+ * loudly when it is yolo (story 22), the project files that applied
+ * (story 13), and the extensions loaded (milestone five). Nothing for a body without `start`.
  */
 export function StartFacts({ start }: { start?: StartFactsBody }) {
   if (!start) return null;
@@ -113,6 +113,11 @@ export function StartFacts({ start }: { start?: StartFactsBody }) {
             project
           </span>{" "}
           files applied: {start.projectFiles.join(", ")}
+        </p>
+      )}
+      {start.extensions && start.extensions.length > 0 && (
+        <p class="start-facts" id="extensions">
+          extensions: {start.extensions.map((e) => `${e.name} (${e.layer})`).join(", ")}
         </p>
       )}
     </>

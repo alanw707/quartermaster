@@ -10,6 +10,7 @@ import { ruleProblem } from "../permission-rules.ts";
 import {
   PromptAlreadyDecided,
   SessionEnded,
+  startOptions,
   TurnRunning,
   UnknownPrompt,
   type HandoffEvent,
@@ -155,7 +156,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const { provider, model, cwd, permissionLevel } = await body(request);
     const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
     const connection = await reachProvider(() => connect(settings.provider!, settings.model!));
-    const live = sessions.start({ connection, cwd: settings.cwd!, permissionLevel: settings.permissionLevel! });
+    const live = sessions.start(await startOptions(connection, settings.cwd!, settings.permissionLevel!));
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 

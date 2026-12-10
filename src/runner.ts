@@ -4,7 +4,7 @@ import type { Message } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
 import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools } from "./tools/index.ts";
 import type { Connection } from "./gateway.ts";
-import { newSessionId, SessionRecord, type SessionEvent } from "./record.ts";
+import { SessionRecord, type SessionEvent } from "./record.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
@@ -22,6 +22,7 @@ import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./han
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { resolvePrompt, sessionPrompts, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
+import type { SessionExtensions } from "./extensions.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -61,6 +62,13 @@ export type SessionOptions = {
    * be continued first.
    */
   continuing?: readonly SessionEvent[];
+  /**
+   * The session's extensions, loaded (`loadExtensions`, which is asynchronous)
+   * before the session is made, with the session's id. Their tools join the
+   * fixed tool set after the built-ins; the constructor closes registration
+   * once `session_start` is written. `noExtensions(id)` for none.
+   */
+  extensions: SessionExtensions;
 };
 
 /** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
@@ -126,6 +134,10 @@ export class Session {
   readonly skills: Skill[];
   /** Warning lines about skills that are not commands because a built-in command has their name (and, continued, skills skipped). */
   readonly skillNotices: string[];
+  /** The extensions loaded at start, in `session_start` order, with what they registered. */
+  readonly extensions: SessionExtensions;
+  /** The extension tools that run without asking. */
+  private readonly readOnlyTools: ReadonlySet<string>;
   /** The "always allow" rules: the user's and the project's, read afresh at each call. */
   private readonly rules: RuleBook;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
@@ -198,7 +210,8 @@ export class Session {
     const found = discoverSkills(this.cwd);
     // A continued session also reaches the folders of skills found now: one may be run as a command.
     const readRoots = [...(recorded?.skillFolders ?? []), ...found.skills.map((skill) => skill.folder)];
-    const commands = commandSkills(found.skills, BUILTIN_COMMANDS);
+    // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
+    const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
     this.skills = commands.skills;
     // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
     this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
@@ -206,6 +219,10 @@ export class Session {
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
       { on: recorded ? allOn : settings.tools, shell },
     );
+    // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
+    this.extensions = options.extensions;
+    const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+    this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
     if (recorded) {
       // A continued session never reads its prompt files again for what it sends: the system
       // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
@@ -214,7 +231,7 @@ export class Session {
       this.handoffPrompts = { handoff: resolvePrompt("HANDOFF.md", this.cwd), handoffRules: resolvePrompt("HANDOFF-RULES.md", this.cwd) };
       this.systemPrompt = recorded.systemPrompt;
       this.tools = recorded.tools.map((definition) => {
-        const tool = available.find((t) => t.name === definition.name);
+        const tool = available.find((t) => t.name === definition.name) ?? extensionTools.find((t) => t.name === definition.name);
         if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
@@ -222,12 +239,13 @@ export class Session {
       this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name), skills: found });
       this.handoffPrompts = this.prompts;
       this.systemPrompt = this.prompts.systemPrompt;
-      this.tools = describeTools(available, (name) => this.prompts!.toolDescriptions[name]!);
+      this.tools = [...describeTools(available, (name) => this.prompts!.toolDescriptions[name]!), ...extensionTools];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
       .map((prompt) => projectFileName("prompts", prompt.name));
     this.projectFiles.push(...(this.prompts ? this.prompts.projectFiles : handoffProjectFiles));
+    this.projectFiles.push(...options.extensions.projectFiles);
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
@@ -247,11 +265,12 @@ export class Session {
       this.meter.carryOn(recorded.turns);
       this.turns = recorded.turns.length;
       this.autoContinueCount = recorded.autoContinueCount;
-      // Bare, as ticket 06 has it. The Handoff texts resolved for this continuation are not listed
-      // here: a drafting turn records its instruction's source and hash, and a rule-built Handoff its template's.
-      this.record.append("session_resumed");
+      // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
+      // its instruction's source and hash, and a rule-built Handoff its template's. The extensions are:
+      // they are loaded afresh for the continuation, so their code may differ from `session_start`'s (ADR-0013).
+      this.record.append("session_resumed", { extensions: options.extensions.sources });
     } else {
-      this.record = new SessionRecord(newSessionId());
+      this.record = new SessionRecord(options.extensions.sessionId);
       this.record.append("session_start", {
         sessionId: this.record.sessionId,
         cwd: this.cwd,
@@ -275,8 +294,12 @@ export class Session {
         skills: this.prompts!.skills.map(recordedSkill),
         // The settings in effect, fixed for the session (story 10).
         settings: this.settings.settings,
+        // Which code ran (ADR-0013): each extension's name, file, layer and hash.
+        extensions: options.extensions.sources,
       });
     }
+    // The tool set and commands are fixed from here on (ADR-0006).
+    options.extensions.close();
     if (options.startedFrom && !earlier) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
@@ -315,7 +338,11 @@ export class Session {
     this.phase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
       this.emit({ type: "permission_prefix_asked", toolCallId, name, proposal, ...(problem ? { problem } : {}) });
-    const decision = await decide({ level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal }, name, args);
+    const decision = await decide(
+      { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools },
+      name,
+      args,
+    );
     this.phase = { during: "tool", toolCallId };
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...decision });

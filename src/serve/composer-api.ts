@@ -1,5 +1,6 @@
 import type { Skill } from "../skills.ts";
 import { walkFolder } from "../tools/walk.ts";
+import { ExtensionCommandError, runExtensionCommand } from "../extensions.ts";
 import type { EndReason } from "../events.ts";
 import { body, runningSession } from "./live-api.ts";
 import { SessionEnded, TurnRunning, type LiveSession, type LiveSessions } from "./live-sessions.ts";
@@ -19,8 +20,8 @@ import { ApiError, json, type Router } from "./router.ts";
  *                                               runs for a command that waits for it, 400 for an argument to a command
  *                                               that takes none.
  *
- * The commands are one list per session (`sessionCommands`): the built-in
- * ones, then the session's skills (ticket 06). The page renders and runs
+ * The commands are one list per session (`commandsOf`): the built-in
+ * ones, its extensions' (ticket 01), then its skills (ticket 06). The page renders and runs
  * whatever it holds, so milestone five's commands appear without changing the page.
  */
 
@@ -100,17 +101,37 @@ function skillCommand(skill: Skill): Command {
 }
 
 /**
- * The commands of one session, in menu order: the built-in ones, then its
- * skills. A skill a built-in has the name of is not among the session's
- * skills (the runner leaves it out, with a warning), so names never repeat.
+ * A session's commands: Quartermaster's own, then those its extensions
+ * registered at start (ticket 01), in load order, then its skills (ticket 06).
+ * An extension command runs its `run` and answers 200 `{ output? }`, the text
+ * it returned. A skill that a built-in or extension command has the name of is
+ * not among the session's skills (the runner leaves it out, with a warning),
+ * so names never repeat.
  */
-export function sessionCommands(live: LiveSession): Command[] {
-  return [...BUILTIN, ...live.skills.map(skillCommand)];
+function commandsOf(live: LiveSession): Command[] {
+  const extensionCommands: Command[] = live.extensions.commands.map((command) => ({
+    name: command.name,
+    description: command.description,
+    ...(command.argument !== undefined ? { argument: command.argument } : {}),
+    startsTurn: false,
+    whileBusy: command.whileBusy === true,
+    async run(live, argument) {
+      let output: string | undefined;
+      try {
+        output = await runExtensionCommand(command, argument, live.extensions);
+      } catch (error) {
+        if (error instanceof ExtensionCommandError) throw new ApiError(500, error.message);
+        throw error;
+      }
+      return json(output === undefined ? {} : { output });
+    },
+  }));
+  return [...BUILTIN, ...extensionCommands, ...live.skills.map(skillCommand)];
 }
 
 /** The slash commands offered in a session, without how they run. */
 export function slashCommands(live: LiveSession): SlashCommand[] {
-  return sessionCommands(live).map(({ run: _run, ...command }) => command);
+  return commandsOf(live).map(({ run: _run, ...command }) => command);
 }
 
 /** At most this many paths are answered. */
@@ -152,7 +173,7 @@ export function addComposerRoutes(router: Router, sessions: LiveSessions): void 
 
   router.post("/api/sessions/:id/commands/:name", async ({ request, params }) => {
     const live = runningSession(sessions, params.id!);
-    const command = sessionCommands(live).find((c) => c.name === params.name);
+    const command = commandsOf(live).find((c) => c.name === params.name);
     if (!command) throw new ApiError(404, `no command "/${params.name}"`);
     const text = request.headers.get("content-length") === "0" ? {} : await body(request);
     const argument = typeof text.argument === "string" && text.argument.trim() ? text.argument.trim() : undefined;

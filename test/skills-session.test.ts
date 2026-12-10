@@ -241,3 +241,21 @@ test("a continued session's read still reaches the skills its record lists", asy
   expect(read.message.isError).toBe(false);
   expect(read.message.content[0].text).toBe("the explain skill's notes\n");
 });
+
+test("an extension's command wins a name clash with a skill, with a warning (ticket 01 with ticket 06)", async () => {
+  cpSync(join(import.meta.dir, "fixtures", "extensions", "user", "greet.ts"), join(box.home, "extensions", "greet.ts"));
+  const hello = join(box.work, ".agents", "skills", "hello", "SKILL.md");
+  put(hello, "---\nname: hello\ndescription: A skill named like the greet extension's command\n---\n\nNever a command.\n");
+  fake.script({ chunks: ["Hi."] });
+
+  const result = await box.run(RUN, "/hello there\nhi\n", env);
+
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain(`the skill hello (${hello}) is not a command: /hello is already one`);
+  // `/hello` ran the extension's command, which sends nothing; only "hi" went to the model.
+  expect(result.stdout).toContain("Hello, there, from session");
+  expect(fake.requests).toHaveLength(1);
+  expect(lastUserText(fake.requests[0]!)).toBe("hi");
+  // The model is still told of the skill: only its command is shadowed.
+  expect(systemOf(fake.requests[0]!)).toContain(`- hello: A skill named like the greet extension's command (${hello})`);
+});
