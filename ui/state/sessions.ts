@@ -288,9 +288,15 @@ export class LiveSession {
    */
   async runCommand(command: SlashCommand, argument?: string): Promise<void> {
     const text = this.draft.value.trim();
+    // A skill (ticket 06) is the developer's message: shown as typed before it goes, as Send shows one.
+    const mine: LiveEntry | undefined = command.sendsMessage ? { kind: "exchange", item: { kind: "user", text } } : undefined;
     batch(() => {
       this.problem.value = undefined;
       if (command.startsTurn) this.busy.value = true;
+      if (mine) {
+        this.reply = undefined;
+        this.add(mine);
+      }
     });
     try {
       await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
@@ -300,6 +306,7 @@ export class LiveSession {
       });
     } catch (error) {
       batch(() => {
+        if (mine) this.remove((entry) => entry === mine);
         if (command.startsTurn) this.busy.value = false;
         this.say(error);
       });

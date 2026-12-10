@@ -19,6 +19,8 @@ export const BUILTIN_HANDOFF_INSTRUCTION = {
 export type Sandbox = {
   home: string;
   work: string;
+  /** Stands for the user's `~/.agents/` (`QM_AGENTS_HOME`), so no test reads the real one. */
+  agents: string;
   /** Start `qm` with these arguments; stdin stays open until closed. */
   spawn(args: string[], env?: Record<string, string>): ReturnType<typeof spawnQm>;
   /** Run `qm` to completion with the given stdin text. */
@@ -57,6 +59,7 @@ export function sandbox(): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "qm-test-"));
   const home = join(root, "home");
   const work = join(root, "work");
+  const agents = join(root, "agents");
   mkdirSync(work, { recursive: true });
   const recordFiles = () => {
     try {
@@ -65,10 +68,11 @@ export function sandbox(): Sandbox {
       return [];
     }
   };
-  const spawn = (args: string[], env: Record<string, string> = {}) => spawnQm(args, work, { QM_HOME: home, ...env });
+  const spawn = (args: string[], env: Record<string, string> = {}) => spawnQm(args, work, { QM_HOME: home, QM_AGENTS_HOME: agents, ...env });
   return {
     home,
     work,
+    agents,
     spawn,
     async run(args, stdin = "", env = {}) {
       const child = spawn(args, env);

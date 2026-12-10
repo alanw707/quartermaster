@@ -54,6 +54,14 @@ Every folder is trusted: a project's `.quartermaster/` files always apply, with 
 
 In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
 
+## Skills
+
+A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.
+
+- The model sees each skill as `- name: description (path)` in its system prompt (`{{skills}}` in `SYSTEM.md`) and reads the file when a task calls for it; `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
+- Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
+- `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
+
 ## Handoffs
 
 Quartermaster never compacts a session's context (ADR-0002). When a session gets long, it hands off instead: the session's own model drafts a Handoff, a document with what a fresh session needs to carry on the same work, and that ends the session. A new session then starts from the Handoff, with the Handoff text as its first message, on the same model or another.

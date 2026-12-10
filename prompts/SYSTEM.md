@@ -7,4 +7,5 @@ Environment:
 - Date: {{date}}
 - Git branch: {{gitBranch}}
 
+Skills (when a task matches a skill's description, read its SKILL.md with the read tool and follow it):{{skills}}
 {{instructions}}

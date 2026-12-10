@@ -6,6 +6,15 @@ export function qmHome(): string {
   return process.env.QM_HOME ?? join(homedir(), ".quartermaster");
 }
 
+/**
+ * The user's `~/.agents/` folder, which other agents share (skills written
+ * for them live in its `skills/`). `QM_AGENTS_HOME` replaces it, as
+ * `QM_HOME` replaces Quartermaster's own, so a test never reads the real one.
+ */
+export function agentsHome(): string {
+  return process.env.QM_AGENTS_HOME ?? join(homedir(), ".agents");
+}
+
 export function credentialsPath(): string {
   return join(qmHome(), "credentials.json");
 }

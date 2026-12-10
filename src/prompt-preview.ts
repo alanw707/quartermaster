@@ -26,6 +26,8 @@ export type PromptPreview = {
   system: PreviewSource;
   appendSystem: PreviewSource[];
   instructions: { path: string; layer: "user" | "folder" }[];
+  /** The skills a session would find, in clash order (ticket 06); `{{skills}}` lists those not command-only. */
+  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean }[];
   environment: Record<string, string>;
   /** Each tool's description file, by tool name. */
   toolSources: Record<string, PreviewSource>;
@@ -76,6 +78,7 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
     system: sourceOf(prompts.system),
     appendSystem: prompts.appendSystem.map(sourceOf),
     instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
+    skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly })),
     environment: { ...prompts.environment },
     toolSources: Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])),
     files: promptFiles(cwd),

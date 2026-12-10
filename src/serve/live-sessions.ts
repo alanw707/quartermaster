@@ -1,4 +1,5 @@
 import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
+import type { Skill } from "../skills.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
 import type { Connection, ProviderName } from "../gateway.ts";
 import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
@@ -176,6 +177,8 @@ export class LiveSession {
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
+    for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
     if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
   }
 
@@ -198,6 +201,11 @@ export class LiveSession {
       ...(previous !== undefined ? { previous } : {}),
       ...(proposal !== undefined ? { proposal } : {}),
     };
+  }
+
+  /** The skills that are commands in this session (`Session.skills`). */
+  get skills(): readonly Skill[] {
+    return this.session.skills;
   }
 
   /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */
@@ -292,6 +300,13 @@ export class LiveSession {
     // A drafting failure's choice lapses once the developer carries on, as in `qm run`.
     this.handoff = undefined;
     this.track(this.session.turn(text).then(() => this.afterTurn()));
+  }
+
+  /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */
+  runSkill(name: string, args: string): void {
+    this.refuseUnlessIdle();
+    this.handoff = undefined;
+    this.track(this.session.runSkill(name, args).then(() => this.afterTurn()));
   }
 
   /**

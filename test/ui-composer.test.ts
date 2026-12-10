@@ -258,3 +258,30 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   expect(fake.requests).toHaveLength(2);
   expect(JSON.stringify(fake.requests[1]!.json.messages)).toContain("Handoff");
 }, 30_000);
+
+test("a skill is a command in the composer: offered with its argument hint, and run as /name args (ticket 06)", async () => {
+  const skill = join(box.work, ".agents", "skills", "review", "SKILL.md");
+  mkdirSync(join(skill, ".."), { recursive: true });
+  writeFileSync(skill, "---\nname: review\ndescription: Review a change\nargument-hint: <file>\n---\nReview $1 for bugs.\n");
+  fake.script({ chunks: ["Looks fine."] });
+  await openLive();
+  await composer().click();
+
+  const menu = page.getByRole("listbox", { name: "Commands" });
+  await page.keyboard.type("/re");
+  const option = menu.getByRole("option", { name: /\/review/ });
+  await option.waitFor();
+  expect(await option.textContent()).toContain("<file> — Review a change");
+  await page.keyboard.press("Enter");
+  expect(await composer().inputValue()).toBe("/review ");
+  await page.keyboard.type("src/app.ts");
+  await page.keyboard.press("Enter");
+
+  const live = page.locator("#live");
+  // What was typed shows as the developer's message, then the reply.
+  await live.getByText("/review src/app.ts").waitFor();
+  await live.getByText("Looks fine.").waitFor();
+  expect(asked.some((a) => /^POST \/api\/sessions\/[^/]+\/commands\/review$/.test(a))).toBe(true);
+  const last = fake.requests[0]!.json.messages.at(-1);
+  expect(last.content.map((c: any) => c.text).join("")).toBe("Review src/app.ts for bugs.");
+}, 30_000);

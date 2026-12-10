@@ -1,6 +1,6 @@
 import { Type } from "@mariozechner/pi-ai";
 import { readFileSync } from "node:fs";
-import { resolveInFolder, type ToolContext, type UndescribedTool } from "./context.ts";
+import { resolveForRead, type ToolContext, type UndescribedTool } from "./context.ts";
 
 const parameters = Type.Object({
   path: Type.String({ description: "Path of the file, relative to the session's folder." }),
@@ -12,7 +12,8 @@ export function readTool(context: ToolContext): UndescribedTool<typeof parameter
     label: "Read",
     parameters,
     async execute(_id, { path }) {
-      const full = resolveInFolder(context, path);
+      // Inside the session's folder, or inside a skill's folder (ticket 06).
+      const full = resolveForRead(context, path);
       let text: string;
       try {
         text = readFileSync(full, "utf8");

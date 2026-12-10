@@ -1,3 +1,4 @@
+import type { Skill } from "../skills.ts";
 import { walkFolder } from "../tools/walk.ts";
 import type { EndReason } from "../events.ts";
 import { body, runningSession } from "./live-api.ts";
@@ -12,13 +13,15 @@ import { ApiError, json, type Router } from "./router.ts";
  *                                               in `/`; `.gitignore`d entries and `.git/` left out. 404 when not running.
  *   GET  /api/sessions/:id/commands             the slash commands the composer offers → { commands: SlashCommand[] }
  *   POST /api/sessions/:id/commands/:name       run one: { argument? } → what the command's own route answers
- *                                               (`/handoff` → 202 { handoff: "drafting" }, `/end` → 200 { id, reason });
+ *                                               (`/handoff` → 202 { handoff: "drafting" }, `/end` → 200 { id, reason },
+ *                                               a skill → 202 { turn: "started" }, as sending a message does);
  *                                               404 for an unknown command or a session not running, 409 while a turn
  *                                               runs for a command that waits for it, 400 for an argument to a command
  *                                               that takes none.
  *
- * The commands are one list, here: the page renders and runs whatever it
- * holds, so milestone five's commands appear without changing the page.
+ * The commands are one list per session (`sessionCommands`): the built-in
+ * ones, then the session's skills (ticket 06). The page renders and runs
+ * whatever it holds, so milestone five's commands appear without changing the page.
  */
 
 /** A slash command as the page sees it. */
@@ -33,6 +36,8 @@ export type SlashCommand = {
   startsTurn: boolean;
   /** It may run while a turn runs (as ending does); otherwise it waits, as Send does. */
   whileBusy: boolean;
+  /** Running it sends the developer's message, as a skill does (ticket 06): the page shows what was typed, as Send does. */
+  sendsMessage?: boolean;
 };
 
 type Command = SlashCommand & { run(live: LiveSession, argument: string | undefined): Promise<Response> | Response };
@@ -47,8 +52,8 @@ function refusing(run: () => void): void {
   }
 }
 
-/** The one list. Each does exactly what its button's route does. */
-const COMMANDS: Command[] = [
+/** The built-in commands. Each does exactly what its button's route does. */
+const BUILTIN: Command[] = [
   {
     name: "handoff",
     description: "Draft a Handoff for a new session to carry on from (as Hand off)",
@@ -74,9 +79,38 @@ const COMMANDS: Command[] = [
   },
 ];
 
+/**
+ * A skill as a command (ticket 06): `/name args` starts a turn with the
+ * skill's body expanded, as sending a message does. It takes arguments
+ * whether or not it gives an `argument-hint`.
+ */
+function skillCommand(skill: Skill): Command {
+  return {
+    name: skill.name,
+    description: skill.description,
+    argument: skill.argumentHint ?? "",
+    startsTurn: true,
+    whileBusy: false,
+    sendsMessage: true,
+    run(live, argument) {
+      refusing(() => live.runSkill(skill.name, argument ?? ""));
+      return json({ turn: "started" }, 202);
+    },
+  };
+}
+
+/**
+ * The commands of one session, in menu order: the built-in ones, then its
+ * skills. A skill a built-in has the name of is not among the session's
+ * skills (the runner leaves it out, with a warning), so names never repeat.
+ */
+export function sessionCommands(live: LiveSession): Command[] {
+  return [...BUILTIN, ...live.skills.map(skillCommand)];
+}
+
 /** The slash commands offered in a session, without how they run. */
-export function slashCommands(_live: LiveSession): SlashCommand[] {
-  return COMMANDS.map(({ run: _run, ...command }) => command);
+export function slashCommands(live: LiveSession): SlashCommand[] {
+  return sessionCommands(live).map(({ run: _run, ...command }) => command);
 }
 
 /** At most this many paths are answered. */
@@ -118,7 +152,7 @@ export function addComposerRoutes(router: Router, sessions: LiveSessions): void 
 
   router.post("/api/sessions/:id/commands/:name", async ({ request, params }) => {
     const live = runningSession(sessions, params.id!);
-    const command = COMMANDS.find((c) => c.name === params.name);
+    const command = sessionCommands(live).find((c) => c.name === params.name);
     if (!command) throw new ApiError(404, `no command "/${params.name}"`);
     const text = request.headers.get("content-length") === "0" ? {} : await body(request);
     const argument = typeof text.argument === "string" && text.argument.trim() ? text.argument.trim() : undefined;
