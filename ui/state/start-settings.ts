@@ -15,17 +15,56 @@ export type Problem = Signal<string | undefined>;
 
 export type ModelOption = { id: string; label: string };
 
+/** The permission levels the form offers. */
+export const PERMISSION_LEVELS = ["ask", "allow-edits"];
+
 export class StartForm {
   readonly provider = signal("");
   readonly models = signal<ModelOption[]>([]);
   readonly model = signal("");
   readonly cwd = signal("");
   readonly permissionLevel = signal("ask");
+  /** The folders sessions were last started in, most recent first (`GET /api/folders/recent`). */
+  readonly recentFolders = signal<string[]>([]);
+  /**
+   * The form follows the settings' defaults (`GET /api/start-defaults`): the
+   * new-session form does, the Handoff panel (whose defaults are the old
+   * session's) does not. A field the developer has changed is theirs.
+   */
+  followsSettings = false;
+  /** The provider or model, or the permission level, was changed by hand: settings no longer move it. */
+  touched = { model: false, permissionLevel: false };
 
   constructor(
     readonly providers: string[],
     private readonly problem: Problem,
   ) {}
+
+  /**
+   * Preselect the settings' default provider, model and permission level, the
+   * project's when `cwd` is given (its `.quartermaster/config.json` applies),
+   * leaving alone any field changed by hand. A broken config file is told on
+   * the problem line.
+   */
+  async applyDefaults(cwd?: string): Promise<void> {
+    let defaults: { provider: string | null; model: string | null; permissionLevel: string };
+    try {
+      defaults = await api(`/api/start-defaults${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
+    } catch (error) {
+      this.problem.value = messageOf(error);
+      return;
+    }
+    if (!this.touched.permissionLevel && PERMISSION_LEVELS.includes(defaults.permissionLevel)) this.permissionLevel.value = defaults.permissionLevel;
+    if (this.touched.model || !defaults.provider || !this.providers.includes(defaults.provider)) return;
+    if (defaults.provider === this.provider.value && (!defaults.model || defaults.model === this.model.value)) return;
+    await this.chooseProvider(defaults.provider, defaults.model ?? undefined);
+  }
+
+  /** A folder picked (from the dialog or the recent folders): the project's defaults follow it. */
+  async chooseFolder(folder: string): Promise<void> {
+    this.cwd.value = folder;
+    if (this.followsSettings) await this.applyDefaults(folder);
+  }
 
   /** Pick a provider and list its models; `chosen` is kept even when the listing leaves it out (such as a hidden one). */
   async chooseProvider(name: string, chosen?: string): Promise<void> {
@@ -58,17 +97,32 @@ export class StartForm {
   }
 }
 
-/** The form with the core's providers; with `defaults`, each field starts at its value (and the provider's models are listed). */
+/**
+ * The form with the core's providers and the recent folders. With
+ * `defaults`, each field starts at its value (and the provider's models are
+ * listed); without, the settings' default provider, model and permission
+ * level are preselected and followed as a folder is picked.
+ */
 export async function startForm(problem: Problem, defaults?: StartSettings): Promise<StartForm> {
-  const { providers } = await api("/api/providers");
+  const [{ providers }, recent] = await Promise.all([
+    api("/api/providers"),
+    api("/api/folders/recent").then(
+      (read) => read.folders as string[],
+      () => [],
+    ),
+  ]);
   const form = new StartForm(
     providers.map((p: any) => p.name as string),
     problem,
   );
+  form.recentFolders.value = recent;
   if (defaults) {
     form.cwd.value = defaults.cwd;
     form.permissionLevel.value = defaults.permissionLevel;
     await form.chooseProvider(defaults.provider, defaults.model);
+  } else {
+    form.followsSettings = true;
+    await form.applyDefaults();
   }
   return form;
 }

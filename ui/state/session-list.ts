@@ -1,0 +1,116 @@
+/**
+ * The session list the sidebar shows, kept up to date from the core's
+ * `GET /api/sessions/events` stream: a snapshot first, then each session
+ * started, each change in where a running one stands (running, waiting for
+ * permission, busy), and each end. Nothing is polled. A lost stream is
+ * reconnected after a moment, and its snapshot replaces the list.
+ */
+import { batch, signal } from "@preact/signals";
+import { serverEvents } from "../api.ts";
+
+/** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
+export type ListEntry = {
+  id: string;
+  started?: string;
+  provider?: string;
+  model?: string;
+  cwd?: string;
+  turns: number;
+  status: "ended" | "interrupted" | "running";
+  statusText: string;
+  endReason?: string;
+  costText: string;
+  from?: string;
+  continued?: number;
+  handoffNotStarted?: boolean;
+  live?: { status: "running" | "waiting"; busy: boolean };
+};
+
+/** Every session, newest first. */
+export const listed = signal<ListEntry[]>([]);
+
+/** Whether the list's stream is connected: until its snapshot arrives, the list is not known. */
+export const listKnown = signal(false);
+
+/**
+ * How many changes each session has had since the page opened. Views that
+ * show figures which grow as a session runs (the drawer) key their loads on
+ * it, so they reload after each turn without polling.
+ */
+export const changesOf = signal<ReadonlyMap<string, number>>(new Map());
+
+const newestFirst = (a: ListEntry, b: ListEntry) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+function bump(id: string): void {
+  changesOf.value = new Map(changesOf.value).set(id, (changesOf.value.get(id) ?? 0) + 1);
+}
+
+function put(entry: ListEntry): void {
+  listed.value = [...listed.value.filter((e) => e.id !== entry.id), entry].sort(newestFirst);
+  bump(entry.id);
+}
+
+/** One event of the list's stream. */
+export function applyListEvent(event: any): void {
+  batch(() => {
+    switch (event.type) {
+      case "snapshot":
+        listed.value = [...event.sessions].sort(newestFirst);
+        listKnown.value = true;
+        // Anything may have changed while the stream was away.
+        for (const entry of event.sessions) bump(entry.id);
+        return;
+      case "started":
+      case "ended":
+        return put(event.session);
+      case "status": {
+        const entry = listed.value.find((e) => e.id === event.id);
+        if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy } });
+        return;
+      }
+    }
+  });
+}
+
+let following = false;
+
+/** Follow the list's stream for as long as the page is open. Called once, as the page starts. */
+export function followSessionList(): void {
+  if (following) return;
+  following = true;
+  const connect = () => {
+    const stop = new AbortController();
+    serverEvents("/api/sessions/events", applyListEvent, stop.signal)
+      .catch(() => {})
+      .finally(() => {
+        listKnown.value = false;
+        setTimeout(connect, 2000);
+      });
+  };
+  connect();
+}
+
+/** The list's entry for a session, if listed. */
+export function entryOf(id: string): ListEntry | undefined {
+  return listed.value.find((e) => e.id === id);
+}
+
+/** Where a session stands, in words: running, idle, waiting for permission, ended (reason), interrupted. */
+export function statusWords(entry: ListEntry): string {
+  if (entry.live) return entry.live.status === "waiting" ? "waiting for permission" : entry.live.busy ? "running" : "idle";
+  if (entry.status === "ended") return `ended (${entry.endReason ?? "?"})${entry.handoffNotStarted ? ", Handoff not started" : ""}`;
+  return entry.status;
+}
+
+/** The sessions grouped by folder: groups ordered by their newest session, sessions newest first. */
+export function byFolder(entries: readonly ListEntry[]): { folder: string; sessions: ListEntry[] }[] {
+  const groups = new Map<string, ListEntry[]>();
+  for (const entry of entries) {
+    const folder = entry.cwd ?? "(unknown folder)";
+    const key = folder.toLowerCase();
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  return [...groups.values()].map((sessions) => ({ folder: sessions[0]!.cwd ?? "(unknown folder)", sessions }));
+}

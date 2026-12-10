@@ -11,6 +11,7 @@ import { Link, Notes, SessionLink, Table, useLoad } from "../components/common.t
 import { ExchangeItem } from "../components/exchange.tsx";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { RequestsSection, requestsPath } from "./inspector.tsx";
+import { ContinueOffer } from "../components/continue-offer.tsx";
 
 type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: any[] };
 
@@ -34,9 +35,6 @@ export function SessionView({ id }: { id: string }) {
   if (!loaded) return null;
   const { body, cost, chain, handoff, requests } = loaded;
   const s = body.session;
-  const tokenCells = (t: any) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
-  const costRows = cost.turns.map((turn: any) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
-  costRows.push(["total", ...tokenCells(cost.total.tokens), cost.total.costText]);
   return (
     <>
       <p>
@@ -49,12 +47,13 @@ export function SessionView({ id }: { id: string }) {
           {body.notice}
         </p>
       )}
+      {s.status === "ended" && <ContinueOffer id={s.id} endReason={s.endReason} />}
       <Notes notes={cost.notes} />
       <h3>Cost</h3>
       <p>
         <Link action={() => go({ view: "reprice", id: s.id })}>Reprice</Link>
       </p>
-      <Table headings={["turn", "input", "output", "cached-read", "cache-write", "cost"]} rows={costRows} id="cost" numeric={[0, 1, 2, 3, 4]} />
+      <CostTable cost={cost} id="cost" />
       <ChainSection chain={chain} />
       {/* Beside the chain: the session's Handoff, with a start when none has started from it. */}
       {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
@@ -70,6 +69,14 @@ export function SessionView({ id }: { id: string }) {
       </div>
     </>
   );
+}
+
+/** A session's cost per turn and its total (`cost` as `GET .../cost` gives it). */
+export function CostTable({ cost, id }: { cost: any; id: string }) {
+  const tokenCells = (t: any) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
+  const rows = cost.turns.map((turn: any) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
+  rows.push(["total", ...tokenCells(cost.total.tokens), cost.total.costText]);
+  return <Table headings={["turn", "input", "output", "cached-read", "cache-write", "cost"]} rows={rows} id={id} numeric={[0, 1, 2, 3, 4]} />;
 }
 
 /** The link back to a session from a view of it. */
