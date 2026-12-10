@@ -12,6 +12,7 @@ import {
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
+import { continueSession } from "../continue.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -406,6 +407,29 @@ export class LiveSessions {
     }, this);
     for (const event of early) relay!.onEvent(event);
     relayed.resolve();
+    this.sessions.set(live.id, live);
+    return live;
+  }
+
+  /**
+   * Continue an ended session as a live session (`continueSession`, the core
+   * operation `qm run --continue` calls): its record gets `session_resumed`
+   * and the session waits for its next message. Throws as that does:
+   * `CannotContinue` (a session this core is running counts as running),
+   * `GatewayError` when the provider cannot be reached.
+   */
+  async continueSession(id: string): Promise<LiveSession> {
+    // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
+    let relay: Hooks | undefined;
+    const session = await continueSession(id, {
+      onEvent: (event) => relay?.onEvent(event),
+      readAnswer: (signal) => relay!.readAnswer(signal),
+      isRunning: (sessionId) => this.sessions.has(sessionId),
+    });
+    const live = new LiveSession((hooks) => {
+      relay = hooks;
+      return { session, ...session.runsOn };
+    }, this);
     this.sessions.set(live.id, live);
     return live;
   }

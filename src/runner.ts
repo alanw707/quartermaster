@@ -1,11 +1,12 @@
-import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
+import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
 import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
 import type { Connection } from "./gateway.ts";
-import { newSessionId, SessionRecord } from "./record.ts";
-import { RequestLog } from "./requests.ts";
-import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } from "./permissions.ts";
+import { newSessionId, SessionRecord, type SessionEvent } from "./record.ts";
+import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
+import type { TurnUsage } from "./cost.ts";
+import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { shellProgram } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
@@ -47,6 +48,16 @@ export type SessionOptions = {
    * they are loaded here, from `cwd`. Either way they are read once, at start.
    */
   settings?: LoadedSettings;
+  /**
+   * The record of an ended session to continue (ticket 06): its events, read
+   * strictly. The session reopens that record and runs on with what it
+   * recorded (system prompt, tool definitions, tool output cap, folder,
+   * permission level and the conversation so far); `cwd`, `toolOutputCap`
+   * and `permissionLevel` are not used. Its first act is `session_resumed`.
+   * Made only by `continueSession` (continue.ts), which checks the record may
+   * be continued first.
+   */
+  continuing?: readonly SessionEvent[];
 };
 
 /** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
@@ -67,7 +78,13 @@ export class Session {
   readonly record: SessionRecord;
   private readonly messages: AgentMessage[] = [];
   private readonly model;
-  private readonly tools;
+  private readonly tools: AgentTool<any>[];
+  /** The project folder the tools work in. */
+  private readonly cwd: string;
+  /** Sent as the system prompt of every request: the constant, or what a continued session recorded. */
+  private readonly systemPrompt: string;
+  /** Fixed for the session. */
+  private readonly permissionLevel: PermissionLevel;
   private readonly toolOutputCap: number;
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
@@ -108,47 +125,77 @@ export class Session {
     return this.interruptedLast;
   }
 
+  /** What the session runs on: for a continued session, what its record holds. */
+  get runsOn(): { provider: Connection["provider"]; model: string; cwd: string; permissionLevel: PermissionLevel } {
+    return { provider: this.options.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
+  }
+
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
+    const earlier = options.continuing;
+    const recorded = earlier ? recordedSettings(earlier) : undefined;
     // First: a config file that cannot be used stops the session before anything is made.
-    this.settings = options.settings ?? loadSettings(options.cwd);
+    this.settings = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
     this.projectFiles = [...this.settings.projectFiles];
     this.model = connection.model;
-    this.tools = createTools({ cwd: options.cwd });
-    this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
+    this.cwd = recorded?.cwd ?? options.cwd;
+    this.systemPrompt = recorded?.systemPrompt ?? SYSTEM_PROMPT;
+    this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
+    const available = createTools({ cwd: this.cwd });
+    // A continued session sends the tool definitions it recorded, byte for byte, whatever this version's say.
+    this.tools = recorded ? recorded.tools.map((definition) => {
+      const tool = available.find((t) => t.name === definition.name);
+      if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
+      return { ...tool, description: definition.description, parameters: definition.parameters };
+    }) : available;
+    this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
       model: connection.model.id,
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: this.systemPrompt,
       tools: toolDefinitions(this.tools),
       contextLimit: connection.contextLimit?.tokens,
     });
     this.warnings = new TurnWarnings(this.settings.settings.warnings);
     this.handoffSettings = this.settings.settings.handoff;
     this.autoContinueCount = options.startedFrom?.autoContinueCount ?? 0;
-    this.record = new SessionRecord(newSessionId());
-    this.record.append("session_start", {
-      sessionId: this.record.sessionId,
-      cwd: options.cwd,
-      provider: connection.provider,
-      model: connection.model.id,
-      // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
-      wire: connection.model.api,
-      ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
-      systemPrompt: SYSTEM_PROMPT,
-      tools: toolDefinitions(this.tools),
-      toolOutputCap: this.toolOutputCap,
-      permissionLevel: this.permissionLevel,
-      shell: shellProgram(),
-      projectFiles: this.projectFiles,
-    });
-    if (options.startedFrom) {
+    if (earlier && recorded) {
+      // Reopened, never rewritten (ADR-0003): the conversation, the turns and
+      // the requests so far are read back from the record, and it is appended to.
+      this.record = new SessionRecord(recorded.sessionId, (earlier.at(-1)?.seq ?? -1) + 1);
+      this.messages.push(...recorded.messages);
+      this.meter.carryOn(recorded.turns);
+      this.turns = recorded.turns.length;
+      this.autoContinueCount = recorded.autoContinueCount;
+      this.record.append("session_resumed");
+    } else {
+      this.record = new SessionRecord(newSessionId());
+      this.record.append("session_start", {
+        sessionId: this.record.sessionId,
+        cwd: this.cwd,
+        provider: connection.provider,
+        model: connection.model.id,
+        // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
+        wire: connection.model.api,
+        ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
+        systemPrompt: this.systemPrompt,
+        tools: toolDefinitions(this.tools),
+        toolOutputCap: this.toolOutputCap,
+        permissionLevel: this.permissionLevel,
+        shell: shellProgram(),
+        projectFiles: this.projectFiles,
+      });
+    }
+    if (options.startedFrom && !earlier) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
     }
+    // The last request before the break, so the first one after it is judged against it for the cache warning.
+    const last = earlier ? lastRequest(earlier) : undefined;
+    if (last) this.warnings.observeRequest(last);
     // Every request is written to the record, with its hash, before it is sent.
-    const requests = new RequestLog(this.record);
+    const requests = new RequestLog(this.record, earlier);
     // Failed attempts and retries are recorded too, each retry as a request of its own.
     this.attempts = new AttemptLog(this.record, () => requests.lastIndex, (text) => this.emit({ type: "retry", text }));
     this.responses = connection.watch(
@@ -163,10 +210,6 @@ export class Session {
 
   private emit(event: RunnerEvent): void {
     this.options.onEvent(event);
-  }
-
-  private get permissionLevel(): PermissionLevel {
-    return this.options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
   }
 
   /** The loop's `beforeToolCall`: ask if the level says so, record the decision, block a denied call. */
@@ -208,7 +251,7 @@ export class Session {
     // Sent as a text part, not a bare string, so its bytes stay the same once
     // the provider's cache marker moves on from it to a newer message.
     const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
-    const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: this.tools };
+    const context: AgentContext = { systemPrompt: this.systemPrompt, messages: this.messages, tools: this.tools };
     let ok = true;
     let promptRecorded = false;
     this.meter.startTurn(this.messages);
@@ -353,3 +396,68 @@ export class Session {
     this.record.append("session_end", { reason });
   }
 }
+
+/** What a continued session runs on, as its record holds it (ticket 06). */
+type Recorded = {
+  sessionId: string;
+  cwd: string;
+  systemPrompt: string;
+  tools: { name: string; description: string; parameters: any }[];
+  toolOutputCap?: number;
+  permissionLevel: PermissionLevel;
+  /** The conversation so far: every message of every turn, in record order, as the provider was sent them. */
+  messages: AgentMessage[];
+  turns: TurnUsage[];
+  /** The auto-continue count the session started with (its `started_from`), carried until the developer types. */
+  autoContinueCount: number;
+};
+
+/**
+ * A record's settings and conversation, for a session that continues it.
+ * Throws when the record lacks what a request needs, rather than run on
+ * settings it did not have.
+ */
+function recordedSettings(events: readonly SessionEvent[]): Recorded {
+  const start = events.find((event) => event.type === "session_start");
+  if (!start) throw new UnusableRecord("the record has no session_start");
+  const damaged = (what: string) => new UnusableRecord(`the record of session ${String(start.sessionId)} has ${what}`);
+  if (typeof start.sessionId !== "string") throw damaged("no session id");
+  if (typeof start.cwd !== "string") throw damaged("no project folder");
+  if (typeof start.systemPrompt !== "string") throw damaged("no system prompt");
+  if (!Array.isArray(start.tools)) throw damaged("no tool definitions");
+  const permissionLevel = String(start.permissionLevel);
+  if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
+  const startedFrom = events.find((event) => event.type === "started_from");
+  return {
+    sessionId: start.sessionId,
+    cwd: start.cwd,
+    systemPrompt: start.systemPrompt,
+    tools: start.tools as Recorded["tools"],
+    ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
+    permissionLevel,
+    messages: events
+      .filter((event) => event.type === "user_message" || event.type === "assistant_message" || event.type === "tool_result")
+      .map((event) => event.message as AgentMessage),
+    turns: events
+      .filter((event) => event.type === "turn_usage")
+      .map(({ seq: _seq, time: _time, type: _type, ...usage }) => usage as unknown as TurnUsage),
+    // A message the developer typed counted automatic Handoffs afresh, as `turn` does; a started session's first message is its Handoff.
+    autoContinueCount:
+      typeof startedFrom?.autoContinueCount === "number" &&
+      !events.filter((event) => event.type === "user_message").some((event, i) => i > 0 && event.writtenBy === undefined)
+        ? startedFrom.autoContinueCount
+        : 0,
+  };
+}
+
+/** The last request a record holds, rebuilt and verified from it; undefined when there is none or it does not verify. */
+function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
+  const request = events.findLast((event) => event.type === "request");
+  if (!request || typeof request.index !== "number") return undefined;
+  const rebuilt = rebuildRequest(events as SessionEvent[], request.index);
+  if (!rebuilt.ok) return undefined;
+  return { method: String(request.method), url: String(request.url), headers: (request.headers ?? {}) as Record<string, string>, bytes: rebuilt.bytes };
+}
+
+/** A record to continue that lacks what its requests need, or names a tool this version does not have. Nothing has been written. */
+export class UnusableRecord extends Error {}

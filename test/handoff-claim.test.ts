@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claimPath, withHandoffClaim } from "../src/handoff-claim.ts";
+import { claimPath, continueClaimPath, withContinueClaim, withHandoffClaim } from "../src/handoff-claim.ts";
 
 let home: string;
 let saved: string | undefined;
@@ -83,4 +83,15 @@ test("a claim held for too long is reported, and the work does not run", async (
 test("claims for different Handoffs do not wait for each other", async () => {
   heldElsewhere("s-other");
   expect(await withHandoffClaim("s-old", () => "started", { waitMs: 100 })).toBe("started");
+});
+
+test("continuing a session takes its own claim, which holds off a second continue the same way", async () => {
+  // A Handoff start's claim does not hold off a continue of the same session...
+  heldElsewhere("s-old");
+  expect(await withContinueClaim("s-old", () => existsSync(continueClaimPath("s-old")), { waitMs: 100 })).toBe(true);
+  expect(existsSync(continueClaimPath("s-old"))).toBe(false);
+  // ...but another continue's does, until it is given back.
+  writeFileSync(continueClaimPath("s-old"), "4242\n");
+  const failed = await withContinueClaim("s-old", () => "continued", { waitMs: 100 }).catch((error) => error);
+  expect((failed as Error).message).toBe("another continue of session s-old is under way; try again in a moment");
 });
