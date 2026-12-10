@@ -1,0 +1,118 @@
+/**
+ * A past session: its facts, cost per turn, the Session Chain it belongs to,
+ * its Handoff, links to the reprice and context views, its requests, and the
+ * exchange as recorded.
+ */
+import { api } from "../api.ts";
+import { count, when } from "../format.ts";
+import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
+import { go } from "../state/route.ts";
+import { Link, Notes, SessionLink, Table, useLoad } from "../components/common.tsx";
+import { ExchangeItem } from "../components/exchange.tsx";
+import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
+import { RequestsSection, requestsPath } from "./inspector.tsx";
+
+type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: any[] };
+
+async function load(id: string): Promise<Loaded> {
+  const base = `/api/sessions/${encodeURIComponent(id)}`;
+  const [body, cost, chain, handoff, requests] = await Promise.all([
+    api(base),
+    api(`${base}/cost`),
+    api(`${base}/chain`),
+    // A Handoff not yet started shows as its panel, its settings' fields loaded.
+    api(`${base}/handoff`).then(async ({ handoff }) =>
+      !handoff ? null : handoff.startedSessionId ? { started: handoff } : { ready: await readyHandoff(handoff) },
+    ),
+    api(requestsPath(id)).then((read) => read.requests),
+  ]);
+  return { body, cost, chain, handoff, requests };
+}
+
+export function SessionView({ id }: { id: string }) {
+  const loaded = useLoad(() => load(id));
+  if (!loaded) return null;
+  const { body, cost, chain, handoff, requests } = loaded;
+  const s = body.session;
+  const tokenCells = (t: any) => [count(t.input), count(t.output), count(t.cacheRead), count(t.cacheWrite)];
+  const costRows = cost.turns.map((turn: any) => [String(turn.turn), ...tokenCells(turn.tokens), turn.costText]);
+  costRows.push(["total", ...tokenCells(cost.total.tokens), cost.total.costText]);
+  return (
+    <>
+      <p>
+        <Link action={() => go({ view: "sessions" })}>All sessions</Link>
+      </p>
+      <h2>{`Session ${s.id}`}</h2>
+      <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"}, started ${when(s.started)} UTC in ${s.cwd ?? "?"}, ${s.status}`}</p>
+      {body.notice && (
+        <p class="notice" role="status">
+          {body.notice}
+        </p>
+      )}
+      <Notes notes={cost.notes} />
+      <h3>Cost</h3>
+      <p>
+        <Link action={() => go({ view: "reprice", id: s.id })}>Reprice</Link>
+      </p>
+      <Table headings={["turn", "input", "output", "cached-read", "cache-write", "cost"]} rows={costRows} id="cost" numeric={[0, 1, 2, 3, 4]} />
+      <ChainSection chain={chain} />
+      {/* Beside the chain: the session's Handoff, with a start when none has started from it. */}
+      {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
+      <p>
+        <Link action={() => go({ view: "context", id: s.id })}>Context usage</Link>
+      </p>
+      <RequestsSection id={s.id} requests={requests} />
+      <h3>Exchange</h3>
+      <div id="exchange">
+        {body.exchange.map((item: any) => (
+          <ExchangeItem item={item} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** The link back to a session from a view of it. */
+export function BackToSession({ id }: { id: string }) {
+  return (
+    <p>
+      <Link action={() => go({ view: "session", id })}>Back to the session</Link>
+    </p>
+  );
+}
+
+/**
+ * The Session Chain a past session belongs to: links to the sessions before
+ * and after it, and the chain's totals, one per provider and unit (never
+ * added together). Nothing for a session in no chain.
+ */
+function ChainSection({ chain }: { chain: any }) {
+  if (chain.sessions.length < 2 && chain.notices.length === 0) return null;
+  const statusOf = (id: string) => chain.sessions.find((s: any) => s.session.id === id)?.session.status;
+  const step = (label: string, id: string | null) =>
+    id ? (
+      <span>
+        {`${label}: `}
+        <SessionLink id={id} status={statusOf(id)} />
+      </span>
+    ) : (
+      <span>{`${label}: none`}</span>
+    );
+  return (
+    <>
+      <h3>Session Chain</h3>
+      <p id="chain-links">
+        {step("previous", chain.previous)}
+        {" · "}
+        {step("next", chain.next)}
+        {` (session ${chain.position} of ${chain.sessions.length})`}
+      </p>
+      <Notes notes={chain.notices} />
+      <ul class="totals" id="chain-totals">
+        {[...chain.totals, ...chain.unpriced].map((t: any) => (
+          <li>{t.text}</li>
+        ))}
+      </ul>
+    </>
+  );
+}

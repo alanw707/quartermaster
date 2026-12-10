@@ -13,7 +13,8 @@ import { join } from "node:path";
  */
 export function bundleUi(): { html: string; js: string; css: string } {
   const ui = join(import.meta.dir, "..", "..", "ui");
-  const build = Bun.spawnSync([process.execPath, "build", join(ui, "main.ts"), "--target=browser", "--format=esm", "--minify"], {
+  // The page is Preact in TSX; its JSX settings are ui/tsconfig.json's, which Bun reads.
+  const build = Bun.spawnSync([process.execPath, "build", join(ui, "main.tsx"), "--target=browser", "--format=esm", "--minify"], {
     env: { ...process.env, BUN_BE_BUN: "1" },
   });
   if (build.exitCode !== 0) throw new Error(`the page did not build:\n${build.stderr.toString()}`);
