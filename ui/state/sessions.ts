@@ -185,7 +185,7 @@ export class LiveSession {
         // A read-only tool's decision (ticket 04) says nothing the card does not.
         if (event.how === "read_only") return;
         // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-        return this.line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.by})`);
+        return this.line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
       case "retry":
         return this.line("meta", cliLine(event));
       case "turn_usage":

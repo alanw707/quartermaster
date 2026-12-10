@@ -132,3 +132,5 @@ Models: Copilot `gpt-4.1` for everything, and one short Codex session on `gpt-6-
 - Log out of and back in to Copilot and Codex from the Providers screen, and check the network log's login and token-exchange lines (see the Providers item).
 
 No `qm.exe` (or `quartermaster.exe`, or an `OpenWith` the check started) was left running at the end; every app run was closed through its window.
+
+**2026-12-09, coordinator.** The yolo wording is fixed: a decision made by the yolo level now reads "allowed (by yolo)" in the live log and the past-session view (`how === "yolo"`); the page tests pass. The view jumping back to a session (not reproduced) and new folders' sidebar groups starting collapsed are left for milestone six's friction list.

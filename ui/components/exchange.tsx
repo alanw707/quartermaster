@@ -55,7 +55,7 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
       if (item.how === "read_only") return null;
       return (
         <div class="item meta">
-          {`${item.name}: ${item.decision} (by ${item.by})`}
+          {`${item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}
