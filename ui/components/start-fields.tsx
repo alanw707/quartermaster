@@ -64,6 +64,7 @@ export function StartFields({ form }: { form: StartForm }) {
         >
           <option value="ask">ask: before every write, edit and command</option>
           <option value="allow-edits">allow-edits: writes and edits go ahead, commands still ask</option>
+          <option value="yolo">yolo: every write, edit and command runs without asking</option>
         </select>
       </Field>
     </>

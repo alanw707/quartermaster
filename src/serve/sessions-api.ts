@@ -1,6 +1,6 @@
 import { chainReport } from "../chain.ts";
 import { exchange } from "../exchange.ts";
-import { DamagedRecordError } from "../record.ts";
+import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
 import { costReport, listEntry, readSession, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
@@ -29,6 +29,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const record = openRecord(params.id!, live);
     return json({
       session: record.session,
+      start: startFacts(record.events),
       ...(record.notice ? { notice: record.notice } : {}),
       exchange: exchange(record.events),
     });
@@ -45,6 +46,23 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const chain = chainReport(record.session.id);
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
+}
+
+/**
+ * What the session's header shows from its `session_start`: the permission
+ * level (yolo said so, story 22) and the project files that applied
+ * (story 13). `permissionLevel` is null for a record without one.
+ */
+export type StartFacts = { permissionLevel: string | null; projectFiles: string[] };
+
+export function startFacts(events: readonly SessionEvent[]): StartFacts {
+  const start = events.find((e) => e.type === "session_start");
+  const level = start?.permissionLevel;
+  const files = start?.projectFiles;
+  return {
+    permissionLevel: typeof level === "string" ? level : null,
+    projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],
+  };
 }
 
 /**

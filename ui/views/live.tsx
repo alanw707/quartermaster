@@ -8,7 +8,7 @@ import { fail, go } from "../state/route.ts";
 import { openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
-import { Field, ProblemLine } from "../components/common.tsx";
+import { Field, ProblemLine, StartFacts } from "../components/common.tsx";
 import { ExchangeItem, resultsInCards } from "../components/exchange.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -48,6 +48,7 @@ export function Live({ session }: { session: LiveSession }) {
       <h2>{`Session ${s.id}`}</h2>
       {/* The header's facts: the status is kept up to date as the session ends. */}
       <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${ended === undefined ? s.status : `ended (${ended})`}`}</p>
+      <StartFacts start={session.start} />
       <Log session={session} />
       {session.running && <Composer session={session} />}
       {!session.running && <ContinueOffer id={s.id} endReason={session.endReason} />}

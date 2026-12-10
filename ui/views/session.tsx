@@ -7,7 +7,7 @@ import { api } from "../api.ts";
 import { count, when } from "../format.ts";
 import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
 import { go } from "../state/route.ts";
-import { Link, Notes, SessionLink, Table, useLoad } from "../components/common.tsx";
+import { Link, Notes, SessionLink, StartFacts, Table, useLoad } from "../components/common.tsx";
 import { ExchangeList } from "../components/exchange.tsx";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { RequestsSection, requestsPath } from "./inspector.tsx";
@@ -42,6 +42,7 @@ export function SessionView({ id }: { id: string }) {
       </p>
       <h2>{`Session ${s.id}`}</h2>
       <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"}, started ${when(s.started)} UTC in ${s.cwd ?? "?"}, ${s.status}`}</p>
+      <StartFacts start={body.start} />
       {body.notice && (
         <p class="notice" role="status">
           {body.notice}

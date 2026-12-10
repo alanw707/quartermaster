@@ -83,6 +83,42 @@ export function ProblemLine({ problem }: { problem: Problem }) {
   );
 }
 
+/** What a session's `session_start` says for its header (`start` of `GET /api/sessions/:id`). */
+export type StartFactsBody = { permissionLevel: string | null; projectFiles: string[] };
+
+/**
+ * The header lines from a session's start: the permission level, said
+ * loudly when it is yolo (story 22), and the project files that applied
+ * (story 13). Nothing for a body without `start`.
+ */
+export function StartFacts({ start }: { start?: StartFactsBody }) {
+  if (!start) return null;
+  const level = start.permissionLevel;
+  return (
+    <>
+      {level === "yolo" ? (
+        <p class="start-facts yolo" id="permission-level">
+          permission level yolo: every write, edit and command runs without asking.
+        </p>
+      ) : (
+        level && (
+          <p class="start-facts" id="permission-level">
+            permission level {level}
+          </p>
+        )
+      )}
+      {start.projectFiles.length > 0 && (
+        <p class="start-facts" id="project-files">
+          <span class="source project" title="from the project's .quartermaster folder">
+            project
+          </span>{" "}
+          files applied: {start.projectFiles.join(", ")}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** A notice paragraph per note, as `note: ...`. */
 export function Notes({ notes }: { notes: string[] }) {
   return (

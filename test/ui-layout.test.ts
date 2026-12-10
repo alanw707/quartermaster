@@ -313,3 +313,63 @@ test("in a plain browser the folder is typed: no dialog button is offered", asyn
   // No session has run yet, so there are no recent folders either.
   expect(await page.getByRole("group", { name: "Recent folders" }).count()).toBe(0);
 }, 30_000);
+
+test("a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked", async () => {
+  mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
+  writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ model: "claude-sonnet-4-5" }));
+  writeFileSync(join(box.work, ".quartermaster", "APPEND_SYSTEM.md"), "Project note.");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_y1", name: "shell", input: { command: "Write-Output 'unasked'" } } },
+    { chunks: ["Ran it unasked."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  // Yolo is offered, never preselected.
+  expect(await page.getByLabel("Permissions").inputValue()).toBe("ask");
+  await page.getByLabel("Permissions").selectOption("yolo");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByLabel("Message").waitFor();
+
+  expect(await page.locator("#permission-level").textContent()).toBe("permission level yolo: every write, edit and command runs without asking.");
+  expect(await page.locator("#permission-level").getAttribute("class")).toContain("yolo");
+  expect(await page.locator("#project-files").textContent()).toBe("project files applied: .quartermaster/config.json, .quartermaster/APPEND_SYSTEM.md");
+
+  await page.getByLabel("Message").fill("run it");
+  await page.getByLabel("Message").press("Enter");
+  const live = page.locator("#live");
+  await live.getByText("Ran it unasked.").waitFor();
+  expect(await live.locator(".card[data-tool='shell'] pre.output").textContent()).toBe("unasked");
+  expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
+  const record = readFileSync(box.recordFiles().at(-1)!, "utf8");
+  expect(record).toContain('"permissionLevel":"yolo"');
+  expect(record).toContain('"how":"yolo"');
+
+  // The past view of the ended session says the same; an "ask" session says its level plainly, and a folder with no project files lists none.
+  await page.getByRole("button", { name: "End session", exact: true }).click();
+  await live.getByText("session ended").first().waitFor();
+  const yolo = basename(box.recordFiles().at(-1)!, ".jsonl");
+  const asked = await startByApiIn(join(box.work, "plain"));
+  await page.goto(core.open);
+  await item(yolo).getByRole("link").click();
+  await page.getByRole("heading", { name: `Session ${yolo}` }).waitFor();
+  expect(await page.locator("#permission-level").textContent()).toContain("permission level yolo");
+  expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/APPEND_SYSTEM.md");
+  await item(asked).getByRole("link").click();
+  await page.getByLabel("Message").waitFor();
+  expect(await page.locator("#permission-level").textContent()).toBe("permission level ask");
+  expect(await page.locator("#project-files").count()).toBe(0);
+}, 60_000);
+
+/** Start an "ask" session in a new empty folder through the API. */
+async function startByApiIn(folder: string): Promise<string> {
+  mkdirSync(folder, { recursive: true });
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: folder, permissionLevel: "ask" });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as any).id;
+}

@@ -19,6 +19,7 @@ import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./hand
 import { go, route } from "./route.ts";
 import type { Prompt } from "../components/permission-prompt.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
+import type { StartFactsBody } from "../components/common.tsx";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -41,6 +42,8 @@ const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out
 export class LiveSession {
   /** The record's facts as the session was opened: provider, model, cwd, status. */
   readonly session: any;
+  /** The header facts from the record's start: permission level and project files (undefined from an older core). */
+  readonly start: StartFactsBody | undefined;
   readonly entries: Signal<LiveEntry[]>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
@@ -73,6 +76,7 @@ export class LiveSession {
     body: any,
   ) {
     this.session = body.session;
+    this.start = body.start;
     this.entries = signal(body.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item })));
     // The developer's own messages so far; not those Quartermaster wrote in their place.
     this.history = signal(

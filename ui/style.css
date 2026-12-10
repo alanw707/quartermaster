@@ -62,6 +62,8 @@ th, td { text-align: left; padding: 0.25rem 0.6rem; border-bottom: 1px solid var
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .totals { color: var(--muted); }
 .facts { color: var(--muted); }
+.start-facts { color: var(--muted); margin-top: -0.5rem; }
+.start-facts.yolo { color: var(--warn); }
 .notice { color: var(--warn); }
 .error { color: var(--bad); }
 pre { white-space: pre-wrap; word-break: break-word; margin: 0.25rem 0; font-family: ui-monospace, Consolas, monospace; }

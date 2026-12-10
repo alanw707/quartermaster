@@ -15,7 +15,11 @@ export type Problem = Signal<string | undefined>;
 
 export type ModelOption = { id: string; label: string };
 
-/** The permission levels the form offers. */
+/**
+ * The permission levels the settings may preselect. The form also offers
+ * yolo, but only when chosen by hand (or kept from a yolo session's Handoff):
+ * a session that runs everything unasked is never a default's surprise.
+ */
 export const PERMISSION_LEVELS = ["ask", "allow-edits"];
 
 export class StartForm {
