@@ -1,4 +1,5 @@
 import { walkFolder } from "../tools/walk.ts";
+import { ExtensionCommandError, runExtensionCommand } from "../extensions.ts";
 import type { EndReason } from "../events.ts";
 import { body, runningSession } from "./live-api.ts";
 import { SessionEnded, TurnRunning, type LiveSession, type LiveSessions } from "./live-sessions.ts";
@@ -74,9 +75,35 @@ const COMMANDS: Command[] = [
   },
 ];
 
+/**
+ * A session's commands: Quartermaster's own, then those its extensions
+ * registered at start (ticket 01), in load order. An extension command runs
+ * its `run` and answers 200 `{ output? }`, the text it returned.
+ */
+function commandsOf(live: LiveSession): Command[] {
+  const extensionCommands: Command[] = live.extensions.commands.map((command) => ({
+    name: command.name,
+    description: command.description,
+    ...(command.argument !== undefined ? { argument: command.argument } : {}),
+    startsTurn: false,
+    whileBusy: command.whileBusy === true,
+    async run(live, argument) {
+      let output: string | undefined;
+      try {
+        output = await runExtensionCommand(command, argument, live.extensions);
+      } catch (error) {
+        if (error instanceof ExtensionCommandError) throw new ApiError(500, error.message);
+        throw error;
+      }
+      return json(output === undefined ? {} : { output });
+    },
+  }));
+  return [...COMMANDS, ...extensionCommands];
+}
+
 /** The slash commands offered in a session, without how they run. */
-export function slashCommands(_live: LiveSession): SlashCommand[] {
-  return COMMANDS.map(({ run: _run, ...command }) => command);
+export function slashCommands(live: LiveSession): SlashCommand[] {
+  return commandsOf(live).map(({ run: _run, ...command }) => command);
 }
 
 /** At most this many paths are answered. */
@@ -118,7 +145,7 @@ export function addComposerRoutes(router: Router, sessions: LiveSessions): void 
 
   router.post("/api/sessions/:id/commands/:name", async ({ request, params }) => {
     const live = runningSession(sessions, params.id!);
-    const command = COMMANDS.find((c) => c.name === params.name);
+    const command = commandsOf(live).find((c) => c.name === params.name);
     if (!command) throw new ApiError(404, `no command "/${params.name}"`);
     const text = request.headers.get("content-length") === "0" ? {} : await body(request);
     const argument = typeof text.argument === "string" && text.argument.trim() ? text.argument.trim() : undefined;

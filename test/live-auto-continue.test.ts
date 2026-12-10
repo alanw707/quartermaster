@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connect } from "../src/gateway.ts";
 import { readEvents } from "../src/record.ts";
-import { LiveSessions, type AutoContinue, type StreamEvent } from "../src/serve/live-sessions.ts";
+import { LiveSessions, startOptions, type AutoContinue, type StreamEvent } from "../src/serve/live-sessions.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 
@@ -45,7 +45,7 @@ afterEach(async () => {
 async function triggered(autoContinue?: AutoContinue) {
   fake.script({ chunks: ["Big turn."], usage: { input: 110_000, output: 1000 } }, { chunks: [HANDOFF] }, { chunks: ["Carrying on."] });
   sessions = new LiveSessions(autoContinue ? { autoContinue } : {});
-  const live = sessions.start({ connection: await connect("anthropic", "claude-sonnet-4-5"), cwd: box.work, permissionLevel: "ask" });
+  const live = sessions.start(await startOptions(await connect("anthropic", "claude-sonnet-4-5"), box.work, "ask"));
   const events: StreamEvent[] = [];
   live.subscribe((event) => events.push(event));
   live.send("find the widget");
@@ -97,7 +97,7 @@ test("at handoff.autoContinueLimit, the Handoff waits and the stream says why, i
     { chunks: [HANDOFF] },
   );
   sessions = new LiveSessions();
-  const first = sessions.start({ connection: await connect("anthropic", "claude-sonnet-4-5"), cwd: box.work, permissionLevel: "ask" });
+  const first = sessions.start(await startOptions(await connect("anthropic", "claude-sonnet-4-5"), box.work, "ask"));
   const events: StreamEvent[] = [];
   first.subscribe((event) => {
     events.push(event);

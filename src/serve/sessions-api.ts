@@ -51,9 +51,10 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 /**
  * What the session's header shows from its `session_start`: the permission
  * level (yolo said so, story 22) and the project files that applied
- * (story 13). `permissionLevel` is null for a record without one.
+ * (story 13), and the extensions it loaded (milestone five, ticket 01).
+ * `permissionLevel` is null for a record without one.
  */
-export type StartFacts = { permissionLevel: string | null; projectFiles: string[] };
+export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[] };
 
 export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");
@@ -62,6 +63,11 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
   return {
     permissionLevel: typeof level === "string" ? level : null,
     projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],
+    extensions: Array.isArray(start?.extensions)
+      ? (start.extensions as unknown[])
+          .filter((e): e is { name: string; layer: string } => typeof (e as any)?.name === "string" && typeof (e as any)?.layer === "string")
+          .map(({ name, layer }) => ({ name, layer }))
+      : [],
   };
 }
 
