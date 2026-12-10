@@ -130,6 +130,8 @@ async function run(args: string[]) {
     // the answer given back to the session. One the session's end answered meanwhile stops reading
     // (its line stays for whoever asks next) and is not answered again.
     if (event.type === "dialog_asked") {
+      // The prompt waiting for the next message gives way: the dialog reads first (see `nextLine`).
+      promptRead?.abort();
       const stop = new AbortController();
       dialogReads.set(event.dialogId, stop);
       terminalDialogs = terminalDialogs.then(async () => {
@@ -144,6 +146,44 @@ async function run(args: string[]) {
   let terminalDialogs = Promise.resolve();
   const dialogReads = new Map<string, AbortController>();
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
+  /**
+   * Turns an extension started (`sendMessage` with `triggerTurn`, ticket 03), one after another. They
+   * run while the prompt waits; a line typed meanwhile waits for them (`nextLine`).
+   */
+  let extensionTurns = Promise.resolve();
+  const startTurn = (run: () => Promise<boolean>) => {
+    extensionTurns = extensionTurns
+      .then(() => (steering ? steering.during(run) : run()))
+      .then(
+        () => {},
+        (error) => {
+          say(`qm: a turn an extension started failed: ${(error as Error).message ?? error}
+`);
+        },
+      );
+  };
+  /** The prompt's read of the next message, while it waits; a dialog asked meanwhile stops it. */
+  let promptRead: AbortController | undefined;
+  /**
+   * The developer's next message. Turns an extension started and dialogs (ticket 04) come first: they
+   * read the same input, so the prompt reads only when neither is waiting, and gives way when a dialog
+   * is asked while it reads (an event handler may ask one without awaiting it). The line is not lost.
+   */
+  const nextLine = async (): Promise<string | undefined> => {
+    for (;;) {
+      let turns, dialogs;
+      do {
+        turns = extensionTurns;
+        dialogs = terminalDialogs;
+        await Promise.all([turns, dialogs]);
+      } while (turns !== extensionTurns || dialogs !== terminalDialogs);
+      const reading = new AbortController();
+      promptRead = reading;
+      const line = await input.next(reading.signal);
+      promptRead = undefined;
+      if (!reading.signal.aborted) return line;
+    }
+  };
   let session!: Session;
   let interrupts!: ReturnType<typeof handleInterrupts>;
   const announce = (provider: string, model: string, cwd: string) => {
@@ -189,7 +229,7 @@ async function run(args: string[]) {
     }
     let started;
     try {
-      started = await startFromHandoff(handoff, { onEvent, readAnswer, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
+      started = await startFromHandoff(handoff, { onEvent, readAnswer, startTurn, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
     } catch (error) {
       if (error instanceof HandoffAlreadyStarted) fail(error.message);
       if (error instanceof ConfigError) fail(`${error.message}
@@ -212,7 +252,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       fail("--continue runs on with the session's recorded provider, model, permission level and tool output cap; give it alone");
     }
     try {
-      session = await continueSession(values.continue, { onEvent, readAnswer });
+      session = await continueSession(values.continue, { onEvent, readAnswer, startTurn });
     } catch (error) {
       if (error instanceof CannotContinue || error instanceof GatewayError) fail(error.message);
       throw error;
@@ -266,7 +306,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     }
     try {
       const extensions = await loadExtensions({ cwd, settings: loaded, model: connection.model.id, sessionId: newSessionId() });
-      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded, extensions });
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions });
     } catch (error) {
       // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
       if (error instanceof ConfigError) fail(error.message);
@@ -332,7 +372,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
   };
 
   if (process.stdin.isTTY) process.stdout.write("> ");
-  for (let line = await input.next(); line !== undefined; line = await input.next()) {
+  for (let line = await nextLine(); line !== undefined; line = await nextLine()) {
     interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
@@ -363,6 +403,9 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }
+  // An extension's turn still running ends first; then `session_ending` may run one more (ticket 03).
+  await extensionTurns;
+  await session.ending("user_exit");
   session.end("user_exit");
 }
 

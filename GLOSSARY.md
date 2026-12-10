@@ -51,6 +51,10 @@ _Avoid_: Plugin, hook, add-on
 The two tools, `tool_search` and `use_tool`, through which a session reaches every tool not sent in full, such as extension and MCP tools. A looked-up tool's schema reaches the model as a tool result.
 _Avoid_: Tool registry, deferred tools
 
+**MCP Catalogue**:
+What an MCP server offered when it last started (each tool's name, description, input schema and annotations), cached per server under `~/.quartermaster/mcp-catalogue/` with a hash of the server's config. The **Lookup** answers from it, so a server starts only when a tool of it is called, or when it has no catalogue for its config yet (ADR-0014).
+_Avoid_: Tool cache, manifest
+
 **Task List**:
 The model's breakdown of the work into steps (pending, in progress, done), kept through a tool, pinned in the app and carried across a **Handoff**.
 _Avoid_: Todo list, plan
@@ -86,6 +90,10 @@ _Avoid_: Auto-compact, summarisation
 **Inspector**:
 The view of one request of a session: the request split into its parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash.
 _Avoid_: Debugger, request viewer
+
+**Rebuild Check**:
+The check that a request's messages, rebuilt from the **Session Record**'s message events alone, equal the messages sent, one by one (ADR-0013). It runs beside the hash check in `qm request` and the **Inspector**, and on every record a test makes. The hash check proves the bytes are in the record; the rebuild check proves the record explains them.
+_Avoid_: Message verification, replay check
 
 **Context Usage Report**:
 How a session's context window was filled, by category (system prompt, tool definitions, user messages, model replies, tool results), at each turn and as it grew across the session, with the largest parts listed by size.

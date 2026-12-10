@@ -8,7 +8,7 @@ import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
-import { Session, type StartedFrom } from "./runner.ts";
+import { Session, type SessionOptions, type StartedFrom } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
 import { loadSettings } from "./settings.ts";
@@ -333,6 +333,8 @@ export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
+  startTurn?: SessionOptions["startTurn"];
   /** The text to start from, when the developer edited the Handoff (ticket 04). */
   text?: string;
   provider?: ProviderName;
@@ -383,6 +385,7 @@ export async function startFromHandoff(
       permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
       onEvent: options.onEvent,
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+      ...(options.startTurn ? { startTurn: options.startTurn } : {}),
       ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
       startedFrom: {
         sessionId: handoff.sessionId,

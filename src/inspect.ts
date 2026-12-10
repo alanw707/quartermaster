@@ -1,6 +1,8 @@
 import { countTokensLocally, type Tokens } from "./cost.ts";
 import type { SessionEvent } from "./record.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
+import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
+import { userLabel } from "./exchange.ts";
 
 /**
  * The Inspector (GLOSSARY): pure functions of a session's events that list
@@ -103,6 +105,12 @@ export type Part = {
   change: "new" | "changed" | "same";
   /** The part in full, readable: its text when it is only text, otherwise its JSON. */
   text: string;
+  /**
+   * Who put a message part there, when not the developer or the model (ADR-0013): an extension's message,
+   * a recall note, a skill, typed text an extension changed, a result an extension changed or a call one
+   * blocked. From the record events the rebuild check found the message was rebuilt from.
+   */
+  source?: string;
 };
 
 type Json = any;
@@ -171,24 +179,29 @@ export function wireOf(body: Json): Wire {
  * `messages`, responses `input`). Leading system messages among the input
  * items (chat completions) are the system prompt, so they come first too.
  */
-export function bodyParts(body: Json): { category: PartCategory; value: Json }[] {
-  const parts: { category: PartCategory; value: Json }[] = [];
+export function bodyParts(body: Json): { category: PartCategory; value: Json; item?: number }[] {
+  const parts: { category: PartCategory; value: Json; item?: number }[] = [];
   const system = body?.system ?? body?.instructions;
   if (system !== undefined) parts.push({ category: "system_prompt", value: system });
   const items: Json[] = Array.isArray(body?.input) ? body.input : Array.isArray(body?.messages) ? body.messages : [];
   let first = 0;
-  while (first < items.length && categoryOf(items[first]) === "system_prompt") parts.push({ category: "system_prompt", value: items[first++] });
+  while (first < items.length && categoryOf(items[first]) === "system_prompt") {
+    parts.push({ category: "system_prompt", value: items[first], item: first });
+    first++;
+  }
   if (body?.tools !== undefined) parts.push({ category: "tool_definitions", value: body.tools });
-  for (const item of items.slice(first)) parts.push({ category: categoryOf(item), value: item });
+  items.forEach((item, i) => {
+    if (i >= first) parts.push({ category: categoryOf(item), value: item, item: i });
+  });
   return parts;
 }
 
 /** A body's parts measured and hashed, not yet compared. */
-function measure(body: Json): Omit<Part, "change">[] {
-  return bodyParts(body).map(({ category, value }, position) => {
+function measure(body: Json): (Omit<Part, "change"> & { item?: number })[] {
+  return bodyParts(body).map(({ category, value, item }, position) => {
     const content = withoutCacheMarks(value);
     const json = JSON.stringify(content);
-    return { position, category, characters: json.length, hash: sha256(json), text: readable(content) };
+    return { position, category, characters: json.length, hash: sha256(json), text: readable(content), ...(item !== undefined ? { item } : {}) };
   });
 }
 
@@ -278,6 +291,8 @@ export type Inspection = RequestSummary &
         hash: string;
         /** The statement `qm request` prints for this request. */
         verification: string;
+        /** The rebuild check's (ADR-0013), as `qm request` prints it beside `verification`: whether the record's message events explain the messages sent. */
+        rebuildCheck: { ok: boolean; statement: string };
         wire: Wire;
         parts: SplitPart[];
         split: Split;
@@ -358,7 +373,7 @@ type PartCache = Pick<SplitPart, "cached" | "partlyCached" | "cachedTokens">;
 
 /** One request analysed on its own, before comparing it with the request before. */
 type Analysis =
-  | { ok: true; hash: string; wire: Wire; parts: Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens">[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number }
+  | { ok: true; hash: string; wire: Wire; parts: (Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens"> & { item?: number })[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number }
   | Unverified;
 
 function analyse(events: SessionEvent[], place: Placement): Analysis {
@@ -402,10 +417,25 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   const beforePlace = all.find((p) => p.index === index - 1);
   const before = beforePlace ? analyse(events, beforePlace) : undefined;
   const previous = before?.ok ? before.parts : [];
-  const parts: SplitPart[] = analysis.parts.map((part) => {
+  // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
+  const checked = checkMessages(events, index);
+  const sourceOf = (item: number | undefined) => {
+    if (!checked.ok || item === undefined) return undefined;
+    const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
+    const labels = seqs.flatMap((seq) => {
+      const event = events.find((e) => e.seq === seq);
+      return event ? sourceLabels(events, event) : [];
+    });
+    return labels.length > 0 ? [...new Set(labels)].join("; ") : undefined;
+  };
+  const parts: SplitPart[] = analysis.parts.map(({ item, ...part }) => {
     const old = previous[part.position];
-    return { ...part, change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
+    const source = sourceOf(item);
+    return { ...part, ...(source ? { source } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
+  const rebuildCheck = checked.ok
+    ? { ok: true, statement: rebuiltStatement(index, checked.messages.length) }
+    : { ok: false, statement: rebuildFailedStatement(index, sessionIdOf(events), checked.reason) };
   const whole = parts.findIndex((p) => !p.cached);
   const prefix = whole === -1 ? parts.length : whole;
   const inside = parts.find((p) => p.partlyCached);
@@ -427,7 +457,23 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   }
   const { hash, wire, split, response } = analysis;
   const verification = verifiedStatement(index, all.length, sessionIdOf(events), hash, Number(place.event.byteLength));
-  return { ...summary, verified: true, hash, verification, wire, parts, split, response, cache, promptSources: promptSourcesOf(events) };
+  return { ...summary, verified: true, hash, verification, rebuildCheck, wire, parts, split, response, cache, promptSources: promptSourcesOf(events) };
+}
+
+/** What a record message event says of its source: who sent a user message, who changed a result, who blocked the call it answers. */
+function sourceLabels(events: SessionEvent[], event: SessionEvent): string[] {
+  if (event.type === "user_message") {
+    const label = userLabel(event);
+    return label ? [label] : [];
+  }
+  if (event.type !== "tool_result") return [];
+  const labels: string[] = [];
+  const changedBy = event.changedBy;
+  if (Array.isArray(changedBy) && changedBy.length > 0) labels.push(`result changed by ${changedBy.join(", ")}`);
+  const callId = (event.message as { toolCallId?: unknown } | undefined)?.toolCallId;
+  const blocked = events.find((e) => e.type === "permission" && e.toolCallId === callId && e.how === "extension");
+  if (blocked) labels.push(`call blocked by ${String(blocked.by)}`);
+  return labels;
 }
 
 /**
@@ -459,7 +505,7 @@ const sessionIdOf = (events: SessionEvent[]) => String(events.find((e) => e.type
 export function rawRequest(
   events: SessionEvent[],
   index: number,
-): { ok: true; bytes: Uint8Array; statement: string } | { ok: false; statement: string; expected?: string; actual?: string } | undefined {
+): { ok: true; bytes: Uint8Array; statement: string; rebuildCheck: { ok: boolean; statement: string } } | { ok: false; statement: string; expected?: string; actual?: string } | undefined {
   const count = requestEvents(events).length;
   if (!requestEvents(events).some((e) => e.index === index)) return undefined;
   const rebuilt = rebuildRequest(events, index);
@@ -472,5 +518,10 @@ export function rawRequest(
       ...(rebuilt.actual ? { actual: rebuilt.actual } : {}),
     };
   }
-  return { ok: true, bytes: rebuilt.bytes, statement: verifiedStatement(index, count, sessionId, rebuilt.hash, rebuilt.bytes.length) };
+  // Beside the hash, the rebuild check (ADR-0013): whether the record's message events explain the messages sent.
+  const checked = checkMessages(events, index);
+  const rebuildCheck = checked.ok
+    ? { ok: true, statement: rebuiltStatement(index, checked.messages.length) }
+    : { ok: false, statement: rebuildFailedStatement(index, sessionId, checked.reason) };
+  return { ok: true, bytes: rebuilt.bytes, statement: verifiedStatement(index, count, sessionId, rebuilt.hash, rebuilt.bytes.length), rebuildCheck };
 }

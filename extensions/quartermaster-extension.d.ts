@@ -64,8 +64,22 @@ declare module "@quartermaster/extension" {
 
   /** What an extension's default export is called with. */
   export type ExtensionApi = {
-    /** Add a tool to the session's tool set. `core` asks for it to be sent in full; config decides. */
-    registerTool<Params = any>(tool: ExtensionTool<Params>, options?: { core?: boolean }): void;
+    /**
+     * Add a tool to the session's tool set. `core` asks for it to be sent in full; config decides.
+     * `source` names what `tool_search`'s catalogue line lists it under; the extension's name by default.
+     */
+    registerTool<Params = any>(tool: ExtensionTool<Params>, options?: { core?: boolean; source?: string }): void;
+    /**
+     * Add a source of tools not known yet: the session's first `tool_search` calls `list`, and the tools it
+     * gives join the lookup for the rest of the session. The MCP bridge uses it for a server with no catalogue.
+     */
+    registerToolSource(name: string, list: () => Promise<ExtensionTool[]>): void;
+    /** Run `cleanup` when the session ends: stop what the extension started. Errors are ignored. */
+    registerCleanup(cleanup: () => void | Promise<void>): void;
+    /** Record a warning naming the extension, and show it. One given while the factory runs is recorded once the session starts. */
+    warn(text: string): void;
+    /** Name a file under `.quartermaster/` the extension read, so the session lists it among its project files. */
+    useProjectFile(...parts: string[]): void;
     /** Add a slash command, listed and run by the app's composer and by `qm run`. */
     registerCommand(name: string, command: ExtensionCommand): void;
     readonly session: ExtensionSession;
@@ -80,6 +94,45 @@ declare module "@quartermaster/extension" {
      * A dialog not answered (Cancel, input ending, or the session ending) gives undefined.
      */
     readonly ui: ExtensionUi;
+    /**
+     * Handle a session event. Register handlers while the factory runs. A handler may return only what its
+     * event allows (`ExtensionEvents`); one that throws, or returns anything else, is recorded as a warning
+     * naming the extension, and the session goes on.
+     */
+    on<E extends keyof ExtensionEvents>(event: E, handler: (event: ExtensionEvents[E]["event"]) => ExtensionEvents[E]["result"] | Promise<ExtensionEvents[E]["result"]>): void;
+    /**
+     * Send the model a message: recorded as a `user_message` with `by` set to this extension's name, and
+     * sent with the user role. `steer`: after the running turn's current tool calls; `followUp`: once the
+     * running turn would stop; `nextTurn` (the default while no turn runs): before the developer's next
+     * message. With no turn running, a steer or follow-up waits for the next turn as well, and
+     * `triggerTurn` starts that turn now. Usable once the session has started.
+     */
+    sendMessage(text: string, options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean }): void;
+  };
+
+  /**
+   * A tool call as `tool_call` and `tool_result` handlers see it: for a call made through `use_tool`, the
+   * tool it calls, by its own name and arguments, with `via: "use_tool"`. The arguments cannot be changed.
+   */
+  export type SeenToolCall = { readonly toolCallId: string; readonly name: string; readonly arguments: unknown; readonly via?: "use_tool" };
+
+  /** Every event: what its handler is given, and the only things it may return. */
+  export type ExtensionEvents = {
+    /** The session has started (or been continued). */
+    session_start: { event: { continued: boolean }; result: void };
+    /** The session has ended. */
+    session_end: { event: { reason: string }; result: void };
+    /** The developer's typed message, before it is recorded: transform it (handlers chain), or handle it, and nothing is sent. */
+    input: { event: { text: string }; result: { action: "transform"; text: string } | { action: "handled" } | { action: "continue" } | void };
+    turn_start: { event: { turn: number }; result: void };
+    /** A message returned here is sent before the developer's next message, as `sendMessage(message, { deliverAs: "nextTurn" })`. */
+    turn_end: { event: { turn: number; ok: boolean; interrupted: boolean }; result: { message: string } | void };
+    /** Block the call: the tool never runs, the model is told `reason`, and the record's `permission` says `how: "extension"`. */
+    tool_call: { event: SeenToolCall; result: { block: true; reason?: string } | void };
+    /** Change the result before it is recorded and sent: the record names this extension in `changedBy`. */
+    tool_result: { event: SeenToolCall & { content: (TextContent | ImageContent)[]; isError: boolean }; result: { content?: (TextContent | ImageContent)[]; isError?: boolean } | void };
+    /** The developer is ending the session: return a prompt to run one more turn with it first. */
+    session_ending: { event: { reason: string }; result: { turn: string } | void };
   };
 
   /** `qm.ui`. */

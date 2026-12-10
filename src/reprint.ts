@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { sessionsDir } from "./paths.ts";
 import { readEvents } from "./record.ts";
 import { failedStatement, rebuildRequest, requestEvents, verifiedStatement } from "./requests.ts";
+import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
 
 /** Thrown for mistakes in how the command was called; the CLI prints the message. */
 export class ReprintError extends Error {}
@@ -23,8 +24,12 @@ export function findRecord(session: string): string {
 /**
  * `qm request <session> <number>`: print one request a past session sent,
  * rebuilt from the session record alone. The body goes to stdout, byte for
- * byte; the verification statement goes to stderr. Returns the exit code.
- * On a failed verification nothing is written to stdout.
+ * byte; the verification statement goes to stderr, and beside it the
+ * rebuild check's (ADR-0013): whether the request's messages follow from the
+ * record's message events, one by one. Returns the exit code: 2 when the
+ * hash does not verify (nothing is written to stdout); 3 when the bytes
+ * verify but the record does not explain their messages (the bytes are
+ * still printed: they are what was sent).
  */
 export async function reprint(args: string[]): Promise<number> {
   const [session, number] = args;
@@ -52,5 +57,13 @@ export async function reprint(args: string[]): Promise<number> {
   await Bun.write(Bun.stdout, rebuilt.bytes);
   if (process.stdout.isTTY) process.stdout.write("\n");
   console.error(verifiedStatement(index, count, sessionId, rebuilt.hash, rebuilt.bytes.length));
+  // Beside the hash, the rebuild check (ADR-0013): the record's message events explain the messages sent.
+  const checked = checkMessages(events, index);
+  if (!checked.ok) {
+    console.error(`qm: ${rebuildFailedStatement(index, sessionId, checked.reason)}`);
+    console.error(`  The bytes above are what was sent, but the record's messages do not explain them: ${path}`);
+    return 3;
+  }
+  console.error(rebuiltStatement(index, checked.messages.length));
   return 0;
 }

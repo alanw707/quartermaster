@@ -7,6 +7,7 @@ import { BUILTIN_EXTENSIONS, type BuiltinExtension } from "../extensions/index.t
 import { qmHome, sessionsDir } from "./paths.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { Dialogs, type ExtensionUi } from "./dialogs.ts";
+import { ExtensionEvents, type ExtensionEventsApi } from "./extension-events.ts";
 import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings } from "./settings.ts";
 
 /**
@@ -76,8 +77,16 @@ export type ExtensionCommandSpec = {
 /** A registered command, with the extension that registered it. */
 export type ExtensionCommand = ExtensionCommandSpec & { name: string; by: string };
 
-/** A registered tool, with the extension that registered it. */
-export type RegisteredTool = ExtensionTool & { by: string; core: boolean };
+/** A registered tool, with the extension that registered it and the source its catalogue line names (the extension's name unless it gave one). */
+export type RegisteredTool = ExtensionTool & { by: string; core: boolean; source: string };
+
+/**
+ * A source of tools not known when the session starts (an MCP server with no
+ * catalogue yet, ticket 08). The catalogue line names it; the first
+ * `tool_search` asks it for its tools, which join the lookup for the rest of
+ * the session, recorded as `lookup_added`.
+ */
+export type ToolSource = { name: string; by: string; list(): Promise<ExtensionTool[]> };
 
 /** The session an extension is loaded for, as its factory and commands see it. Read-only. */
 export type ExtensionSessionInfo = {
@@ -89,8 +98,19 @@ export type ExtensionSessionInfo = {
 
 /** The object an extension's factory is called with. */
 export type ExtensionApi = {
-  /** Add a tool to the session's tool set. `core` asks for it to be sent in full (ticket 02); config decides. */
-  registerTool<P extends TSchema>(tool: ExtensionTool<P>, options?: { core?: boolean }): void;
+  /**
+   * Add a tool to the session's tool set. `core` asks for it to be sent in full (ticket 02); config decides.
+   * `source` names what `tool_search`'s catalogue line lists it under; the extension's name by default.
+   */
+  registerTool<P extends TSchema>(tool: ExtensionTool<P>, options?: { core?: boolean; source?: string }): void;
+  /** Add a source whose tools are listed only when a `tool_search` asks (ticket 08). Its tools sit behind the lookup. */
+  registerToolSource(name: string, list: () => Promise<ExtensionTool[]>): void;
+  /** Run `cleanup` when the session ends, after `session_end` is written: stop what the extension started. Errors are ignored. */
+  registerCleanup(cleanup: () => void | Promise<void>): void;
+  /** Record a `warning` naming the extension, and show it. One given before the session starts is recorded once it has. */
+  warn(text: string): void;
+  /** Name a file under `.quartermaster/` the extension read, as `session_start.projectFiles` lists it, e.g. `useProjectFile("mcp.json")`. */
+  useProjectFile(...parts: string[]): void;
   /** Add a slash command, listed and run by the composer and by `qm run`. */
   registerCommand(name: string, command: ExtensionCommandSpec): void;
   session: ExtensionSessionInfo;
@@ -101,7 +121,7 @@ export type ExtensionApi = {
   Type: typeof Type;
   /** Dialogs (ticket 04): ask the developer, in the app or on the terminal; each answer is recorded. Usable once the session has started. */
   ui: ExtensionUi;
-};
+} & ExtensionEventsApi;
 
 export type ExtensionFactory = (api: ExtensionApi) => void | Promise<void>;
 
@@ -114,14 +134,56 @@ export type SessionExtensions = {
   /** In load order, as `session_start.extensions` lists them. */
   sources: ExtensionSource[];
   tools: RegisteredTool[];
+  /** Sources whose tools a `tool_search` lists (ticket 08). */
+  toolSources: ToolSource[];
   commands: ExtensionCommand[];
-  /** The project's extension files, as `session_start.projectFiles` lists them. */
+  /** The project's extension files, and the project files they read, as `session_start.projectFiles` lists them. */
   projectFiles: string[];
   /** Ends registration: called once `session_start` is written. */
   close(): void;
   /** The dialogs the extensions ask (ticket 04); the session attaches itself once started. */
   dialogs: Dialogs;
+  /** Warnings the extensions give (ticket 08); the session attaches itself once started, and gets those given before. */
+  warnings: ExtensionWarnings;
+  /** Run every cleanup the extensions registered (the session calls it when it ends). Once only; never throws. */
+  cleanup(): Promise<void>;
+  /** The extensions' event handlers and messages (ticket 03); the session attaches itself once started. */
+  events: ExtensionEvents;
 };
+
+/** A warning an extension gave, as the record's `warning` holds it. */
+export type ExtensionWarning = { kind: "extension"; by: string; text: string };
+
+/** Extensions' warnings: held until the session attaches, then handed to it as they come. */
+export class ExtensionWarnings {
+  private held: ExtensionWarning[] = [];
+  private sink: ((warning: ExtensionWarning) => void) | undefined;
+
+  give(warning: ExtensionWarning): void {
+    if (this.sink) this.sink(warning);
+    else this.held.push(warning);
+  }
+
+  attach(sink: (warning: ExtensionWarning) => void): void {
+    this.sink = sink;
+    for (const warning of this.held.splice(0)) sink(warning);
+  }
+}
+
+/** Run cleanups once, each on its own: one that throws or rejects does not stop the rest. */
+function cleanupsOf(cleanups: (() => void | Promise<void>)[]): () => Promise<void> {
+  let done: Promise<void> | undefined;
+  return () =>
+    (done ??= Promise.all(
+      cleanups.splice(0).map(async (cleanup) => {
+        try {
+          await cleanup();
+        } catch {
+          // A cleanup that fails must not stop the session's end.
+        }
+      }),
+    ).then(() => {}));
+}
 
 /** An extension that cannot be loaded: its file cannot be imported, has no factory, its factory throws, or it registers what it may not. */
 export class ExtensionError extends ConfigError {
@@ -165,6 +227,8 @@ type Found = ExtensionSource & { load(): Promise<unknown> };
 export function findExtensions(cwd: string, off: readonly string[], builtins: readonly BuiltinExtension[] = BUILTIN_EXTENSIONS): Found[] {
   const byName = new Map<string, Found>();
   for (const builtin of builtins) {
+    // A built-in with nothing to do in this folder is not loaded, and so not listed (the MCP bridge without an mcp.json).
+    if (builtin.wanted && !builtin.wanted(cwd)) continue;
     byName.set(builtin.name, {
       name: builtin.name,
       path: `builtin:${builtin.name}`,
@@ -208,13 +272,18 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   const { cwd, settings, model, sessionId } = options;
   const found = findExtensions(cwd, settings.settings.extensions.off, options.builtins);
   const tools: RegisteredTool[] = [];
+  const toolSources: ToolSource[] = [];
   const commands: ExtensionCommand[] = [];
+  const cleanups: (() => void | Promise<void>)[] = [];
+  const usedProjectFiles: string[] = [];
+  const warnings = new ExtensionWarnings();
   let open = true;
   const session: ExtensionSessionInfo = Object.freeze({ id: sessionId, folder: cwd, model });
   const recordPath = join(sessionsDir(), `${sessionId}.jsonl`);
   const record = { events: () => (existsSync(recordPath) ? readEvents(recordPath) : []) };
   const paths = Object.freeze({ home: qmHome(), project: join(cwd, PROJECT_FOLDER) });
   const dialogs = new Dialogs();
+  const events = new ExtensionEvents();
 
   for (const extension of found) {
     const refuse = (what: string) => new ExtensionError(extension.path, what);
@@ -233,7 +302,25 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
         if ((TOOL_NAMES as readonly string[]).includes(tool.name)) throw refuse(`registers a tool named "${tool.name}", which is a built-in tool's name`);
         const taken = tools.find((t) => t.name === tool.name);
         if (taken) throw refuse(`registers a tool named "${tool.name}", which the extension "${taken.by}" registered first`);
-        tools.push({ ...(tool as unknown as ExtensionTool), by: extension.name, core: options?.core === true });
+        const source = typeof options?.source === "string" && options.source ? options.source : extension.name;
+        tools.push({ ...(tool as unknown as ExtensionTool), by: extension.name, core: options?.core === true, source });
+      },
+      registerToolSource(name, list) {
+        closed(`registers the tool source "${name}"`);
+        if (typeof name !== "string" || !name || typeof list !== "function") throw refuse("registers a tool source without a name and a list function");
+        toolSources.push({ name, by: extension.name, list });
+      },
+      registerCleanup(cleanup) {
+        if (typeof cleanup !== "function") throw refuse("registers a cleanup that is not a function");
+        cleanups.push(cleanup);
+      },
+      warn(text) {
+        warnings.give({ kind: "extension", by: extension.name, text: String(text) });
+      },
+      useProjectFile(...parts) {
+        closed(`names the project file "${parts.join("/")}"`);
+        const name = projectFileName(...parts);
+        if (!usedProjectFiles.includes(name)) usedProjectFiles.push(name);
       },
       registerCommand(name, command) {
         closed(`registers the command "/${name}"`);
@@ -253,6 +340,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       record,
       Type,
       ui: dialogs.ui(extension.name),
+      ...events.api(extension.name, refuse),
     };
     let module: unknown;
     try {
@@ -275,12 +363,20 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
     session,
     sources: found.map(({ name, path, layer, sha256 }) => ({ name, path, layer, sha256: `sha256:${sha256}` })),
     tools,
+    toolSources,
     commands,
-    projectFiles: found.filter((f) => f.layer === "project").map((f) => projectFileName("extensions", ...relativeToExtensions(cwd, f.path))),
+    projectFiles: [
+      ...found.filter((f) => f.layer === "project").map((f) => projectFileName("extensions", ...relativeToExtensions(cwd, f.path))),
+      ...usedProjectFiles,
+    ],
     close() {
       open = false;
+      events.close();
     },
     dialogs,
+    warnings,
+    cleanup: cleanupsOf(cleanups),
+    events,
   };
 }
 
@@ -326,7 +422,20 @@ export class ExtensionCommandError extends Error {}
 
 /** A session with no extensions (tests and tools that make a bare session). */
 export function noExtensions(sessionId: string): SessionExtensions {
-  return { sessionId, session: { id: sessionId, folder: "", model: "" }, sources: [], tools: [], commands: [], projectFiles: [], close() {}, dialogs: new Dialogs() };
+  return {
+    sessionId,
+    session: { id: sessionId, folder: "", model: "" },
+    sources: [],
+    tools: [],
+    toolSources: [],
+    commands: [],
+    projectFiles: [],
+    close() {},
+    dialogs: new Dialogs(),
+    warnings: new ExtensionWarnings(),
+    cleanup: async () => {},
+    events: new ExtensionEvents(),
+  };
 }
 
 /** One line for a session header naming its extensions, or undefined when it has none. */

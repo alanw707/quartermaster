@@ -89,3 +89,31 @@ test("sessionPrompts fills tool_search's {{catalogue}} from the hidden tools, on
   expect(lookup.tools.map((t) => t.name)).toEqual([TOOL_SEARCH, USE_TOOL]);
   expect(lookup.tools[0]!.description).toBe(prompts.toolDescriptions[TOOL_SEARCH]!);
 });
+
+test("a late source is listed by the first search only: its tools join the lookup, and one that fails says why (ticket 08)", async () => {
+  expect(catalogueText(hidden.slice(0, 1), ["fx"])).toBe("greet (1 tool): greet\nfx (tools not listed yet: a search lists them)");
+  let listed = 0;
+  const added: [string, string[]][] = [];
+  const lookup = createLookup(hidden.slice(0, 1), { toolSearch: "search", useTool: "use" }, {
+    sources: [
+      { name: "fx", list: async () => (listed++, [{ tool: tool("mcp__fx__echo", "Echo the text."), source: "fx" }]) },
+      {
+        name: "broken",
+        list: async () => {
+          throw new Error("it would not start");
+        },
+      },
+    ],
+    added: (source, tools) => added.push([source, tools.map((entry) => entry.tool.name)]),
+  });
+  // Before any search, the late source's tool is not behind the lookup.
+  expect(() => lookup.inner({ name: "mcp__fx__echo", arguments: { text: "a" } })).toThrow(/no tool named/);
+  const [search, use] = lookup.tools as [AgentTool<any>, AgentTool<any>];
+  const first = (await search.execute("s1", { query: "echo" })).content[0] as { text: string };
+  expect(first.text).toContain("mcp__fx__echo (from fx)");
+  expect(first.text).toContain("The tools of broken could not be listed: it would not start");
+  await search.execute("s2", { query: "echo" });
+  expect(listed).toBe(1);
+  expect(added).toEqual([["fx", ["mcp__fx__echo"]]]);
+  expect(((await use.execute("u1", { name: "mcp__fx__echo", arguments: { text: "a" } })).content[0] as { text: string }).text).toBe("mcp__fx__echo ran");
+});

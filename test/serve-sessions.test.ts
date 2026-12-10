@@ -191,6 +191,7 @@ test("a damaged record is an error naming the damaged line, with no exchange", a
   const id = await session(SONNET, "alpha\nbeta\n");
   const lines = readFileSync(fileOf(id), "utf8").split("\n");
   lines[2] = lines[2]!.slice(0, 10);
+  box.skipRebuildCheck("the record is damaged on purpose");
   writeFileSync(fileOf(id), lines.join("\n"));
 
   core = await serve(box);

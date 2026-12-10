@@ -15,7 +15,8 @@ import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
-import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
+import type { EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
+import type { DeliverAs, ExtensionEventName, SendOptions } from "./extension-events.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
@@ -72,6 +73,12 @@ export type SessionOptions = {
    * once `session_start` is written. `noExtensions(id)` for none.
    */
   extensions: SessionExtensions;
+  /**
+   * Runs a turn an extension's `sendMessage(..., { triggerTurn: true })` starts while the session is
+   * idle (ticket 03), so the client can treat it as a turn of its own: `qm serve` marks the session
+   * busy, `qm run` holds the next line until it is over. Without it the turn simply runs.
+   */
+  startTurn?: (run: () => Promise<boolean>) => void;
 };
 
 /** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
@@ -139,8 +146,8 @@ export class Session {
   readonly skillNotices: string[];
   /** The extensions loaded at start, in `session_start` order, with what they registered. */
   readonly extensions: SessionExtensions;
-  /** The extension tools that run without asking. */
-  private readonly readOnlyTools: ReadonlySet<string>;
+  /** The extension tools that run without asking; a late source's join when a search lists them (ticket 08). */
+  private readonly readOnlyTools: Set<string>;
   /** `tool_search` and `use_tool`, over the tools behind them (ADR-0014); undefined when nothing is behind the lookup. */
   private readonly lookup: Lookup | undefined;
   /** The tools behind the lookup, by name, in catalogue order, as `session_start.lookup` records them. */
@@ -173,8 +180,17 @@ export class Session {
    * taken by the loop and recorded only then. Open only while a turn runs.
    */
   readonly queue = new MessageQueue((items) => this.emit({ type: "queue_changed", items }));
-  /** The queued messages the loop has taken and not yet recorded, and how each was delivered. */
-  private readonly delivering = new Map<AgentMessage, QueueKind>();
+  /** The queued messages the loop has taken and not yet recorded, how each was delivered, and the extension that sent it. */
+  private readonly delivering = new Map<AgentMessage, { kind: QueueKind; by?: string }>();
+  /**
+   * Messages extensions sent for the next turn (`nextTurn`, or a steer or follow-up with no turn
+   * to take it; ticket 03), oldest first: sent before the developer's next message, and recorded then.
+   */
+  private readonly waiting: { by: string; text: string }[] = [];
+  /** Whether an extension's `triggerTurn` has asked the client to start a turn that has not started yet. */
+  private turnAsked = false;
+  /** The extensions that changed each tool result (`tool_result` handlers), by call id, for its `tool_result` event. */
+  private readonly changedResults = new Map<string, string[]>();
   /**
    * The text of the reply being streamed that is not in the record yet: empty
    * once its `assistant_message` is recorded. A client that opens mid-reply
@@ -244,9 +260,27 @@ export class Session {
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
     this.extensions = options.extensions;
     const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
-    const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.by ?? BUILTIN_SOURCE;
+    const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
     this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
     const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
+    // Sources whose tools the first search lists (ticket 08): they join the lookup then, recorded as
+    // `lookup_added`, so a continued session rebuilds the same lookup. A tool named like one sent is left out.
+    const late = {
+      sources: options.extensions.toolSources.map((source) => ({
+        name: source.name,
+        list: async () =>
+          (await source.list())
+            .filter((tool) => !this.tools.some((sent) => sent.name === tool.name))
+            .map(({ readOnly, ...tool }) => {
+              if (readOnly) this.readOnlyTools.add(tool.name);
+              return { tool: tool as AgentTool<any>, source: source.name };
+            }),
+      })),
+      added: (source: string, tools: { tool: { name: string } }[]) => {
+        if (tools.length > 0) this.record.append("lookup_added", { source, tools: tools.map((entry) => entry.tool.name) });
+      },
+    };
+    const lateNames = late.sources.map((source) => source.name);
     if (recorded) {
       // A continued session never reads its prompt files again for what it sends: the system
       // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
@@ -267,7 +301,7 @@ export class Session {
       });
       const recordedDescription = (name: string) => recorded.tools.find((definition) => definition.name === name)?.description ?? "";
       const lookup = recorded.tools.some((definition) => definition.name === TOOL_SEARCH)
-        ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) })
+        ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) }, late)
         : undefined;
       this.lookup = lookup;
       this.hiddenNames = recorded.lookup;
@@ -284,12 +318,13 @@ export class Session {
       const split = splitTools(available, extensionTools, settings.tools);
       this.hiddenNames = split.hidden.map((tool) => tool.name);
       // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
-      const lookupNames = split.hidden.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+      // A late source counts: its tools are there to be listed (ticket 08).
+      const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
         tools: [...available.map((tool) => tool.name), ...lookupNames],
-        catalogue: catalogueText(sourced(split.hidden)),
+        catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
       });
@@ -297,7 +332,8 @@ export class Session {
       this.systemPrompt = this.prompts.systemPrompt;
       const descriptions = this.prompts.toolDescriptions;
       const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
-      this.lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
+      this.lookup =
+        lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
       // Sent in full: the built-ins, the extension tools `tools.core` names, then the lookup's two.
       this.tools = [...sent, ...(this.lookup?.tools ?? [])];
     }
@@ -366,6 +402,16 @@ export class Session {
     options.extensions.close();
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
+    // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
+    options.extensions.warnings.attach((warning) => {
+      this.record.append("warning", warning);
+      this.emit({ type: "warning", warning });
+    });
+    // Event handlers and messages (ticket 03) from here on too: a failing handler is a recorded warning.
+    options.extensions.events.attach({
+      warn: (by, event, problem) => this.extensionWarning(by, event, problem),
+      send: (by, text, sendOptions) => this.sendMessage(by, text, sendOptions),
+    });
     if (options.startedFrom && !earlier) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
@@ -385,6 +431,8 @@ export class Session {
       this.attempts,
       (scan) => this.meter.noteResponse(scan),
     );
+    // Told once everything is in place; a handler may send a message, or start a turn, from here.
+    void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
   }
 
   private emit(event: RunnerEvent): void {
@@ -402,6 +450,18 @@ export class Session {
     const asked = inner ? inner.name : name;
     const askedArgs = inner ? inner.arguments : args;
     const via = inner ? { inner: inner.name } : {};
+    // An extension's `tool_call` handler may block the call (ticket 03), before anyone is asked about it.
+    // It sees the tool that would run: for `use_tool`, the inner tool, by its name and arguments.
+    if (this.extensions.events.handles("tool_call")) {
+      const blocked = await this.extensions.events.toolCall({ toolCallId, name: asked, arguments: askedArgs, ...(inner ? { via: "use_tool" as const } : {}) });
+      if (blocked) {
+        const decision: ExtensionBlock = { decision: "denied", by: blocked.by, how: "extension", reason: blocked.reason };
+        // Recorded before the denial is sent to the model, as any decision is.
+        this.record.append("permission", { toolCallId, name, ...via, ...decision });
+        this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
+        return { block: true, reason: `The extension "${blocked.by}" blocked this call: ${blocked.reason}` };
+      }
+    }
     const previous = this.previous?.toolCallId === toolCallId ? { previous: this.previous.content } : {};
     // For a shell call, the prefix "always" would save, so the app can offer it to confirm or edit.
     const command = (askedArgs as { command?: unknown } | undefined)?.command;
@@ -445,25 +505,61 @@ export class Session {
    * `user_message` for `text` only, never to the provider.
    */
   async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote): Promise<boolean> {
-    // Sent as a text part, not a bare string, so its bytes stay the same once
-    // the provider's cache marker moves on from it to a newer message.
-    const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
+    // A message the developer typed counts automatic Handoffs afresh. Not a drafting
+    // message, nor a started session's first message, which is the Handoff itself.
+    const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
+    const typedByDeveloper = !marker && !handoffSent;
+    let fields: Record<string, unknown> = { ...marker, ...note };
+    let sent = text;
+    // Extensions' `input` handlers (ticket 03): a message the developer typed (not a skill command) may be
+    // transformed before it is recorded, the record keeping both, or handled, and then nothing is sent.
+    if (typedByDeveloper && !note && this.extensions.events.handles("input")) {
+      const input = await this.extensions.events.input(text);
+      if (input.handledBy) {
+        this.emit({ type: "input_handled", by: input.handledBy, text });
+        return true;
+      }
+      if (input.changedBy.length > 0) {
+        sent = input.text;
+        fields = { ...fields, typed: text, changedBy: input.changedBy };
+      }
+    }
+    if (typedByDeveloper) this.autoContinueCount = 0;
+    // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
+    const recall = typedByDeveloper ? this.recall(note?.typed ?? text) : undefined;
+    // In order: messages extensions sent for this turn (not for a drafting turn, which is Quartermaster's),
+    // the recall note with its source and memories, then the prompt with its marker, skill note or `typed`.
+    return this.run(
+      [
+        ...(marker ? [] : this.takeWaiting()),
+        ...(recall ? [{ text: recall.text, fields: { by: "memory", memories: recall.memories } }] : []),
+        { text: sent, fields },
+      ],
+      marker,
+    );
+  }
+
+  /** The messages extensions sent for the next turn, taken: each recorded `by` its extension, delivered `nextTurn`. */
+  private takeWaiting(): { text: string; fields: Record<string, unknown> }[] {
+    return this.waiting.splice(0).map(({ by, text }) => ({ text, fields: { by, delivery: "nextTurn" satisfies DeliverAs } }));
+  }
+
+  /**
+   * Run one turn that sends `prompts`, each recorded as a `user_message` with
+   * its fields when the loop emits it. Returns false when the provider
+   * reported an error. `marker`: a drafting turn, which Quartermaster writes.
+   */
+  private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+    // Sent as text parts, not bare strings, so their bytes stay the same once
+    // the provider's cache marker moves on from them to a newer message.
+    const messages: AgentMessage[] = prompts.map(({ text }) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }));
+    // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
+    const userMessageFields: (Record<string, unknown> | undefined)[] = prompts.map(({ fields }) => fields);
     const context: AgentContext = { systemPrompt: this.systemPrompt, messages: this.messages, tools: this.tools };
     let ok = true;
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
     this.attempts.startStep();
-    // A message the developer typed counts automatic Handoffs afresh. Not a drafting
-    // message, nor a started session's first message, which is the Handoff itself.
-    const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
-    const typedByDeveloper = !marker && !handoffSent;
-    if (typedByDeveloper) this.autoContinueCount = 0;
-    // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
-    const recall = typedByDeveloper ? this.recall(note?.typed ?? text) : undefined;
-    const recallMessage: AgentMessage[] = recall ? [{ role: "user", content: [{ type: "text", text: recall.text }], timestamp: Date.now() }] : [];
-    // What each of the turn's user messages carries in its `user_message`, in order: the recall note's
-    // source and memories, then the prompt's marker. Any later user message carries nothing.
-    const userMessageFields: (Record<string, unknown> | undefined)[] = [...(recall ? [{ by: "memory", memories: recall.memories }] : []), { ...marker, ...note }];
     this.turns++;
     const controller = new AbortController();
     this.current = controller;
@@ -502,22 +598,31 @@ export class Session {
       this.meter.observe(message);
       const delivery = this.delivering.get(event.message);
       if (message.role === "user" && delivery) {
-        // A queued message the loop has taken: recorded now, as it goes to the model, never when queued (ticket 05).
+        // A queued message the loop has taken: recorded now, as it goes to the model, never when queued (ticket 05),
+        // with the extension that sent it, if one did (ticket 03).
         this.delivering.delete(event.message);
-        this.record.append("user_message", { message, delivery });
-        // The developer typed it, so automatic Handoffs are counted afresh, as for a typed message.
-        this.autoContinueCount = 0;
-        this.emit({ type: "message_delivered", text: textOf(message.content), delivery });
+        const by = delivery.by !== undefined ? { by: delivery.by } : {};
+        this.record.append("user_message", { message, delivery: delivery.kind, ...by });
+        // The developer typed it, so automatic Handoffs are counted afresh, as for a typed message; not an extension's.
+        if (delivery.by === undefined) this.autoContinueCount = 0;
+        this.emit({ type: "message_delivered", text: textOf(message.content), delivery: delivery.kind, ...by });
       } else if (message.role === "user") {
-        // The recall note (if any), then the prompt with its marker and skill note; later user messages carry nothing.
-        this.record.append("user_message", { message, ...userMessageFields.shift() });
+        // The turn's prompts in order (extensions' messages, the recall note, the developer's message); later user messages carry nothing.
+        const fields = userMessageFields.shift();
+        this.record.append("user_message", { message, ...fields });
+        // An extension's message is told as it is sent, as a queued one is (ticket 03).
+        if (typeof fields?.by === "string" && fields.delivery === "nextTurn") {
+          this.emit({ type: "message_delivered", text: textOf(message.content), delivery: "nextTurn", by: fields.by });
+        }
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
         this.streaming = "";
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
       } else if (message.role === "toolResult") {
-        // Recorded before the loop sends it back to the model in the next request.
-        this.record.append("tool_result", { message });
+        // Recorded before the loop sends it back to the model in the next request; with the extensions that changed it.
+        const changedBy = this.changedResults.get(message.toolCallId);
+        this.changedResults.delete(message.toolCallId);
+        this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
         const inner = this.innerNames.get(message.toolCallId);
         this.innerNames.delete(message.toolCallId);
         this.emit({
@@ -532,7 +637,8 @@ export class Session {
     };
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
-    const newMessages = await this.responses.within(() => runAgentLoop([...recallMessage, prompt], context, {
+    if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
+    const newMessages = await this.responses.within(() => runAgentLoop(messages, context, {
       model: this.model,
       convertToLlm: (messages) => messages as Message[],
       // Hidden retries would send requests the record never sees (ADR-0003).
@@ -542,7 +648,13 @@ export class Session {
       // One tool at a time, so each call's record events sit together and in order.
       toolExecution: "sequential",
       beforeToolCall: async ({ toolCall, args }, signal) => this.checkPermission(toolCall.id, toolCall.name, args, signal),
-      afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
+      // Extensions' `tool_result` handlers may change the result (ticket 03), before the cap and before it is recorded.
+      afterToolCall: async ({ toolCall, args, result, isError }) => {
+        const changed = await this.changeResult(toolCall.id, toolCall.name, args, result, isError);
+        if (!changed) return capResult(result, this.toolOutputCap);
+        const capped = capResult({ ...result, content: changed.content }, this.toolOutputCap);
+        return { content: (capped ?? changed).content, isError: changed.isError };
+      },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
       shouldStopAfterTurn: () => controller.signal.aborted,
       // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
@@ -579,6 +691,12 @@ export class Session {
       this.record.append("warning", warning);
       this.emit({ type: "warning", warning });
     }
+    // Extensions' `turn_end` handlers (ticket 03), before the turn is over: one may leave a message for the next turn.
+    if (this.extensions.events.handles("turn_end")) {
+      for (const { by, result } of await this.extensions.events.run("turn_end", () => ({ turn: this.turns, ok, interrupted }))) {
+        this.sendMessage(by, result.message, { deliverAs: "nextTurn" });
+      }
+    }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
     } else if (!ok) {
@@ -592,12 +710,77 @@ export class Session {
 
   /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */
   private deliver(taken: QueuedMessage[]): AgentMessage[] {
-    return taken.map(({ text, kind }) => {
+    return taken.map(({ text, kind, by }) => {
       // A text part, as a turn's prompt is sent.
       const message: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
-      this.delivering.set(message, kind);
+      this.delivering.set(message, { kind, ...(by !== undefined ? { by } : {}) });
       return message;
     });
+  }
+
+  /**
+   * A tool's result through the extensions' `tool_result` handlers (ticket 03); undefined when none
+   * changed it. A `use_tool` call's handlers see the inner tool, by its name and arguments.
+   */
+  private async changeResult(toolCallId: string, name: string, args: unknown, result: { content: any[] }, isError: boolean) {
+    if (!this.extensions.events.handles("tool_result")) return undefined;
+    const inner = this.innerNames.get(toolCallId);
+    const call = inner
+      ? { toolCallId, name: inner, arguments: (args as { arguments?: unknown } | undefined)?.arguments, via: "use_tool" as const }
+      : { toolCallId, name, arguments: args };
+    const changed = await this.extensions.events.toolResult(call, { content: result.content, isError });
+    if (changed.changedBy.length === 0) return undefined;
+    this.changedResults.set(toolCallId, changed.changedBy);
+    return changed;
+  }
+
+  /**
+   * An extension's `sendMessage` (ticket 03; ADR-0013). While a turn of the developer's runs, a steer or
+   * follow-up joins its queue (ticket 05), recorded when the loop takes it. Otherwise (no turn running,
+   * a drafting turn, a turn that has stopped taking messages, or `nextTurn`) it waits for the next turn,
+   * which sends it before the developer's message; with `triggerTurn` and no turn running, that turn
+   * starts now. Either way it is recorded as a `user_message` `by` the extension, as it is sent.
+   */
+  private sendMessage(by: string, text: string, options: SendOptions): void {
+    if (this.ended) throw new Error(`the extension "${by}" sent a message after the session ended`);
+    const deliverAs = options.deliverAs ?? (this.current ? "steer" : "nextTurn");
+    if (deliverAs !== "nextTurn" && this.current && this.queue.open) {
+      this.queue.add(text, deliverAs, by);
+      return;
+    }
+    this.waiting.push({ by, text });
+    this.emit({ type: "message_waiting", by, text });
+    if (options.triggerTurn && !this.current && !this.turnAsked) {
+      this.turnAsked = true;
+      const start = this.options.startTurn ?? ((run) => void run());
+      start(() => {
+        this.turnAsked = false;
+        // A turn that started meanwhile, or the session's end, leaves the messages for the next turn.
+        if (this.ended || this.current || this.waiting.length === 0) return Promise.resolve(true);
+        return this.run(this.takeWaiting());
+      });
+    }
+  }
+
+  /** An extension's handler failed: a recorded warning naming the extension (ticket 03), and the session goes on. */
+  private extensionWarning(by: string, event: ExtensionEventName, problem: string): void {
+    const warning = { kind: "extension" as const, by, event, text: `qm: the extension "${by}": its ${event} handler ${problem}; the session goes on.` };
+    this.record.append("warning", warning);
+    this.emit({ type: "warning", warning });
+  }
+
+  /**
+   * Before the session ends (ticket 03): each extension whose `session_ending` handler asks for it gets
+   * one more turn, sending the prompt it gave, recorded `by` it. A client calls this before `end`,
+   * when the developer ends the session (not for a Handoff, nor an interrupt).
+   */
+  async ending(reason: EndReason): Promise<void> {
+    if (this.ended || !this.extensions.events.handles("session_ending")) return;
+    for (const { by, result } of await this.extensions.events.run("session_ending", () => ({ reason }))) {
+      if (this.ended) return;
+      this.waiting.push({ by, text: result.turn });
+      await this.run(this.takeWaiting());
+    }
   }
 
   /**
@@ -661,7 +844,11 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
+    // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
+    void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
+    // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
+    void this.extensions.cleanup();
   }
 
   /** The recall note for a developer message; none when the index fails, which must not stop the turn. */
@@ -711,7 +898,9 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   const permissionLevel = String(start.permissionLevel);
   if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
   const startedFrom = events.find((event) => event.type === "started_from");
-  const lookup = Array.isArray(start.lookup) ? start.lookup.filter((name): name is string => typeof name === "string") : [];
+  // The tools behind the lookup: those at start, then those a late source's search added (ticket 08).
+  const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : []);
+  const lookup = [...names(start.lookup), ...events.filter((event) => event.type === "lookup_added").flatMap((event) => names(event.tools))];
   return {
     lookup,
     sessionId: start.sessionId,
@@ -732,9 +921,10 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
       .filter((event) => event.type === "turn_usage")
       .map(({ seq: _seq, time: _time, type: _type, ...usage }) => usage as unknown as TurnUsage),
     // A message the developer typed counted automatic Handoffs afresh, as `turn` does; a started session's first message is its Handoff.
+    // Messages someone else put there (`by`: an extension's, or a recall note) are not the developer's, and may come before the Handoff (ticket 03).
     autoContinueCount:
       typeof startedFrom?.autoContinueCount === "number" &&
-      !events.filter((event) => event.type === "user_message").some((event, i) => i > 0 && event.writtenBy === undefined)
+      !events.filter((event) => event.type === "user_message" && event.by === undefined).some((event, i) => i > 0 && event.writtenBy === undefined)
         ? startedFrom.autoContinueCount
         : 0,
   };

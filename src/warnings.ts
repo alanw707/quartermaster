@@ -65,7 +65,13 @@ export function prefixChange(before: Json, after: Json): string | null {
 export type Warning =
   | { kind: "turn_cost"; turn: number; text: string; cost: Cost; threshold: number }
   | { kind: "context_share"; turn: number; text: string; context: TurnUsage["context"]; threshold: number }
-  | { kind: "no_cache"; turn: number; text: string; prefixChange: string | null };
+  | { kind: "no_cache"; turn: number; text: string; prefixChange: string | null }
+  /**
+   * An extension's warning: `by` names the extension. With `event`, one of its event handlers failed
+   * (ticket 03) and the session went on; without it, the extension's own (ticket 08: an MCP tool whose
+   * schema changed), between or during turns.
+   */
+  | { kind: "extension"; by: string; event?: string; text: string };
 
 const count = (n: number) => n.toLocaleString("en-US");
 
