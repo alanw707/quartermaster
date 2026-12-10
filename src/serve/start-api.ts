@@ -9,7 +9,7 @@ import { json, type Router } from "./router.ts";
  *
  *   GET /api/folders/recent           { folders: string[] }: the folders sessions were last started in, most recent first,
  *                                     at most 10, those that no longer exist left out (`src/recent-folders.ts`)
- *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, sources: { provider, model, permissionLevel } }:
+ *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, thinking, sources: { provider, model, permissionLevel, thinking } }:
  *                                     the settings' defaults (`loadSettings`); with `cwd`, a full path to an existing
  *                                     folder, that project's `.quartermaster/config.json` applies too. `provider` and
  *                                     `model` are null when no layer sets them. A broken config file answers 400
@@ -26,7 +26,8 @@ export function addStartRoutes(router: Router): void {
       provider: settings.provider,
       model: settings.model,
       permissionLevel: settings.permissionLevel,
-      sources: { provider: sources.provider, model: sources.model, permissionLevel: sources.permissionLevel },
+      thinking: settings.thinking,
+      sources: { provider: sources.provider, model: sources.model, permissionLevel: sources.permissionLevel, thinking: sources.thinking },
     });
   });
 }

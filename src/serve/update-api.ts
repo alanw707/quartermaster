@@ -19,11 +19,14 @@ import { ApiError, json, type Router } from "./router.ts";
  *   POST /api/update/check       check the registry now → the `UpdateState`
  *   POST /api/update/apply       { when?: "idle" | "now" } quit, update and reopen the app →
  *                                202 { outcome: "restarting" | "waiting" }. Refused with 409 and a `reason`:
- *                                "not-npm" (not a global npm install), "none" (no newer version), or
+ *                                "not-npm" (not a global npm install), "none" (no newer version),
  *                                "running" with `running`, the number of sessions with a turn running or a
- *                                question waiting, when `when` is left out. "idle" waits until none has;
- *                                "now" goes ahead, and they end as `app_closed`, as on any quit.
- *   POST /api/update/cancel      stop waiting → the `UpdateState`
+ *                                question waiting, when `when` is left out, "not-ready" when the registry,
+ *                                asked again just before quitting, does not confirm the version (the state's
+ *                                `refused` says why), or "cancelled" when cancel came first. "idle" waits
+ *                                until no session runs; "now" goes ahead, and they end as `app_closed`, as on
+ *                                any quit. Answers once the registry has been asked again.
+ *   POST /api/update/cancel      stop waiting, or a restart whose helper has not started → the `UpdateState`
  *   POST /api/update/dismiss     forget a failed update's report → the `UpdateState`
  *   POST /api/update/notes       open the release notes of `latest` in the browser → { opened }
  *   POST /api/update/log         open the last update's npm output (`update.log`) → { opened }; 404 when there is none
@@ -34,6 +37,14 @@ import { ApiError, json, type Router } from "./router.ts";
  * The check runs at launch and every six hours, unless `updates.check` is
  * false or QM_UPDATE_CHECK is 0. A failed check changes nothing on the page:
  * its only trace is its line in the network log.
+ *
+ * Before the app quits, whether from Restart or when the last running session
+ * ends after "idle", the registry is asked again: the app quits only for the
+ * version it is offering, when the registry names it as `latest` and serves all
+ * of it right now. An earlier answer is not enough: a failed check keeps it,
+ * and hours can pass between "idle" and the restart. When the registry cannot
+ * be reached or does not confirm the version, the app stays open, `refused`
+ * says why, and the registry is asked again soon.
  *
  * Applying it: Windows will not replace a running exe, so a detached helper
  * (`update.js` in the launcher's `bin`, run by the launcher's node) waits for
@@ -70,6 +81,8 @@ export type UpdateState = {
   applying: null | { state: "waiting"; running: number } | { state: "restarting" };
   /** The last update that failed, until dismissed. */
   failure: null | { version: string; message: string; log: string };
+  /** Why the last restart did not go ahead when the registry was asked again; cleared by the next one. */
+  refused: null | { version: string; message: string };
 };
 
 type UpdateListener = (state: UpdateState) => void;
@@ -134,6 +147,10 @@ export class Updates {
   /** Each running session's status, followed from `LiveSessions.watch`. */
   private readonly running = new Map<string, LiveStatus>();
   private stopWatching = () => {};
+  /** The restart in flight until its helper starts: the registry asked again, then the helper. It answers why it did not go ahead, or null. */
+  private pending: Promise<string | null> | undefined;
+  /** Set by cancel while `pending` asks the registry. */
+  private cancelled = false;
 
   constructor(
     private readonly sessions: LiveSessions,
@@ -156,6 +173,7 @@ export class Updates {
       canUpdate,
       applying: null,
       failure: null,
+      refused: null,
     };
     const result = readResult();
     if (result && !result.ok) {
@@ -226,22 +244,31 @@ export class Updates {
   async check(): Promise<UpdateState> {
     if (this.install.kind !== "npm" || !checksOn(this.env)) return this.get();
     try {
-      const registry = npmRegistry({ env: this.env, prefix: this.install.prefix });
-      const latest = await latestVersion(registry);
-      const newer = compareVersions(latest, this.state.current) > 0;
-      // Offered only once npm can install all of it; until then, asked again soon rather than in six hours.
-      const ready = newer && (await downloadable(registry, latest));
-      if (newer && !ready) this.retrySoon(latest);
-      this.set({
-        latest,
-        available: ready,
-        notes: releaseNotes(latest),
-        checkedAt: new Date().toISOString(),
-      });
+      this.record(await this.ask());
     } catch {
       // Silent: the network log has the call and why it failed.
     }
     return this.get();
+  }
+
+  /** The registry's `latest` now, and whether npm can install all of it. Throws when the registry cannot be asked. */
+  private async ask(): Promise<{ latest: string; ready: boolean }> {
+    const registry = npmRegistry({ env: this.env, prefix: this.install.prefix });
+    const latest = await latestVersion(registry);
+    const newer = compareVersions(latest, this.state.current) > 0;
+    // Offered only once npm can install all of it; until then, asked again soon rather than in six hours.
+    const ready = newer && (await downloadable(registry, latest));
+    if (newer && !ready) this.retrySoon(latest);
+    return { latest, ready };
+  }
+
+  private record({ latest, ready }: { latest: string; ready: boolean }): void {
+    this.set({
+      latest,
+      available: ready,
+      notes: releaseNotes(latest),
+      checkedAt: new Date().toISOString(),
+    });
   }
 
   /** Sessions with a turn running, or a question waiting for the developer. */
@@ -249,10 +276,12 @@ export class Updates {
     return [...this.running.values()].filter((s) => s.busy || s.status === "waiting").length;
   }
 
-  apply(when: "idle" | "now" | undefined): { outcome: "restarting" | "waiting" } {
+  async apply(when: "idle" | "now" | undefined): Promise<{ outcome: "restarting" | "waiting" }> {
     if (!this.state.canUpdate) throw new ApiError(409, "this copy of Quartermaster was not installed with npm install -g; update it the way it was installed", { reason: "not-npm" });
-    if (!this.state.available || !this.state.latest) throw new ApiError(409, "there is no newer version to update to", { reason: "none" });
+    // A restart already on its way: this one answers as it does, and starts no second helper.
+    if (this.pending) return this.outcome(await this.pending);
     if (this.state.applying?.state === "restarting") return { outcome: "restarting" };
+    if (!this.state.available || !this.state.latest) throw new ApiError(409, "there is no newer version to update to", { reason: "none" });
     const running = this.busyCount();
     if (running > 0 && when === undefined) {
       throw new ApiError(409, `${running} ${running === 1 ? "session is" : "sessions are"} running`, { reason: "running", running });
@@ -261,12 +290,22 @@ export class Updates {
       this.set({ applying: { state: "waiting", running } });
       return { outcome: "waiting" };
     }
-    this.restart();
-    return { outcome: "restarting" };
+    return this.outcome(await this.restart());
+  }
+
+  private outcome(refused: string | null): { outcome: "restarting" } {
+    if (refused === null) return { outcome: "restarting" };
+    if (this.cancelled) throw new ApiError(409, "the update was cancelled", { reason: "cancelled" });
+    throw new ApiError(409, refused, { reason: "not-ready" });
   }
 
   cancel(): UpdateState {
     if (this.state.applying?.state === "waiting") this.set({ applying: null });
+    else if (this.pending) {
+      // The registry is still being asked: the helper has not started, so the app need not quit.
+      this.cancelled = true;
+      this.set({ applying: null });
+    }
     return this.get();
   }
 
@@ -279,8 +318,55 @@ export class Updates {
   private onSessionsChanged(): void {
     if (this.state.applying?.state !== "waiting") return;
     const running = this.busyCount();
-    if (running === 0) this.restart();
+    if (running === 0) void this.restart();
     else if (running !== this.state.applying.running) this.set({ applying: { state: "waiting", running } });
+  }
+
+  /**
+   * Ask the registry again, then start the helper; one at a time. Answers why
+   * it did not go ahead, or null once the helper is starting. "restarting"
+   * shows while the registry is asked: from here on nothing waits for the
+   * developer, so the banner's Restart and Cancel give way at once, as they do
+   * once the helper runs. A refusal leaves the app open, `refused` saying why.
+   */
+  private restart(): Promise<string | null> {
+    if (!this.pending) {
+      this.cancelled = false;
+      this.pending = this.confirmThenStart().finally(() => (this.pending = undefined));
+    }
+    return this.pending;
+  }
+
+  private async confirmThenStart(): Promise<string | null> {
+    const version = this.state.latest!;
+    this.set({ applying: { state: "restarting" }, refused: null });
+    const refused = await this.confirm(version);
+    // Cancel has already put `applying` back.
+    if (this.cancelled) return "the update was cancelled";
+    if (refused) {
+      console.error(`qm serve: not restarting to update: ${refused}`);
+      this.set({ applying: null, refused: { version, message: refused } });
+      return refused;
+    }
+    this.startHelper(version);
+    return null;
+  }
+
+  /** Whether the registry, asked now, names `version` as `latest` and serves all of it: null if so, else why not. */
+  private async confirm(version: string): Promise<string | null> {
+    let answer: { latest: string; ready: boolean };
+    try {
+      answer = await this.ask();
+    } catch (error) {
+      this.retrySoon(version);
+      return `the registry could not be reached to confirm ${version} (${error instanceof Error ? error.message : String(error)})`;
+    }
+    this.record(answer);
+    if (answer.latest !== version) {
+      return answer.ready ? `the registry now names ${answer.latest}; restart again to update to it` : `the registry now names ${answer.latest}, which npm cannot install whole yet`;
+    }
+    if (!answer.ready) return `npm cannot install all of ${version} yet`;
+    return null;
   }
 
   /**
@@ -288,12 +374,10 @@ export class Updates {
    * that cannot start (the recorded node gone, say) leaves the app open, with
    * the update reported failed: quitting then would close it for good.
    */
-  private restart(): void {
-    const version = this.state.latest!;
+  private startHelper(version: string): void {
     const waitFor = [process.pid];
     const app = Number(this.env.QM_APP_PID);
     if (Number.isInteger(app) && app > 0) waitFor.push(app);
-    this.set({ applying: { state: "restarting" } });
     const failed = (message: string) => {
       console.error(`qm serve: the update helper did not start: ${message}`);
       this.set({ applying: null, failure: { version, message: `the update helper did not start (${message})`, log: logFile() } });
@@ -324,7 +408,7 @@ export function addUpdateRoutes(router: Router, updates: Updates): void {
     const body = (await request.json().catch(() => ({}))) as { when?: unknown };
     const when = body?.when;
     if (when !== undefined && when !== "idle" && when !== "now") throw new ApiError(400, 'when is "idle" or "now"');
-    return json(updates.apply(when), 202);
+    return json(await updates.apply(when), 202);
   });
   router.post("/api/update/cancel", () => json(updates.cancel()));
   router.post("/api/update/dismiss", () => json(updates.dismiss()));

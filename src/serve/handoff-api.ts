@@ -1,5 +1,5 @@
 import { HandoffAlreadyStarted, handoffOf, startedFromHandoffOf, type Handoff } from "../handoff.ts";
-import { body, checkSettings, liveEntry, reachProvider, runningSession } from "./live-api.ts";
+import { body, checkChoice, checkSettings, liveEntry, reachProvider, refusedAs400, runningSession } from "./live-api.ts";
 import { NoDraftingFailure, SessionEnded, TurnRunning, type HandoffChoices, type HandoffView, type LiveSessions } from "./live-sessions.ts";
 import { openRecord } from "./sessions-api.ts";
 import { ApiError, json, type Router } from "./router.ts";
@@ -18,8 +18,10 @@ import { ApiError, json, type Router } from "./router.ts";
  *                                          its text, `drafted` "model" or "rules", the old session's settings (the
  *                                          defaults for a start) and `startedSessionId`, the session started from it
  *                                          or null; `pending` is a running session's drafting, or failure awaiting a choice
- *   POST /api/sessions/:id/handoff/start   start a live session from it: { text?, provider?, model?, cwd?, permissionLevel? },
- *                                          each left out the old session's → 201 { id, record, session }, its first turn
+ *   POST /api/sessions/:id/handoff/start   start a live session from it: { text?, provider?, model?, cwd?, permissionLevel?,
+ *                                          thinking?, contextWindow? }, each left out the old session's (`thinking` and
+ *                                          `contextWindow` as at POST /api/sessions: left out, the settings' level and the
+ *                                          model's default window) → 201 { id, record, session }, its first turn
  *                                          (the text) running. 404 for no Handoff, 400 for a bad setting, 409 with
  *                                          `startedSessionId` when a session has already started from it.
  *
@@ -76,7 +78,7 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
     const { handoff } = handoffOfSession(params.id!, sessions);
     if (!handoff) throw new ApiError(404, `session ${params.id} has no Handoff to start from`);
     const fields = await body(request);
-    const choices: HandoffChoices = checkSettings(fields, false);
+    const choices: HandoffChoices = { ...checkSettings(fields, false), ...checkChoice(fields) };
     // The old model belongs to the old provider: another provider needs its model named, as `qm run` asks for one.
     if (choices.provider !== undefined && choices.provider !== handoff.provider && choices.model === undefined) {
       throw new ApiError(400, `name a model of ${choices.provider}`);
@@ -87,7 +89,7 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
       choices.text = fields.text.trim();
     }
     try {
-      const live = await reachProvider(() => sessions.startFromHandoff(handoff, choices));
+      const live = await refusedAs400(() => reachProvider(() => sessions.startFromHandoff(handoff, choices)));
       return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
     } catch (error) {
       if (error instanceof HandoffAlreadyStarted) throw new ApiError(409, error.message, { startedSessionId: error.startedSessionId });

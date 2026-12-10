@@ -14,4 +14,4 @@ Model routing (a chief sending jobs to workers on other models) stays the way to
 
 ## Superseded (2026-12-10)
 
-Superseded by ADR-0018: a session may switch model between turns, recorded as `model_changed`. The cost concern stands: a session total across providers is reported as price unknown.
+Superseded by ADR-0018: a session may switch model between turns, recorded as `model_changed`. The cost concern stands: costs of different providers are never added, so a session total across providers lists each provider's part side by side.

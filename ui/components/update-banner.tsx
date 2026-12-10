@@ -2,8 +2,9 @@
  * The quiet banner at the foot of the sidebar when a newer version of an npm
  * install is out (state/update.ts): "Quartermaster X.Y.Z is ready", with
  * Restart to update, the release notes, and Later. While a session runs, Restart
- * asks: restart when they finish, or now (which ends their turns). A failed
- * update says so at the next launch, with its log.
+ * asks: restart when they finish, or now (which ends their turns). A restart
+ * the core held back, because the registry did not confirm the version just
+ * before quitting, says why. A failed update says so at the next launch, with its log.
  */
 import { laterFor, restartToUpdate, runningAsk, update, updateAction, updateProblem } from "../state/update.ts";
 
@@ -56,6 +57,7 @@ export function UpdateBanner() {
           What's new
         </a>
       </p>
+      {!applying && state.refused && <p class="muted">Did not restart: {state.refused.message}.</p>}
       {applying?.state === "restarting" ? (
         <p class="muted">Restarting to update…</p>
       ) : applying?.state === "waiting" ? (

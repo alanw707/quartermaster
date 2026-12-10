@@ -178,8 +178,26 @@ export type SessionTotal = {
   tokens: Tokens;
   /** Turns in which at least one request got a response. Only these are priced. */
   responded: number;
-  /** Null when any responding turn's price is unknown, or when no turn got a response. */
+  /**
+   * The responding turns' costs added into one. Null when any responding
+   * turn's price is unknown, when no turn got a response, or when the costs
+   * cannot be added into one (`costs` then holds them).
+   */
   cost: Cost | null;
+  /**
+   * Present only when `cost` is null and some responding turn is priced: the
+   * priced turns' costs added within each provider, unit and real or notional
+   * cost, one entry each, in the order first seen. A session that switched
+   * provider (ADR-0018) has one per provider. Absent in a session whose costs
+   * add into one, so such a total reads as it always has.
+   */
+  costs?: Cost[];
+  /**
+   * Present only with `costs`, when some responding turn's price is unknown:
+   * those turns' providers, in the order first seen. `costs` is then only the
+   * known part of the total, never the whole of it.
+   */
+  unpriced?: string[];
   countedLocally: boolean;
   /** True when any turn's cache figures were not reported. */
   cacheUnreported: boolean;
@@ -214,8 +232,25 @@ export function addCosts(a: Cost, b: Cost): Cost | null {
 }
 
 /**
- * The running total of one session, from its `turn_usage` events alone. All
- * turns of a session share one provider and unit, so their costs may be added.
+ * Costs added wherever they can be: one entry per provider, unit and real or
+ * notional cost, in the order first seen. Costs in different entries are
+ * never added.
+ */
+export function groupCosts(costs: readonly Cost[]): Cost[] {
+  const groups: Cost[] = [];
+  for (const cost of costs) {
+    const at = groups.findIndex((group) => addCosts(group, cost) !== null);
+    if (at === -1) groups.push({ ...cost });
+    else groups[at] = addCosts(groups[at]!, cost)!;
+  }
+  return groups;
+}
+
+/**
+ * The running total of one session, from its `turn_usage` events alone. A
+ * session may switch model and provider between turns (ADR-0018), so its
+ * turns' costs are added within each provider and unit and kept apart across
+ * them, never added into a single figure.
  */
 export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
   const tokens: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -224,23 +259,38 @@ export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
   // prices nor unprices the session. Older records gave such turns a zero
   // cost, so they are judged by their request count, not their cost.
   const responding = turns.filter(respondedTo);
-  let cost: Cost | null = null;
-  for (const [i, turn] of responding.entries()) {
-    if (!turn.cost) {
-      cost = null;
-      break;
-    }
-    cost = i === 0 ? { ...turn.cost } : cost && addCosts(cost, turn.cost);
-    if (!cost) break;
-  }
+  const groups = groupCosts(responding.flatMap((turn) => (turn.cost ? [turn.cost] : [])));
+  const unpriced = [...new Set(responding.filter((turn) => !turn.cost).map((turn) => turn.provider))];
+  // `cost` keeps the meaning it had before switching: set only when every
+  // responding turn is priced and all of them add into one.
+  const cost = unpriced.length === 0 && groups.length === 1 ? groups[0]! : null;
   return {
     turns: turns.length,
     responded: responding.length,
     tokens,
     cost,
+    ...(!cost && groups.length > 0 ? { costs: groups, ...(unpriced.length > 0 ? { unpriced } : {}) } : {}),
     countedLocally: turns.some((t) => t.countedLocally),
     cacheUnreported: turns.some((t) => t.cacheReported === false),
   };
+}
+
+/**
+ * A session total that is not one cost, as its parts side by side: each
+ * part as `formatCost` writes it, joined by ` + `, with ` + price unknown
+ * (<provider>)` for each provider whose price is unknown. A part also given
+ * in another unit is bracketed, so its ` = ` is not read across the ` + `.
+ * The session's marks go inside every part's labels. Undefined when the
+ * total has no `costs`.
+ */
+export function formatCostParts(total: SessionTotal): string | undefined {
+  if (!total.costs) return undefined;
+  const several = total.costs.length + (total.unpriced?.length ?? 0) > 1;
+  const parts = total.costs.map((cost) => {
+    const text = formatCost(cost, total.countedLocally, total.cacheUnreported);
+    return several && cost.alsoIn?.length ? `[${text}]` : text;
+  });
+  return [...parts, ...(total.unpriced ?? []).map((provider) => `price unknown (${provider})`)].join(" + ");
 }
 
 /** True when at least one request of the turn got a response. */
@@ -499,9 +549,11 @@ export function formatTurnUsage(turn: TurnUsage, total: SessionTotal): string {
     `session cost: ` +
       (total.cost
         ? formatCost(total.cost, total.countedLocally, total.cacheUnreported)
-        : total.responded === 0
-          ? "no usage"
-          : `price unknown (${turn.provider})`) +
+        : total.costs
+          ? formatCostParts(total)!
+          : total.responded === 0
+            ? "no usage"
+            : `price unknown (${turn.provider})`) +
       ` over ${total.turns} ${total.turns === 1 ? "turn" : "turns"}`,
   ];
   const { tokens, limit, countedLocally } = turn.context;

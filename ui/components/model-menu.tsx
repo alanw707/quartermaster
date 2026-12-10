@@ -7,7 +7,7 @@
  * keyboard alone: ↑/↓ (and Home/End) move, Enter or Space picks, Escape or a
  * click outside closes. While a turn runs the button waits for it to end.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { buttonLabel, catalogue, loadCatalogue, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
 import type { LiveSession, ModelChoice, ModelSwitch } from "../state/sessions.ts";
@@ -32,8 +32,9 @@ export function ModelMenu({ session }: { session: LiveSession }) {
     return () => document.removeEventListener("mousedown", outside);
   }, [open]);
 
-  // Opened: the current model has the focus (or the first item, until the models are listed).
-  useEffect(() => {
+  // Opened: the current model has the focus (or the first item, until the models are listed). Moved before
+  // the browser paints, not after: a key pressed as the menu appears must reach the menu, not the button.
+  useLayoutEffect(() => {
     if (!open || !menu.current) return;
     const items = [...menu.current.querySelectorAll<HTMLElement>(ITEMS)];
     (items.find((item) => item.dataset.current === "true") ?? items[0])?.focus();

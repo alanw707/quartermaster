@@ -7,9 +7,10 @@ import { MAX_UNREADY_RETRIES, Updates } from "../src/serve/update-api.ts";
 import type { LiveSessions } from "../src/serve/live-sessions.ts";
 
 /**
- * Self-update, the two ways it could go quietly wrong: a helper that cannot
- * start (the app must not quit, and the banner says why), and a version whose
- * platform tarball is never served (asked again a few times, not forever).
+ * Self-update, the ways it could go quietly wrong: a helper that cannot start
+ * (the app must not quit, and the banner says why), a version whose platform
+ * tarball is never served (asked again a few times, not forever), and a restart
+ * on an old answer from the registry (asked again just before quitting).
  */
 
 let box: Sandbox;
@@ -100,6 +101,159 @@ test("a version whose platform tarball never comes is asked about a few times, t
     const before = asked();
     await updates.check();
     await waitFor(() => asked() >= before + 2);
+  } finally {
+    updates.stop();
+  }
+});
+
+// ------------------------------------------------- the registry asked again before quitting
+
+/**
+ * An updater as `qm serve` builds one, against the fake registry, with a helper
+ * that starts (bun runs an empty update.js) and a quit that is only counted, and
+ * sessions the test starts and ends itself.
+ */
+function updater(retryMs = 20) {
+  process.env.QM_HOME = box.home;
+  const launcher = join(box.home, "..", "launcher-bin");
+  mkdirSync(launcher, { recursive: true });
+  writeFileSync(join(launcher, "update.js"), "");
+  let listener: ((change: unknown) => void) | undefined;
+  const sessions = {
+    watch: (l: (change: unknown) => void) => {
+      listener = l;
+      return () => {};
+    },
+  } as unknown as LiveSessions;
+  const quits: number[] = [];
+  const updates = new Updates(sessions, npmEnv({ QM_INSTALL_LAUNCHER: launcher, QM_INSTALL_NODE: process.execPath }), () => quits.push(Date.now()), retryMs);
+  return {
+    updates,
+    quits,
+    busy: (id: string) => listener!({ type: "status", live: { id }, status: "running", busy: true }),
+    end: (id: string) => listener!({ type: "ended", live: { id }, reason: "closed" }),
+  };
+}
+
+/** `apply` as the route calls it: its answer, or the error it was refused with. */
+async function tryApply(updates: Updates, when?: "idle" | "now"): Promise<any> {
+  try {
+    return await updates.apply(when);
+  } catch (error) {
+    return error;
+  }
+}
+
+test("a check that fails after one that offered a version does not let Restart quit on the old answer", async () => {
+  const { updates, quits } = updater();
+  try {
+    await updates.check();
+    expect(updates.get()).toMatchObject({ latest: "0.3.0", available: true });
+    registry.failWith = 503;
+    await updates.check();
+    // The failed check changes nothing on the page, as before.
+    expect(updates.get()).toMatchObject({ latest: "0.3.0", available: true });
+
+    const answer = await tryApply(updates);
+    await Bun.sleep(300);
+    expect(quits).toHaveLength(0);
+    expect(answer.status).toBe(409);
+    expect(answer.details).toMatchObject({ reason: "not-ready" });
+    expect(updates.get().applying).toBeNull();
+    expect(updates.get().refused).toMatchObject({ version: "0.3.0" });
+    expect(updates.get().refused!.message).toContain("could not be reached");
+  } finally {
+    updates.stop();
+  }
+});
+
+test("a version whose tarball has gone since the last check is not restarted for", async () => {
+  const { updates, quits } = updater();
+  try {
+    await updates.check();
+    registry.platformTarballMissing = true;
+    const answer = await tryApply(updates);
+    await Bun.sleep(300);
+    expect(quits).toHaveLength(0);
+    expect(answer.details).toMatchObject({ reason: "not-ready" });
+    expect(updates.get()).toMatchObject({ applying: null, available: false, refused: { version: "0.3.0" } });
+  } finally {
+    updates.stop();
+  }
+});
+
+test("waiting for a session, then the registry fails: when the session ends hours later, the app stays open and says why", async () => {
+  const { updates, quits, busy, end } = updater();
+  try {
+    await updates.check();
+    busy("s1");
+    expect(await tryApply(updates, "idle")).toEqual({ outcome: "waiting" });
+    registry.failWith = 503;
+    end("s1");
+    await waitFor(() => updates.get().applying === null);
+    await Bun.sleep(300);
+    expect(quits).toHaveLength(0);
+    expect(updates.get().refused).toMatchObject({ version: "0.3.0" });
+  } finally {
+    updates.stop();
+  }
+});
+
+test("a check that names a newer version not served yet, while waiting, does not get it installed when the session ends", async () => {
+  // Long enough that the retries are not all spent before the tarball comes.
+  const { updates, quits, busy, end } = updater(400);
+  try {
+    await updates.check();
+    busy("s1");
+    await tryApply(updates, "idle");
+    registry.latest = "0.4.0";
+    registry.platformTarballMissing = true;
+    await updates.check();
+    expect(updates.get()).toMatchObject({ latest: "0.4.0", available: false, applying: { state: "waiting" } });
+
+    end("s1");
+    await waitFor(() => updates.get().applying === null);
+    await Bun.sleep(300);
+    expect(quits).toHaveLength(0);
+    expect(updates.get().refused).toMatchObject({ version: "0.4.0" });
+
+    // Asked again soon; once npm can serve all of it, it is offered again.
+    registry.platformTarballMissing = false;
+    await waitFor(() => updates.get().available);
+    expect(updates.get()).toMatchObject({ latest: "0.4.0", applying: null });
+  } finally {
+    updates.stop();
+  }
+});
+
+test("Restart asked for twice while the registry is asked again starts one helper; a confirmed version quits once", async () => {
+  const { updates, quits } = updater();
+  try {
+    await updates.check();
+    const [first, second] = await Promise.all([tryApply(updates), tryApply(updates, "now")]);
+    expect(first).toEqual({ outcome: "restarting" });
+    expect(second).toEqual({ outcome: "restarting" });
+    await waitFor(() => quits.length > 0);
+    await Bun.sleep(300);
+    expect(quits).toHaveLength(1);
+    expect(updates.get()).toMatchObject({ applying: { state: "restarting" }, refused: null });
+  } finally {
+    updates.stop();
+  }
+});
+
+test("Cancel while the registry is asked again, on the way from waiting to restarting, keeps the app open", async () => {
+  const { updates, quits, busy, end } = updater();
+  try {
+    await updates.check();
+    busy("s1");
+    await tryApply(updates, "idle");
+    end("s1");
+    updates.cancel();
+    expect(updates.get().applying).toBeNull();
+    await Bun.sleep(500);
+    expect(quits).toHaveLength(0);
+    expect(updates.get().applying).toBeNull();
   } finally {
     updates.stop();
   }

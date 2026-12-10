@@ -2,10 +2,13 @@
  * The provider, model, project folder and permission level fields, shared by
  * the new-session form and the Handoff panel. The folder is typed, chosen in
  * the system folder dialog (in the desktop app), or picked from the folders
- * sessions were last started in.
+ * sessions were last started in. The thinking level and context window are
+ * the picked model's to offer (ADR-0018): a row of choices each, or a line
+ * saying what the model has when there is nothing to choose.
  */
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
-import type { StartForm } from "../state/start-settings.ts";
+import { shortTokens } from "../state/model-menu.ts";
+import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { Field } from "./common.tsx";
 
 export function StartFields({ form }: { form: StartForm }) {
@@ -41,6 +44,8 @@ export function StartFields({ form }: { form: StartForm }) {
           ))}
         </select>
       </Field>
+      <ThinkingChoice form={form} />
+      <ContextChoice form={form} />
       <Field label="Project folder">
         <input
           name="cwd"
@@ -68,6 +73,91 @@ export function StartFields({ form }: { form: StartForm }) {
         </select>
       </Field>
     </>
+  );
+}
+
+/** What each thinking level means for the wait and the bill, shown under the row for the one picked. */
+const THINKING_HINT: Record<string, string> = {
+  off: "Answers straight away, without thinking first.",
+  minimal: "The briefest think before answering.",
+  low: "A short think: quick, for simple work.",
+  medium: "A balanced think, for everyday work.",
+  high: "A longer think for hard problems: slower, and costs more.",
+  xhigh: "The longest think the model allows: slowest, and costs the most.",
+};
+
+/** A level's name on its button: "Extra high" for xhigh. */
+const levelName = (level: string) => (level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1));
+
+/** A row of choices, one picked: radio buttons drawn as a segmented control, so the arrow keys move along it. */
+function ChoiceRow({ label, name, options, value, hint, onPick }: { label: string; name: string; options: { value: string; label: string }[]; value: string | undefined; hint?: string; onPick: (value: string) => void }) {
+  const id = `choice-${name}`;
+  return (
+    <div class="field choice" role="radiogroup" aria-labelledby={id}>
+      <span class="field-name" id={id}>
+        {label}
+      </span>
+      <span class="pills">
+        {options.map((option) => (
+          <label class="pill">
+            <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onPick(option.value)} />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </span>
+      {hint && <span class="hint">{hint}</span>}
+    </div>
+  );
+}
+
+/** A field with nothing to choose: what the model has, said plainly. */
+function FixedLine({ label, children }: { label: string; children: string }) {
+  return (
+    <p class="field fixed">
+      <span class="field-name">{label}</span>
+      <span class="muted">{children}</span>
+    </p>
+  );
+}
+
+/** The thinking level the session starts with: the model's levels, the settings' one picked, as near as the model allows. */
+function ThinkingChoice({ form }: { form: StartForm }) {
+  if (!form.option.value) return null;
+  const levels = [...form.thinkingLevels.value].sort((a, b) => THINKING_ORDER.indexOf(a) - THINKING_ORDER.indexOf(b));
+  if (levels.length < 2) return <FixedLine label="Thinking">This model answers without thinking first.</FixedLine>;
+  const picked = form.thinking.value;
+  const wanted = form.wantedThinking.value;
+  // Said when the level asked for is more than this model takes, so the row's choice is no surprise.
+  const clamped = picked !== undefined && picked !== wanted ? ` (${levelName(wanted)} is not one of this model's levels.)` : "";
+  return (
+    <ChoiceRow
+      label="Thinking"
+      name="thinking"
+      options={levels.map((level) => ({ value: level, label: levelName(level) }))}
+      value={picked}
+      hint={picked ? THINKING_HINT[picked] + clamped : undefined}
+      onPick={(level) => {
+        form.touched.thinking = true;
+        form.wantedThinking.value = level;
+      }}
+    />
+  );
+}
+
+/** The context window the session starts with, when the model offers more than one. */
+function ContextChoice({ form }: { form: StartForm }) {
+  const windows = form.contextWindows.value;
+  const picked = form.contextWindow.value;
+  if (windows.length < 2) return picked === undefined ? null : <FixedLine label="Context window">{`${shortTokens(picked)} tokens`}</FixedLine>;
+  return (
+    <ChoiceRow
+      label="Context window"
+      name="contextWindow"
+      options={windows.map((tokens) => ({ value: String(tokens), label: shortTokens(tokens) }))}
+      value={picked === undefined ? undefined : String(picked)}
+      hint="How much of the session the model holds before it needs a Handoff."
+      onPick={(tokens) => (form.wantedWindow.value = Number(tokens))}
+    />
   );
 }
 

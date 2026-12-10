@@ -317,6 +317,135 @@ test("in a plain browser the folder is typed: no dialog button is offered", asyn
   expect(await page.getByRole("group", { name: "Recent folders" }).count()).toBe(0);
 }, 30_000);
 
+test("the new-session form offers the model's thinking levels and context windows, and the session starts with the ones picked", async () => {
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-6", thinking: "xhigh" }));
+  fake.script({ chunks: ["Hello."] });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  // One model is listed with a second context window, so the row of windows has something to choose.
+  await page.route("**/api/providers/anthropic/models", async (route) => {
+    const listed = await (await route.fetch()).json();
+    const opus = listed.models.find((m: any) => m.id === "claude-opus-4-7");
+    opus.contextWindows = [{ tokens: 200_000, source: "test" }, ...opus.contextWindows];
+    await route.fulfill({ json: listed });
+  });
+  const starts: any[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/sessions") starts.push(request.postDataJSON());
+  });
+  await page.goto(core.open);
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Project folder").waitFor();
+
+  // The settings ask for xhigh; this model stops at high, so high is picked and the form says why.
+  const thinking = page.getByRole("radiogroup", { name: "Thinking" });
+  expect(await thinking.getByRole("radio").evaluateAll((radios) => radios.map((radio) => (radio as any).value))).toEqual(["off", "minimal", "low", "medium", "high"]);
+  expect(await thinking.getByRole("radio", { name: "High", exact: true }).isChecked()).toBe(true);
+  expect(await thinking.locator(".hint").textContent()).toContain("Extra high is not one of this model's levels");
+  // One window: it is said, not asked.
+  expect(await page.locator(".field.fixed").textContent()).toBe("Context window1M tokens");
+  expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
+
+  // A model that does not think has no levels to pick.
+  await page.getByLabel("Model").selectOption("claude-3-5-haiku-20241022");
+  await page.getByText("This model answers without thinking first.").waitFor();
+  expect(await thinking.count()).toBe(0);
+
+  // A model that takes xhigh gets the level the settings asked for all along; its two windows are a choice.
+  await page.getByLabel("Model").selectOption("claude-opus-4-7");
+  expect(await thinking.getByRole("radio", { name: "Extra high" }).isChecked()).toBe(true);
+  const windows = page.getByRole("radiogroup", { name: "Context window" });
+  expect(await windows.getByRole("radio", { name: "1M" }).isChecked()).toBe(true);
+  // The arrow keys move along a row, as along any radio group.
+  await thinking.getByRole("radio", { name: "Extra high" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  expect(await thinking.getByRole("radio", { name: "High", exact: true }).isChecked()).toBe(true);
+  await windows.getByRole("radio", { name: "200k" }).check();
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  // The core has the last word: the window the test invented is not one this model offers.
+  await page.getByText("claude-opus-4-7 has no context window of 200000 tokens").waitFor();
+  expect(starts.at(-1)).toMatchObject({ model: "claude-opus-4-7", thinking: "high", contextWindow: 200_000 });
+
+  // Back on its real window, the session starts, thinking as picked: its record and the composer both say so.
+  await windows.getByRole("radio", { name: "1M" }).check();
+  await thinking.getByRole("radio", { name: "Low" }).check();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByLabel("Message").waitFor();
+  expect(starts.at(-1)).toMatchObject({ thinking: "low", contextWindow: 1_000_000 });
+  const start = box.records()[0]!.find((event) => event.type === "session_start") as any;
+  expect(start.settings.thinking).toBe("low");
+  expect(start.contextLimit.tokens).toBe(1_000_000);
+  await page.locator(".model-button").filter({ hasText: "Low" }).waitFor();
+}, 60_000);
+
+test("the composer's model menu is worked by the keyboard alone: open, move, pick, close", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const id = await startByApi();
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByLabel("Message").waitFor();
+
+  const button = page.locator(".model-button");
+  const menu = page.getByRole("menu", { name: "Model" });
+  const focused = () => page.evaluate("document.activeElement?.querySelector('.label')?.textContent ?? document.activeElement?.className");
+  const names = async () => menu.getByRole("group", { name: "Anthropic" }).locator(".label").allTextContents();
+
+  // The arrow keys open it from the button, with the session's own model in focus.
+  await button.focus();
+  await page.keyboard.press("ArrowDown");
+  const current = await menu.getByRole("group", { name: "Anthropic" }).getByRole("menuitemradio", { checked: true }).locator(".label").textContent();
+  const models = await names();
+  // The focus moves to it once the models are listed.
+  await page.waitForFunction("document.activeElement?.closest('.model-group') !== null");
+  expect(await focused()).toBe(current);
+
+  // Home and End go to the ends; the arrows step, and wrap around at either end.
+  await page.keyboard.press("Home");
+  expect(await focused()).toBe(models[0]!);
+  await page.keyboard.press("ArrowDown");
+  expect(await focused()).toBe(models[1]!);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  const last = await focused();
+  await page.keyboard.press("End");
+  expect(await focused()).toBe(last);
+  await page.keyboard.press("ArrowDown");
+  expect(await focused()).toBe(models[0]!);
+
+  // Escape closes it and gives the button the focus back; nothing was switched.
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  expect(await focused()).toBe("model-button");
+  expect(box.records()[0]!.some((event) => event.type === "model_changed")).toBe(false);
+
+  // Enter picks the model in focus: the session switches, and the button says so.
+  await page.keyboard.press("ArrowUp");
+  await menu.waitFor();
+  await page.keyboard.press("Home");
+  // (The first model listed is not the one the session started on.)
+  expect(models[0]).not.toBe(current);
+  const target = 0;
+  await page.keyboard.press("Enter");
+  await menu.waitFor({ state: "detached" });
+  await button.filter({ hasText: models[target]! }).waitFor();
+  expect(box.records()[0]!.filter((event) => event.type === "model_changed")).toHaveLength(1);
+  expect(await focused()).toBe("model-button");
+
+  // Space picks too, with no wait between the keys: the menu has the focus as soon as it is open.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  await menu.waitFor({ state: "detached" });
+  await button.filter({ hasText: models[1]! }).waitFor();
+  expect(box.records()[0]!.filter((event) => event.type === "model_changed")).toHaveLength(2);
+  await page.keyboard.press("ArrowDown");
+  await menu.waitFor();
+  await page.keyboard.press("Tab");
+  await menu.waitFor({ state: "detached" });
+  expect(await focused()).not.toBe("model-button");
+}, 60_000);
+
 test("a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked", async () => {
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
   writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ model: "claude-sonnet-4-5" }));
