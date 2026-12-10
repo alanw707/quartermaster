@@ -5,7 +5,7 @@
  * this core runs opens in its tab; any other opens its past-session view.
  */
 import { byFolder, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
-import { currentSessionId, go, openSessionView } from "../state/route.ts";
+import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
 
 /** "2026-12-09 14:03", from an ISO time. */
 const shortTime = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "?");
@@ -35,6 +35,11 @@ export function Sidebar() {
           </ul>
         </details>
       ))}
+      <p class="sidebar-footer">
+        <button type="button" aria-current={route.value.route.view === "settings" ? "page" : undefined} onClick={() => go({ view: "settings" })}>
+          Settings
+        </button>
+      </p>
     </nav>
   );
 }

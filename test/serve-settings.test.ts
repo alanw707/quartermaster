@@ -1,0 +1,238 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { BUILTIN_PROMPTS } from "../src/prompts.ts";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * The Settings screen's routes (milestone four, ticket 12) over HTTP: config
+ * read with sources and written one key at one layer, the prompt preview
+ * (held equal to a real first request byte for byte), copying a built-in
+ * prompt file, the "always allow" rules listed and removed, and opening a
+ * file Settings shows. Run against `qm serve` in a temporary `QM_HOME` and
+ * project folder.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+let box: Sandbox;
+let fake: FakeProvider;
+let core: Served;
+
+beforeEach(async () => {
+  box = sandbox();
+  fake = startFakeProvider();
+});
+
+afterEach(async () => {
+  fake.release();
+  await core?.stop();
+  await fake.stop();
+  box.cleanup();
+});
+
+const write = (path: string, text: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const userConfig = () => join(box.home, "config.json");
+const projectConfig = () => join(box.work, ".quartermaster", "config.json");
+const q = (cwd: string) => `?cwd=${encodeURIComponent(cwd)}`;
+const send = (path: string, method: string, body: unknown) =>
+  core.api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const setting = (view: any, key: string) => view.settings.find((s: any) => s.key === key);
+
+test("the config read gives every setting's value in effect and its source, read afresh each time", async () => {
+  write(userConfig(), JSON.stringify({ shell: "powershell", handoff: { autoContinue: true } }));
+  write(projectConfig(), JSON.stringify({ handoff: { autoContinueLimit: 5 }, tools: { ls: false } }));
+  core = await serve(box);
+
+  const userOnly = await core.json("/api/config");
+  expect(userOnly.files.project).toBeUndefined();
+  expect(setting(userOnly, "tools.ls")).toMatchObject({ value: true, source: "default" });
+  expect(setting(userOnly, "handoff.autoContinue")).toMatchObject({ value: true, source: "user", layers: { default: false, user: true } });
+
+  const view = await core.json(`/api/config${q(box.work)}`);
+  expect(view.files).toEqual({ user: userConfig(), project: projectConfig() });
+  expect(view.exists).toEqual({ user: true, project: true });
+  expect(view.settings.map((s: any) => s.key)).toContain("search.gitignore");
+  expect(setting(view, "tools.ls")).toMatchObject({ value: false, source: "project", layers: { default: true, project: false } });
+  expect(setting(view, "handoff.autoContinueLimit")).toMatchObject({ value: 5, source: "project" });
+  expect(setting(view, "shell")).toMatchObject({ value: "powershell", source: "user", input: { kind: "choice", choices: ["powershell", "bash"] } });
+  expect(setting(view, "provider").input.choices[0]).toBeNull();
+  expect(setting(view, "warnings.turnCost").input).toEqual({ kind: "json" });
+
+  // A hand edit shows on the next read: nothing is cached.
+  write(projectConfig(), JSON.stringify({ tools: { ls: true }, shell: "powershell" }));
+  const again = await core.json(`/api/config${q(box.work)}`);
+  expect(setting(again, "tools.ls")).toMatchObject({ value: true, source: "project" });
+  expect(setting(again, "shell").source).toBe("project");
+  expect(setting(again, "handoff.autoContinueLimit").source).toBe("default");
+
+  // A broken file is named.
+  write(userConfig(), "{ nope");
+  const broken = await core.api(`/api/config${q(box.work)}`);
+  expect(broken.status).toBe(400);
+  expect(await broken.json()).toMatchObject({ file: userConfig() });
+
+  // A folder that is not one is refused.
+  expect((await core.api(`/api/config${q(join(box.work, "missing"))}`)).status).toBe(400);
+});
+
+test("a write sets one key at one layer, keeps the file's other keys in 2-space JSON, and refuses a wrong value with the reason", async () => {
+  write(userConfig(), JSON.stringify({ zebra: 1, handoff: { contextShare: 0.7 }, model: "m1" }));
+  core = await serve(box);
+
+  // The user's file: the new key goes in a new section, the rest kept in their order, unknown ones too.
+  let response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", value: true });
+  expect(response.status).toBe(200);
+  expect(readFileSync(userConfig(), "utf8")).toBe(
+    JSON.stringify({ zebra: 1, handoff: { contextShare: 0.7, autoContinue: true }, model: "m1" }, null, 2) + "\n",
+  );
+  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: true, source: "user" });
+
+  // The project's file is made, with its folder.
+  expect(existsSync(projectConfig())).toBe(false);
+  response = await send("/api/config", "POST", { key: "shell", layer: "project", cwd: box.work, value: "powershell" });
+  expect(response.status).toBe(200);
+  expect(readFileSync(projectConfig(), "utf8")).toBe('{\n  "shell": "powershell"\n}\n');
+  expect(setting(await response.json(), "shell")).toMatchObject({ source: "project" });
+
+  // A value of the wrong kind is refused with the reason, and nothing is written.
+  const before = readFileSync(userConfig(), "utf8");
+  response = await send("/api/config", "POST", { key: "shell", layer: "user", value: "zsh" });
+  expect(response.status).toBe(400);
+  expect(((await response.json()) as any).error).toBe('"shell" cannot be "zsh": it is not a shell (powershell, bash)');
+  response = await send("/api/config", "POST", { key: "handoff.autoContinueLimit", layer: "user", value: "3" });
+  expect(((await response.json()) as any).error).toContain("is not a whole number above zero");
+  expect(readFileSync(userConfig(), "utf8")).toBe(before);
+
+  // Unknown keys, missing layers and folders are refused.
+  expect((await send("/api/config", "POST", { key: "nope", layer: "user", value: 1 })).status).toBe(400);
+  expect((await send("/api/config", "POST", { key: "shell", layer: "project", value: "bash" })).status).toBe(400);
+  expect((await send("/api/config", "POST", { key: "shell", layer: "user" })).status).toBe(400);
+
+  // Clearing removes the key, and a section left empty; the value falls back to the layer below.
+  response = await send("/api/config", "POST", { key: "handoff.contextShare", layer: "user", clear: true });
+  response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", clear: true });
+  expect(readFileSync(userConfig(), "utf8")).toBe(JSON.stringify({ zebra: 1, model: "m1" }, null, 2) + "\n");
+  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: false, source: "default" });
+  // Clearing what is not there changes nothing.
+  expect((await send("/api/config", "POST", { key: "provider", layer: "user", clear: true })).status).toBe(200);
+  expect(readFileSync(userConfig(), "utf8")).toBe(JSON.stringify({ zebra: 1, model: "m1" }, null, 2) + "\n");
+});
+
+test("the prompt preview equals, byte for byte, what the first request of a session then started in that folder sends", async () => {
+  await box.run(["login", "anthropic"], KEY + "\n");
+  // Every layer in play: a project prompt file, a user tool description, APPEND_SYSTEM.md, an
+  // instruction file, and a project config that turns a tool off.
+  write(join(box.work, ".quartermaster", "prompts", "SYSTEM.md"), "You are the project's agent in {{cwd}} on {{shell}}.\r\n\r\n{{instructions}}\r\n");
+  write(join(box.home, "prompts", "tools", "read.md"), "Read a file. ({{os}})");
+  write(join(box.home, "APPEND_SYSTEM.md"), "Be brief.");
+  write(join(box.work, "AGENTS.md"), "Run the tests before saying done.");
+  write(projectConfig(), JSON.stringify({ tools: { find: false } }));
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+
+  const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
+  expect(preview.system).toEqual({ name: "SYSTEM.md", source: join(box.work, ".quartermaster", "prompts", "SYSTEM.md"), layer: "project" });
+  expect(preview.toolSources.read).toEqual({ name: "tools/read.md", source: join(box.home, "prompts", "tools", "read.md"), layer: "user" });
+  expect(preview.toolSources.write.layer).toBe("builtin");
+  expect(preview.appendSystem.map((p: any) => p.layer)).toEqual(["user"]);
+  expect(preview.instructions.at(-1)).toEqual({ path: join(box.work, "AGENTS.md"), layer: "folder" });
+  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls"]);
+  expect(preview.projectFiles).toEqual([".quartermaster/config.json", ".quartermaster/prompts/SYSTEM.md"]);
+
+  // A session started in that folder, and its first request as the provider received it.
+  fake.script({ chunks: ["Hi."] });
+  const started = await send("/api/sessions", "POST", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  expect(started.status).toBe(201);
+  const { id } = (await started.json()) as any;
+  expect((await send(`/api/sessions/${id}/messages`, "POST", { text: "hello" })).status).toBe(202);
+  for (let i = 0; i < 200 && fake.requests.length === 0; i++) await Bun.sleep(25);
+  const [request] = fake.requests;
+  const body = request!.json;
+  expect(body.system.map((block: any) => block.text).join("")).toBe(preview.systemPrompt);
+  // On the wire the provider's format wraps each definition (its schema as `input_schema`, the
+  // keys in its own order, flags of its own): the names and descriptions are the preview's
+  // byte for byte, and each schema is the preview's parameters.
+  expect(body.tools.map((t: any) => t.name)).toEqual(preview.tools.map((t: any) => t.name));
+  for (const [i, tool] of preview.tools.entries()) {
+    expect(body.tools[i].description).toBe(tool.description);
+    expect(body.tools[i].input_schema).toEqual({ required: [], ...tool.parameters });
+  }
+  // And the record's own copy, from which every request is rebuilt and verified: byte for byte.
+  const start = box.records()[0]!.find((e) => e.type === "session_start") as any;
+  expect(start.systemPrompt).toBe(preview.systemPrompt);
+  expect(JSON.stringify(start.tools)).toBe(JSON.stringify(preview.tools));
+  expect(start.projectFiles).toEqual(expect.arrayContaining(preview.projectFiles));
+
+  expect((await core.api("/api/prompts/preview")).status).toBe(400);
+}, 30_000);
+
+test("a built-in prompt file is copied to the user's or the project's folder, never over a file already there", async () => {
+  core = await serve(box);
+  const response = await send("/api/prompts/copy", "POST", { name: "tools/shell.md", layer: "project", cwd: box.work });
+  expect(response.status).toBe(201);
+  const file = join(box.work, ".quartermaster", "prompts", "tools", "shell.md");
+  expect(await response.json()).toEqual({ file });
+  expect(readFileSync(file, "utf8")).toBe(BUILTIN_PROMPTS["tools/shell.md"]!);
+
+  const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
+  expect(preview.toolSources.shell).toEqual({ name: "tools/shell.md", source: file, layer: "project" });
+  expect(preview.files.find((f: any) => f.name === "tools/shell.md")).toMatchObject({ layer: "project", project: { path: file, exists: true }, user: { exists: false } });
+
+  writeFileSync(file, "changed");
+  const again = await send("/api/prompts/copy", "POST", { name: "tools/shell.md", layer: "project", cwd: box.work });
+  expect(again.status).toBe(409);
+  expect(readFileSync(file, "utf8")).toBe("changed");
+
+  const user = await send("/api/prompts/copy", "POST", { name: "SYSTEM.md", layer: "user" });
+  expect(user.status).toBe(201);
+  expect(existsSync(join(box.home, "prompts", "SYSTEM.md"))).toBe(true);
+  expect((await send("/api/prompts/copy", "POST", { name: "NOPE.md", layer: "user" })).status).toBe(400);
+  expect((await send("/api/prompts/copy", "POST", { name: "HANDOFF.md", layer: "project" })).status).toBe(400);
+});
+
+test("the always-allow rules are listed, user then project, and one is removed from its own file", async () => {
+  const userRules = join(box.home, "permissions.json");
+  const projectRules = join(box.work, ".quartermaster", "permissions.json");
+  write(userRules, JSON.stringify({ rules: [{ tool: "write" }] }));
+  write(projectRules, JSON.stringify({ note: "kept", rules: [{ tool: "shell", prefix: "bun test" }, { tool: "edit" }] }));
+  core = await serve(box);
+
+  const listed = await core.json(`/api/permission-rules${q(box.work)}`);
+  expect(listed.rules).toEqual([
+    { tool: "write", source: "user", file: userRules },
+    { tool: "shell", prefix: "bun test", source: "project", file: projectRules },
+    { tool: "edit", source: "project", file: projectRules },
+  ]);
+  expect((await core.json("/api/permission-rules")).rules).toHaveLength(1);
+
+  const removed = await send("/api/permission-rules", "DELETE", { tool: "shell", prefix: "bun test", source: "project", cwd: box.work });
+  expect(removed.status).toBe(200);
+  expect(((await removed.json()) as any).rules.map((r: any) => r.tool)).toEqual(["write", "edit"]);
+  expect(JSON.parse(readFileSync(projectRules, "utf8"))).toEqual({ note: "kept", rules: [{ tool: "edit" }] });
+
+  // The same rule in the user's file is not there.
+  expect((await send("/api/permission-rules", "DELETE", { tool: "edit", source: "user" })).status).toBe(404);
+  expect((await send("/api/permission-rules", "DELETE", { tool: "write", source: "project" })).status).toBe(400);
+});
+
+test("a file Settings shows opens in the configured app; any other path is refused", async () => {
+  const log = join(box.home, "..", "opened.jsonl");
+  const opener = `"${process.execPath}" run "${join(import.meta.dir, "fake-editor.ts")}"`;
+  write(projectConfig(), "{}");
+  write(join(box.work, "secret.txt"), "no");
+  core = await serve(box, { QM_OPEN_COMMAND: opener, QM_TEST_EDITOR_LOG: log });
+
+  const response = await send("/api/files/open", "POST", { path: projectConfig(), cwd: box.work });
+  expect(response.status).toBe(200);
+  for (let i = 0; i < 200 && !existsSync(log); i++) await Bun.sleep(25);
+  expect(JSON.parse(readFileSync(log, "utf8").trim())).toEqual({ path: projectConfig(), before: "{}" });
+
+  expect((await send("/api/files/open", "POST", { path: join(box.work, "secret.txt"), cwd: box.work })).status).toBe(404);
+  // A file the screen shows only for that folder needs the folder.
+  expect((await send("/api/files/open", "POST", { path: projectConfig() })).status).toBe(404);
+  expect((await send("/api/files/open", "POST", { path: "config.json" })).status).toBe(400);
+});
