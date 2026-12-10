@@ -10,6 +10,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-shell = "2"
+# The system folder dialog for the new-session form; the page may only open it (capabilities/folder-picker.json).
+tauri-plugin-dialog = "2"
 serde_json = "1"
 
 [profile.release]

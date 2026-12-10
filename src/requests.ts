@@ -153,7 +153,17 @@ export class RequestLog {
   private readonly blocks = new Map<string, string>();
   private count = 0;
 
-  constructor(private readonly record: SessionRecord) {}
+  /**
+   * `earlier`: the events already in a reopened record (a continued session).
+   * Its blocks are known, so they are not written again, and its requests are
+   * counted, so the next request's number follows on from them.
+   */
+  constructor(private readonly record: SessionRecord, earlier: readonly SessionEvent[] = []) {
+    for (const event of earlier) {
+      if (event.type === "block" && typeof event.id === "string") this.blocks.set(event.id, JSON.stringify(event.value));
+      if (event.type === "request" && typeof event.index === "number") this.count = Math.max(this.count, event.index);
+    }
+  }
 
   /** The number of the request written most recently; 0 before the first. */
   get lastIndex(): number {

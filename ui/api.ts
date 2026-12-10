@@ -61,6 +61,38 @@ export async function stream(path: string, onEvent: (event: any) => void, signal
   }
 }
 
+/**
+ * Read a server-sent event stream (`text/event-stream`, such as the session
+ * list's changes), calling `onEvent` with each event's `data` parsed as JSON,
+ * until the core closes it or `signal` aborts. Uses fetch, not EventSource,
+ * so the bearer header goes with it; resolves when the stream ends.
+ */
+export async function serverEvents(path: string, onEvent: (event: any) => void, signal: AbortSignal): Promise<void> {
+  const response = await request(path, { signal, headers: { accept: "text/event-stream" } });
+  if (!response.body) throw new Error("the core sent no event stream");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffered = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffered += value.replace(/\r\n/g, "\n");
+      for (let i = buffered.indexOf("\n\n"); i >= 0; i = buffered.indexOf("\n\n")) {
+        const block = buffered.slice(0, i);
+        buffered = buffered.slice(i + 2);
+        const data = block
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).replace(/^ /, ""))
+          .join("\n");
+        if (data) onEvent(JSON.parse(data));
+      }
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+}
+
 /** A resource as JSON (GET unless `init` says otherwise). An error response throws with the core's message. */
 export async function api(path: string, init: RequestInit = {}): Promise<any> {
   const response = await request(path, init);

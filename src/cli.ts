@@ -8,7 +8,9 @@ import { API_KEY_PROVIDERS, connect, GatewayError, isApiKeyProvider, isProvider,
 import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
-import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
+import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
+import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
+import { existsSync } from "node:fs";
 import { Session, type AutoContinue } from "./runner.ts";
 import { describeAutoContinueStop, describeTrigger } from "./handoff-settings.ts";
 import {
@@ -24,6 +26,7 @@ import {
 import { chooseSettings, chooseStart, editText, showHandoff } from "./handoff-cli.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
+import { CannotContinue, continueSession } from "./continue.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
@@ -35,10 +38,18 @@ const USAGE = `qm, the Quartermaster command line
   qm login codex                           sign in with ChatGPT in the browser, for OpenAI's Codex models
   qm logout <provider>                     remove stored credentials (copilot, codex, ${API_KEY_PROVIDERS.join(", ")})
   qm models [copilot | codex]              list a provider's models and their context limits (default copilot)
-  qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")})
+  qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")});
+                                           either flag may be left out when config.json sets "provider" and "model"
       --permissions <level>                ask (default): ask before every write, edit and command;
-                                           allow-edits: writes and edits go ahead, commands still ask
+                                           allow-edits: writes and edits go ahead, commands still ask;
+                                           yolo: everything goes ahead, nothing is asked
+                                           At a prompt, [a]lways saves a rule in .quartermaster/permissions.json;
+                                           rules in QM_HOME's permissions.json apply everywhere
   qm run --from <session>                  start a new session from a past session's Handoff, if not yet started
+  qm run --continue <session>              continue an ended session (not one ended by a Handoff) in the same record,
+                                           on its recorded provider, model, folder and permission level
+  qm config                                print the settings a session here would get, and where each came from:
+                                           default, user (QM_HOME's config.json) or project (.quartermaster/config.json)
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
   qm sessions                              list past sessions, newest first, with their cost
@@ -46,6 +57,9 @@ const USAGE = `qm, the Quartermaster command line
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
 `;
+
+/** The line `qm run` prints when a session starts at the yolo level. */
+const YOLO_WARNING = "qm: warning: permission level yolo: every write, edit and command runs without asking.";
 
 function fail(message: string): never {
   console.error(`qm: ${message}`);
@@ -85,6 +99,7 @@ async function run(args: string[]) {
       "tool-output-cap": { type: "string" },
       permissions: { type: "string" },
       from: { type: "string" },
+      continue: { type: "string" },
     },
   });
   const capText = values["tool-output-cap"];
@@ -108,6 +123,11 @@ async function run(args: string[]) {
   const announce = (provider: string, model: string, cwd: string) => {
     console.error(`Session ${session.record.sessionId} (${provider}, ${model}) in ${cwd}`);
     console.error(`Record: ${session.record.path}`);
+    // Every folder is trusted, so a project's files apply without asking; this line says when any did.
+    if (session.projectFiles.length > 0) console.error(`Project files: ${session.projectFiles.join(", ")}`);
+    for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
+    for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
+    if (session.permissionLevel === "yolo") console.error(YOLO_WARNING);
     if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
     }
@@ -142,6 +162,8 @@ async function run(args: string[]) {
       started = await startFromHandoff(handoff, { onEvent, readAnswer, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
     } catch (error) {
       if (error instanceof HandoffAlreadyStarted) fail(error.message);
+      if (error instanceof ConfigError) fail(`${error.message}
+qm: the Handoff is not started; start it later with qm run --from ${handoff.sessionId}`);
       // The Handoff stays unstarted: it can be started later.
       if (error instanceof GatewayError) fail(`${error.message}
 qm: the Handoff is not started; start it later with qm run --from ${handoff.sessionId}`);
@@ -155,7 +177,21 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     return true;
   };
 
-  if (values.from !== undefined) {
+  if (values.continue !== undefined) {
+    if (values.from !== undefined || values.provider !== undefined || values.model !== undefined || values.permissions !== undefined || capText !== undefined) {
+      fail("--continue runs on with the session's recorded provider, model, permission level and tool output cap; give it alone");
+    }
+    try {
+      session = await continueSession(values.continue, { onEvent, readAnswer });
+    } catch (error) {
+      if (error instanceof CannotContinue || error instanceof GatewayError) fail(error.message);
+      throw error;
+    }
+    interrupts = handleInterrupts(session, say);
+    const { provider, model, cwd } = session.runsOn;
+    announce(provider, model, cwd);
+    console.error(`Continued: new turns go into the same record, after the break.`);
+  } else if (values.from !== undefined) {
     if (values.provider !== undefined || values.model !== undefined || values.permissions !== undefined) {
       fail("--from starts with the Handoff's settings; choose the provider, model and permission level when starting");
     }
@@ -172,20 +208,41 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     if (already !== undefined) fail(new HandoffAlreadyStarted(handoff.sessionId, already).message);
     if (!(await offerStart(handoff))) return;
   } else {
-    const permissionLevel = values.permissions ?? DEFAULT_PERMISSION_LEVEL;
+    const cwd = process.cwd();
+    let loaded;
+    try {
+      loaded = loadSettings(cwd);
+    } catch (error) {
+      if (error instanceof ConfigError) fail(error.message);
+      throw error;
+    }
+    const { settings } = loaded;
+    // Flags win; a setting fills in what they leave out.
+    const permissionLevel = values.permissions ?? settings.permissionLevel;
     if (!isPermissionLevel(permissionLevel)) fail(`unknown permission level "${permissionLevel}". Known: ${PERMISSION_LEVELS.join(", ")}`);
-    const provider = requireProvider(values.provider);
-    if (!values.model) fail("name a model with --model");
+    if (values.provider === undefined && settings.provider === null) {
+      fail(`name a provider with --provider, or set "provider" in ${userConfigPath()}: ${PROVIDERS.join(", ")}`);
+    }
+    const provider = requireProvider(values.provider ?? settings.provider ?? undefined);
+    // The default model belongs to the default provider: another provider named by flag does not take it.
+    const model = values.model ?? (settings.provider === null || settings.provider === provider ? settings.model : null);
+    if (!model) fail(`name a model with --model, or set "model" in ${userConfigPath()}`);
     let connection;
     try {
-      connection = await connect(provider, values.model);
+      connection = await connect(provider, model);
     } catch (error) {
       if (error instanceof GatewayError) fail(error.message);
       throw error;
     }
-    session = new Session({ connection, cwd: process.cwd(), onEvent, toolOutputCap, permissionLevel, readAnswer });
+    try {
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+    } catch (error) {
+      // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
+      if (error instanceof ConfigError) fail(error.message);
+      throw error;
+    }
     interrupts = handleInterrupts(session, say);
-    announce(provider, values.model, process.cwd());
+    announce(provider, model, cwd);
   }
 
   /**
@@ -264,6 +321,34 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
   session.end("user_exit");
 }
 
+/**
+ * `qm config`: the settings a session started in the current folder would
+ * get, each with its value and source, then the files read and any unknown
+ * keys (kept, with no effect).
+ */
+function config(args: string[]) {
+  if (args.length > 0) fail("usage: qm config");
+  let loaded;
+  try {
+    loaded = loadSettings(process.cwd());
+  } catch (error) {
+    if (error instanceof ConfigError) fail(error.message);
+    throw error;
+  }
+  const { settings, sources, files, unknown, notices } = loaded;
+  const valueOf = (key: string) => key.split(".").reduce<any>((at, part) => at[part], settings);
+  const width = Math.max(...SETTING_KEYS.map((key) => key.length));
+  const lines = SETTING_KEYS.map((key) => `${key.padEnd(width)}  ${JSON.stringify(valueOf(key))}  (${sources[key]})`);
+  const present = (file: string) => (existsSync(file) ? "" : " (none)");
+  lines.push("", `user:    ${files.user}${present(files.user)}`, `project: ${files.project}${present(files.project!)}`);
+  if (unknown.length > 0) {
+    lines.push("", "unknown keys, kept and with no effect:");
+    for (const { key, value, source } of unknown) lines.push(`${key}  ${JSON.stringify(value)}  (${source})`);
+  }
+  console.log(lines.join("\n"));
+  for (const notice of notices) console.error(`qm: ${notice}`);
+}
+
 /** Why `/handoff` drafted nothing, as `qm run` says it. */
 const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string> = {
   failed: "the drafting request failed",
@@ -298,6 +383,9 @@ switch (command) {
     break;
   case "run":
     await run(rest);
+    break;
+  case "config":
+    config(rest);
     break;
   case "serve": {
     const { values } = parseArgs({ args: rest, options: { port: { type: "string" } } });

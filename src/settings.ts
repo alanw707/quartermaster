@@ -1,0 +1,323 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
+import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
+import { jsonFault } from "./json-position.ts";
+import { qmHome } from "./paths.ts";
+import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
+import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
+
+/**
+ * The settings, layered (spec: Config). Three layers, the later winning, key
+ * by key:
+ *
+ *   1. `default`: the built-in defaults below;
+ *   2. `user`: `<Quartermaster home>/config.json`;
+ *   3. `project`: `<session folder>/.quartermaster/config.json`.
+ *
+ * Nested objects merge, so a project can set `handoff.autoContinue` and keep
+ * the user's `handoff.contextShare`. A value that is not an object (a number,
+ * a string, an array, or one of the maps below) replaces the one before it
+ * whole. This is the only reader of `config.json`.
+ *
+ * Every folder is trusted: a project's file always applies, and its use is
+ * recorded (`session_start.projectFiles`) instead of asked about.
+ */
+
+export type ShellName = "powershell" | "bash";
+export const SHELLS: readonly ShellName[] = ["powershell", "bash"];
+
+/** The built-in tools a setting can turn off. */
+export const TOOL_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls"] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+
+export type Settings = {
+  /** The provider `qm run` uses when `--provider` is left out; null for none. */
+  provider: ProviderName | null;
+  /** The model `qm run` uses when `--model` is left out; null for none. */
+  model: string | null;
+  /** The permission level a session starts with when none is chosen. */
+  permissionLevel: PermissionLevel;
+  /** The shell the shell tool runs commands in. */
+  shell: ShellName;
+  /** Each built-in tool, on (true) or off (false). */
+  tools: Record<ToolName, boolean>;
+  /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
+  search: { gitignore: boolean };
+  warnings: WarningSettings;
+  handoff: HandoffSettings;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  provider: null,
+  model: null,
+  permissionLevel: DEFAULT_PERMISSION_LEVEL,
+  shell: "powershell",
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true },
+  search: { gitignore: true },
+  warnings: DEFAULT_WARNINGS,
+  handoff: DEFAULT_HANDOFF_SETTINGS,
+};
+
+export type SettingSource = "default" | "user" | "project";
+
+// ------------------------------------------------------------------ schema
+
+/** Says what is wrong with a value, as the end of "has a "<key>" that ...", or undefined when it is right. */
+type Check = (value: unknown) => string | undefined;
+/** A setting is a leaf with a check; an object of settings is a section. */
+type Schema = { [key: string]: Check | Schema };
+
+const share = (off: string): Check => (v) =>
+  v === null || (typeof v === "number" && v > 0 && v <= 1)
+    ? undefined
+    : `is not a share above 0 and at most 1, such as 0.8 for 80%, or null for ${off}`;
+const boolean: Check = (v) => (typeof v === "boolean" ? undefined : "is not true or false");
+const nameOrNull = (what: string): Check => (v) =>
+  v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
+
+const SCHEMA = {
+  provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
+  model: nameOrNull("a model id"),
+  permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
+  shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
+  tools: Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>,
+  search: { gitignore: boolean },
+  warnings: {
+    // A map of amounts by unit, replaced whole: `{}` turns the cost warning off.
+    turnCost: (v) => {
+      if (typeof v !== "object" || v === null || Array.isArray(v)) return `is not an object of amounts by unit, such as { "USD": 0.5 }`;
+      for (const [unit, amount] of Object.entries(v)) {
+        if (typeof amount !== "number" || !(amount >= 0)) return `has a "${unit}" that is not an amount of zero or more`;
+      }
+      return undefined;
+    },
+    contextShare: share("none"),
+  },
+  handoff: {
+    contextShare: share("off"),
+    autoContinue: boolean,
+    autoContinueLimit: (v) =>
+      typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3",
+  },
+} satisfies Schema;
+
+type Leaves<S, Prefix extends string = ""> = {
+  [K in keyof S & string]: S[K] extends Check ? `${Prefix}${K}` : Leaves<S[K], `${Prefix}${K}.`>;
+}[keyof S & string];
+
+/** A setting's key, dotted: `provider`, `tools.shell`, `handoff.autoContinue`. */
+export type SettingKey = Leaves<typeof SCHEMA>;
+
+/** Every setting's key, in the order of the schema. */
+export const SETTING_KEYS: SettingKey[] = (function keys(schema: Schema, prefix: string): string[] {
+  return Object.entries(schema).flatMap(([key, node]) => (typeof node === "function" ? [prefix + key] : keys(node, `${prefix}${key}.`)));
+})(SCHEMA, "") as SettingKey[];
+
+// ------------------------------------------------------------------- files
+
+/** The folder in a project that holds its Quartermaster files. */
+export const PROJECT_FOLDER = ".quartermaster";
+
+/** The user's config file: `<Quartermaster home>/config.json`. */
+export function userConfigPath(): string {
+  return join(qmHome(), "config.json");
+}
+
+/** A project's config file: `<folder>/.quartermaster/config.json`. */
+export function projectConfigPath(cwd: string): string {
+  return join(cwd, PROJECT_FOLDER, "config.json");
+}
+
+/**
+ * How a project file is listed in `session_start.projectFiles`: its path
+ * relative to the session's folder, with forward slashes on every system.
+ */
+export function projectFileName(...parts: string[]): string {
+  return [PROJECT_FOLDER, ...parts].join("/");
+}
+
+/** A config file that cannot be used: not JSON, not an object, or a setting of the wrong kind. The message names the file. */
+export class ConfigError extends Error {
+  constructor(
+    readonly file: string,
+    what: string,
+  ) {
+    super(`the config file ${file} ${what}`);
+  }
+}
+
+// ------------------------------------------------------------------ loader
+
+/** A key in a config file that no setting has. It is kept, and has no effect. */
+export type UnknownSetting = { key: string; value: unknown; source: "user" | "project"; file: string };
+
+export type LoadedSettings = {
+  /** The values in effect. */
+  settings: Settings;
+  /** Where each value in effect came from. */
+  sources: Record<SettingKey, SettingSource>;
+  /** The config files of each layer, whether or not they exist. `project` is undefined when no folder was given. */
+  files: { user: string; project?: string };
+  /**
+   * The project files these settings used, as `session_start.projectFiles`
+   * lists them: `.quartermaster/config.json` when the folder has one.
+   */
+  projectFiles: string[];
+  /** Keys no setting has, every layer's, kept with their values. */
+  unknown: UnknownSetting[];
+  /** One warning line per file with unknown keys, for a client to show once. */
+  notices: string[];
+};
+
+type Json = Record<string, unknown>;
+
+/** One config file as written; undefined when it does not exist. Throws a `ConfigError` for a file that is not a JSON object. */
+export function readConfig(file: string): Json | undefined {
+  if (!existsSync(file)) return undefined;
+  // Editors on Windows may begin a file with a byte-order mark, which is not JSON.
+  const text = readFileSync(file, "utf8").replace(/^﻿/, "");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    const fault = jsonFault(text);
+    const where = fault ? ` at line ${fault.line}, column ${fault.column}: ${fault.reason}` : `: ${(error as Error).message}`;
+    throw new ConfigError(file, `is not valid JSON${where}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new ConfigError(file, "is not a JSON object of settings");
+  return parsed as Json;
+}
+
+/**
+ * Load the settings for a session in `cwd` (or, without it, the defaults and
+ * the user's file only). Reads the files afresh on every call. Throws a
+ * `ConfigError` naming the file when one cannot be used.
+ */
+export function loadSettings(cwd?: string): LoadedSettings {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  const sources = Object.fromEntries(SETTING_KEYS.map((key) => [key, "default"])) as Record<SettingKey, SettingSource>;
+  const unknown: UnknownSetting[] = [];
+  const notices: string[] = [];
+  const user = userConfigPath();
+  const project = cwd === undefined ? undefined : projectConfigPath(cwd);
+  const projectFiles: string[] = [];
+
+  const layers: { source: "user" | "project"; file: string }[] = [{ source: "user", file: user }];
+  // A session in the folder that holds the Quartermaster home (`~` for `~/.quartermaster`) would
+  // read the user's file twice, as both layers; it counts once, as the user's.
+  if (project !== undefined && resolve(project).toLowerCase() !== resolve(user).toLowerCase()) layers.push({ source: "project", file: project });
+
+  for (const { source, file } of layers) {
+    const config = readConfig(file);
+    if (!config) continue;
+    if (source === "project") projectFiles.push(projectFileName("config.json"));
+    const strangers: string[] = [];
+    const apply = (values: Json, schema: Schema, target: Json, prefix: string) => {
+      for (const [key, value] of Object.entries(values)) {
+        const path = prefix + key;
+        const node = Object.hasOwn(schema, key) ? schema[key] : undefined;
+        if (node === undefined) {
+          unknown.push({ key: path, value, source, file });
+          strangers.push(path);
+        } else if (typeof node === "function") {
+          const wrong = node(value);
+          if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
+          target[key] = value;
+          sources[path as SettingKey] = source;
+        } else {
+          if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ConfigError(file, `has a "${path}" that is not an object`);
+          apply(value as Json, node, target[key] as Json, `${path}.`);
+        }
+      }
+    };
+    apply(config, SCHEMA, settings as unknown as Json, "");
+    if (strangers.length > 0) {
+      notices.push(
+        `warning: the config file ${file} has ${strangers.length === 1 ? "a setting" : "settings"} Quartermaster does not know, ` +
+          `kept and with no effect: ${strangers.map((key) => `"${key}"`).join(", ")}`,
+      );
+    }
+  }
+  return { settings, sources, files: { user, ...(project !== undefined ? { project } : {}) }, projectFiles, unknown, notices };
+}
+
+// ------------------------------------------------------------------ writer
+
+/** Whether `key` names a setting. */
+export function isSettingKey(key: string): key is SettingKey {
+  return (SETTING_KEYS as string[]).includes(key);
+}
+
+/** A setting's value in one config file's JSON, by its dotted key; undefined when the file does not set it. */
+export function valueAt(config: Json | undefined, key: SettingKey): unknown {
+  let node: unknown = config;
+  for (const part of key.split(".")) {
+    if (typeof node !== "object" || node === null || Array.isArray(node) || !Object.hasOwn(node, part)) return undefined;
+    node = (node as Json)[part];
+  }
+  return node;
+}
+
+/** A setting's built-in default. */
+export function defaultOf(key: SettingKey): unknown {
+  return valueAt(DEFAULT_SETTINGS as unknown as Json, key);
+}
+
+/** What is wrong with `value` for setting `key`, as "is not ..." (the loader's words), or undefined when it is right. */
+export function settingProblem(key: SettingKey, value: unknown): string | undefined {
+  let node: Check | Schema = SCHEMA;
+  for (const part of key.split(".")) node = (node as Schema)[part]!;
+  return (node as Check)(value);
+}
+
+/**
+ * Set one setting in one config file, or clear it (`value` undefined), keeping
+ * every other key, the unknown ones included, in their order. The file is
+ * written as 2-space JSON with a final newline; a section left empty by a
+ * clear is removed. The file and its folder are made when a value is set;
+ * clearing a value from a file that does not exist changes nothing.
+ *
+ * Throws an `Error` saying why for a value of the wrong kind (nothing is
+ * written), and a `ConfigError` for a file that cannot be used as it is.
+ */
+export function writeSetting(file: string, key: SettingKey, value: unknown): void {
+  if (value !== undefined) {
+    const wrong = settingProblem(key, value);
+    if (wrong) throw new Error(`"${key}" cannot be ${JSON.stringify(value)}: it ${wrong}`);
+  }
+  const config = readConfig(file);
+  if (config === undefined && value === undefined) return;
+  const json = config ?? {};
+  const parts = key.split(".");
+  const leaf = parts.pop()!;
+  // The sections on the way, made when setting; each must be an object.
+  const trail: Json[] = [json];
+  for (const [i, part] of parts.entries()) {
+    const parent = trail.at(-1)!;
+    const section = parent[part];
+    if (section === undefined) {
+      if (value === undefined) return;
+      parent[part] = {};
+    } else if (typeof section !== "object" || section === null || Array.isArray(section)) {
+      throw new ConfigError(file, `has a "${parts.slice(0, i + 1).join(".")}" that is not an object`);
+    }
+    trail.push(parent[part] as Json);
+  }
+  if (value === undefined) {
+    if (!Object.hasOwn(trail.at(-1)!, leaf)) return;
+    delete trail.at(-1)![leaf];
+    // Sections the clear left empty go too, innermost first.
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (Object.keys(trail[i + 1]!).length > 0) break;
+      delete trail[i]![parts[i]!];
+    }
+  } else {
+    trail.at(-1)![leaf] = value;
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  // Through a temporary file and a rename, so a reader never sees half a file.
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(json, null, 2) + "\n");
+  renameSync(temporary, file);
+}

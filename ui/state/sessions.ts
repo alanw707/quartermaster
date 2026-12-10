@@ -1,0 +1,456 @@
+/**
+ * The open sessions and their event streams: the page's one place for a
+ * running session's state. A session is opened by id (its record fetched, and
+ * its stream followed while this core runs it) and stays open, its stream
+ * connected, until it is closed; views only render what is here and call its
+ * actions. Several can be open at once (`openSessions`): they are the page's
+ * tabs, and a tab not shown keeps its stream, so switching back to it shows
+ * what arrived meanwhile.
+ *
+ * The stream's events become entries in the order they arrive: reply text as
+ * it streams, tool calls and their results, permission prompts and decisions,
+ * the usage lines, warnings and failure lines in the command line's words.
+ */
+import { batch, signal, type Signal } from "@preact/signals";
+import { api, post, stream } from "../api.ts";
+import { messageOf } from "../format.ts";
+import { commandIn, type SlashCommand } from "./composer.ts";
+import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
+import { go, route } from "./route.ts";
+import type { Prompt } from "../components/permission-prompt.tsx";
+import type { PreviousContent } from "../components/tool-card.tsx";
+import type { StartFactsBody } from "../components/common.tsx";
+
+/** One line of a live session's log. */
+export type LiveEntry =
+  /** An item as the record holds it, shown as the past-session view shows it. */
+  | { kind: "exchange"; item: any }
+  /** A reply streaming: its text grows as pieces arrive. */
+  | { kind: "reply"; text: Signal<string> }
+  /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
+  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
+  | { kind: "line"; cls: string; text: string }
+  /** A permission prompt; `waiting` until it is decided, when its buttons go. */
+  | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
+  /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
+  | { kind: "choices"; reason: string; error?: string };
+
+/** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
+const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
+
+export class LiveSession {
+  /** The record's facts as the session was opened: provider, model, cwd, status. */
+  readonly session: any;
+  /** The header facts from the record's start: permission level and project files (undefined from an older core). */
+  readonly start: StartFactsBody | undefined;
+  readonly entries: Signal<LiveEntry[]>;
+  /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
+  readonly busy = signal(false);
+  /** Why the session ended, once it has (while open or before). */
+  readonly ended = signal<string | undefined>(undefined);
+  /** The Handoff, once drafted: its panel stays after the session ends. */
+  readonly handoff = signal<ReadyHandoff | undefined>(undefined);
+  /** The session auto-continue started from this one's Handoff, to follow. */
+  readonly continuedIn = signal<string | undefined>(undefined);
+  /** The message being written. */
+  readonly draft = signal("");
+  /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
+  readonly history: Signal<string[]>;
+  /** Which of `history` the composer shows while ↑ walks back through it; undefined when not walking. */
+  readonly historyAt = signal<number | undefined>(undefined);
+  /** The slash commands the core offers this session, once loaded (`loadCommands`). */
+  readonly commands = signal<SlashCommand[]>([]);
+  private commandsLoad: Promise<void> | undefined;
+  /** The last problem to tell (a failed request, a lost stream), if any. */
+  readonly problem = signal<string | undefined>(undefined);
+
+  private readonly stop = new AbortController();
+  /** The reply being streamed, if any. */
+  private reply: Signal<string> | undefined;
+  /** The prompts still waiting, by tool call id. */
+  private readonly waiting = new Map<string, Signal<boolean>>();
+
+  constructor(
+    readonly id: string,
+    body: any,
+  ) {
+    this.session = body.session;
+    this.start = body.start;
+    this.entries = signal(body.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item })));
+    // The developer's own messages so far; not those Quartermaster wrote in their place.
+    this.history = signal(
+      body.exchange
+        .filter((item: any) => item.kind === "user" && item.requestedBy === undefined && typeof item.text === "string")
+        .map((item: any) => item.text as string),
+    );
+  }
+
+  /**
+   * Why the session ended, whether while it was open or before it was opened;
+   * undefined while it runs, and for a record with no end (interrupted).
+   */
+  get endReason(): string | undefined {
+    return this.ended.value ?? (this.session.status === "ended" ? this.session.endReason : undefined);
+  }
+
+  /** The session is running in this core and has not ended: it takes messages. */
+  get running(): boolean {
+    return this.session.status === "running" && this.ended.value === undefined;
+  }
+
+  private get base(): string {
+    return `/api/sessions/${encodeURIComponent(this.id)}`;
+  }
+
+  /** Follow the session's events until closed. */
+  follow(): void {
+    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal).catch((error) => this.say(error));
+  }
+
+  close(): void {
+    this.stop.abort();
+  }
+
+  private say(error: unknown): void {
+    this.problem.value = messageOf(error);
+  }
+
+  private add(entry: LiveEntry): void {
+    this.entries.value = [...this.entries.value, entry];
+  }
+
+  private remove(match: (entry: LiveEntry) => boolean): void {
+    this.entries.value = this.entries.value.filter((entry) => !match(entry));
+  }
+
+  private line(cls: string, text: string): void {
+    this.add({ kind: "line", cls, text });
+  }
+
+  private streamReply(text: string): void {
+    this.reply = signal(text);
+    this.add({ kind: "reply", text: this.reply });
+  }
+
+  private ask(prompt: Prompt): void {
+    if (this.waiting.has(prompt.toolCallId)) return;
+    const waiting = signal(true);
+    this.waiting.set(prompt.toolCallId, waiting);
+    const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
+    this.add({ kind: "prompt", prompt: { toolCallId, name, description, arguments: args, previous, proposal }, waiting });
+  }
+
+  private offerChoices(failure: { reason: string; error?: string }): void {
+    this.remove((entry) => entry.kind === "choices");
+    this.add({ kind: "choices", reason: failure.reason, error: failure.error });
+  }
+
+  /** One event from the session's stream. */
+  apply(event: any): void {
+    batch(() => this.applyNow(event));
+  }
+
+  private applyNow(event: any): void {
+    if (event.type !== "text_delta") this.reply = undefined;
+    if (event.type === "permission_decided") {
+      const waiting = this.waiting.get(event.toolCallId);
+      if (waiting) waiting.value = false;
+      this.waiting.delete(event.toolCallId);
+    }
+    switch (event.type) {
+      case "stream_opened":
+        // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
+        this.waiting.clear();
+        this.entries.value = event.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item }));
+        // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
+        if (event.replying) this.streamReply(event.replying);
+        // A prompt asked before this page opened is still waiting for its answer.
+        if (event.session.permission) this.ask(event.session.permission);
+        // A drafting failure still waiting for the developer's choice.
+        if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
+        this.busy.value = event.session.busy;
+        return;
+      case "text_delta":
+        if (!this.reply) this.streamReply("");
+        this.reply!.value += event.text;
+        return;
+      case "tool_call":
+        return this.add({ kind: "tool", toolCallId: event.toolCallId, name: event.name, arguments: event.arguments, previous: event.previous });
+      case "permission_asked":
+        return this.ask(event);
+      case "tool_result":
+        return this.add({ kind: "exchange", item: { ...event, kind: "tool_result" } });
+      case "permission_decided":
+        // A read-only tool's decision (ticket 04) says nothing the card does not.
+        if (event.how === "read_only") return;
+        // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
+        return this.line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
+      case "retry":
+        return this.line("meta", cliLine(event));
+      case "turn_usage":
+        return this.line("meta usage", cliLine(event));
+      case "warning":
+      case "interrupted":
+        return this.line("warning", cliLine(event));
+      case "failure":
+        return this.line("failure", cliLine(event));
+      case "turn_ended":
+        this.busy.value = false;
+        return;
+      case "handoff_drafting":
+        this.busy.value = true;
+        if (event.trigger) this.line("meta", `${event.trigger}: drafting a Handoff.`);
+        // The drafting message, Quartermaster's and not the developer's.
+        return this.add({ kind: "exchange", item: { kind: "user", text: event.text, requestedBy: "quartermaster", label: event.label } });
+      case "handoff_not_drafted":
+        if (event.reason === "interrupted") return this.line("warning", `no Handoff was drafted (${NO_HANDOFF.interrupted}); the session carries on.`);
+        return this.offerChoices(event);
+      case "handoff_ready":
+        this.remove((entry) => entry.kind === "choices");
+        // As `qm run` says it.
+        this.line(
+          "meta",
+          event.handoff.drafted === "rules"
+            ? `Handoff built by fixed rules from the record${event.contextLimit ? " (the drafting request failed at the context limit)" : ""}.`
+            : "Handoff drafted.",
+        );
+        readyHandoff(event.handoff).then(
+          (ready) => (this.handoff.value = ready),
+          (error) => this.say(error),
+        );
+        return;
+      case "handoff_started":
+        // Auto-continue started the next session: follow it.
+        this.continuedIn.value = event.startedSessionId;
+        return;
+      case "auto_continue_stopped":
+        // Beside the Handoff's panel, which waits for the developer.
+        return this.line("warning", event.text);
+      case "session_ended":
+        this.ended.value = event.reason;
+        return this.line("meta", `session ended (${event.reason})`);
+    }
+  }
+
+  /** The slash commands this session offers, loaded once from the core (`GET /api/sessions/:id/commands`). */
+  loadCommands(): Promise<void> {
+    this.commandsLoad ??= api(`${this.base}/commands`).then(
+      (body) => void (this.commands.value = body.commands),
+      (error) => {
+        this.commandsLoad = undefined;
+        this.say(error);
+      },
+    );
+    return this.commandsLoad;
+  }
+
+  /** Up to 50 paths in the session's folder matching `prefix`, for `@` completion (`GET /api/sessions/:id/files`). */
+  async files(prefix: string, signal?: AbortSignal): Promise<string[]> {
+    return (await api(`${this.base}/files?prefix=${encodeURIComponent(prefix)}`, { signal })).files;
+  }
+
+  /** A message or command sent: the newest in `history`, and any walk back through it ends. */
+  private remember(text: string): void {
+    this.history.value = [...this.history.value, text];
+    this.historyAt.value = undefined;
+  }
+
+  /**
+   * What Enter (or Send) does with the draft: a slash command the core offers
+   * is run; `/word` naming none is refused and kept in the composer; anything
+   * else is sent as a message. While a turn runs nothing goes, except a
+   * command that may run meanwhile (`/end`): the draft waits.
+   */
+  async submit(): Promise<void> {
+    const text = this.draft.value.trim();
+    if (!text) return;
+    const typed = commandIn(text);
+    if (typed) {
+      await this.loadCommands();
+      const command = this.commands.value.find((c) => c.name === typed.name);
+      if (!command) {
+        const offered = this.commands.value.map((c) => `/${c.name}`).join(", ");
+        this.problem.value = `/${typed.name} is not a command here${offered ? `; there are ${offered}` : ""}.`;
+        return;
+      }
+      if (this.busy.value && !command.whileBusy) return;
+      return this.runCommand(command, typed.argument);
+    }
+    if (this.busy.value) return;
+    return this.send();
+  }
+
+  /**
+   * Run a slash command (`POST /api/sessions/:id/commands/:name`). One that
+   * starts a turn shows it running at once, as Hand off does, and stops
+   * showing it if the core refuses.
+   */
+  async runCommand(command: SlashCommand, argument?: string): Promise<void> {
+    const text = this.draft.value.trim();
+    batch(() => {
+      this.problem.value = undefined;
+      if (command.startsTurn) this.busy.value = true;
+    });
+    try {
+      await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
+      batch(() => {
+        this.remember(text);
+        this.draft.value = "";
+      });
+    } catch (error) {
+      batch(() => {
+        if (command.startsTurn) this.busy.value = false;
+        this.say(error);
+      });
+    }
+  }
+
+  /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
+  async send(): Promise<void> {
+    const text = this.draft.value.trim();
+    if (!text) return;
+    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text } };
+    batch(() => {
+      this.problem.value = undefined;
+      this.busy.value = true;
+      this.reply = undefined;
+      this.add(mine);
+    });
+    try {
+      await post(`${this.base}/messages`, { text });
+      batch(() => {
+        this.remember(text);
+        this.draft.value = "";
+      });
+    } catch (error) {
+      batch(() => {
+        this.remove((entry) => entry === mine);
+        this.busy.value = false;
+        this.say(error);
+      });
+    }
+  }
+
+  /**
+   * Answer a prompt. "always" also saves a rule (ticket 04): `prefix` is a shell rule's
+   * prefix, the core's proposal when not given. Returns why the core refused, if it did.
+   */
+  async answer(toolCallId: string, answer: "allow" | "deny" | "always", prefix?: string): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer, ...(prefix !== undefined ? { prefix } : {}) });
+      return undefined;
+    } catch (error) {
+      this.say(error);
+      return messageOf(error);
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    try {
+      await post(`${this.base}/interrupt`, {});
+    } catch (error) {
+      this.say(error);
+    }
+  }
+
+  async handOff(): Promise<void> {
+    this.problem.value = undefined;
+    this.busy.value = true;
+    try {
+      await post(`${this.base}/handoff`, {});
+    } catch (error) {
+      this.busy.value = false;
+      this.say(error);
+    }
+  }
+
+  async end(): Promise<void> {
+    try {
+      await post(`${this.base}/end`, {});
+    } catch (error) {
+      this.say(error);
+    }
+  }
+
+  /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. Either answer arrives on the stream. */
+  async chooseDrafting(choice: "retry" | "rules"): Promise<void> {
+    this.problem.value = undefined;
+    try {
+      await post(choice === "retry" ? handoffPath(this.id) : `${handoffPath(this.id)}/rules`, {});
+      this.remove((entry) => entry.kind === "choices");
+    } catch (error) {
+      this.say(error);
+    }
+  }
+}
+
+/**
+ * The sessions open in the page, by id, in the order their tabs show: the
+ * open sessions are the tabs. A session is opened as its tab is first shown
+ * (`openSession`) and closed with its tab (`closeTab`); in between, its
+ * stream stays connected whichever view is shown.
+ */
+export const openSessions = signal<ReadonlyMap<string, LiveSession>>(new Map());
+
+/**
+ * Open a session: the one already open, else its record fetched and, while
+ * this core runs it, its event stream followed until `closeSession`.
+ */
+export async function openSession(id: string): Promise<LiveSession> {
+  const open = openSessions.value.get(id);
+  if (open) return open;
+  const body = await api(`/api/sessions/${encodeURIComponent(id)}`);
+  // Opened by another caller while this one fetched.
+  const raced = openSessions.value.get(id);
+  if (raced) return raced;
+  const session = new LiveSession(id, body);
+  openSessions.value = new Map(openSessions.value).set(id, session);
+  if (session.session.status === "running") session.follow();
+  return session;
+}
+
+/** Close a session: its stream disconnects and it leaves the open sessions. */
+export function closeSession(session: LiveSession): void {
+  session.close();
+  if (openSessions.value.get(session.id) !== session) return;
+  const rest = new Map(openSessions.value);
+  rest.delete(session.id);
+  openSessions.value = rest;
+}
+
+/**
+ * Close a session's tab. When it was the tab shown, the tab beside it is
+ * shown instead, or the session list when it was the last.
+ */
+export function closeTab(id: string): void {
+  const ids = [...openSessions.value.keys()];
+  const session = openSessions.value.get(id);
+  if (session) closeSession(session);
+  const current = route.value.route;
+  if (current.view !== "live" || current.id !== id) return;
+  const at = ids.indexOf(id);
+  const next = ids[at + 1] ?? ids[at - 1];
+  go(next && next !== id ? { view: "live", id: next } : { view: "sessions" });
+}
+
+/**
+ * Continue an ended session (`POST /api/sessions/:id/continue`, ticket 06)
+ * and show it in its tab: a tab already open on it is reopened in place, its
+ * stream connected again, and keeps its place among the tabs. Throws with the
+ * core's refusal (a session that ended in a Handoff goes on through its
+ * Handoff instead).
+ */
+export async function continueSession(id: string): Promise<void> {
+  const base = `/api/sessions/${encodeURIComponent(id)}`;
+  await post(`${base}/continue`, {});
+  const fresh = new LiveSession(id, await api(base));
+  const old = openSessions.value.get(id);
+  const next = new Map<string, LiveSession>();
+  for (const [key, session] of openSessions.value) next.set(key, key === id ? fresh : session);
+  next.set(id, fresh);
+  old?.close();
+  openSessions.value = next;
+  if (fresh.session.status === "running") fresh.follow();
+  go({ view: "live", id });
+}

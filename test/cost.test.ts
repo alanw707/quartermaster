@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SYSTEM_PROMPT } from "../src/runner.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 
@@ -121,7 +120,7 @@ test("a response with no usage is counted locally and every figure from it is ma
   // The local count is one token per four characters, rounded up.
   // The fixed part of a request is the system prompt plus the tool definitions.
   const tools = JSON.stringify(box.records()[0]![0]!.tools).length;
-  const input = Math.ceil((SYSTEM_PROMPT.length + tools + "hello there".length) / 4);
+  const input = Math.ceil((String(box.records()[0]![0]!.systemPrompt).length + tools + "hello there".length) / 4);
   const output = Math.ceil("Hi. Bye.".length / 4);
   const cost = (input * 3 + output * 15) / 1_000_000;
   const context = input + output;

@@ -26,9 +26,15 @@ export function newSessionId(): string {
 
 export class SessionRecord {
   readonly path: string;
-  private seq = 0;
+  private seq: number;
 
-  constructor(readonly sessionId: string) {
+  /**
+   * A new record, or, with `nextSeq`, an existing one reopened to be appended
+   * to (a continued session, ticket 06): its next event is numbered `nextSeq`.
+   * Nothing already in the file is ever rewritten (ADR-0003).
+   */
+  constructor(readonly sessionId: string, nextSeq = 0) {
+    this.seq = nextSeq;
     mkdirSync(sessionsDir(), { recursive: true });
     this.path = join(sessionsDir(), `${sessionId}.jsonl`);
   }
@@ -82,4 +88,20 @@ export function readRecord(path: string, notice: (text: string) => void): Sessio
     }
   }
   return events;
+}
+
+/**
+ * The `session_end` a record ends on: its last `session_end` when no
+ * `session_resumed` follows it. A continued session (ticket 06) is running
+ * again from `session_resumed` until its next `session_end`, so it has ended
+ * only when this is defined.
+ */
+export function lastEnd(events: readonly SessionEvent[]): SessionEvent | undefined {
+  const last = events.findLast((event) => event.type === "session_end" || event.type === "session_resumed");
+  return last?.type === "session_end" ? last : undefined;
+}
+
+/** How many times a session was continued after it ended: its `session_resumed` events. */
+export function timesContinued(events: readonly SessionEvent[]): number {
+  return events.filter((event) => event.type === "session_resumed").length;
 }

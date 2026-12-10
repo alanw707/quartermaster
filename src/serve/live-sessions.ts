@@ -4,14 +4,17 @@ import type { Connection, ProviderName } from "../gateway.ts";
 import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
 import {
   buildHandoffByRules,
-  HANDOFF_INSTRUCTION,
   requestHandoff,
   startFromHandoff,
   type Handoff,
   type StartFromHandoff,
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
+import type { PreviousContent } from "../tools/previous.ts";
+import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
+import { continueSession } from "../continue.ts";
+import { useFolder } from "../recent-folders.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -92,11 +95,33 @@ export class UnknownPrompt extends Error {}
 /** A Handoff built by fixed rules when no drafting failure waits for that choice. The API answers 409. */
 export class NoDraftingFailure extends Error {}
 
+/** An answer to a permission prompt from the app. */
+export type PermissionAnswer = "allow" | "deny" | "always";
+
 /** A permission prompt waiting for the developer's answer. */
-export type PendingPrompt = { toolCallId: string; name: string; description: string };
+export type PendingPrompt = { toolCallId: string; name: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
+
+/**
+ * Where a running session stands, for the app's session list (ticket 08):
+ * `waiting` while a permission prompt waits for the developer, else
+ * `running`; `busy` while a turn (or a drafting turn) runs.
+ */
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean };
+
+export function liveStatus(live: LiveSession): LiveStatus {
+  return { status: live.pendingPrompt ? "waiting" : "running", busy: live.busy };
+}
+
+/** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
+export type LiveChange =
+  | { type: "started"; live: LiveSession }
+  | ({ type: "status"; live: LiveSession } & LiveStatus)
+  | { type: "ended"; live: LiveSession; reason: EndReason };
+
+export type LiveChangeListener = (change: LiveChange) => void;
 
 /** How the runner reaches its live session. */
 type Hooks = { onEvent: RunnerEventListener; readAnswer: (signal?: AbortSignal) => Promise<string | undefined> };
@@ -119,20 +144,28 @@ export class LiveSession {
   /** Whether `session_ended` has been sent and the streams closed. */
   private closed = false;
   /** The prompt waiting for an answer, and how to give it once the runner reads it. */
-  private prompt: (PendingPrompt & { give?: (answer: string | undefined) => void }) | undefined;
+  private prompt: (PendingPrompt & { arguments: unknown; give?: (answer: string | undefined) => void }) | undefined;
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
   private readonly asked = new Set<string>();
   private handoff: PendingHandoff | undefined;
 
-  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom">) {
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed">) {
     const made = make({
       onEvent: (event) => {
         if (event.type === "permission_asked") {
           this.asked.add(event.toolCallId);
-          this.prompt = { toolCallId: event.toolCallId, name: event.name, description: event.description };
+          this.prompt = {
+            toolCallId: event.toolCallId,
+            name: event.name,
+            description: event.description,
+            arguments: event.arguments,
+            ...(event.previous !== undefined ? { previous: event.previous } : {}),
+            ...(event.proposal !== undefined ? { proposal: event.proposal } : {}),
+          };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         this.broadcast(event);
+        if (event.type === "permission_asked" || event.type === "permission_decided") this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
     });
@@ -154,8 +187,17 @@ export class LiveSession {
   /** The permission prompt waiting for an answer, if any. */
   get pendingPrompt(): PendingPrompt | undefined {
     if (!this.prompt) return undefined;
-    const { toolCallId, name, description } = this.prompt;
-    return { toolCallId, name, description };
+    // The page shows a write's or an edit's prompt as a diff, so it needs the arguments and the file as it was;
+    // for a shell call, the prefix "always" proposes.
+    const { toolCallId, name, description, arguments: args, previous, proposal } = this.prompt;
+    return {
+      toolCallId,
+      name,
+      description,
+      arguments: args,
+      ...(previous !== undefined ? { previous } : {}),
+      ...(proposal !== undefined ? { proposal } : {}),
+    };
   }
 
   /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */
@@ -185,14 +227,24 @@ export class LiveSession {
   }
 
   /**
-   * Answer the waiting prompt for `toolCallId`, as typing y or n answers it
-   * on the command line. Refused with `PromptAlreadyDecided` for a prompt already
+   * Answer the waiting prompt for `toolCallId`, as typing y, n or a answers it
+   * on the command line. "always" allows the call and saves a rule in the
+   * project's `.quartermaster/permissions.json`: for a shell call, for commands
+   * starting with `prefix`, or the prefix the command line would propose when
+   * none is given. Refused with `PromptAlreadyDecided` for a prompt already
    * decided, and with `UnknownPrompt` for one never asked.
    */
-  answer(toolCallId: string, allow: boolean): void {
+  answer(toolCallId: string, answer: PermissionAnswer, prefix?: string): void {
     const prompt = this.prompt;
     if (prompt?.toolCallId === toolCallId && prompt.give) {
-      prompt.give(allow ? "y" : "n");
+      if (answer !== "always") prompt.give(answer === "allow" ? "y" : "n");
+      else if (prompt.name !== "shell") prompt.give("always");
+      else {
+        const command = String((prompt.arguments as { command?: unknown } | undefined)?.command ?? "");
+        const chosen = prefix ?? proposePrefix(command);
+        // A command with no prefix to propose: allowed, with no rule saved.
+        prompt.give(chosen ? `always ${chosen}` : "y");
+      }
       return;
     }
     if (this.asked.has(toolCallId)) throw new PromptAlreadyDecided(`the permission prompt for ${toolCallId} has already been decided`);
@@ -228,8 +280,10 @@ export class LiveSession {
       )
       .finally(() => {
         this.running = undefined;
+        this.owner.changed(this);
       });
     this.running = turn;
+    this.owner.changed(this);
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
@@ -258,7 +312,7 @@ export class LiveSession {
   /** The drafting turn (`requestHandoff`, the core operation), told to the streams as it goes. */
   private async draft(trigger?: HandoffTrigger): Promise<void> {
     this.handoff = { state: "drafting" };
-    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: HANDOFF_INSTRUCTION, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
+    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: this.session.handoffPrompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
     // Read before drafting, as `qm run` does; the drafting turn does not change the count.
     const decision = trigger ? this.session.autoContinueDecision : undefined;
     let result;
@@ -343,15 +397,51 @@ export class LiveSession {
     this.closed = true;
     this.broadcast({ type: "session_ended", reason });
     this.listeners.clear();
-    this.owner.forget(this);
+    this.owner.forget(this, reason);
   }
 }
 
 /** Every session this core is running, by id. */
 export class LiveSessions {
   private readonly sessions = new Map<string, LiveSession>();
+  private readonly watchers = new Set<LiveChangeListener>();
+  /** The status each running session was last told as, so a change is told once. */
+  private readonly told = new Map<string, string>();
 
   constructor(private readonly options: { autoContinue?: AutoContinue } = {}) {}
+
+  /**
+   * Hear every session this core starts (from scratch, from a Handoff or by
+   * continuing one), each change in where one stands, and each end. Returns
+   * the function that stops listening.
+   */
+  watch(listener: LiveChangeListener): () => void {
+    this.watchers.add(listener);
+    return () => this.watchers.delete(listener);
+  }
+
+  private tell(change: LiveChange): void {
+    for (const watcher of this.watchers) watcher(change);
+  }
+
+  /** A session now running in this core: kept, its folder counted as used, and told. */
+  private register(live: LiveSession): LiveSession {
+    this.sessions.set(live.id, live);
+    this.told.set(live.id, JSON.stringify(liveStatus(live)));
+    useFolder(live.cwd);
+    this.tell({ type: "started", live });
+    return live;
+  }
+
+  /** Called by a live session when its turn starts or ends, or a prompt is asked or decided. */
+  changed(live: LiveSession): void {
+    if (this.sessions.get(live.id) !== live) return;
+    const status = liveStatus(live);
+    const key = JSON.stringify(status);
+    if (this.told.get(live.id) === key) return;
+    this.told.set(live.id, key);
+    this.tell({ type: "status", live, ...status });
+  }
 
   start(options: StartOptions): LiveSession {
     const { connection, cwd, permissionLevel } = options;
@@ -365,8 +455,7 @@ export class LiveSessions {
       }),
       this,
     );
-    this.sessions.set(live.id, live);
-    return live;
+    return this.register(live);
   }
 
   /**
@@ -406,8 +495,29 @@ export class LiveSessions {
     }, this);
     for (const event of early) relay!.onEvent(event);
     relayed.resolve();
-    this.sessions.set(live.id, live);
-    return live;
+    return this.register(live);
+  }
+
+  /**
+   * Continue an ended session as a live session (`continueSession`, the core
+   * operation `qm run --continue` calls): its record gets `session_resumed`
+   * and the session waits for its next message. Throws as that does:
+   * `CannotContinue` (a session this core is running counts as running),
+   * `GatewayError` when the provider cannot be reached.
+   */
+  async continueSession(id: string): Promise<LiveSession> {
+    // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
+    let relay: Hooks | undefined;
+    const session = await continueSession(id, {
+      onEvent: (event) => relay?.onEvent(event),
+      readAnswer: (signal) => relay!.readAnswer(signal),
+      isRunning: (sessionId) => this.sessions.has(sessionId),
+    });
+    const live = new LiveSession((hooks) => {
+      relay = hooks;
+      return { session, ...session.runsOn };
+    }, this);
+    return this.register(live);
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
@@ -424,8 +534,11 @@ export class LiveSessions {
   }
 
   /** Called by a live session once it has ended. */
-  forget(live: LiveSession): void {
+  forget(live: LiveSession, reason: EndReason): void {
+    if (this.sessions.get(live.id) !== live) return;
     this.sessions.delete(live.id);
+    this.told.delete(live.id);
+    this.tell({ type: "ended", live, reason });
   }
 
   /** The running session with this id, or undefined. */

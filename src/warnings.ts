@@ -1,7 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { formatCost, type Cost, type TurnUsage } from "./cost.ts";
-import { qmHome } from "./paths.ts";
 import type { SentRequest } from "./requests.ts";
 
 /**
@@ -26,60 +23,8 @@ export type WarningSettings = {
   contextShare: number | null;
 };
 
-/** Copilot's 50 credits are $0.50 at $0.01 a credit, the same line as the dollar default. */
+/** The defaults, which settings.ts layers the config files over. Copilot's 50 credits are $0.50 at $0.01 a credit, the same line as the dollar default. */
 export const DEFAULT_WARNINGS: WarningSettings = { turnCost: { USD: 0.5, credits: 50 }, contextShare: 0.8 };
-
-/** The user's config file: `<Quartermaster home>/config.json`. */
-export function configPath(): string {
-  return join(qmHome(), "config.json");
-}
-
-/**
- * One top-level section of the config file (`warnings`, `handoff`):
- * undefined when the file or the section is missing. `bad` makes an error
- * that names the file. Throws, naming the file, when it is not valid JSON.
- */
-export function readConfigSection(name: string): { section: unknown; bad: (what: string) => Error } {
-  const path = configPath();
-  const bad = (what: string) => new Error(`the config file ${path} ${what}`);
-  if (!existsSync(path)) return { section: undefined, bad };
-  let config: unknown;
-  try {
-    config = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw bad(`is not valid JSON: ${(error as Error).message}`);
-  }
-  return { section: (config as Record<string, unknown> | null)?.[name], bad };
-}
-
-/**
- * The warning thresholds: the defaults, with any set under `warnings` in the
- * config file replacing them. Throws, naming the file, when the file cannot be used.
- */
-export function loadWarningSettings(): WarningSettings {
-  const settings: WarningSettings = { turnCost: { ...DEFAULT_WARNINGS.turnCost }, contextShare: DEFAULT_WARNINGS.contextShare };
-  const { section: warnings, bad } = readConfigSection("warnings");
-  if (warnings === undefined) return settings;
-  if (typeof warnings !== "object" || warnings === null) throw bad(`has a "warnings" that is not an object`);
-  const { turnCost, contextShare } = warnings as Record<string, unknown>;
-
-  if (turnCost !== undefined) {
-    if (typeof turnCost !== "object" || turnCost === null || Array.isArray(turnCost)) {
-      throw bad(`has a "warnings.turnCost" that is not an object of amounts by unit, such as { "USD": 0.5 }`);
-    }
-    for (const [unit, amount] of Object.entries(turnCost)) {
-      if (typeof amount !== "number" || !(amount >= 0)) throw bad(`has a "warnings.turnCost.${unit}" that is not an amount of zero or more`);
-    }
-    settings.turnCost = turnCost as Record<string, number>;
-  }
-  if (contextShare !== undefined) {
-    if (contextShare !== null && (typeof contextShare !== "number" || !(contextShare > 0 && contextShare <= 1))) {
-      throw bad(`has a "warnings.contextShare" that is not a share above 0 and at most 1, such as 0.8 for 80%, or null for none`);
-    }
-    settings.contextShare = contextShare;
-  }
-  return settings;
-}
 
 // ------------------------------------------------------------ prefix watch
 
@@ -139,7 +84,8 @@ export class TurnWarnings {
   /** The first change to the prefix seen in the current turn's requests. */
   private change: string | null = null;
 
-  constructor(readonly settings: WarningSettings = loadWarningSettings()) {}
+  /** `settings` is the session's `warnings` setting (settings.ts). */
+  constructor(readonly settings: WarningSettings) {}
 
   startTurn(): void {
     this.change = null;

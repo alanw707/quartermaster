@@ -1,0 +1,32 @@
+import { existsSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { recentFolders } from "../recent-folders.ts";
+import { loadSettings } from "../settings.ts";
+import { json, type Router } from "./router.ts";
+
+/**
+ * What the new-session form starts from (milestone four, ticket 08):
+ *
+ *   GET /api/folders/recent           { folders: string[] }: the folders sessions were last started in, most recent first,
+ *                                     at most 10, those that no longer exist left out (`src/recent-folders.ts`)
+ *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, sources: { provider, model, permissionLevel } }:
+ *                                     the settings' defaults (`loadSettings`); with `cwd`, a full path to an existing
+ *                                     folder, that project's `.quartermaster/config.json` applies too. `provider` and
+ *                                     `model` are null when no layer sets them. A broken config file answers 400
+ *                                     `{ error, file }`.
+ */
+export function addStartRoutes(router: Router): void {
+  router.get("/api/folders/recent", () => json({ folders: recentFolders() }));
+
+  router.get("/api/start-defaults", ({ url }) => {
+    const cwd = url.searchParams.get("cwd") ?? "";
+    const folder = cwd && isAbsolute(cwd) && existsSync(cwd) && statSync(cwd).isDirectory() ? cwd : undefined;
+    const { settings, sources } = loadSettings(folder);
+    return json({
+      provider: settings.provider,
+      model: settings.model,
+      permissionLevel: settings.permissionLevel,
+      sources: { provider: sources.provider, model: sources.model, permissionLevel: sources.permissionLevel },
+    });
+  });
+}

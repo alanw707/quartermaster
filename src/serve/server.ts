@@ -1,12 +1,18 @@
 import { timingSafeEqual } from "node:crypto";
 import { bundleUi } from "./bundle-ui.ts" with { type: "macro" };
+import { addComposerRoutes } from "./composer-api.ts";
 import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
 import { addHandoffRoutes } from "./handoff-api.ts";
 import { addLiveRoutes } from "./live-api.ts";
+import { addNetworkRoutes } from "./network-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
+import { Logins } from "./logins.ts";
 import { addProviderRoutes } from "./providers-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
+import { addSessionEventRoutes } from "./session-events-api.ts";
+import { addSettingsRoutes } from "./settings-api.ts";
+import { addStartRoutes } from "./start-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
 import { addSuggestionRoutes } from "./suggestions-api.ts";
 import { json, Router } from "./router.ts";
@@ -35,6 +41,8 @@ const STATIC: Record<string, { body: string; type: string }> = {
   "/index.html": { body: PAGE.html, type: "text/html; charset=utf-8" },
   "/app.js": { body: PAGE.js, type: "text/javascript; charset=utf-8" },
   "/style.css": { body: PAGE.css, type: "text/css; charset=utf-8" },
+  // The parts of the page loaded on demand, such as the highlighter's languages (ticket 09).
+  ...Object.fromEntries(Object.entries(PAGE.chunks).map(([path, body]) => [`/${path}`, { body, type: "text/javascript; charset=utf-8" }])),
 };
 
 export type ServeOptions = {
@@ -64,23 +72,30 @@ function sameSecret(given: string, token: string): boolean {
 }
 
 /** All API routes. Later endpoints are added here, each module adding its own. */
-function apiRouter(live: LiveSessions): Router {
+function apiRouter(live: LiveSessions, logins: Logins): Router {
   const router = new Router();
+  // Before the session routes, so `/api/sessions/events` is not taken for a session id.
+  addSessionEventRoutes(router, live);
   addSessionRoutes(router, live);
+  addStartRoutes(router);
   addInspectorRoutes(router);
   addLiveRoutes(router, live);
   addHandoffRoutes(router, live);
-  addProviderRoutes(router);
+  addComposerRoutes(router, live);
+  addProviderRoutes(router, logins);
   addRepriceRoutes(router, live);
   addContextRoutes(router, live);
   addSuggestionRoutes(router);
+  addNetworkRoutes(router);
+  addSettingsRoutes(router);
   return router;
 }
 
 export function startCore(options: ServeOptions = {}): Core {
   const token = options.token || newToken();
   const live = new LiveSessions();
-  const router = apiRouter(live);
+  const logins = new Logins();
+  const router = apiRouter(live, logins);
   let host = "";
   let origin = "";
 
@@ -123,6 +138,7 @@ export function startCore(options: ServeOptions = {}): Core {
     stop: async () => {
       // Before the server stops, so each open stream hears `session_ended`.
       await live.endAll("app_closed");
+      await logins.cancelAll();
       await server.stop(true);
     },
   };

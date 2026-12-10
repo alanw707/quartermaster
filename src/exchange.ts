@@ -3,6 +3,7 @@ import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
+import type { PreviousContent } from "./tools/previous.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -18,15 +19,22 @@ export type ExchangeItem = { time: string } & (
   | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
-  | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown }
-  | { kind: "permission"; toolCallId: string; name: string; decision: string; by: string }
+  /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. */
+  | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
+  | { kind: "permission"; toolCallId: string; name: string; decision: string; by: string; how?: string; rules?: unknown; saved?: unknown }
   | { kind: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
   | { kind: "warning"; warning?: string; turn?: number; text: string }
   | { kind: "turn_usage"; turn: number; tokens: Tokens; costText: string; context?: TurnUsage["context"] }
   | { kind: "session_end"; reason: string }
+  /** The session was continued after the `session_end` before it (`session_resumed`, ticket 06): the break. */
+  | { kind: "continued"; label: string }
 );
+
+/** The label of the marker at a continued session's break. */
+export const CONTINUED = "continued";
 
 
 /** The label of a Handoff's drafting message, which Quartermaster wrote, not the developer. */
@@ -66,7 +74,14 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         break;
       }
       case "tool_call":
-        items.push({ time, kind: "tool_call", toolCallId: String(event.toolCallId), name: String(event.name), arguments: event.arguments });
+        items.push({
+          time,
+          kind: "tool_call",
+          toolCallId: String(event.toolCallId),
+          name: String(event.name),
+          arguments: event.arguments,
+          ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
+        });
         break;
       case "permission":
         items.push({
@@ -76,6 +91,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           name: String(event.name),
           decision: String(event.decision),
           by: String(event.by),
+          ...(str(event.how) ? { how: str(event.how) } : {}),
+          ...(event.rules !== undefined ? { rules: event.rules } : {}),
+          ...(event.saved !== undefined ? { saved: event.saved } : {}),
         });
         break;
       case "tool_result":
@@ -114,6 +132,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       }
       case "session_end":
         items.push({ time, kind: "session_end", reason: String(event.reason ?? "ended") });
+        break;
+      case "session_resumed":
+        items.push({ time, kind: "continued", label: CONTINUED });
         break;
     }
   }

@@ -5,6 +5,16 @@ import { readEvents, type SessionEvent } from "../src/record.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
+/**
+ * The built-in Handoff drafting instruction as records name it: its source
+ * and the SHA-256 of its text. The hash is the one the constant instruction
+ * had before it moved to `prompts/HANDOFF.md`, so a match proves the text unchanged.
+ */
+export const BUILTIN_HANDOFF_INSTRUCTION = {
+  source: "builtin",
+  hash: "sha256:9a4aa24e8c7556cd16cad924478a5c17e23520cfff70182510a04e3040b5d2e8",
+};
+
 /** A throwaway Quartermaster home and working folder for one test. */
 export type Sandbox = {
   home: string;

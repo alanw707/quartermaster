@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { getCredential, removeCredential, setCredential, type Credential } from "./credentials.ts";
+import { networkFetch } from "./network-log.ts";
 
 /**
  * OpenAI's Codex models through a ChatGPT sign-in (ADR-0007): the browser
@@ -50,16 +51,16 @@ function callbackPort(): number {
   return Number.isInteger(port) && port >= 0 && port < 65536 ? port : CALLBACK_PORT;
 }
 
-/**
- * The `fetch` as it was when this module loaded, before a session wraps the
- * global one. Login and token renewal are not requests to the model, so they
- * never go into a session record.
- */
-const baseFetch = globalThis.fetch;
+type Feature = "login" | "token refresh" | "model listing";
 
-async function request(url: string, init: RequestInit): Promise<Response> {
+/**
+ * Every call here goes through the network log's wrapper, which uses the real
+ * `fetch` beneath a session's: login, token renewal and the model listing are
+ * not requests to the model, so they never go into a session record.
+ */
+async function request(feature: Feature, url: string, init: RequestInit): Promise<Response> {
   try {
-    return await baseFetch(url, init);
+    return await networkFetch({ provider: CODEX, feature }, url, init);
   } catch (error) {
     if (init.signal?.aborted) throw error;
     throw new CodexError(`could not reach ${new URL(url).host}`);
@@ -97,7 +98,8 @@ type Tokens = Omit<CodexCredential, "kind">;
 
 /** Ask the token endpoint for tokens: by authorization code at login, by refresh token after. */
 async function tokenRequest(fields: Record<string, string>, refusal: (status: string) => string, signal?: AbortSignal): Promise<Tokens & { rotated: boolean }> {
-  const response = await request(`${authBaseUrl()}/oauth/token`, {
+  const feature = fields.grant_type === "refresh_token" ? "token refresh" : "login";
+  const response = await request(feature, `${authBaseUrl()}/oauth/token`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(fields),
@@ -168,12 +170,16 @@ export type LoginPrompt = {
  * to open. The login finishes when the browser returns to the local callback,
  * or when `pasted` gives the address the browser ended on (or the code alone),
  * whichever comes first. `pasted` resolves undefined when input has ended. On
- * success the login is in the credential store.
+ * success the login is in the credential store. Aborting `signal` (the
+ * app's Cancel) stops the waiting and the callback, and rejects with its
+ * reason; nothing is stored.
  */
 export async function loginCodex(options: {
   show: (prompt: LoginPrompt) => void;
   pasted: (signal: AbortSignal) => Promise<string | undefined>;
+  signal?: AbortSignal;
 }): Promise<void> {
+  options.signal?.throwIfAborted();
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   const state = randomBytes(16).toString("hex");
@@ -244,13 +250,21 @@ export async function loginCodex(options: {
     const pastedOrWait = fromPaste.then((result) =>
       result ?? (server ? new Promise<never>(() => {}) : { error: "no sign-in address was pasted, and the callback port was taken" }),
     );
-    const result = await Promise.race([fromBrowser, pastedOrWait, timeout]);
+    const cancelled = new Promise<never>((_, reject) => {
+      const signal = options.signal;
+      if (!signal) return;
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true, signal: stopReading.signal });
+    });
+    const result = await Promise.race([fromBrowser, pastedOrWait, timeout, cancelled]);
     if ("error" in result) throw new CodexError(result.error.startsWith("the ") ? result.error : `the sign-in failed: ${result.error}`);
 
     const tokens = await tokenRequest(
       { grant_type: "authorization_code", client_id: CLIENT_ID, code: result.code, code_verifier: verifier, redirect_uri: redirectUri },
       (status) => `OpenAI refused the sign-in: ${status}`,
+      options.signal,
     );
+    options.signal?.throwIfAborted();
     const { rotated: _, ...stored } = tokens;
     if (!stored.refreshToken) throw new CodexError("OpenAI issued no refresh token, so the login could not be kept");
     setCredential(CODEX, { kind: "codex", ...stored });
@@ -322,13 +336,13 @@ type ListingEntry = { slug?: unknown; display_name?: unknown; visibility?: unkno
 
 /**
  * The models the Codex backend offers this account, in its priority order,
- * hidden ones included and marked. Read with the pre-session `fetch`, so the
- * call never enters a record. A refused access token is renewed once.
+ * hidden ones included and marked. Read through the network log, outside any
+ * session's routing, so the call never enters a record. A refused access token is renewed once.
  */
 export async function listCodexModels(options: { signal?: AbortSignal } = {}): Promise<CodexModel[]> {
   const url = `${codexBaseUrl()}/codex/models?client_version=${LISTING_CLIENT_VERSION}`;
   const get = async (access: CodexAccess) =>
-    request(url, {
+    request("model listing", url, {
       headers: { Accept: "application/json", Authorization: `Bearer ${access.token}`, "chatgpt-account-id": access.accountId, originator: ORIGINATOR },
       signal: options.signal,
     });

@@ -1,21 +1,52 @@
 import type { AgentTool } from "@mariozechner/pi-agent-core";
-import type { ToolContext } from "./context.ts";
+import { TOOL_NAMES, type ToolName } from "../settings.ts";
+import type { ToolContext, UndescribedTool } from "./context.ts";
 import { editTool } from "./edit.ts";
+import { findTool } from "./find.ts";
+import { grepTool } from "./grep.ts";
+import { lsTool } from "./ls.ts";
 import { readTool } from "./read.ts";
-import { shellTool } from "./shell.ts";
+import { shellTool, type ShellChoice } from "./shell.ts";
 import { writeTool } from "./write.ts";
 
 export { capResult, DEFAULT_TOOL_OUTPUT_CAP } from "./cap.ts";
-export type { ToolContext } from "./context.ts";
-export { shellProgram } from "./shell.ts";
+export type { ToolContext, UndescribedTool } from "./context.ts";
+export { chooseShell, GIT_BASH_NOT_FOUND, shellProgram, type ShellChoice } from "./shell.ts";
+export { findGitBash } from "./git-bash.ts";
+export { Gitignore, matchRules, parseGitignore, type GitignoreRule } from "./gitignore.ts";
+export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
+
+/** What chooses a session's tools: which are on (the `tools` setting), and the shell the shell tool runs. */
+export type ToolChoices = { on: Record<ToolName, boolean>; shell: ShellChoice };
 
 /**
- * The session's tools. The set and its order are fixed when the session
- * starts and never change during it (ADR-0006): the definitions sit at the
- * front of every request, so any change would discard the prompt cache.
+ * The session's tools, before their descriptions: every built-in tool the
+ * `tools` setting leaves on, in the order of `TOOL_NAMES`. The set and its
+ * order are fixed when the session starts and never change during it
+ * (ADR-0006): the definitions sit at the front of every request, so any
+ * change would discard the prompt cache.
  */
-export function createTools(context: ToolContext): AgentTool<any>[] {
-  return [readTool(context), writeTool(context), editTool(context), shellTool(context)];
+export function undescribedTools(context: ToolContext, choices: ToolChoices): UndescribedTool<any>[] {
+  const make: Record<ToolName, () => UndescribedTool<any>> = {
+    read: () => readTool(context),
+    write: () => writeTool(context),
+    edit: () => editTool(context),
+    shell: () => shellTool(context, choices.shell),
+    grep: () => grepTool(context),
+    find: () => findTool(context),
+    ls: () => lsTool(context),
+  };
+  return TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]());
+}
+
+/** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */
+export function describeTools(tools: UndescribedTool<any>[], describe: (name: string) => string): AgentTool<any>[] {
+  return tools.map((tool) => ({ ...tool, description: describe(tool.name) }));
+}
+
+/** `undescribedTools` and `describeTools` in one. */
+export function createTools(context: ToolContext, choices: ToolChoices, describe: (name: string) => string): AgentTool<any>[] {
+  return describeTools(undescribedTools(context, choices), describe);
 }
 
 /** The part of each tool that is sent to the model, for the session record. */

@@ -1,9 +1,9 @@
 import { chainReport } from "../chain.ts";
 import { exchange } from "../exchange.ts";
-import { DamagedRecordError } from "../record.ts";
+import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
 import { costReport, listEntry, readSession, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
-import type { LiveSessions } from "./live-sessions.ts";
+import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -15,7 +15,9 @@ import { ApiError, json, type Router } from "./router.ts";
  *   GET /api/sessions/:id/chain   its Session Chain costed, as `qm cost --chain`
  *
  * `:id` is a session id or a prefix that fits only one session. A session
- * this core is running has `status: "running"` (its record has no end yet).
+ * this core is running has `status: "running"` (its record has no end yet)
+ * and `live: { status: "running" | "waiting", busy }` (`ServedListEntry`).
+ * The list's changes stream from `GET /api/sessions/events` (session-events-api.ts).
  */
 export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/sessions", () => {
@@ -27,6 +29,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const record = openRecord(params.id!, live);
     return json({
       session: record.session,
+      start: startFacts(record.events),
       ...(record.notice ? { notice: record.notice } : {}),
       exchange: exchange(record.events),
     });
@@ -45,9 +48,33 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 }
 
-/** A list entry as this core sees it: `running` when this core is running the session (its record has no end yet). */
-function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): SessionListEntry {
-  return live?.get(entry.id) ? { ...entry, status: "running", statusText: "running" } : entry;
+/**
+ * What the session's header shows from its `session_start`: the permission
+ * level (yolo said so, story 22) and the project files that applied
+ * (story 13). `permissionLevel` is null for a record without one.
+ */
+export type StartFacts = { permissionLevel: string | null; projectFiles: string[] };
+
+export function startFacts(events: readonly SessionEvent[]): StartFacts {
+  const start = events.find((e) => e.type === "session_start");
+  const level = start?.permissionLevel;
+  const files = start?.projectFiles;
+  return {
+    permissionLevel: typeof level === "string" ? level : null,
+    projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],
+  };
+}
+
+/**
+ * A list entry as this core sees it: `running` when this core is running the
+ * session (its record has no end yet), with `live`, where it stands
+ * (`LiveStatus`: running or waiting for permission, and whether a turn runs).
+ */
+export type ServedListEntry = SessionListEntry & { live?: LiveStatus };
+
+export function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): ServedListEntry {
+  const running = live?.get(entry.id);
+  return running ? { ...entry, status: "running", statusText: "running", live: liveStatus(running) } : entry;
 }
 
 /** A session's record, with its summary as every per-session view reports it. */

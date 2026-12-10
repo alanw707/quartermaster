@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
-import { readRecord, type SessionEvent } from "./record.ts";
+import { lastEnd, readRecord, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 
 /**
@@ -28,7 +28,7 @@ export type SessionSummary = {
   model?: string;
   turns: TurnUsage[];
   total: SessionTotal;
-  /** The `session_end` reason; absent when the session was interrupted or is still running. */
+  /** The reason of the `session_end` the record ends on; absent when the session was interrupted or is still running, or running again after a continue. */
   endReason?: string;
   /** Lines that could not be parsed, normally one torn last line. */
   unreadableLines: number;
@@ -36,6 +36,8 @@ export type SessionSummary = {
   from?: string;
   /** True when the record holds a Handoff (`handoff`), started or not. */
   handoff: boolean;
+  /** How many times the session was continued after it ended (`session_resumed`, ticket 06); absent when never. */
+  continued?: number;
 };
 
 /** Read a record, skipping lines that are not valid JSON instead of failing on them. */
@@ -56,7 +58,9 @@ function readRecordTolerant(path: string): { events: SessionEvent[]; unreadableL
 /** A session's summary from its events (however they were read). */
 export function summarise(path: string, events: readonly SessionEvent[], unreadableLines: number): SessionSummary {
   const start = events.find((e) => e.type === "session_start");
-  const end = events.find((e) => e.type === "session_end");
+  // A continued session is running again until its next session_end (ticket 06).
+  const end = lastEnd(events);
+  const continued = timesContinued(events);
   const turns = events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[];
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const from = text(events.find((e) => e.type === "started_from")?.sessionId);
@@ -73,6 +77,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     unreadableLines,
     ...(from ? { from } : {}),
     handoff: events.some((e) => e.type === "handoff"),
+    ...(continued > 0 ? { continued } : {}),
   };
 }
 
@@ -109,6 +114,8 @@ export type SessionListEntry = {
   cacheUnreported: boolean;
   /** The session this one was started from by a Handoff. */
   from?: string;
+  /** How many times the session was continued after it ended (ticket 06); absent when never. */
+  continued?: number;
   /**
    * True when the session drafted a Handoff that no session was started from.
    * Only in the session list, which scans every record; absent elsewhere.
@@ -194,6 +201,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     countedLocally: s.total.countedLocally,
     cacheUnreported: s.total.cacheUnreported,
     ...(s.from ? { from: s.from } : {}),
+    ...(s.continued ? { continued: s.continued } : {}),
   };
 }
 
