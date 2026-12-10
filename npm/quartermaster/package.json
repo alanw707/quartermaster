@@ -1,0 +1,17 @@
+{
+  "name": "@alanw707/quartermaster",
+  "version": "0.0.0",
+  "description": "Quartermaster: a coding-agent harness with a desktop app. Run `npx @alanw707/quartermaster` to open the app, or `qm` for the command line.",
+  "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "git+https://github.com/alanw707/quartermaster.git" },
+  "homepage": "https://github.com/alanw707/quartermaster#readme",
+  "bin": {
+    "quartermaster": "bin/quartermaster.js",
+    "qm": "bin/qm.js"
+  },
+  "files": ["bin", "README.md"],
+  "engines": { "node": ">=18" },
+  "optionalDependencies": {
+    "@alanw707/quartermaster-win32-x64": "0.0.0"
+  }
+}

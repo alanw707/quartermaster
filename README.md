@@ -1,8 +1,27 @@
 # Quartermaster
 
-A coding-agent harness for the command line: `qm`.
+[![npm](https://img.shields.io/npm/v/@alanw707/quartermaster)](https://www.npmjs.com/package/@alanw707/quartermaster)
 
-## Build and install
+A coding-agent harness for Windows: a desktop app, `quartermaster`, and a command line, `qm`.
+
+## Install
+
+On Windows x64 with Node 18 or later:
+
+```powershell
+npx @alanw707/quartermaster@latest        # open the desktop app once, without installing
+npm install -g @alanw707/quartermaster    # keep it: adds `quartermaster` (the app) and `qm` (the command line)
+```
+
+Nothing else is needed: no Rust, Bun or build tools. Then sign in from the app's **Providers** view, or with `qm login <provider>` (see [Providers and login](#providers-and-login)).
+
+- **Update:** close the app, then `npm install -g @alanw707/quartermaster@latest`.
+- **Uninstall:** `npm uninstall -g @alanw707/quartermaster`. Your sessions and logins stay in `%USERPROFILE%\.quartermaster`; delete that folder to remove them too.
+- **Without npm:** the installer and a portable zip are on the [Releases page](https://github.com/alanw707/quartermaster/releases).
+
+[docs/install.md](docs/install.md) covers every route, proxies and what to check when something fails.
+
+## Build from source
 
 Building needs [Bun](https://bun.sh) 1.4 or later and git. Running the result needs neither.
 
@@ -13,7 +32,7 @@ bun run build
 
 This writes one file, `dist/qm.exe` (about 115 MB; it carries the Bun runtime). `qm --version` prints the version and the commit it was built from; a build from a working tree with uncommitted changes is marked `-dirty`.
 
-To install, copy `qm.exe` to any folder on the target Windows machine and add that folder to `PATH`. There is nothing else to install. Credentials and session records are kept under `%USERPROFILE%\.quartermaster` (set `QM_HOME` to move them).
+To use a build of your own, copy `qm.exe` to any folder on the target Windows machine and add that folder to `PATH`. There is nothing else to install. Credentials and session records are kept under `%USERPROFILE%\.quartermaster` (set `QM_HOME` to move them).
 
 ## Providers and login
 
@@ -96,7 +115,7 @@ From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML
 
 The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
 
-**You do not need Rust to get the app.** GitHub Actions builds it (`.github/workflows/app.yml`) on Windows runners that already have the Rust toolchain and the MSVC tools. Push a tag such as `v0.1.0` and the installer and `qm.exe` are published as a GitHub release; or run the "App" workflow by hand from the Actions tab and download them from the run's `quartermaster-windows` artifact. Running the app needs neither Rust nor Bun.
+**You do not need Rust to get the app.** To install it on another machine, follow [docs/install.md](docs/install.md). GitHub Actions builds it (`.github/workflows/app.yml`) on Windows runners that already have the Rust toolchain and the MSVC tools. Push a tag such as `v0.1.0` and the installer, a portable zip and `qm.exe` are published as a GitHub release, and the two npm packages are published to npm (see "Cutting a release" in [docs/install.md](docs/install.md)); or run the "App" workflow by hand from the Actions tab and download them from the run's `quartermaster-windows` artifact. Running the app needs neither Rust nor Bun.
 
 To build it on your own machine instead, you need, besides Bun and git, the Rust toolchain for MSVC (`rustup`, target `x86_64-pc-windows-msvc`), the Visual Studio Build Tools with the C++ workload and a Windows SDK, and WebView2 (part of Windows 11). Then:
 
@@ -107,7 +126,7 @@ bun run build:app
 
 This builds `dist/qm.exe`, copies it into the Tauri project as the sidecar (`app/src-tauri/binaries/qm-<target triple>.exe`), and runs `tauri build`, which writes the app to `app/src-tauri/target/release/quartermaster.exe` (with `qm.exe` beside it) and the installer to `app/src-tauri/target/release/bundle/nsis/Quartermaster_<version>_x64-setup.exe`. The first build fetches the Rust crates and the NSIS tools and takes several minutes. `~/.cargo/bin` is put on `PATH` for the build if it is not there already.
 
-The installer installs for the current user (no administrator rights), under `%LOCALAPPDATA%\Quartermaster`, with a Start menu entry. It is not signed, so Windows SmartScreen may warn on first run. The app shares credentials, sessions and price tables with the command line under the Quartermaster home folder; log in with `qm login <provider>` on the command line.
+The installer installs for the current user (no administrator rights), under `%LOCALAPPDATA%\Quartermaster`, with a Start menu entry. It is not signed, so Windows SmartScreen may warn on first run. The app shares credentials, sessions and price tables with the command line under the Quartermaster home folder; log in from the app's Providers view or with `qm login <provider>` on the command line.
 
 ## Tests
 

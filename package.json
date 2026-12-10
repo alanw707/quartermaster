@@ -1,6 +1,6 @@
 {
   "name": "quartermaster",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "build": "bun run scripts/build.ts",
     "build:app": "bun run scripts/build-app.ts",
+    "version": "bun run scripts/version.ts",
+    "npm:stage": "bun run scripts/npm-stage.ts",
     "test:exe": "bun run scripts/build.ts && QM_CLI=dist/qm.exe bun test"
   },
   "dependencies": {

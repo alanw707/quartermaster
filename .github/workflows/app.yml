@@ -1,7 +1,8 @@
 # Builds qm.exe, the desktop app and its installer on GitHub's Windows
 # runners, which already carry the Rust toolchain and the MSVC build tools,
 # so no developer machine needs them (ADR-0009). A `v*` tag publishes the
-# installer and qm.exe as a GitHub release; any run keeps them as artifacts.
+# installer and qm.exe as a GitHub release and the app as the npm package
+# @alanw707/quartermaster (docs/install.md); any run keeps them as artifacts.
 name: App
 
 on:
@@ -12,6 +13,7 @@ on:
     paths:
       - "app/**"
       - "scripts/**"
+      - "npm/**"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/app.yml"
@@ -21,6 +23,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write # npm provenance: the package links to this run
     steps:
       - uses: actions/checkout@v4
 
@@ -36,15 +39,38 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
+      # A release's files carry the version in their names, so a tag must name
+      # the version the four version files agree on (scripts/version.ts).
+      - name: Check the tag names the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bun run version --tag "${{ github.ref }}"
+
       - run: bun run build:app
 
-      - name: Collect the installer and qm.exe
+      # The installer, a portable zip of the same two exes for machines that
+      # block installers, qm.exe alone for the command line, and their SHA-256s.
+      - name: Collect the installer, portable zip and qm.exe
         shell: pwsh
         run: |
-          New-Item -ItemType Directory out | Out-Null
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          New-Item -ItemType Directory out, portable | Out-Null
           Copy-Item app/src-tauri/target/release/bundle/nsis/*-setup.exe out/
           Copy-Item dist/qm.exe out/
+          Copy-Item app/src-tauri/target/release/quartermaster.exe, app/src-tauri/target/release/qm.exe portable/
+          Compress-Archive portable/* "out/Quartermaster_${version}_x64-portable.zip"
+          Get-ChildItem out -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content out/SHA256SUMS.txt
           Get-ChildItem out | Format-Table Name, Length
+          Get-Content out/SHA256SUMS.txt
+
+      # Every run stages and packs the npm packages, so a pull request catches a
+      # broken package; only a tag publishes them.
+      - name: Stage the npm packages
+        shell: pwsh
+        run: |
+          bun run npm:stage
+          npm pack ./dist/npm/win32-x64 ./dist/npm/quartermaster --dry-run
 
       - uses: actions/upload-artifact@v4
         with:
@@ -58,3 +84,27 @@ jobs:
         with:
           files: out/*
           fail_on_unmatched_files: true
+          generate_release_notes: true
+          body: "Install with `npx @alanw707/quartermaster` or `npm install -g @alanw707/quartermaster`, or download the setup exe (or the portable zip if installers are blocked). No Rust, Bun or build tools needed: see docs/install.md."
+
+      # npm: the platform package holds the two exes, the launcher names it as an
+      # optionalDependency at the same version, so it goes up first. A version with
+      # a pre-release part (0.2.0-rc.1) is published under the `next` dist-tag.
+      - uses: actions/setup-node@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = if ($version.Contains("-")) { "next" } else { "latest" }
+          foreach ($pkg in "win32-x64", "quartermaster") {
+            npm publish "dist/npm/$pkg" --access public --provenance --tag $tag
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

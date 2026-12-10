@@ -25,7 +25,7 @@ The milestones so far were each written from a problem (seeing what was sent and
 
 ## Milestone four: Daily driver
 
-Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10) on branch `milestone-4-daily-driver`, not yet merged into main.
+Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10), merged into main by PR #3 (daa9558).
 
 - **Context.** `AGENTS.md` (with `CLAUDE.md` as a fallback) loaded from the user folder, the project and its parents. The system prompt states the OS, shell, folder, date and git branch.
 - **Tools.** `grep`, `find` and `ls` built in. They only read, so they never ask.
@@ -69,7 +69,17 @@ Spec: `.scratch/extensible/spec.md`; tickets in `.scratch/extensible/issues/`. S
 - **Memory (ADR-0015):** one file per memory, a derived SQLite FTS5 index, a memory index in the system prompt, automatic recall before each message, and `memory_search`/`memory_get`.
 - **The smart zone:** Handoffs at 40% of the context window, with auto-continue on. The Handoff carries the working state, and memory the lasting facts (ADR-0002, amended).
 
-## Milestone six: The week
+## Milestone six: Chief and workers
+
+Added 2026-12-10. To be grilled into a spec once milestone five is merged.
+
+- A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
+- Model routing: each worker can run on a different model and provider than its chief. That is the way to mix models within one piece of work, since a session keeps one model (ADR-0008).
+- A worker's brief reuses the Handoff mechanism (ADR-0002).
+- Cost is reported per session and per **Session Tree** (a chief and every worker under it). The app shows the tree and lets you open any worker's session and Inspector.
+- Every worker request is recorded and verifiable like any other (ADR-0003).
+
+## Milestone seven: The week
 
 A week of real work in the app, with each friction noted and fixed as it comes up. Done when the week passes without falling back to another harness.
 
@@ -81,7 +91,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Later
 
-Images in messages, macOS and Linux, code signing and an auto-updater, the session-record search in the SQLite index, embeddings and graph links for memory, chief and workers.
+Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory. (Chief and workers became milestone six. Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
 ## How it is built
 
