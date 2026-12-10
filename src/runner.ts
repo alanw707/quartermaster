@@ -5,7 +5,8 @@ import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from
 import type { Connection } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
-import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } from "./permissions.ts";
+import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel, type RuleBook } from "./permissions.ts";
+import { loadRules, ruleBook } from "./permission-rules.ts";
 import { shellProgram } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
@@ -81,6 +82,8 @@ export class Session {
    * they always apply, and are listed instead of asked about.
    */
   readonly projectFiles: string[];
+  /** The "always allow" rules: the user's and the project's, read afresh at each call. */
+  private readonly rules: RuleBook;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
@@ -113,6 +116,9 @@ export class Session {
     // First: a config file that cannot be used stops the session before anything is made.
     this.settings = options.settings ?? loadSettings(options.cwd);
     this.projectFiles = [...this.settings.projectFiles];
+    // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
+    this.projectFiles.push(...loadRules(options.cwd).projectFiles);
+    this.rules = ruleBook(options.cwd);
     this.model = connection.model;
     this.tools = createTools({ cwd: options.cwd });
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
@@ -165,19 +171,21 @@ export class Session {
     this.options.onEvent(event);
   }
 
-  private get permissionLevel(): PermissionLevel {
+  /** The permission level, fixed for the session and in its `session_start`. */
+  get permissionLevel(): PermissionLevel {
     return this.options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
   }
 
-  /** The loop's `beforeToolCall`: ask if the level says so, record the decision, block a denied call. */
+  /** The loop's `beforeToolCall`: decide (asking if the level and rules say so), record the decision, block a denied call. */
   private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
     // A call reached after Ctrl+C does not run, and nobody is asked about it.
     if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
     const ask = (description: string) => this.emit({ type: "permission_asked", toolCallId, name, arguments: args, description });
     this.phase = { during: "permission", toolCallId };
-    const decision = await decide({ level: this.permissionLevel, ask, readAnswer: this.options.readAnswer, signal }, name, args);
+    const askPrefix = (proposal: string, problem?: string) =>
+      this.emit({ type: "permission_prefix_asked", toolCallId, name, proposal, ...(problem ? { problem } : {}) });
+    const decision = await decide({ level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal }, name, args);
     this.phase = { during: "tool", toolCallId };
-    if (!decision) return undefined;
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...decision });
     this.emit({ type: "permission_decided", toolCallId, name, ...decision });

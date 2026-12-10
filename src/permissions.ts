@@ -1,9 +1,12 @@
+import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+
 /**
  * Permission levels. A level is chosen when the session starts and holds for
  * the whole session. "ask" asks before every write, edit and command;
- * "allow-edits" lets writes and edits through and still asks for commands.
+ * "allow-edits" lets writes and edits through and still asks for commands;
+ * "yolo" lets everything through, and `qm run` says so at start.
  */
-export const PERMISSION_LEVELS = ["ask", "allow-edits"] as const;
+export const PERMISSION_LEVELS = ["ask", "allow-edits", "yolo"] as const;
 export type PermissionLevel = (typeof PERMISSION_LEVELS)[number];
 export const DEFAULT_PERMISSION_LEVEL: PermissionLevel = "ask";
 
@@ -11,17 +14,56 @@ export function isPermissionLevel(name: string): name is PermissionLevel {
   return (PERMISSION_LEVELS as readonly string[]).includes(name);
 }
 
-/** How a call was decided, as written to the session record's `permission` event. */
+/**
+ * How a call was decided, as written to the session record's `permission`
+ * event and sent as `permission_decided`.
+ */
 export type PermissionDecision = {
   decision: "allowed" | "denied";
-  /** "user": the developer answered. "level": the session's level allowed it. "end_of_input": there was no one to ask. "interrupt": Ctrl+C while the prompt waited. */
-  by: "user" | "level" | "end_of_input" | "interrupt";
+  /**
+   * Who decided. "user": the developer answered. "level": the session's level
+   * allowed it. "rule": an "always allow" rule. "read_only": the tool changes
+   * nothing. "end_of_input": there was no one to ask. "interrupt": Ctrl+C
+   * while the prompt waited.
+   */
+  by: "user" | "level" | "rule" | "read_only" | "end_of_input" | "interrupt";
+  /**
+   * How it was made (spec story 23). "asked": the developer was asked (and
+   * answered, or did not). "rule": `rules` let it through. "yolo": the yolo
+   * level. "level": the allow-edits level let an edit or write through.
+   * "read_only": a tool that changes nothing.
+   */
+  how: "asked" | "rule" | "yolo" | "level" | "read_only";
+  /** With `how: "rule"`: the rules that let it through, each with its file. A chained command lists one per rule used. */
+  rules?: RuleUse[];
+  /** With an "always" answer: the rule it saved, and where. */
+  saved?: RuleUse;
+  /** With an "always" answer whose rule could not be saved: why. The call is still allowed. */
+  notSaved?: string;
 };
 
-/** Tools that change nothing and so never go through the permission check. */
+/** A rule as a decision records it: the rule, the file it is in, and whether that file is the user's or the project's. */
+export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: string };
+
+/** Tools that change nothing: they are always allowed, and recorded as `read_only`. */
 const NO_PERMISSION_NEEDED = new Set(["read"]);
 /** Tools the "allow-edits" level lets through. */
 const EDITS = new Set(["write", "edit"]);
+
+/**
+ * The "always allow" rules a check consults and adds to (`ruleBook` in
+ * permission-rules.ts makes the session's).
+ */
+export type RuleBook = {
+  /** The rules that let this call through, or undefined when it must be asked about. */
+  match(toolName: string, args: unknown): SourcedRule[] | undefined;
+  /** Save a rule made by an "always" answer. Throws when it cannot be saved. */
+  save(rule: PermissionRule): SourcedRule;
+  /** The prefix "always" proposes for a command. */
+  propose(command: string): string;
+  /** What is wrong with a prefix typed for a shell rule, or undefined. */
+  prefixProblem(prefix: string): string | undefined;
+};
 
 export type PermissionCheck = {
   level: PermissionLevel;
@@ -29,25 +71,80 @@ export type PermissionCheck = {
   ask: (description: string) => void;
   /** Reads the developer's answer; undefined when input has ended or `signal` aborted. Without it every asked call is denied. */
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** After "always" on a shell call with no prefix given: asks for the prefix, proposing one. The answer comes through `readAnswer`; empty takes the proposal. */
+  askPrefix?: (proposal: string, problem?: string) => void;
+  /** The "always allow" rules. Without them, nothing is allowed by rule and "always" is a plain yes. */
+  rules?: RuleBook;
   /** The turn's abort signal. An interrupt while the prompt waits denies the call. */
   signal?: AbortSignal;
 };
 
 /**
- * Decide one tool call. Returns undefined for a tool that needs no permission.
- * A tool this module does not know is asked about, so a new tool is never
- * allowed by oversight.
+ * An answer to a permission prompt: `y`/`yes`, `n`/`no` (anything else is
+ * no), or `a`/`always`, optionally followed by the prefix for a shell rule,
+ * as in `always bun test`. The app's route gives its answer in this form too.
  */
-export async function decide(check: PermissionCheck, toolName: string, args: unknown): Promise<PermissionDecision | undefined> {
-  if (NO_PERMISSION_NEEDED.has(toolName)) return undefined;
-  if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level" };
+export function parseAnswer(answer: string): { kind: "yes" | "no" } | { kind: "always"; prefix?: string } {
+  const text = answer.trim();
+  if (/^(y|yes)$/i.test(text)) return { kind: "yes" };
+  const always = /^(a|always)(?:\s+([\s\S]*))?$/i.exec(text);
+  if (always) return always[2]?.trim() ? { kind: "always", prefix: always[2].trim() } : { kind: "always" };
+  return { kind: "no" };
+}
+
+const use = ({ rule, source, file }: SourcedRule): RuleUse => ({ ...rule, source, file });
+
+/**
+ * Decide one tool call. Every call gets a decision, a read-only one
+ * included, so the record says why each call ran. A tool this module does
+ * not know is asked about, so a new tool is never allowed by oversight.
+ *
+ * In order: a read-only tool; the yolo level; the allow-edits level for an
+ * edit or write; an "always allow" rule; otherwise the developer is asked.
+ */
+export async function decide(check: PermissionCheck, toolName: string, args: unknown): Promise<PermissionDecision> {
+  if (NO_PERMISSION_NEEDED.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
+  if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
+  if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
+  const matched = check.rules?.match(toolName, args);
+  if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
 
   check.ask(describeCall(toolName, args));
-  const answer = await check.readAnswer?.(check.signal);
-  if (check.signal?.aborted) return { decision: "denied", by: "interrupt" };
-  if (answer === undefined) return { decision: "denied", by: "end_of_input" };
-  const yes = /^(y|yes)$/i.test(answer.trim());
-  return { decision: yes ? "allowed" : "denied", by: "user" };
+  const read = async () => {
+    const answer = await check.readAnswer?.(check.signal);
+    if (check.signal?.aborted) return { denied: { decision: "denied", by: "interrupt", how: "asked" } as PermissionDecision };
+    if (answer === undefined) return { denied: { decision: "denied", by: "end_of_input", how: "asked" } as PermissionDecision };
+    return { answer };
+  };
+  const first = await read();
+  if (first.denied) return first.denied;
+  const answer = parseAnswer(first.answer!);
+  if (answer.kind !== "always") return { decision: answer.kind === "yes" ? "allowed" : "denied", by: "user", how: "asked" };
+  const allowed: PermissionDecision = { decision: "allowed", by: "user", how: "asked" };
+  if (!check.rules) return allowed;
+
+  let rule: PermissionRule = { tool: toolName };
+  if (toolName === "shell") {
+    const command = String((args as { command?: unknown } | undefined)?.command ?? "");
+    const proposal = check.rules.propose(command);
+    // Without a way to ask, the proposal is taken, and a bad prefix saves nothing (the call is still allowed).
+    let prefix = answer.prefix ?? (check.askPrefix ? undefined : proposal);
+    let problem = prefix === undefined ? undefined : check.rules.prefixProblem(prefix);
+    while (check.askPrefix && (prefix === undefined || problem !== undefined)) {
+      check.askPrefix(proposal, problem);
+      const next = await read();
+      if (next.denied) return next.denied;
+      prefix = next.answer!.trim() || proposal;
+      problem = check.rules.prefixProblem(prefix);
+    }
+    if (problem !== undefined) return { ...allowed, notSaved: `the prefix "${prefix}" ${problem}` };
+    rule = { tool: "shell", prefix };
+  }
+  try {
+    return { ...allowed, saved: use(check.rules.save(rule)) };
+  } catch (error) {
+    return { ...allowed, notSaved: (error as Error).message };
+  }
 }
 
 /** The result text the model gets for a denied call. */

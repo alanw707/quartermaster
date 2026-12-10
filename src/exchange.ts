@@ -19,7 +19,8 @@ export type ExchangeItem = { time: string } & (
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown }
-  | { kind: "permission"; toolCallId: string; name: string; decision: string; by: string }
+  /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
+  | { kind: "permission"; toolCallId: string; name: string; decision: string; by: string; how?: string; rules?: unknown; saved?: unknown }
   | { kind: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
@@ -76,6 +77,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           name: String(event.name),
           decision: String(event.decision),
           by: String(event.by),
+          ...(str(event.how) ? { how: str(event.how) } : {}),
+          ...(event.rules !== undefined ? { rules: event.rules } : {}),
+          ...(event.saved !== undefined ? { saved: event.saved } : {}),
         });
         break;
       case "tool_result":
