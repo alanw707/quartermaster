@@ -1,0 +1,11 @@
+{
+  "name": "@alanw707/quartermaster-win32-x64",
+  "version": "0.0.0",
+  "description": "The Windows x64 executables of @alanw707/quartermaster. Install that package, not this one.",
+  "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "git+https://github.com/alanw707/quartermaster.git" },
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "files": ["quartermaster.exe", "qm.exe"],
+  "preferUnplugged": true
+}
