@@ -26,6 +26,270 @@ every view at 1440×900). Rerun with:
 | 16 | Providers | `*-16-providers.png` |
 | 17 | Suggestions | `*-17-suggestions.png` |
 
+The file has two parts:
+- **Pass 2, the critique**, comes first. It is the full impeccable critique the user asked for, covering fonts, spacing, the colour theme and where the controls sit. Nothing in it has been built yet.
+- **Pass 1, safe polish**, follows. Those styling fixes are already committed in `270fc37`.
+
+---
+
+# Pass 2: critique
+
+`⚠️ DEGRADED: detector not run.` The skill's engine binary is not approved for download, so Assessment B measured the rendered page in Edge in its place.
+
+The method was dual-agent. Assessment A was a design review by an isolated sub-agent that read the rubric, the source and every screenshot. Assessment B was a separate sub-agent that measured 17 views at 1440×900 and 1024×768, in light and dark. Its script and raw JSON are outside the repo, in the session's scratch folder (`critique-b/`).
+
+No PRODUCT.md or DESIGN.md exists, so the critique uses the product facts from the brief: a Windows coding-agent harness, used by developers who also run the `qm` CLI. The surface is in Operate mode.
+
+The critique ran on the post-polish state. Since then, `milestone-5-extensible` has been merged in (commit `76123b9`, tickets 03 and 08).
+
+## Design Health Score: 22/40, Acceptable
+
+| # | Heuristic | Score | Key issue · next point |
+|---|---|---|---|
+| 1 | Visibility of system status | 2 | The composer scrolls off screen, there is no live turn status, and "running" and "idle" disagree. F1, F2, F41 |
+| 2 | Match with the real world | 3 | Raw enum words such as "ended (user_exit)". F15, F17 |
+| 3 | User control and freedom | 2 | End session takes one click with no undo, and the dialog has no focus trap. F5, F28 |
+| 4 | Consistency and standards | 2 | Three tab idioms, live and past views render the same record differently, and the primary button is picked by position. F12, F21, F22, F23 |
+| 5 | Error prevention | 2 | When a prompt arrives, Enter queues a steer instead of answering it. "Always allow" does not say its scope. F3, F31 |
+| 6 | Recognition rather than recall | 2 | Every session reads "claude-sonnet-4-5", and the steer and follow-up keys are hidden. F4, F6 |
+| 7 | Flexibility and efficiency | 2 | There are no app shortcuts, and a permission prompt cannot be answered from the keyboard. F3, F40 |
+| 8 | Aesthetic and minimalist design | 2 | The diff is shown twice, cost and requests appear twice, and the session ID is the headline. F13, F14, F18 |
+| 9 | Error recovery | 3 | Disabled controls give no reason. F30 |
+| 10 | Help and documentation | 2 | No key hints, and the Handoff empty state is a dead end. F6, F30 |
+
+## Design specificity verdict
+
+**Generic.** If you swapped the copy, the layout and visual language would fit any internal admin tool: browser-default type, a stock blue, grey rules, coloured left bars and underlined links. The identity is not weak; it is absent.
+
+Four things already belong to this product: the vocabulary (steer, follow-up, Handoff, yolo), the CLI bridge lines ("From a terminal: `qm login …`"), the `project` provenance chips and the amber permission block.
+
+The strongest lever the product already owns is the terminal its users live in. That means Cascadia Mono, keyboard-first operation and density.
+
+**About the detector.** The measurements in Assessment B match A's judgement on contrast, small text, monospace misuse, overflow and the off-screen composer. Assessment B also found three things A missed: the focus ring is clipped on tabs (F42), there are 15 distinct font sizes, and there are 25 distinct spacing values. The one-sided border bars (20 variants) are the product's existing idiom. They are a craft-floor ban, but polish kept them; the palette proposal below replaces them with status dots.
+
+## What's working
+
+- **Honest, CLI-parity copy.** Examples are "permission level yolo: every write, edit and command runs without asking", the `qm login` hints, and Settings saying which file a change is written to.
+- **A well-designed permission model.** The prompt sits in the log and blocks the turn. It shows a diff and offers three graded answers, and a shell prefix can be edited before it is saved.
+- **The start of a system.** There are `light-dark()` tokens, `tabular-nums` on cost columns, and a composer with `@` files, `/` commands, ↑ history, and steer and follow-up chips.
+
+## Priority issues
+
+1. **[F1 · P1] The composer scrolls out of view.**
+   - **Evidence:** in Assessment B's measurements, after the dialogs (view 14) the textarea sits at y=936 and Send at y=1033 in a 900px window. At 1024×768 the queue-chips view is already below the fold.
+   - **Why it matters:** the main input of a live session disappears.
+   - **Fix:** dock it as `#composer { position: sticky; bottom: 0 }` with a surface background and a top rule. `#view` is already the scroll container. This is pure CSS.
+   - **Command:** `/impeccable layout`.
+2. **[F3 · P1] At the permission moment, focus is in the wrong place.**
+   - **Problem:** when a prompt arrives, focus stays in the composer, where Enter queues a steer. Seven buttons are visible.
+   - **Fix:**
+     - Focus Allow when a prompt arrives.
+     - Add keys: A to allow, D to deny, Shift+A for always.
+     - While a prompt waits, Enter in the composer should say "answer the permission request first".
+     - Show the diff once, as the tool card's footer.
+     - Label the third button "Always allow write in this project".
+   - **Scope:** this needs markup and JS (F3, F13, F31).
+   - **Command:** `/impeccable harden`.
+3. **[F4 · P1] Sessions cannot be told apart.**
+   - **Problem:** every sidebar row and tab reads "claude-sonnet-4-5", and the view title is an opaque ID.
+   - **Fix:** title each session from its first message, at about 40 characters. The second line reads "model · time · cost". This needs markup and data (F4, F14).
+   - **Command:** `/impeccable clarify`.
+4. **[F24, F25, palette · P2] There is no type, spacing or colour system.**
+   - **Type:** 15 font sizes, seven of them between 10.7 and 12.9px, because em multipliers compound. Status text is 10.7px.
+   - **Spacing:** 25 different values.
+   - **Colour:** input borders are 1.70:1 in light and 2.21:1 in dark, below the 3:1 minimum. Several syntax colours are below 3.3:1 on code. The dark dialog barely separates from the page. The dark `Field` is an off-palette grey slab.
+   - **Fix:** the type, spacing and palette proposals below. They are pure CSS.
+   - **Commands:** `/impeccable typeset` and `/impeccable colorize`.
+5. **[F16, F5, F30 · P2] The controls are scattered.** Navigation sits in three places: the header, the sidebar top and the sidebar footer. Hand off and End session are in the message row. End session takes one click with no undo. The fix is the control placement plan below. It needs markup.
+   - **Command:** `/impeccable layout`.
+
+## Persona red flags
+
+- **Alex, a power user**
+  - No app shortcuts (F40).
+  - Cannot answer a prompt from the keyboard (F3).
+  - Five identical session rows (F4).
+  - Settings needs one Set click per row (F36).
+  - Steer and follow-up keys are invisible (F6).
+- **Sam, who depends on accessibility features**
+  - Prompts and dialogs are not announced (F7).
+  - The dialog has no focus trap (F28).
+  - Control borders are below 3:1 (F8).
+  - Some text is 10.7–11.5px (F24).
+  - Status is shown by colour bars alone (F11).
+  - Tabs have no arrow-key navigation (F39).
+  - The focus ring is clipped on tabs (F42).
+- **A developer who lives in the CLI**
+  - The app's mono is Consolas, not the terminal's Cascadia.
+  - Raw words like `user_exit` appear (F15).
+  - Live and past views render the same record differently: mono in one, sans in the other (F12).
+
+## Recommended direction
+
+### (a) Font and type scale (pure CSS, plus one self-hosted font file)
+
+**UI sans: Segoe UI Variable**
+- `"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif`.
+- It is native on Windows 11, so it costs no download and is hinted for ClearType.
+- It matches the window chrome around the WebView, and has tabular figures.
+
+**Mono: Cascadia Mono, self-hosted woff2 (OFL), weights 400 and 600, Latin subset**
+- It is Windows Terminal's font, so IDs, paths, commands and diffs look the same in `qm` and in the app. It carries the identity.
+- `ui-monospace` is ignored by WebView2, so today's stack falls back to Consolas.
+- **Alternative** if a cross-platform or more owned voice is wanted: IBM Plex Sans with IBM Plex Mono.
+- **Not recommended:** Inter, JetBrains Mono or Geist. They are the default dev-tool look and say nothing about this product.
+
+**Scale:** the root stays at 16px and the body at 14px. Weights are 400 and 600 only, with no em font sizes and no text below 12px.
+
+| Token | Size / line-height | Use |
+|---|---|---|
+| `--text-xs` | 12px / 16px | role labels, timestamps, chips, table headers, key hints |
+| `--text-sm` | 13px / 20px | sidebar rows, drawer tables, secondary facts, mono and diffs |
+| `--text-md` | 14px / 1.4 | body, messages, buttons, inputs; replies at 1.55 and 72ch |
+| `--text-lg` | 16px / 600 | section headings, dialog titles, provider names, wordmark |
+| `--text-xl` | 20px / 600 | view or session title |
+
+### (b) Spacing scale (pure CSS; grouping by turn needs a small wrapper)
+
+`--s-1` 4px · `--s-2` 8px · `--s-3` 12px · `--s-4` 16px · `--s-5` 24px · `--s-6` 32px · `--s-8` 48px.
+
+- **Groups:** 8px between buttons. A label sits 4px above its control when stacked, 12px beside it when inline.
+- **Exchange:** 8px between items within a turn, 24px between turns.
+- **Headings:** 32px above, 8px below.
+- **Controls:** buttons 30px tall, 24px inside tables. The tab bar is 36px. Sidebar rows are two lines, about 44px.
+- **Density:** tables, Settings and the drawer keep their current density. Only the conversation gets more air.
+
+### (c) Palette (pure CSS: replace the `:root` block with `light-dark()` values)
+
+The palette is restrained:
+- **Accent:** one owned "Quartermaster ink", a navy-indigo, used only for primary actions, selection and focus.
+- **Amber** is the only loud colour. It means "needs you": waiting, permission prompts and yolo.
+- **Status** is shown with dots instead of bars.
+- **Sidebar:** gets a second neutral layer.
+
+| Role | Light | Dark |
+|---|---|---|
+| `--bg` content | #ffffff | #15171a |
+| `--bg-side` sidebar, tab bar, drawer header | #f5f6f8 | #101214 |
+| `--bg-raised` dialog, menus, toasts | #ffffff + shadow | #1f2226, border #3a3f46 |
+| `--bg-input` (replaces `Field`) | #ffffff | #1a1d21 |
+| `--surface` / hover / active | #eef0f3 / #e4e7eb / #d9dde3 | #1f2226 / #2a2e33 / #353a40 |
+| `--text` | #16191d | #e6e8eb |
+| `--muted` | #5b616b | #a0a6b0 |
+| `--line` separators | #e3e6ea | #2b2f35 |
+| `--control-line` input borders (3:1 or more) | #8a919c | #6b7380 |
+| `--accent` / hover / fg | #3346c8 / #2836a6 / #fff | #8ea2ff / #a9b8ff / #0d1330 |
+| `--accent-soft` selected row or tab, steer chip | #e8ebfb | #232a4a |
+| `--running` | #0e7a5f | #3fd0a4 |
+| `--waiting` / -bg / -line | #a15c00 / #fff4e0 / #e0a040 | #f0a33a / #2e2410 / #8a5a14 |
+| `--bad` / -bg | #c0362c / #fdecea | #f87171 / #3a1d1d |
+| `--tool` | #7c3aed | #c4a1ff |
+| `--code-bg` / `--add-bg` / `--del-bg` | #f3f4f6 / #e6f4ea / #fdecea | #1b1e22 / #12301f / #3a1d1d |
+| Light syntax | str #2f7d32 · typ #8a6100 · com #6e7681 · fn #2f5fd0 (check) | One Dark set kept |
+| `--cat-1`…`--cat-5` context chart | #64748b #7c3aed #3346c8 #0e7a5f #a15c00 | #94a3b8 #c4a1ff #8ea2ff #3fd0a4 #f0a33a |
+
+The dark dialog backdrop becomes 60% black.
+
+### (d) Control placement plan (needs markup unless marked CSS)
+
+- **Header bar: remove it.** It takes 42px for three links.
+  - "New session" and "+ New" merge into one full-width **New session** button at the top of the sidebar, under the wordmark (Ctrl+N).
+- **Sidebar body**
+  - An **Open** group pinned first.
+  - Rows show a status dot, the title and the time; the second line is "model · $cost".
+  - The selected row uses `--accent-soft`.
+- **Sidebar footer**
+  - A vertical nav: **Suggestions**, **Providers**, **Settings**, as icon and label rows. Suggestions moves here from the header.
+- **Tab bar**
+  - Each tab shows a status dot, the title and ×.
+  - At the right end, a panel-icon button **Details** (Ctrl+J) replaces "Drawer".
+- **Session header** (compact, sticky)
+  - The title, then fact chips (model, folder, permission level, extensions).
+  - On the right:
+    - **Hand off**.
+    - A "⋯" menu holding **End session** (confirm, or an undo toast), Copy ID and Open folder.
+  - Lifecycle actions leave the composer.
+- **Composer, docked at the bottom** (the docking itself is CSS). From top to bottom:
+  - A status line: "● Running · turn 3 · 0:14 · ctx 6% · $0.042".
+  - The queue chips.
+  - An autosizing textarea. The visible "Message" label is replaced by an aria-label and a placeholder.
+  - One row with key hints on the left and buttons on the right:
+    - idle: **Send**;
+    - busy: **Steer** (Enter), **Follow up** (Ctrl+Enter) and **Interrupt** (Esc).
+- **Permission prompt**
+  - It becomes the tool card's footer inside an amber border, and the diff is shown once.
+  - Buttons: **Allow** (autofocused, A), **Deny** (D), then a gap, then a text button "Always allow write in this project" (Shift+A).
+  - Once answered, it collapses to one line, with "Remove rule" if a rule was saved.
+- **Extension dialogs**
+  - A native `<dialog>` with `showModal()`, which provides the focus trap, Esc and the top layer.
+  - Buttons sit right-aligned in a footer: **Yes**, **No**, **Cancel**.
+- **Drawer**
+  - Tabs: Cost · Context · **Requests** (renamed from Inspector) · Handoff, with a close ×.
+  - It opens by default on past sessions. The past-session page then drops its own Cost and Requests (F18).
+  - The Handoff empty state gets a "Hand off now" button.
+- **Settings**
+  - One "Write changes to" selector at the top, one fixed-width control per row, and a sticky "Save n changes" bar. Load is not primary.
+  - **Wait for ticket 11's tabs.**
+
+## All findings (43)
+
+Status codes: **C** means pure CSS and can be done at once. **M** means it needs markup or JS. **Done** means it was fixed in pass 1.
+
+| ID | P | Heuristic | Where | What | Fix | Kind |
+|---|---|---|---|---|---|---|
+| F1 | P1 | 1 | `#composer` | Scrolls below the fold (B: y=936 in a 900px window) | sticky bottom dock | C |
+| F2 | P1 | 1 | live view | No running indicator, elapsed time, or live cost and context | status line above the composer | M |
+| F3 | P1 | 5,7 | permission prompt | Focus stays in the composer; Enter steers | focus Allow, keys A/D/Shift+A | M |
+| F4 | P1 | 6 | sidebar, tabs | Every session has the same name | title from first message | M |
+| F5 | P1 | 3,5 | composer | End session is one click, next to Hand off | session menu with confirm or undo | M |
+| F6 | P1 | 4,6 | composer | Steer and follow-up keys, `@`, `/` and ↑ are invisible | Steer / Follow up buttons when busy; hint line | M |
+| F7 | P1 | a11y | `#live` | Prompts and dialogs are not announced | `role=log aria-live`, `alertdialog`, title prefix | M |
+| F8 | P2 | a11y | `--control-line` | Input and button borders 1.70:1 / 2.21:1 | #8a919c / #6b7380 | C |
+| F9 | P2 | a11y | selected sidebar row | Muted 4.47:1 and warn 4.01:1 on `--surface-active` | `--accent-soft` row, 12px status | C |
+| F10 | P2 | a11y | syntax tokens | str, typ, com, fn below 4.5:1 on code-bg | new light values | C |
+| F11 | P2 | 4 | `.session-item` bars | Busy green 2.54:1; idle blue reads as "selected" | status dots via `::before` | C |
+| F12 | P2 | 4 | live `.item.meta > pre` | Monospace in the live view, sans for the same record when past | `font-family: inherit` | C |
+| F13 | P2 | 8 | prompt + tool card | Diff shown twice | prompt as the card's footer | M |
+| F14 | P2 | 8 | live header | Session ID is the headline; 3–4 lines of facts | title + fact chips | M |
+| F15 | P2 | 2 | `statusWords`, session_end | "ended (user_exit)" | human words | M |
+| F16 | P2 | 4 | header, sidebar | Navigation in three places; New duplicated | placement plan | M |
+| F17 | P2 | 2,6 | `#drawer-toggle` | Labelled "Drawer" | "Details" panel icon, Ctrl+J | M |
+| F18 | P2 | 8 | past session + drawer | Cost and Requests shown twice | drawer only | M |
+| F19 | P2 | layout | drawer Context | Table overflows (1031 vs 576px) | fixed layout, wrapping excerpt | C |
+| F20 | P2 | 8 | sessions list | Folder rows about 90px tall; "(anthropic, USD)" on every row | last folder segment; currency in header | M |
+| F21 | P2 | 4 | `style.css` primary selectors | Primary chosen by position: Settings "Load" is primary | explicit `.primary` | M |
+| F22 | P2 | 4 | tabs | Three tab idioms | one `[role=tab]` style | C |
+| F23 | P2 | 4 | link-like controls | Four styles of link-button | nav rows vs inline links | C |
+| F24 | P2 | a11y | type | 15 sizes, as small as 10.7px | 5-step rem scale, 12px floor | C |
+| F25 | P2 | 8 | spacing | 25 values; turns not grouped | 4px scale; turn wrapper | C/M |
+| F26 | P2 | dark | dialog | Backdrop barely dims; dialog same colour as page | raised surface, 60% backdrop | C |
+| F27 | P2 | dark | inputs | `Field` renders #3b3b3b, off-palette | `--bg-input` | C |
+| F28 | P2 | 3 | `dialog.tsx` | No focus trap or focus restore | native `<dialog>` | M |
+| F29 | P2 | 1 | `statusWords` | "waiting for permission" during an extension dialog | "waiting for you" | M |
+| F30 | P2 | 9,10 | Hand off | Disabled with no reason; empty Handoff tab is a dead end | header placement; empty-state button | M |
+| F31 | P2 | 5 | "Always allow write" | Scope only in a tooltip; no undo | label scope; "Remove rule" | M |
+| F32 | P3 | states | disabled primary | Pale blue reads as active | neutral disabled style | C |
+| F33 | P3 | craft | glyph icons | ×, +, → used as icons | one icon set (Lucide 16px) | M |
+| F34 | P3 | craft | side bars | Toast 4px bar, project-row inset bar | full borders, chips | C |
+| F35 | P3 | craft | browser surfaces | Default scrollbars and caret; "Message" label costs a line | `scrollbar-color`, `caret-color`; placeholder | C/M |
+| F36 | P2 | 7 | Settings | One Set per row; Set buttons zigzag | batch save bar (after ticket 11) | M |
+| F37 | P3 | states | New session | Model select empty, no hint | disabled "choose a provider first" | M |
+| F38 | P3 | tokens | context chart | Hard-coded hues | `--cat-1…5` | C |
+| F39 | P2 | a11y | `tabs.tsx`, `drawer.tsx` | No roving tabindex or arrow keys | roving tabindex | M |
+| F40 | P2 | 7 | app | No shortcuts | Ctrl+N, Ctrl+J, Ctrl+1–9, Esc to interrupt, Ctrl+L | M |
+| F41 | P2 | 1 | live facts line | Says "running" while the tab says "idle" | drop status from facts | M |
+| F42 | P2 | a11y | `#tabs` | `overflow-x:auto` clips the focus ring by about 4px (B) | inset focus ring on tabs | C |
+| F43 | P3 | 4 | ticket 03 markup | `.item.meta.blocked`, `.typed.meta` unstyled; Inspector `.source` gets the pill style | style blocked as `--bad`, typed as muted | C |
+
+Also seen, not in the findings:
+- A reply held while a steer arrives splits into two "model" items. That is `state/sessions.ts`, which this work does not touch.
+- Toasts stay until clicked and cover the log.
+- Small hit targets: queue-chip × is 16×20 and the sidebar rows are 18px tall.
+
+---
+
+# Pass 1: safe polish (committed)
+
 ## Overall
 
 The page is honest and complete, but it is the browser's defaults with a few
