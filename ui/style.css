@@ -346,3 +346,18 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .toast.error { border-color: var(--bad); background: var(--bad-bg); }
 .dialog-item.warning { color: var(--warn); }
 .dialog-item.error { color: var(--bad); }
+
+/* The update banner (components/update-banner.tsx): quiet, at the foot of the sidebar, above its links. */
+.update-banner { margin: auto 0 var(--s-2); padding: var(--s-3); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: var(--radius); background: var(--accent-soft); font-size: var(--text-sm); }
+.update-banner + .sidebar-footer { margin-top: 0; }
+.update-banner p { margin: 0 0 var(--s-2); }
+.update-banner p:last-child { margin-bottom: 0; }
+.update-banner .update-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+.update-banner button { font-size: var(--text-sm); padding: var(--s-1) var(--s-2); }
+.update-banner button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.update-banner button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.update-banner button.link { background: none; border-color: transparent; color: var(--muted); padding-inline: var(--s-1); }
+.update-banner button.link:hover { color: var(--text); background: none; }
+.update-banner .update-notes { white-space: nowrap; }
+.update-banner.failed { background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.update-banner .update-problem { color: var(--bad); }

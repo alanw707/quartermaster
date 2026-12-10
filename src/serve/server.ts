@@ -16,6 +16,7 @@ import { addSettingsRoutes } from "./settings-api.ts";
 import { addStartRoutes } from "./start-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
 import { addSuggestionRoutes } from "./suggestions-api.ts";
+import { addUpdateRoutes, Updates } from "./update-api.ts";
 import { json, Router } from "./router.ts";
 
 /**
@@ -73,10 +74,10 @@ function sameSecret(given: string, token: string): boolean {
 }
 
 /** All API routes. Later endpoints are added here, each module adding its own. */
-function apiRouter(live: LiveSessions, logins: Logins): Router {
+function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router {
   const router = new Router();
   // Before the session routes, so `/api/sessions/events` is not taken for a session id.
-  addSessionEventRoutes(router, live);
+  addSessionEventRoutes(router, live, updates);
   addSessionRoutes(router, live);
   addStartRoutes(router);
   addInspectorRoutes(router);
@@ -90,6 +91,7 @@ function apiRouter(live: LiveSessions, logins: Logins): Router {
   addSuggestionRoutes(router);
   addNetworkRoutes(router);
   addSettingsRoutes(router);
+  addUpdateRoutes(router, updates);
   return router;
 }
 
@@ -97,10 +99,13 @@ export function startCore(options: ServeOptions = {}): Core {
   const token = options.token || newToken();
   const live = new LiveSessions();
   const logins = new Logins();
-  const router = apiRouter(live, logins);
+  // Self-update of an npm install (update-api.ts): checks at launch and every few hours.
+  const updates = new Updates(live);
+  const router = apiRouter(live, logins, updates);
   let host = "";
   let origin = "";
 
+  updates.start();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
@@ -138,6 +143,7 @@ export function startCore(options: ServeOptions = {}): Core {
     address: origin,
     open: `${origin}/#token=${token}`,
     stop: async () => {
+      updates.stop();
       // Before the server stops, so each open stream hears `session_ended`.
       await live.endAll("app_closed");
       await logins.cancelAll();

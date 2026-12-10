@@ -7,6 +7,7 @@
  */
 import { batch, signal } from "@preact/signals";
 import { serverEvents } from "../api.ts";
+import { update, type UpdateState } from "./update.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = {
@@ -63,6 +64,10 @@ export function applyListEvent(event: any): void {
       case "started":
       case "ended":
         return put(event.session);
+      case "update":
+        // Self-update (state/update.ts) rides on this stream.
+        update.value = event.update as UpdateState;
+        return;
       case "status": {
         const entry = listed.value.find((e) => e.id === event.id);
         if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy } });

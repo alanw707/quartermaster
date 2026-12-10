@@ -3,6 +3,7 @@ import type { EndReason } from "../events.ts";
 import type { LiveChange, LiveSessions, LiveStatus } from "./live-sessions.ts";
 import type { Router } from "./router.ts";
 import { withStatus, type ServedListEntry } from "./sessions-api.ts";
+import type { UpdateState, Updates } from "./update-api.ts";
 
 /**
  * The session list's changes, for the app's sidebar (milestone four, ticket 08):
@@ -12,6 +13,7 @@ import { withStatus, type ServedListEntry } from "./sessions-api.ts";
  *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
  *     { type: "status", id, status, busy }  where a running session stands: "running" | "waiting" (for permission); `busy` while a turn runs
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
+ *     { type: "update", update }          self-update (update-api.ts): after the snapshot, and on every change; only when an `Updates` is given
  *
  * The snapshot and the subscription are taken in the same step, so no change
  * falls between them. Sessions run by another process (`qm run`) are in the
@@ -23,7 +25,8 @@ export type SessionListEvent =
   | { type: "snapshot"; sessions: ServedListEntry[] }
   | { type: "started"; session: ServedListEntry }
   | ({ type: "status"; id: string } & LiveStatus)
-  | { type: "ended"; id: string; reason: EndReason; session: ServedListEntry };
+  | { type: "ended"; id: string; reason: EndReason; session: ServedListEntry }
+  | { type: "update"; update: UpdateState };
 
 /** A live change as the stream tells it. */
 function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
@@ -37,7 +40,7 @@ function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
   }
 }
 
-export function addSessionEventRoutes(router: Router, sessions: LiveSessions): void {
+export function addSessionEventRoutes(router: Router, sessions: LiveSessions, updates?: Updates): void {
   router.get("/api/sessions/events", () => {
     const encoder = new TextEncoder();
     let stop = () => {};
@@ -46,6 +49,17 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions): v
         const send = (event: SessionListEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         const list = sessionList();
         send({ type: "snapshot", sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });
+        let stopUpdates = () => {};
+        if (updates) {
+          send({ type: "update", update: updates.get() });
+          stopUpdates = updates.watch((update) => {
+            try {
+              send({ type: "update", update });
+            } catch {
+              stop();
+            }
+          });
+        }
         stop = sessions.watch((change) => {
           let event: SessionListEvent;
           try {
@@ -62,6 +76,11 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions): v
             stop();
           }
         });
+        const stopSessions = stop;
+        stop = () => {
+          stopSessions();
+          stopUpdates();
+        };
       },
       cancel() {
         stop();

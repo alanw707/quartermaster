@@ -15,7 +15,7 @@ npm install -g @alanw707/quartermaster    # keep it: adds `quartermaster` (the a
 
 Nothing else is needed: no Rust, Bun or build tools. Then sign in from the app's **Providers** view, or with `qm login <provider>` (see [Providers and login](#providers-and-login)).
 
-- **Update:** close the app, then `npm install -g @alanw707/quartermaster@latest`.
+- **Update:** a global npm install updates itself. When a new version is out, the app shows **Restart to update**, which never interrupts a running session unasked. From a terminal, run `qm update`. See [Update](docs/install.md#update).
 - **Uninstall:** `npm uninstall -g @alanw707/quartermaster`. Your sessions and logins stay in `%USERPROFILE%\.quartermaster`; delete that folder to remove them too.
 - **Without npm:** the installer and a portable zip are on the [Releases page](https://github.com/alanw707/quartermaster/releases).
 
@@ -113,7 +113,7 @@ From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML
 
 ## The desktop app
 
-The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
+The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. It also quits that way when the core prints `{"exit":"update"}`, after the developer chooses Restart to update (`src/serve/update-api.ts`). The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
 
 **You do not need Rust to get the app.** To install it on another machine, follow [docs/install.md](docs/install.md). GitHub Actions builds it (`.github/workflows/app.yml`) on Windows runners that already have the Rust toolchain and the MSVC tools. Push a tag such as `v0.1.0` and the installer, a portable zip and `qm.exe` are published as a GitHub release, and the two npm packages are published to npm (see "Cutting a release" in [docs/install.md](docs/install.md)); or run the "App" workflow by hand from the Actions tab and download them from the run's `quartermaster-windows` artifact. Running the app needs neither Rust nor Bun.
 

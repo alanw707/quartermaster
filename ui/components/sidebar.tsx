@@ -6,6 +6,7 @@
  */
 import { byFolder, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
+import { UpdateBanner } from "./update-banner.tsx";
 
 /** "2026-12-09 14:03", from an ISO time. */
 const shortTime = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "?");
@@ -72,6 +73,7 @@ export function Sidebar() {
           </ul>
         </details>
       ))}
+      <UpdateBanner />
       <footer class="sidebar-footer">
         <Place view="suggestions" id="suggestions-link" label="Suggestions" />
         <Place view="providers" label="Providers" />
