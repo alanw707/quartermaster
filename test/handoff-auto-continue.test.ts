@@ -148,7 +148,9 @@ test("/handoff always waits for the developer, with auto-continue on", async () 
   expect(result.stderr).not.toContain("auto-continue");
 });
 
-test("auto-continue is off by default: an automatic Handoff waits, and nothing is said about it", async () => {
+test("with handoff.autoContinue off, an automatic Handoff waits, and nothing is said about it", async () => {
+  // Auto-continue is on by default since milestone five (ticket 10); turned off, it says nothing.
+  writeConfig({ handoff: { autoContinue: false } });
   fake.script({ chunks: ["A."], usage: { input: 190_000, output: 1000 } }, { chunks: [handoffText(1)] });
 
   const result = await box.run(RUN, "one\nq\n", env);

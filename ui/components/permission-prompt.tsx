@@ -15,6 +15,8 @@ import { ChangeDiff, type PreviousContent } from "./tool-card.tsx";
 export type Prompt = {
   toolCallId: string;
   name: string;
+  /** For a `use_tool` call (ticket 02), the tool it calls, which is what is asked about. */
+  inner?: string;
   /** The whole of what will be written or run, in the command line's words; its first line says what is asked. */
   description: string;
   arguments?: unknown;

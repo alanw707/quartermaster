@@ -45,8 +45,11 @@ export type PermissionDecision = {
 /** A rule as a decision records it: the rule, the file it is in, and whether that file is the user's or the project's. */
 export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: string };
 
-/** Tools that change nothing: they are always allowed, and recorded as `read_only`. */
-const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls"]);
+/**
+ * Tools that change nothing: they are always allowed, and recorded as `read_only`. `tool_search` only
+ * reads the lookup's catalogue; `use_tool` is decided as the tool it calls (runner.ts `checkPermission`).
+ */
+const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search"]);
 /** Tools the "allow-edits" level lets through. */
 const EDITS = new Set(["write", "edit"]);
 
@@ -77,6 +80,8 @@ export type PermissionCheck = {
   rules?: RuleBook;
   /** The turn's abort signal. An interrupt while the prompt waits denies the call. */
   signal?: AbortSignal;
+  /** Tools besides the built-in read-only ones that run without asking: extension tools registered `readOnly`. */
+  readOnly?: ReadonlySet<string>;
 };
 
 /**
@@ -103,7 +108,7 @@ const use = ({ rule, source, file }: SourcedRule): RuleUse => ({ ...rule, source
  * edit or write; an "always allow" rule; otherwise the developer is asked.
  */
 export async function decide(check: PermissionCheck, toolName: string, args: unknown): Promise<PermissionDecision> {
-  if (NO_PERMISSION_NEEDED.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
+  if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
   if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
   if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
   const matched = check.rules?.match(toolName, args);

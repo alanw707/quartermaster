@@ -2,6 +2,8 @@ import type { SessionTotal, TurnUsage } from "./cost.ts";
 import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
+import type { QueuedMessage, QueueKind } from "./queue.ts";
+import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -15,34 +17,63 @@ export type RunnerEvent =
   /**
    * The model called a tool. Sent after the call is recorded and before it is checked or run.
    * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
+   * For a `use_tool` call, `inner` is the tool it calls (lookup.ts), as the record has it; `arguments` are `use_tool`'s own.
    */
-  | { type: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  | { type: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
   /**
    * The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`.
    * For a shell call, `proposal` is the prefix an "always" answer saves unless another is given (`proposePrefix`). The answer comes through the client's `readAnswer`.
+   * For a `use_tool` call, the inner tool is what is asked about: `inner` names it, and `arguments` are its arguments.
    */
-  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string }
+  | { type: "permission_asked"; toolCallId: string; name: string; inner?: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string }
   /**
    * After "always" on a shell call: the prefix of the rule to save is asked for. `proposal` is taken
    * when the answer is empty; `problem` says why a prefix typed before will not do.
    */
-  | { type: "permission_prefix_asked"; toolCallId: string; name: string; proposal: string; problem?: string }
-  /** How a call was decided, as written to the record: every call, a read-only one included. */
-  | ({ type: "permission_decided"; toolCallId: string; name: string } & PermissionDecision)
+  | { type: "permission_prefix_asked"; toolCallId: string; name: string; inner?: string; proposal: string; problem?: string }
+  /** How a call was decided, as written to the record: every call, a read-only one included. `inner` as on `tool_call`. */
+  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & (PermissionDecision | ExtensionBlock))
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
-  | { type: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }
+  | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
   /** A failed request is being sent again. `text` is the line the command line prints. */
   | { type: "retry"; text: string }
   /** The turn's tokens and cost (the record's `turn_usage`), and the session's total so far. */
   | { type: "turn_usage"; usage: TurnUsage; total: SessionTotal }
   /** A warning about the turn, as written to the record; `warning.text` is the line printed. */
   | { type: "warning"; warning: Warning }
-  /** The turn was stopped by an interrupt. */
-  | { type: "interrupted"; turn: number }
+  /** The turn was stopped by an interrupt. `queue`: the messages still queued, handed back (ticket 05), oldest first. */
+  | { type: "interrupted"; turn: number; queue: QueuedMessage[] }
+  /** The messages queued for the running turn changed: queued, edited, removed, taken or handed back (ticket 05). */
+  | { type: "queue_changed"; items: QueuedMessage[] }
+  /** The loop took a queued message: it is recorded as a `user_message` with this `delivery`, and goes in the next request. */
+  | { type: "message_delivered"; text: string; delivery: QueueKind | "nextTurn"; by?: string }
+  /**
+   * A message an extension sent (`sendMessage`, ticket 03) that waits for the next turn: it is recorded
+   * when that turn sends it, before the developer's message. Steers and follow-ups for a running turn
+   * are told as `queue_changed` instead.
+   */
+  | { type: "message_waiting"; by: string; text: string }
+  /** An extension's `input` handler handled the developer's message (ticket 03): nothing was sent or recorded. */
+  | { type: "input_handled"; by: string; text: string }
   /** The turn ended in an error. `text` is the line the command line prints, "qm: " included. */
   | { type: "failure"; text: string }
-  /** The turn is over; always the turn's last event. */
-  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean };
+  /** An extension asks the developer something (dialogs.ts); the answer comes through `Dialogs.answer`. */
+  | ({ type: "dialog_asked" } & AskedDialog)
+  /** A dialog answered, or ended unanswered by the session's end (`ended`), as written to the record. */
+  | ({ type: "dialog_answered" } & AnsweredDialog)
+  /** An extension's `ui.notify`, as written to the record: nothing is asked. */
+  | { type: "notified"; by: string; message: string; level: NotifyLevel }
+  /**
+   * The turn is over; always the turn's last event. `returned`: messages still queued when a turn
+   * ended without an interrupt (a failed request), handed back as an interrupt hands them back.
+   */
+  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean; returned?: QueuedMessage[] };
+
+/**
+ * A call an extension's `tool_call` handler blocked (ticket 03; ADR-0013), as the record's `permission`
+ * holds it: `by` names the extension, `reason` is what the model was told.
+ */
+export type ExtensionBlock = { decision: "denied"; by: string; how: "extension"; reason: string };
 
 export type RunnerEventListener = (event: RunnerEvent) => void;
 

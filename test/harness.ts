@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readEvents, type SessionEvent } from "../src/record.ts";
+import { readEvents, readRecord, type SessionEvent } from "../src/record.ts";
+import { checkRecord } from "../src/rebuild-check.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
@@ -19,6 +20,8 @@ export const BUILTIN_HANDOFF_INSTRUCTION = {
 export type Sandbox = {
   home: string;
   work: string;
+  /** Stands for the user's `~/.agents/` (`QM_AGENTS_HOME`), so no test reads the real one. */
+  agents: string;
   /** Start `qm` with these arguments; stdin stays open until closed. */
   spawn(args: string[], env?: Record<string, string>): ReturnType<typeof spawnQm>;
   /** Run `qm` to completion with the given stdin text. */
@@ -26,6 +29,16 @@ export type Sandbox = {
   /** Events of every session record, oldest session first. */
   records(): SessionEvent[][];
   recordFiles(): string[];
+  /**
+   * Leave this sandbox's records out of the rebuild check at cleanup, saying
+   * why: only for a test that breaks a record on purpose or writes one by hand.
+   */
+  skipRebuildCheck(why: string): void;
+  /**
+   * Remove the sandbox. First, every record in it must pass the hash check
+   * and the per-message rebuild check (ADR-0013), so every test that makes a
+   * record runs both; a record that fails throws here, naming the request.
+   */
   cleanup(): void;
 };
 
@@ -53,10 +66,32 @@ function removeFolder(path: string): void {
   }
 }
 
+/**
+ * Every record passes the hash check and the per-message rebuild check
+ * (ADR-0013); throws naming each request that does not. A record whose last
+ * line is still being written is read as `readEvents` reads it.
+ */
+export function checkRecords(files: readonly string[]): void {
+  const failed: string[] = [];
+  for (const file of files) {
+    if (!file.endsWith(".jsonl")) continue;
+    let events: SessionEvent[];
+    try {
+      events = readRecord(file, () => {});
+    } catch (error) {
+      failed.push(`${file}: cannot be read: ${(error as Error).message}`);
+      continue;
+    }
+    for (const { index, reason } of checkRecord(events)) failed.push(`${file}: request ${index}: ${reason}`);
+  }
+  if (failed.length > 0) throw new Error(`the rebuild check failed (ADR-0013):\n${failed.join("\n")}`);
+}
+
 export function sandbox(): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "qm-test-"));
   const home = join(root, "home");
   const work = join(root, "work");
+  const agents = join(root, "agents");
   mkdirSync(work, { recursive: true });
   const recordFiles = () => {
     try {
@@ -65,10 +100,13 @@ export function sandbox(): Sandbox {
       return [];
     }
   };
-  const spawn = (args: string[], env: Record<string, string> = {}) => spawnQm(args, work, { QM_HOME: home, ...env });
+  const spawn = (args: string[], env: Record<string, string> = {}) => spawnQm(args, work, { QM_HOME: home, QM_AGENTS_HOME: agents, ...env });
+  /** Why this sandbox's records are not checked at cleanup; undefined when they are. */
+  let skipped: string | undefined;
   return {
     home,
     work,
+    agents,
     spawn,
     async run(args, stdin = "", env = {}) {
       const child = spawn(args, env);
@@ -83,7 +121,16 @@ export function sandbox(): Sandbox {
     },
     recordFiles,
     records: () => recordFiles().map(readEvents),
-    cleanup: () => removeFolder(root),
+    skipRebuildCheck(why) {
+      skipped = why;
+    },
+    cleanup() {
+      try {
+        if (skipped === undefined) checkRecords(recordFiles());
+      } finally {
+        removeFolder(root);
+      }
+    },
   };
 }
 

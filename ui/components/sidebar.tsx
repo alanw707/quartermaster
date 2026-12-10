@@ -6,6 +6,7 @@
  */
 import { byFolder, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
+import { UpdateBanner } from "./update-banner.tsx";
 
 /** "2026-12-09 14:03", from an ISO time. */
 const shortTime = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "?");
@@ -13,15 +14,52 @@ const shortTime = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : 
 /** The last folder of a path, for a group's heading; the whole path is its title. */
 const lastFolder = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/** A link in the sidebar that opens a view, marked as the current page when it is shown. */
+function Place({ view, id, label }: { view: "suggestions" | "providers" | "settings"; id?: string; label: string }) {
+  return (
+    <a
+      href="#"
+      id={id}
+      aria-current={route.value.route.view === view ? "page" : undefined}
+      onClick={(event) => {
+        event.preventDefault();
+        go({ view });
+      }}
+    >
+      {label}
+    </a>
+  );
+}
+
 export function Sidebar() {
   const groups = byFolder(listed.value);
   const current = currentSessionId.value;
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
+      <h1 class="brand">
+        <a
+          href="#"
+          id="home"
+          onClick={(event) => {
+            event.preventDefault();
+            go({ view: "sessions" });
+          }}
+        >
+          Quartermaster
+        </a>
+      </h1>
       <p class="sidebar-actions">
-        <button type="button" onClick={() => go({ view: "new" })}>
-          + New
-        </button>
+        <a
+          href="#"
+          id="new-session"
+          class="new-session"
+          onClick={(event) => {
+            event.preventDefault();
+            go({ view: "new" });
+          }}
+        >
+          New session
+        </a>
       </p>
       {!listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
       {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
@@ -35,13 +73,11 @@ export function Sidebar() {
           </ul>
         </details>
       ))}
+      <UpdateBanner />
       <footer class="sidebar-footer">
-        <button type="button" aria-current={route.value.route.view === "providers" ? "page" : undefined} onClick={() => go({ view: "providers" })}>
-          Providers
-        </button>
-        <button type="button" aria-current={route.value.route.view === "settings" ? "page" : undefined} onClick={() => go({ view: "settings" })}>
-          Settings
-        </button>
+        <Place view="suggestions" id="suggestions-link" label="Suggestions" />
+        <Place view="providers" label="Providers" />
+        <Place view="settings" label="Settings" />
       </footer>
     </nav>
   );

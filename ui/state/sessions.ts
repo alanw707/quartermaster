@@ -13,11 +13,12 @@
  */
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
-import { messageOf } from "../format.ts";
+import { messageOf, shownCall } from "../format.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
 import type { Prompt } from "../components/permission-prompt.tsx";
+import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
 
@@ -35,6 +36,12 @@ export type LiveEntry =
   | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
+
+/** A message queued for the running turn (`QueuedMessage` in src/queue.ts; milestone five, ticket 05). */
+export type QueuedMessage = { id: string; text: string; kind: "steer" | "followUp" };
+/** How long a notification shows. */
+const TOAST_MS = 6_000;
+let nextToast = 1;
 
 /** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
 const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
@@ -62,6 +69,12 @@ export class LiveSession {
   /** The slash commands the core offers this session, once loaded (`loadCommands`). */
   readonly commands = signal<SlashCommand[]>([]);
   private commandsLoad: Promise<void> | undefined;
+  /** Messages queued for the running turn, shown as chips above the composer until the loop takes them (ticket 05). */
+  readonly queue = signal<QueuedMessage[]>([]);
+  /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
+  readonly dialogs = signal<AskedDialog[]>([]);
+  /** The extensions' notifications shown now, as toasts. */
+  readonly toasts = signal<Toast[]>([]);
   /** The last problem to tell (a failed request, a lost stream), if any. */
   readonly problem = signal<string | undefined>(undefined);
 
@@ -138,7 +151,9 @@ export class LiveSession {
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
     const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
-    this.add({ kind: "prompt", prompt: { toolCallId, name, description, arguments: args, previous, proposal }, waiting });
+    // A `use_tool` call is asked about as the tool it calls (ticket 02): its arguments are already that tool's.
+    const asked = prompt.inner ?? name;
+    this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal }, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {
@@ -169,34 +184,57 @@ export class LiveSession {
         if (event.session.permission) this.ask(event.session.permission);
         // A drafting failure still waiting for the developer's choice.
         if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
+        // Dialogs asked before this page opened still wait for their answers.
+        this.dialogs.value = event.session.dialogs ?? [];
         this.busy.value = event.session.busy;
+        this.queue.value = event.session.queue ?? [];
         return;
       case "text_delta":
         if (!this.reply) this.streamReply("");
         this.reply!.value += event.text;
         return;
-      case "tool_call":
-        return this.add({ kind: "tool", toolCallId: event.toolCallId, name: event.name, arguments: event.arguments, previous: event.previous });
+      case "tool_call": {
+        // A `use_tool` call's card shows the tool it calls (ticket 02).
+        const { name, args } = shownCall(event);
+        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, previous: event.previous });
+      }
       case "permission_asked":
         return this.ask(event);
       case "tool_result":
-        return this.add({ kind: "exchange", item: { ...event, kind: "tool_result" } });
+        return this.add({ kind: "exchange", item: { ...event, kind: "tool_result", ...(event.inner ? { name: event.inner } : {}) } });
       case "permission_decided":
         // A read-only tool's decision (ticket 04) says nothing the card does not.
         if (event.how === "read_only") return;
         // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-        return this.line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
+        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
       case "retry":
         return this.line("meta", cliLine(event));
       case "turn_usage":
         return this.line("meta usage", cliLine(event));
       case "warning":
-      case "interrupted":
         return this.line("warning", cliLine(event));
+      case "interrupted":
+        // Stop hands the queue back: its messages return to the composer, so nothing typed is lost.
+        this.giveBack(event.queue ?? []);
+        return this.line("warning", "qm: the turn was interrupted.");
+      case "queue_changed":
+        this.queue.value = event.items;
+        return;
+      case "message_delivered":
+        // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
+        return this.add({
+          kind: "exchange",
+          item: { kind: "user", text: event.text, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
+        });
+      case "message_waiting":
+      case "input_handled":
+        return this.line("meta", cliLine(event));
       case "failure":
         return this.line("failure", cliLine(event));
       case "turn_ended":
         this.busy.value = false;
+        // Messages a failed turn never took come back too.
+        if (event.returned) this.giveBack(event.returned);
         return;
       case "handoff_drafting":
         this.busy.value = true;
@@ -227,7 +265,21 @@ export class LiveSession {
       case "auto_continue_stopped":
         // Beside the Handoff's panel, which waits for the developer.
         return this.line("warning", event.text);
+      case "dialog_asked": {
+        const { type: _type, cli: _cli, ...dialog } = event;
+        this.dialogs.value = [...this.dialogs.value.filter((d) => d.dialogId !== dialog.dialogId), dialog];
+        return;
+      }
+      case "dialog_answered": {
+        this.dialogs.value = this.dialogs.value.filter((d) => d.dialogId !== event.dialogId);
+        const { type: _type, cli: _cli, dialogId: _id, kind, ...rest } = event;
+        return this.add({ kind: "exchange", item: { kind: "dialog", dialog: kind, ...rest } });
+      }
+      case "notified":
+        this.toast(event);
+        return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
       case "session_ended":
+        this.dialogs.value = [];
         this.ended.value = event.reason;
         return this.line("meta", `session ended (${event.reason})`);
     }
@@ -250,6 +302,13 @@ export class LiveSession {
     return (await api(`${this.base}/files?prefix=${encodeURIComponent(prefix)}`, { signal })).files;
   }
 
+  /** Queued messages handed back: added to the composer's text, oldest first, after what is there. */
+  private giveBack(items: QueuedMessage[]): void {
+    if (items.length === 0) return;
+    this.queue.value = [];
+    this.draft.value = [this.draft.value.trim(), ...items.map((item) => item.text)].filter(Boolean).join("\n\n");
+  }
+
   /** A message or command sent: the newest in `history`, and any walk back through it ends. */
   private remember(text: string): void {
     this.history.value = [...this.history.value, text];
@@ -259,10 +318,12 @@ export class LiveSession {
   /**
    * What Enter (or Send) does with the draft: a slash command the core offers
    * is run; `/word` naming none is refused and kept in the composer; anything
-   * else is sent as a message. While a turn runs nothing goes, except a
-   * command that may run meanwhile (`/end`): the draft waits.
+   * else is sent as a message. While a turn runs a message is queued for it
+   * (ticket 05): a steer, or with `followUp` (Ctrl+Enter) a follow-up; a
+   * command waits unless it may run meanwhile (`/end`). With no turn running,
+   * `followUp` changes nothing: the message is sent.
    */
-  async submit(): Promise<void> {
+  async submit(followUp = false): Promise<void> {
     const text = this.draft.value.trim();
     if (!text) return;
     const typed = commandIn(text);
@@ -277,8 +338,60 @@ export class LiveSession {
       if (this.busy.value && !command.whileBusy) return;
       return this.runCommand(command, typed.argument);
     }
-    if (this.busy.value) return;
+    if (this.busy.value) return this.enqueue(followUp ? "followUp" : "steer");
     return this.send();
+  }
+
+  /**
+   * Queue the draft for the running turn (`POST /api/sessions/:id/queue`); its
+   * chip comes with the stream's `queue_changed`. Refused because the turn
+   * ended meanwhile, it is sent as a message instead.
+   */
+  async enqueue(kind: QueuedMessage["kind"]): Promise<void> {
+    const text = this.draft.value.trim();
+    if (!text) return;
+    this.problem.value = undefined;
+    try {
+      await post(`${this.base}/queue`, { text, kind });
+      batch(() => {
+        this.remember(text);
+        this.draft.value = "";
+      });
+    } catch (error) {
+      // The turn stopped taking messages as it ended: the text goes as a message once it has.
+      if (this.busy.value && messageOf(error).startsWith("no turn is running")) await this.turnOver();
+      if (!this.busy.value) return this.send();
+      this.say(error);
+    }
+  }
+
+  /** Resolves once no turn runs (`turn_ended` has come). */
+  private turnOver(): Promise<void> {
+    return new Promise((resolve) => {
+      const stop = this.busy.subscribe((busy) => {
+        if (busy) return;
+        queueMicrotask(() => stop());
+        resolve();
+      });
+    });
+  }
+
+  /** Change a queued message's text (`PUT .../queue/:id`). A message taken meanwhile is told as a problem. */
+  async editQueued(id: string, text: string): Promise<void> {
+    try {
+      await api(`${this.base}/queue/${encodeURIComponent(id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    } catch (error) {
+      this.say(error);
+    }
+  }
+
+  /** Take a queued message out (`DELETE .../queue/:id`). */
+  async removeQueued(id: string): Promise<void> {
+    try {
+      await api(`${this.base}/queue/${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch (error) {
+      this.say(error);
+    }
   }
 
   /**
@@ -288,9 +401,15 @@ export class LiveSession {
    */
   async runCommand(command: SlashCommand, argument?: string): Promise<void> {
     const text = this.draft.value.trim();
+    // A skill (ticket 06) is the developer's message: shown as typed before it goes, as Send shows one.
+    const mine: LiveEntry | undefined = command.sendsMessage ? { kind: "exchange", item: { kind: "user", text } } : undefined;
     batch(() => {
       this.problem.value = undefined;
       if (command.startsTurn) this.busy.value = true;
+      if (mine) {
+        this.reply = undefined;
+        this.add(mine);
+      }
     });
     try {
       await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
@@ -300,6 +419,7 @@ export class LiveSession {
       });
     } catch (error) {
       batch(() => {
+        if (mine) this.remove((entry) => entry === mine);
         if (command.startsTurn) this.busy.value = false;
         this.say(error);
       });
@@ -344,6 +464,28 @@ export class LiveSession {
       this.say(error);
       return messageOf(error);
     }
+  }
+
+  /** Answer an extension's dialog; undefined answers none (Cancel). Returns why the core refused, if it did. */
+  async answerDialog(dialogId: string, answer: DialogAnswer): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/dialogs/${encodeURIComponent(dialogId)}`, answer === undefined ? {} : { answer });
+      return undefined;
+    } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  /** Show a notification for a while: an error stays until clicked. */
+  private toast(event: Omit<Toast, "id">): void {
+    const toast: Toast = { id: nextToast++, by: event.by, message: event.message, level: event.level };
+    this.toasts.value = [...this.toasts.value, toast];
+    if (event.level !== "error") setTimeout(() => this.dismissToast(toast.id), TOAST_MS);
+  }
+
+  /** Take a notification away: clicked, or its time is up. */
+  dismissToast(id: number): void {
+    this.toasts.value = this.toasts.value.filter((toast) => toast.id !== id);
   }
 
   async interrupt(): Promise<void> {

@@ -3,7 +3,8 @@
  * conversation. Its tabs are the existing views: Cost (the per-turn table),
  * Context (the context usage report), Inspector (the requests, each taken
  * apart in place) and Handoff (the session's Handoff, to start or as
- * started). Each view reloads when the session changes (a turn ends, a
+ * started), and Proposals (ticket 10: every ended session's Improvement
+ * Proposals waiting for a decision, open or not). Each view reloads when the session changes (a turn ends, a
  * prompt is asked, it ends), from the session list's stream.
  */
 import { useSignal } from "@preact/signals";
@@ -19,6 +20,7 @@ import { InspectorScreen, RequestsSection, requestsPath } from "../views/inspect
 import { CostTable } from "../views/session.tsx";
 import { Link, LoadFailure, Notes, useLoad } from "./common.tsx";
 import { HandoffPanel, HandoffStarted } from "./handoff.tsx";
+import { ProposalsPanel } from "./proposals.tsx";
 
 export function Drawer() {
   const id = currentSessionId.value;
@@ -34,7 +36,9 @@ export function Drawer() {
         ))}
       </div>
       <div role="tabpanel" class="drawer-panel">
-        {id === undefined ? (
+        {tab === "proposals" ? (
+          <ProposalsPanel key={`proposals ${version}`} />
+        ) : id === undefined ? (
           <p class="muted">Open a session to see its cost, context, requests and Handoff here.</p>
         ) : (
           <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />

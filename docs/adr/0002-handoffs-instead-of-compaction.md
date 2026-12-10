@@ -11,3 +11,18 @@ When a session nears a configurable share of the model's context window, Quarter
 ## Consequences
 
 There is no "keep going in the same session forever" path, by design. The new session waits for the user by default; auto-continue is an opt-in setting. Stage boundaries in spec-driven work and briefs for workers reuse the same handoff mechanism.
+
+## Amendment (2026-12-09, milestone five)
+
+**Memory complements the Handoff; it does not replace it.** Milestone five adds Memory (ADR-0015). The question was raised whether a session could simply "compact into memory" instead of writing a Handoff. Rejected. Every agent memory system surveyed keeps working state apart from long-term memory, as `.scratch/extensible/memory-research.md` records: Letta's scratchpad versus its archive, mem0's run scope versus user scope, Codex waiting until a chat is idle. Work-in-progress state belongs to one task, must be read whole and in order, goes stale within hours, and must not be lost to a ranking miss. Top-k recall can promise none of that, and stale "currently doing X" facts would pollute later searches.
+
+So the Handoff stays the working state. Three things change:
+
+1. A session that ends by Handoff drafts the Handoff and the retrospective's Improvement Proposals in the same last turn, so it pays for one cached turn instead of two.
+2. The Handoff may refer to memories by id instead of repeating lasting facts.
+3. Handoffs are indexed as their own searchable kind, never recalled automatically.
+
+**The default threshold moves to 40% and auto-continue is on.** The aim is to stay in the model's best range. Working "in one session as long as I want" means working along a Session Chain:
+- Handoffs come at 40% of the context window, with `handoff.contextShare` 0.4.
+- Auto-continue is on, with a run limit of 10.
+- The Handoff carries the working state, memory the lasting facts, and the task list crosses the Handoff.

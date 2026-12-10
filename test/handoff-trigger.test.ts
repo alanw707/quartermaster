@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
@@ -33,16 +33,21 @@ afterEach(async () => {
   box.cleanup();
 });
 
-const writeConfig = (config: unknown) => writeFileSync(join(box.home, "config.json"), JSON.stringify(config));
+const writeConfig = (config: unknown) => {
+  mkdirSync(box.home, { recursive: true });
+  writeFileSync(join(box.home, "config.json"), JSON.stringify(config));
+};
 const ofType = (events: SessionEvent[], type: string) => events.filter((e) => e.type === type) as any[];
 const isDrafting = (request: { json: unknown }) => JSON.stringify(request.json).includes("Write a Handoff");
 
-test("past the default share of 80%, the Handoff is drafted after the turn that passes it, and not before", async () => {
+test("past the default share of 40%, the Handoff is drafted after the turn that passes it, and not before", async () => {
+  // Pinned: the default auto-continue would start a new session; this test is about the share alone.
+  writeConfig({ handoff: { autoContinue: false } });
   fake.script(
-    // 101,000 of 200,000 is 50.5%: under.
-    { chunks: ["A."], usage: { input: 100_000, output: 1000 } },
-    // 170,000 is 85.0%: past.
-    { chunks: ["B."], usage: { input: 9000, output: 1000, cacheRead: 160_000 } },
+    // 61,000 of 200,000 is 30.5%: under.
+    { chunks: ["A."], usage: { input: 60_000, output: 1000 } },
+    // 90,000 is 45.0%: past.
+    { chunks: ["B."], usage: { input: 9000, output: 1000, cacheRead: 80_000 } },
     { chunks: [HANDOFF] },
   );
 
@@ -54,7 +59,7 @@ test("past the default share of 80%, the Handoff is drafted after the turn that 
   expect(isDrafting(fake.requests[1]!)).toBe(false);
   expect(isDrafting(fake.requests[2]!)).toBe(true);
   expect(result.stderr).toContain(
-    "qm: turn 2 context is 170,000 of 200,000 tokens (85.0%), at or past handoff.contextShare of 80%: drafting a Handoff.\n",
+    "qm: turn 2 context is 90,000 of 200,000 tokens (45.0%), at or past handoff.contextShare of 40%: drafting a Handoff.\n",
   );
   // Said once, after turn 2's usage lines.
   expect(result.stderr.split(TRIGGERED)).toHaveLength(2);
@@ -69,8 +74,32 @@ test("past the default share of 80%, the Handoff is drafted after the turn that 
   expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "handoff" });
 });
 
+test("the smart-zone defaults: with no config, a session hands off at 40% and carries on in a new session at once, 1 of 10", async () => {
+  fake.script(
+    // 82,000 of 200,000 is 41.0%: past the default share.
+    { chunks: ["A."], usage: { input: 81_000, output: 1000 } },
+    { chunks: [HANDOFF] },
+    // The new session's first turn, the Handoff alone, under the share.
+    { chunks: ["Carrying on."], usage: { input: 1000, output: 100 } },
+  );
+
+  // Only "one" is typed: the new session starts without a question.
+  const result = await box.run(RUN, "one\n", env);
+
+  expect(result.code).toBe(0);
+  expect(fake.requests).toHaveLength(3);
+  expect(isDrafting(fake.requests[1]!)).toBe(true);
+  expect(JSON.stringify(fake.requests[2]!.json)).toContain("Rename the widget.");
+  expect(result.stderr).toContain("at or past handoff.contextShare of 40%: drafting a Handoff.");
+  expect(result.stderr).toContain("qm: auto-continue: starting a new session from the Handoff (1 of 10 in a row).");
+  expect(box.records()).toHaveLength(2);
+  const started = box.records().find((events) => events[1]?.type === "started_from")!;
+  expect(started[1]).toMatchObject({ type: "started_from", autoContinueCount: 1 });
+  expect(started[0]).toMatchObject({ settings: { handoff: { contextShare: 0.4, autoContinue: true, autoContinueLimit: 10 } } });
+});
+
 test("a share exactly at the setting triggers the Handoff", async () => {
-  writeConfig({ handoff: { contextShare: 0.5 } });
+  writeConfig({ handoff: { contextShare: 0.5, autoContinue: false } });
   // 100,000 of 200,000 is 50.0%.
   fake.script({ chunks: ["A."], usage: { input: 99_000, output: 1000 } }, { chunks: [HANDOFF] });
 
@@ -83,9 +112,10 @@ test("a share exactly at the setting triggers the Handoff", async () => {
 });
 
 test("the check waits for the turn to end: a request inside the turn past the share does not trigger it", async () => {
+  writeConfig({ handoff: { autoContinue: false } });
   writeFileSync(join(box.work, "widget.ts"), "export const widget = 1;\n");
   fake.script(
-    // The turn's first request is already past 80%, but the turn goes on with a tool call.
+    // The turn's first request is already past the default 40% (85%), but the turn goes on with a tool call.
     { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "widget.ts" } }, usage: { input: 170_000, output: 100 } },
     { chunks: ["Read it."], usage: { input: 1000, output: 100, cacheRead: 170_000 } },
     { chunks: [HANDOFF] },
@@ -105,7 +135,7 @@ test("the check waits for the turn to end: a request inside the turn past the sh
 });
 
 test("the context warning keeps its own share: warned at 70%, handed off at 85%", async () => {
-  writeConfig({ warnings: { contextShare: 0.7 }, handoff: { contextShare: 0.85 } });
+  writeConfig({ warnings: { contextShare: 0.7 }, handoff: { contextShare: 0.85, autoContinue: false } });
   fake.script(
     // 151,000 is 75.5%: warned, not handed off.
     { chunks: ["A."], usage: { input: 150_000, output: 1000 } },

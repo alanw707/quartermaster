@@ -23,18 +23,7 @@ import { App } from "./app.tsx";
 import { go } from "./state/route.ts";
 import { followSessionList } from "./state/session-list.ts";
 
-/** The header's links, in index.html. */
-function onClick(id: string, action: () => void): void {
-  document.getElementById(id)!.addEventListener("click", (event) => {
-    event.preventDefault();
-    action();
-  });
-}
-
-onClick("home", () => go({ view: "sessions" }));
-onClick("new-session", () => go({ view: "new" }));
-onClick("suggestions-link", () => go({ view: "suggestions" }));
-
+// The wordmark, New session and the other places (Suggestions, Providers, Settings) are in the sidebar.
 render(<App />, document.getElementById("app")!);
 
 if (takeToken()) {

@@ -125,10 +125,10 @@ test("a response with no usage is counted locally and every figure from it is ma
   const cost = (input * 3 + output * 15) / 1_000_000;
   const context = input + output;
   expect(result.code).toBe(0);
-  expect(result.stderr).toContain(`turn 1 tokens: ${input} input, ${output} output, 0 cached-read, 0 cache-write (counted locally)\n`);
+  expect(result.stderr).toContain(`turn 1 tokens: ${input.toLocaleString("en-US")} input, ${output} output, 0 cached-read, 0 cache-write (counted locally)\n`);
   expect(result.stderr).toContain(`turn 1 cost: $${cost.toFixed(6)} (anthropic, USD, counted locally)\n`);
   expect(result.stderr).toContain(`session cost: $${cost.toFixed(6)} (anthropic, USD, counted locally) over 1 turn\n`);
-  expect(result.stderr).toContain(`context: ${context} of 200,000 tokens (${(context / 2000).toFixed(1)}%, counted locally)\n`);
+  expect(result.stderr).toContain(`context: ${context.toLocaleString("en-US")} of 200,000 tokens (${(context / 2000).toFixed(1)}%, counted locally)\n`);
 
   // The second turn has real usage, so only the session total stays marked.
   expect(result.stderr).toContain("turn 2 tokens: 2,000 input, 120 output, 0 cached-read, 0 cache-write\n");

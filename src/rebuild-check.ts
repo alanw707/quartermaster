@@ -1,0 +1,275 @@
+import type { SessionEvent } from "./record.ts";
+import { rebuildRequest, requestEvents } from "./requests.ts";
+
+/**
+ * The per-message rebuild check (milestone five, ticket 03; ADR-0013).
+ *
+ * The hash check (requests.ts) proves a request's bytes are in the record.
+ * This proves the record *explains* them: the request's messages, rebuilt
+ * from the record's message events alone (`user_message`, `assistant_message`
+ * and `tool_result`, in order, before the request), equal the messages sent,
+ * one by one. A hook that rewrote the conversation before a request would
+ * pass the first and fail this.
+ *
+ * Each side is read as a sequence of pieces: user text, reply text, a tool
+ * call (name and arguments), a tool result (its text). That makes one
+ * comparison serve every wire format, which group the same pieces in
+ * different messages (Anthropic sends a turn's tool results in one user
+ * message, chat completions one `tool` message each, responses one item
+ * each). The record side follows the two rules Pi applies to every wire
+ * before sending (its `transformMessages`): a reply that ended in an error or
+ * was aborted is never sent again, and a tool call left without a result is
+ * answered "No result provided".
+ *
+ * Left out of the comparison: the system prompt and tool definitions (fixed
+ * at `session_start` and checked by the hash), images, and the model's
+ * reasoning, which a wire may carry encrypted or not at all. Reasoning sent
+ * back as plain text is matched to the recorded thinking.
+ */
+
+type Json = any;
+
+type Piece =
+  | { kind: "user"; text: string }
+  | { kind: "reply"; text: string }
+  | { kind: "thinking"; text: string }
+  | { kind: "call"; name: string; arguments: string }
+  | { kind: "result"; text: string };
+
+/** A piece of the record, with the event it came from. */
+type RecordPiece = Piece & { seq: number; type: string };
+/** A piece of the request, with the position of its message among the request's messages (from 0, system messages not counted). */
+type SentPiece = Piece & { message: number };
+
+/** One of the request's messages, with the record events it was rebuilt from (their `seq`), in order. */
+export type ExplainedMessage = {
+  /** Position in the body's `messages` (or `input`) array, from 0, system messages included. */
+  position: number;
+  events: number[];
+};
+
+export type MessageCheck = { ok: true; messages: ExplainedMessage[] } | { ok: false; reason: string };
+
+/** A request of a record that does not pass: its number and why. */
+export type CheckFailure = { index: number; reason: string };
+
+const isObject = (value: Json): value is Record<string, Json> => typeof value === "object" && value !== null && !Array.isArray(value);
+const blank = (text: string) => text.trim().length === 0;
+
+/** JSON with object keys sorted, so arguments sent as a string and as an object compare equal. */
+function canonical(value: Json): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isObject(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value ?? {});
+}
+
+/** Arguments as the wire carries them: an object, or (chat completions, responses) its JSON text. */
+function argumentsOf(value: Json): string {
+  if (typeof value !== "string") return canonical(value);
+  try {
+    return canonical(JSON.parse(value));
+  } catch {
+    return JSON.stringify(value);
+  }
+}
+
+/** The text of content that is a string or a list of parts; parts that are not text (images) are left out. */
+function textOf(content: Json): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part) => isObject(part) && typeof part.text === "string" && ["text", "input_text", "output_text"].includes(part.type))
+    .map((part) => part.text)
+    .join("\n");
+}
+
+/** The record's message events before `seq`, as the pieces Pi sends for them. */
+function recordPieces(events: readonly SessionEvent[], before: number): RecordPiece[] {
+  const pieces: RecordPiece[] = [];
+  // Pi's second pass: a tool call with no result by the next reply or user message is answered for it.
+  let pending: { id: string; seq: number }[] = [];
+  const answered = new Set<string>();
+  const settle = () => {
+    for (const call of pending) {
+      if (!answered.has(call.id)) pieces.push({ kind: "result", text: "No result provided", seq: call.seq, type: "assistant_message" });
+    }
+    pending = [];
+    answered.clear();
+  };
+  for (const event of events) {
+    if (event.seq >= before) break;
+    const message = event.message as Json;
+    if (!isObject(message)) continue;
+    const at = { seq: event.seq, type: event.type };
+    if (event.type === "user_message") {
+      settle();
+      const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+      for (const part of Array.isArray(parts) ? parts : []) {
+        if (part?.type === "text" && !blank(part.text)) pieces.push({ kind: "user", text: part.text, ...at });
+      }
+    } else if (event.type === "assistant_message") {
+      settle();
+      // A reply that failed or was cut off is never sent again.
+      if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+      for (const part of Array.isArray(message.content) ? message.content : []) {
+        if (part?.type === "text" && !blank(part.text)) pieces.push({ kind: "reply", text: part.text, ...at });
+        else if (part?.type === "thinking" && typeof part.thinking === "string" && !blank(part.thinking)) pieces.push({ kind: "thinking", text: part.thinking, ...at });
+        else if (part?.type === "toolCall") {
+          pieces.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at });
+          pending.push({ id: String(part.id), seq: event.seq });
+        }
+      }
+    } else if (event.type === "tool_result") {
+      answered.add(String(message.toolCallId));
+      pieces.push({ kind: "result", text: textOf(message.content), ...at });
+    }
+  }
+  settle();
+  return pieces;
+}
+
+/** A request body's messages (`messages`, or responses' `input`), each with its position. */
+function sentMessages(body: Json): { item: Json; position: number }[] {
+  const items: Json[] = Array.isArray(body?.input) ? body.input : Array.isArray(body?.messages) ? body.messages : [];
+  return items.map((item, position) => ({ item, position })).filter(({ item }) => !(isObject(item) && (item.role === "system" || item.role === "developer")));
+}
+
+/** The pieces of one message as sent, in any of the wire formats. */
+function piecesOfItem(item: Json): Piece[] {
+  if (!isObject(item)) return [];
+  const pieces: Piece[] = [];
+  const text = (kind: "user" | "reply", value: string) => {
+    if (!blank(value)) pieces.push({ kind, text: value });
+  };
+  // Responses items.
+  if (item.type === "function_call") return [{ kind: "call", name: String(item.name), arguments: argumentsOf(item.arguments) }];
+  if (item.type === "function_call_output") return [{ kind: "result", text: textOf(item.output) }];
+  if (item.type === "reasoning") return [];
+  // Chat completions' tool result.
+  if (item.role === "tool") return [{ kind: "result", text: textOf(item.content) }];
+  const kind = item.role === "assistant" ? "reply" : "user";
+  if (typeof item.content === "string") text(kind, item.content);
+  for (const part of Array.isArray(item.content) ? item.content : []) {
+    if (!isObject(part)) continue;
+    if (["text", "input_text", "output_text"].includes(part.type) && typeof part.text === "string") text(kind, part.text);
+    else if (part.type === "tool_use") pieces.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.input ?? {}) });
+    else if (part.type === "tool_result") pieces.push({ kind: "result", text: textOf(part.content) });
+    else if (part.type === "thinking" && typeof part.thinking === "string" && !blank(part.thinking)) pieces.push({ kind: "thinking", text: part.thinking });
+  }
+  // Chat completions' tool calls.
+  for (const call of Array.isArray(item.tool_calls) ? item.tool_calls : []) {
+    pieces.push({ kind: "call", name: String(call?.function?.name), arguments: argumentsOf(call?.function?.arguments) });
+  }
+  return pieces;
+}
+
+const DESCRIBE: Record<Piece["kind"], string> = {
+  user: "user text",
+  reply: "reply text",
+  thinking: "reasoning",
+  call: "a tool call",
+  result: "a tool result",
+};
+
+/** Placeholders a wire sends for a tool result with no text. */
+const EMPTY_RESULT = new Set(["", "(see attached image)", "(no output)"]);
+
+function same(a: Piece, b: Piece): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "call" && b.kind === "call") return a.name === b.name && a.arguments === b.arguments;
+  if (a.kind === "result" && b.kind === "result") return a.text === b.text || (a.text === "" && EMPTY_RESULT.has(b.text));
+  return (a as { text: string }).text === (b as { text: string }).text;
+}
+
+/**
+ * Check request `index` (from 1): its messages, rebuilt from the record's
+ * message events alone, equal the messages it sent, one by one. The request
+ * must first rebuild to its hash; one that does not fails here too.
+ */
+export function checkMessages(events: readonly SessionEvent[], index: number): MessageCheck {
+  const request = requestEvents(events as SessionEvent[]).find((event) => event.index === index);
+  if (!request) return { ok: false, reason: `the record has no request ${index}` };
+  const rebuilt = rebuildRequest(events as SessionEvent[], index);
+  if (!rebuilt.ok) return { ok: false, reason: `the request does not rebuild to its hash, so its messages cannot be checked (${rebuilt.reason})` };
+  let body: Json;
+  try {
+    body = JSON.parse(new TextDecoder().decode(rebuilt.bytes));
+  } catch {
+    return { ok: false, reason: "the request body is not JSON, so its messages cannot be checked" };
+  }
+
+  const recorded = recordPieces(events, request.seq);
+  const messages = sentMessages(body);
+  const sent: SentPiece[] = messages.flatMap(({ item }, message) => piecesOfItem(item).map((piece) => ({ ...piece, message })));
+  const explained = messages.map(({ position }) => ({ position, events: [] as number[] }));
+  const explain = (piece: SentPiece, by: RecordPiece) => {
+    const seqs = explained[piece.message]!.events;
+    if (!seqs.includes(by.seq)) seqs.push(by.seq);
+  };
+  const name = (piece: RecordPiece) => `the record's ${piece.type} (seq ${piece.seq})`;
+  const where = (piece: SentPiece) => `request message ${piece.message + 1}`;
+
+  let r = 0;
+  let s = 0;
+  while (r < recorded.length || s < sent.length) {
+    const want = recorded[r];
+    const got = sent[s];
+    // Reasoning is the model's own: sent as recorded, as plain text, or not at all.
+    if (want?.kind === "thinking") {
+      if (got && (got.kind === "thinking" || got.kind === "reply") && got.text === want.text) {
+        explain(got, want);
+        s++;
+      }
+      r++;
+      continue;
+    }
+    if (got?.kind === "thinking") {
+      s++;
+      continue;
+    }
+    if (want && got && same(want, got)) {
+      explain(got, want);
+      r++;
+      s++;
+      continue;
+    }
+    if (!got) return { ok: false, reason: `${name(want!)} holds ${DESCRIBE[want!.kind]} that the request does not send` };
+    if (!want) return { ok: false, reason: `${where(got)} holds ${DESCRIBE[got.kind]} the record does not have` };
+    return {
+      ok: false,
+      reason: `${where(got)} does not follow from the record: it holds ${DESCRIBE[got.kind]} where ${name(want)} holds ${DESCRIBE[want.kind]}${
+        want.kind === got.kind ? " that differs" : ""
+      }`,
+    };
+  }
+  // A message with nothing left after reasoning is set aside (a responses `reasoning` item) needs no event.
+  return { ok: true, messages: explained };
+}
+
+/** Every request of a record that fails the hash check or the rebuild check, in order; empty when all pass. */
+export function checkRecord(events: readonly SessionEvent[]): CheckFailure[] {
+  const failures: CheckFailure[] = [];
+  for (const request of requestEvents(events as SessionEvent[])) {
+    const index = Number(request.index);
+    // Requests the provider never got a body for (`encoding: "none"`) have nothing to check.
+    if (request.encoding === "none") continue;
+    const checked = checkMessages(events, index);
+    if (!checked.ok) failures.push({ index, reason: checked.reason });
+  }
+  return failures;
+}
+
+/** The statement `qm request` prints when a request passes the rebuild check. */
+export function rebuiltStatement(index: number, count: number): string {
+  return `Rebuilt: each of request ${index}'s ${count} message${count === 1 ? "" : "s"} follows from the record's message events, one by one.`;
+}
+
+/** The line `qm request` prints when a request fails the rebuild check, without its `qm: ` prefix. */
+export function rebuildFailedStatement(index: number, sessionId: string, reason: string): string {
+  return `REBUILD CHECK FAILED for request ${index} of session ${sessionId}: ${reason}.`;
+}

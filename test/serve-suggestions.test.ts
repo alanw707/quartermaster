@@ -129,6 +129,8 @@ test("tool results over half of the last turn's context get a suggestion; a smal
 
 test("context above the configured warning share gets a suggestion to lower handoff.contextShare, naming its value; context below it does not", async () => {
   // claude-3-haiku-20240307's limit is 200,000 tokens; the default warning share is 80%.
+  // The Handoff share is pinned at 80%, with auto-continue off: the defaults are 40% and on since milestone five (ticket 10).
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ handoff: { contextShare: 0.8, autoContinue: false } }));
   fake.script({ chunks: ["Full."], usage: { input: 170000, output: 20 } });
   const full = await session(CHEAPEST, "fill\n");
   fake.script({ chunks: ["Roomy."], usage: { input: 150000, output: 20 } });

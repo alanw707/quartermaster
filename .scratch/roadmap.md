@@ -53,14 +53,21 @@ Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10), merged into ma
 
 ## Milestone five: Extensible
 
-- An extension API shaped like a subset of Pi's:
-  - A default-exported factory loaded without a build step from `~/.quartermaster/extensions/` and `.quartermaster/extensions/`.
-  - `registerTool`, `registerCommand`, and `on(...)` events.
-  - Simple dialogs (`confirm`, `select`, `input`, `notify`) shown by the app.
-- A new ADR: **an extension never changes what the model sees without it going into the record.**
-- Skills in the Agent Skills format (`SKILL.md`), from `~/.quartermaster/skills/` and `.agents/skills/`. Prompt templates as slash commands, in Pi's format.
-- Typing while the agent works: Enter steers (delivered after the current tool call), Ctrl+Enter queues a follow-up. `pi-agent-core` already has both queues.
-- Two proof extensions: plan mode, and an MCP bridge.
+Spec: `.scratch/extensible/spec.md`; tickets in `.scratch/extensible/issues/`. Status: spec approved (2026-12-09), not started. Decided in a grilling session; the paper trail is `.scratch/extensible/grilling.md`.
+
+- **The central rule (ADR-0013):** an extension changes what the model sees only by appending to the record. Each request's messages rebuild from the recorded events, one by one.
+- **Extensions:**
+  - Loaded with no build step from `~/.quartermaster/extensions/` and `.quartermaster/extensions/`.
+  - The API: `registerTool`, `registerCommand`, `on(...)` events, `sendMessage`, and dialogs (`confirm`, `select`, `input`, `notify`) shown by the app.
+- **Skills** in the Agent Skills format, which are also slash commands (`/name args`, Pi's argument syntax). There are no separate prompt templates.
+- **Tools behind a lookup (ADR-0014):** `tool_search` and `use_tool`. MCP servers start only when used.
+- **Typing while the agent works:** Enter steers, delivered after the current batch of tool calls; Ctrl+Enter queues a follow-up.
+- **Three built-in extensions:**
+  - the task list: always plan first, replacing plan mode;
+  - the retrospective, with Improvement Proposals;
+  - the MCP bridge.
+- **Memory (ADR-0015):** one file per memory, a derived SQLite FTS5 index, a memory index in the system prompt, automatic recall before each message, and `memory_search`/`memory_get`.
+- **The smart zone:** Handoffs at 40% of the context window, with auto-continue on. The Handoff carries the working state, and memory the lasting facts (ADR-0002, amended).
 
 ## Milestone six: Chief and workers
 
@@ -79,12 +86,12 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 ## Kept as they are
 
 - One model per session; switching goes through a Handoff (ADR-0008).
-- No compaction; Handoffs instead (ADR-0002).
+- No compaction; Handoffs instead (ADR-0002). Memory complements the Handoff, never replaces it.
 - Windows only.
 
 ## Later
 
-Images in messages, macOS and Linux, code signing and an auto-updater, the SQLite index and search. (Memory and improvement proposals moved into milestone five's spec; chief and workers became milestone six.)
+Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory. (Chief and workers became milestone six. Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
 ## How it is built
 

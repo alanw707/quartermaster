@@ -20,8 +20,15 @@ export function TabBar() {
           <Tab session={session} selected={session.id === shown} />
         ))}
       </div>
-      <button type="button" id="drawer-toggle" aria-expanded={drawerOpen.value} aria-controls="drawer" onClick={() => (drawerOpen.value = !drawerOpen.value)}>
-        Drawer
+      <button
+        type="button"
+        id="drawer-toggle"
+        aria-expanded={drawerOpen.value}
+        aria-controls="drawer"
+        title="Cost, context, requests and Handoff"
+        onClick={() => (drawerOpen.value = !drawerOpen.value)}
+      >
+        Details
       </button>
     </div>
   );
@@ -32,8 +39,10 @@ function Tab({ session, selected }: { session: LiveSession; selected: boolean })
   const entry = entryOf(session.id);
   const ended = session.endReason;
   const state = ended !== undefined ? `ended (${ended})` : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
+  // The status dot's colour, as the sidebar shows it.
+  const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : session.busy.value ? "busy" : "idle";
   return (
-    <span class={`tab${selected ? " current" : ""}`} data-session={session.id}>
+    <span class={`tab${selected ? " current" : ""}`} data-session={session.id} data-state={dot}>
       <button type="button" role="tab" aria-selected={selected} title={`${session.id}\n${s.cwd ?? "?"}`} onClick={() => go({ view: "live", id: session.id })}>
         <span class="model">{s.model ?? "?"}</span> <span class="status">{state}</span>
       </button>

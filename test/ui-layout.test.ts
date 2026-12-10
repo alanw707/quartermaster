@@ -228,7 +228,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await page.goto(core.open);
 
   // With no session shown, the drawer says what it is for.
-  await page.getByRole("button", { name: "Drawer" }).click();
+  await page.getByRole("button", { name: "Details" }).click();
   const drawer = page.locator("#drawer");
   await drawer.getByText("Open a session").waitFor();
 
@@ -253,7 +253,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await drawer.getByText("No Handoff in this session yet.").waitFor();
 
   // Toggled away, and the middle pane is untouched.
-  await page.getByRole("button", { name: "Drawer" }).click();
+  await page.getByRole("button", { name: "Details" }).click();
   expect(await page.locator("#drawer").count()).toBe(0);
   expect(await page.locator("#exchange").textContent()).toContain("Read it.");
 }, 30_000);
@@ -374,3 +374,19 @@ async function startByApiIn(folder: string): Promise<string> {
   expect(response.status).toBe(201);
   return ((await response.json()) as any).id;
 }
+
+test("a session's header lists the extensions it loaded (milestone five, ticket 01)", async () => {
+  const folder = join(box.work, "extended");
+  mkdirSync(join(folder, ".quartermaster", "extensions"), { recursive: true });
+  writeFileSync(
+    join(folder, ".quartermaster", "extensions", "noter.ts"),
+    'export default (qm: any) => qm.registerCommand("note", { description: "A note", run: () => "noted" });\n',
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const id = await startByApiIn(folder);
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByLabel("Message").waitFor();
+  expect(await page.locator("#extensions").textContent()).toBe("extensions: retro (builtin), tasks (builtin), noter (project)");
+  expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/extensions/noter.ts");
+}, 30_000);

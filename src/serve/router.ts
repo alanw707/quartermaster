@@ -53,6 +53,14 @@ export class Router {
     return this.add("POST", pattern, handler);
   }
 
+  put(pattern: string, handler: Handler): this {
+    return this.add("PUT", pattern, handler);
+  }
+
+  delete(pattern: string, handler: Handler): this {
+    return this.add("DELETE", pattern, handler);
+  }
+
   /** The route's response, or undefined when no route has this path. A known path with another method is 405. */
   async handle(request: Request, url: URL): Promise<Response | undefined> {
     const parts = url.pathname.split("/").filter(Boolean);

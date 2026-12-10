@@ -15,7 +15,7 @@ npm install -g @alanw707/quartermaster    # keep it: adds `quartermaster` (the a
 
 Nothing else is needed: no Rust, Bun or build tools. Then sign in from the app's **Providers** view, or with `qm login <provider>` (see [Providers and login](#providers-and-login)).
 
-- **Update:** close the app, then `npm install -g @alanw707/quartermaster@latest`.
+- **Update:** a global npm install updates itself. When a new version is out, the app shows **Restart to update**, which never interrupts a running session unasked. From a terminal, run `qm update`. See [Update](docs/install.md#update).
 - **Uninstall:** `npm uninstall -g @alanw707/quartermaster`. Your sessions and logins stay in `%USERPROFILE%\.quartermaster`; delete that folder to remove them too.
 - **Without npm:** the installer and a portable zip are on the [Releases page](https://github.com/alanw707/quartermaster/releases).
 
@@ -61,17 +61,25 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 ```json
 { "provider": "anthropic", "model": "claude-sonnet-4-5", "permissionLevel": "ask",
   "shell": "powershell",
-  "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true },
+  "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true, "core": [], "lookup": [] },
   "search": { "gitignore": true },
   "warnings": { "turnCost": { "USD": 0.5, "credits": 50 }, "contextShare": 0.8 },
   "handoff": { "contextShare": 0.8, "autoContinue": false, "autoContinueLimit": 3 } }
 ```
 
-`qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission, and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
+`qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
 
 Every folder is trusted: a project's `.quartermaster/` files always apply, with no prompt. Their effect is recorded instead: each session's `session_start` lists the project files it used (`projectFiles`), and `qm run` prints a `Project files:` line when there are any.
 
 In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
+
+## Skills
+
+A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.
+
+- The model sees each skill as `- name: description (path)` in its system prompt (`{{skills}}` in `SYSTEM.md`) and reads the file when a task calls for it; `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
+- Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
+- `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
 
 ## Handoffs
 
@@ -105,7 +113,7 @@ From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML
 
 ## The desktop app
 
-The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
+The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. It also quits that way when the core prints `{"exit":"update"}`, after the developer chooses Restart to update (`src/serve/update-api.ts`). The Rust in `app/src-tauri/src/main.rs` does only that; everything else is the core and its page.
 
 **You do not need Rust to get the app.** To install it on another machine, follow [docs/install.md](docs/install.md). GitHub Actions builds it (`.github/workflows/app.yml`) on Windows runners that already have the Rust toolchain and the MSVC tools. Push a tag such as `v0.1.0` and the installer, a portable zip and `qm.exe` are published as a GitHub release, and the two npm packages are published to npm (see "Cutting a release" in [docs/install.md](docs/install.md)); or run the "App" workflow by hand from the Actions tab and download them from the run's `quartermaster-windows` artifact. Running the app needs neither Rust nor Bun.
 

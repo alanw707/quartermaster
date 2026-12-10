@@ -106,7 +106,7 @@ test("every request carries the same fixed tool set, before and after a tool is 
   expect(result.code).toBe(0);
   expect(fake.requests).toHaveLength(3);
   const sent = fake.requests.map((r) => JSON.stringify(r.json.tools));
-  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls"]);
+  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "tasks"]);
   expect(sent[1]).toBe(sent[0]!);
   expect(sent[2]).toBe(sent[0]!);
 
@@ -115,7 +115,7 @@ test("every request carries the same fixed tool set, before and after a tool is 
   expect(existsSync(join(box.work, "new.txt"))).toBe(true);
 
   const start = box.records()[0]![0] as any;
-  expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls"]);
+  expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "tasks"]);
   expect(start.tools[0].description).toBe(fake.requests[0]!.json.tools[0].description);
 });
 

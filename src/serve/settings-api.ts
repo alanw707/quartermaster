@@ -173,10 +173,10 @@ export function addSettingsRoutes(router: Router): void {
     return json(configView(cwd));
   });
 
-  router.get("/api/prompts/preview", ({ url }) => {
+  router.get("/api/prompts/preview", async ({ url }) => {
     const cwd = folderOf(url.searchParams.get("cwd"));
     if (cwd === undefined) throw new ApiError(400, "cwd is needed: the folder a new session would start in");
-    return json(previewPrompts(cwd));
+    return json(await previewPrompts(cwd));
   });
 
   router.post("/api/prompts/copy", async ({ request }) => {

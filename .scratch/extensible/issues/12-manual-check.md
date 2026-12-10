@@ -1,0 +1,23 @@
+# 12: Manual check against real providers, installed app clicked through
+
+**What to build:** nothing new. A check of the milestone in real use.
+
+- **Real Copilot and Codex sessions** with:
+  - a real extension written for the check (a tool, a command, a dialog);
+  - a real skill run as `/name args`, and one the model loads itself;
+  - a real MCP server (filesystem or GitHub) reached through the lookup, started lazily;
+  - steering and a follow-up during a long turn;
+  - the task list across a Handoff;
+  - a Session Chain at 40% with auto-continue;
+  - memory recall, `memory_search`, and a retrospective whose proposals are accepted.
+- **Records.** Every record from the check passes the hash check and the per-message rebuild check.
+- **The installed app.** Clicked through with Playwright attached to WebView2, as before: every new tab, chip, dialog and panel.
+- **Findings** are written in this ticket's Comments, with fixes or follow-up tickets.
+
+**Blocked by:** all
+
+**Status:** not started
+
+**Covers stories:** 52, and the milestone as a whole
+
+## Comments

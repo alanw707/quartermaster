@@ -32,20 +32,48 @@ A cost figure worked out from published per-token prices for usage that was not 
 _Avoid_: Estimated cost, equivalent cost
 
 **Skill**:
-A named set of written instructions that a session loads only when it is invoked. A skill advises the model; it cannot stop it doing anything.
-_Avoid_: Prompt, command, recipe
-
-**Mode**:
-A restriction the harness enforces on a session by limiting which tools it has, paired with a **Skill**. Plan mode is the read-only mode.
-_Avoid_: Profile, persona
+A named set of written instructions (a folder with `SKILL.md`, in the Agent Skills format) that a session loads only when it is invoked: by the model, which sees each skill's name and description in its system prompt, or by the developer as a slash command, `/name args`. A skill advises the model; it cannot stop it doing anything. A skill marked command-only is what other agents call a prompt template.
+_Avoid_: Prompt template, command file, recipe
 
 **Memory**:
-A size-capped set of short facts that outlives any one session. User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it.
+A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted.
 _Avoid_: Notes, knowledge base, context
 
+**Memory Recall**:
+A recorded note appended before a user's message, naming the few memories that best match it and that the session has not seen yet: each one's id, description and score, not its text.
+_Avoid_: RAG injection, context injection
+
+**Extension**:
+A TypeScript or JavaScript module, loaded when a session starts with no build step, that adds tools, slash commands, event handlers and dialogs. An extension changes what the model sees only by appending to the **Session Record** (ADR-0013).
+_Avoid_: Plugin, hook, add-on
+
+**Lookup**:
+The two tools, `tool_search` and `use_tool`, through which a session reaches every tool not sent in full, such as extension and MCP tools. A looked-up tool's schema reaches the model as a tool result.
+_Avoid_: Tool registry, deferred tools
+
+**MCP Catalogue**:
+What an MCP server offered when it last started (each tool's name, description, input schema and annotations), cached per server under `~/.quartermaster/mcp-catalogue/` with a hash of the server's config. The **Lookup** answers from it, so a server starts only when a tool of it is called, or when it has no catalogue for its config yet (ADR-0014).
+_Avoid_: Tool cache, manifest
+
+**Task List**:
+The model's breakdown of the work into steps (pending, in progress, done), kept through a tool, pinned in the app and carried across a **Handoff**.
+_Avoid_: Todo list, plan
+
+**Steer**:
+A message queued while a turn runs, delivered after the current batch of tool calls and before the next request; no call is skipped. Recorded only when delivered.
+_Avoid_: Interjection, injection
+
+**Follow-up**:
+A message queued while a turn runs, delivered when the agent would otherwise stop, so the turn goes on with it. Recorded only when delivered.
+_Avoid_: Next message, chained prompt
+
 **Improvement Proposal**:
-A change to **Memory** or to a **Skill** that the harness drafts from a finished session and that takes effect only after the user approves it.
+A change to **Memory**, a **Skill**, an **Instruction File** or a **Prompt File** that a **Retrospective** drafts and that takes effect only after the user approves it. A memory proposal is reconciled against the nearest existing memories: add, update, supersede or nothing.
 _Avoid_: Self-edit, learning, auto-update
+
+**Retrospective**:
+A last turn of a session in which its own model looks back on the session and drafts **Improvement Proposals**. It runs on `/retro`, and by default when a session of five or more turns ends; a session ending by **Handoff** drafts both in one turn.
+_Avoid_: Review, reflection, post-mortem
 
 **Handoff**:
 A document that holds what a fresh session needs to continue the same work. The session's own model drafts it in a last turn (when drafting fails, it is built from the record by fixed rules and marked rule-built), the user may edit it, and drafting it ends the session. A new session is started from it, on the same or another model.
@@ -62,6 +90,10 @@ _Avoid_: Auto-compact, summarisation
 **Inspector**:
 The view of one request of a session: the request split into its parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash.
 _Avoid_: Debugger, request viewer
+
+**Rebuild Check**:
+The check that a request's messages, rebuilt from the **Session Record**'s message events alone, equal the messages sent, one by one (ADR-0013). It runs beside the hash check in `qm request` and the **Inspector**, and on every record a test makes. The hash check proves the bytes are in the record; the rebuild check proves the record explains them.
+_Avoid_: Message verification, replay check
 
 **Context Usage Report**:
 How a session's context window was filled, by category (system prompt, tool definitions, user messages, model replies, tool results), at each turn and as it grew across the session, with the largest parts listed by size.

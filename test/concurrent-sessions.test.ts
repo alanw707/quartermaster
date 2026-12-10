@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { connect, type ProviderName } from "../src/gateway.ts";
-import { readEvents, type SessionEvent } from "../src/record.ts";
+import { newSessionId, readEvents, type SessionEvent } from "../src/record.ts";
+import { noExtensions } from "../src/extensions.ts";
 import { rebuildRequest, requestEvents } from "../src/requests.ts";
 import { Session } from "../src/runner.ts";
 import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -40,7 +41,7 @@ afterEach(async () => {
 });
 
 async function session(provider: ProviderName, model: string): Promise<Session> {
-  return new Session({ connection: await connect(provider, model), cwd: box.work, onEvent: () => {} });
+  return new Session({ connection: await connect(provider, model), cwd: box.work, onEvent: () => {}, extensions: noExtensions(newSessionId()) });
 }
 
 const events = (s: Session): SessionEvent[] => readEvents(join(box.home, "sessions", `${s.record.sessionId}.jsonl`));

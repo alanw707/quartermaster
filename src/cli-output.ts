@@ -26,12 +26,16 @@ export function cliText(event: RunnerEvent): CliText {
     case "text_delta":
       return out(event.text);
     case "tool_call":
+      // A `use_tool` call shows as the tool it calls, with that tool's arguments (ticket 02).
+      if (event.inner) return out(`\n[${event.inner} via use_tool] ${JSON.stringify((event.arguments as { arguments?: unknown } | undefined)?.arguments)}\n`);
       return out(`\n[${event.name}] ${JSON.stringify(event.arguments)}\n`);
     case "permission_asked":
       return out(`${event.description}\nAllow? [y]es · [n]o · [a]lways `);
     case "permission_prefix_asked":
       return out(`${event.problem ? `That prefix ${event.problem}.\n` : ""}Always allow commands starting with (Enter for "${event.proposal}"): `);
     case "permission_decided":
+      // Blocked by an extension's `tool_call` handler (ticket 03): the model is told why, and so is the developer.
+      if (event.how === "extension") return err(`[${event.by}] blocked ${event.inner ?? event.name}: ${event.reason}\n`);
       if (event.by === "interrupt") return out("\n(interrupted: denied)\n");
       if (event.by === "end_of_input") return out("\n(no answer: denied)\n");
       if (event.saved) return out(`(always allowed from now on: ${describeRule(event.saved)}, saved in ${event.saved.file})\n`);
@@ -48,12 +52,38 @@ export function cliText(event: RunnerEvent): CliText {
     case "warning":
       return err(event.warning.text + "\n");
     case "interrupted":
-      return err("qm: the turn was interrupted.\n");
+      return err(`qm: the turn was interrupted.\n${returnedText(event.queue)}`);
+    case "queue_changed":
+      // The app shows the queue; the command line says only what it did with a line.
+      return out("");
+    case "message_delivered":
+      // An extension's message is labelled with its name (ticket 03); the developer's own queued line is said back.
+      // One for the next turn was said when it was sent (`message_waiting`).
+      if (event.delivery === "nextTurn") return out("");
+      if (event.by !== undefined) return err(`[${event.by}] message (${event.delivery === "steer" ? "steer" : "follow-up"}): ${event.text}\n`);
+      return err(`qm: ${event.delivery === "steer" ? "steering" : "follow-up"}: ${event.text}\n`);
+    case "message_waiting":
+      return err(`[${event.by}] message for the next turn: ${event.text}\n`);
+    case "input_handled":
+      return err(`[${event.by}] handled the message; nothing was sent.\n`);
     case "failure":
       return err(event.text + "\n");
-    case "turn_ended":
+    case "dialog_asked":
+      // `qm run` asks on the terminal itself (dialog-cli.ts).
       return out("");
+    case "dialog_answered":
+      // A dialog the session's end answered says so.
+      return out(event.ended ? "\n(no answer: the session ended)\n" : "");
+    case "notified":
+      return err(`[${event.by}] ${event.level === "info" ? "" : `${event.level}: `}${event.message}\n`);
+    case "turn_ended":
+      return event.returned ? err(returnedText(event.returned)) : out("");
   }
+}
+
+/** The queued lines a turn never took, said back so nothing typed is lost (ticket 05). */
+function returnedText(queue: readonly { text: string }[]): string {
+  return queue.map((item) => `qm: not sent: ${item.text}\n`).join("");
 }
 
 /** Print one runner event as `qm run` does. */

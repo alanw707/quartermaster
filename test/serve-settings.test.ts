@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { configHash } from "../src/mcp/config.ts";
 import { BUILTIN_PROMPTS } from "../src/prompts.ts";
 import { openCommand } from "../src/serve/settings-api.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -45,14 +46,14 @@ const send = (path: string, method: string, body: unknown) =>
 const setting = (view: any, key: string) => view.settings.find((s: any) => s.key === key);
 
 test("the config read gives every setting's value in effect and its source, read afresh each time", async () => {
-  write(userConfig(), JSON.stringify({ shell: "powershell", handoff: { autoContinue: true } }));
+  write(userConfig(), JSON.stringify({ shell: "powershell", handoff: { autoContinue: false } }));
   write(projectConfig(), JSON.stringify({ handoff: { autoContinueLimit: 5 }, tools: { ls: false } }));
   core = await serve(box);
 
   const userOnly = await core.json("/api/config");
   expect(userOnly.files.project).toBeUndefined();
   expect(setting(userOnly, "tools.ls")).toMatchObject({ value: true, source: "default" });
-  expect(setting(userOnly, "handoff.autoContinue")).toMatchObject({ value: true, source: "user", layers: { default: false, user: true } });
+  expect(setting(userOnly, "handoff.autoContinue")).toMatchObject({ value: false, source: "user", layers: { default: true, user: false } });
 
   const view = await core.json(`/api/config${q(box.work)}`);
   expect(view.files).toEqual({ user: userConfig(), project: projectConfig() });
@@ -86,12 +87,12 @@ test("a write sets one key at one layer, keeps the file's other keys in 2-space 
   core = await serve(box);
 
   // The user's file: the new key goes in a new section, the rest kept in their order, unknown ones too.
-  let response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", value: true });
+  let response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", value: false });
   expect(response.status).toBe(200);
   expect(readFileSync(userConfig(), "utf8")).toBe(
-    JSON.stringify({ zebra: 1, handoff: { contextShare: 0.7, autoContinue: true }, model: "m1" }, null, 2) + "\n",
+    JSON.stringify({ zebra: 1, handoff: { contextShare: 0.7, autoContinue: false }, model: "m1" }, null, 2) + "\n",
   );
-  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: true, source: "user" });
+  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: false, source: "user" });
 
   // The project's file is made, with its folder.
   expect(existsSync(projectConfig())).toBe(false);
@@ -118,7 +119,7 @@ test("a write sets one key at one layer, keeps the file's other keys in 2-space 
   response = await send("/api/config", "POST", { key: "handoff.contextShare", layer: "user", clear: true });
   response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", clear: true });
   expect(readFileSync(userConfig(), "utf8")).toBe(JSON.stringify({ zebra: 1, model: "m1" }, null, 2) + "\n");
-  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: false, source: "default" });
+  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: true, source: "default" });
   // Clearing what is not there changes nothing.
   expect((await send("/api/config", "POST", { key: "provider", layer: "user", clear: true })).status).toBe(200);
   expect(readFileSync(userConfig(), "utf8")).toBe(JSON.stringify({ zebra: 1, model: "m1" }, null, 2) + "\n");
@@ -141,7 +142,7 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
   expect(preview.toolSources.write.layer).toBe("builtin");
   expect(preview.appendSystem.map((p: any) => p.layer)).toEqual(["user"]);
   expect(preview.instructions.at(-1)).toEqual({ path: join(box.work, "AGENTS.md"), layer: "folder" });
-  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls"]);
+  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls", "memory_search", "memory_get", "tasks"]);
   expect(preview.projectFiles).toEqual([".quartermaster/config.json", ".quartermaster/prompts/SYSTEM.md"]);
 
   // A session started in that folder, and its first request as the provider received it.
@@ -246,3 +247,66 @@ test("with no QM_OPEN_COMMAND, Windows opens through ShellExecute, so a type wit
   expect(openCommand(file, "linux", undefined)).toEqual(["xdg-open", file]);
   expect(openCommand(file, "win32", String.raw`"C:\Program Files\Ed\ed.exe" --wait`)).toEqual([String.raw`C:\Program Files\Ed\ed.exe`, "--wait", file]);
 });
+
+test("with extensions, skills, memory and MCP, the preview still equals the first request byte for byte, and labels {{skills}}, {{memory}} and the catalogue with their sources", async () => {
+  await box.run(["login", "anthropic"], KEY + "\n");
+  const fixtures = join(import.meta.dir, "fixtures");
+  // An extension with two tools, one sent in full by the project's `tools.core`; skills of both layers;
+  // memories of both layers, some pinned; an MCP server with a catalogue and one with none yet.
+  cpSync(join(fixtures, "extensions", "settings", "tally.ts"), join(box.home, "extensions", "tally.ts"));
+  write(projectConfig(), JSON.stringify({ tools: { core: ["tally_count"] } }));
+  cpSync(join(fixtures, "skills", "project-agents"), join(box.work, ".agents", "skills"), { recursive: true });
+  cpSync(join(fixtures, "skills", "user-quartermaster"), join(box.home, "skills"), { recursive: true });
+  cpSync(join(fixtures, "memory", "user"), join(box.home, "memory"), { recursive: true });
+  cpSync(join(fixtures, "memory", "project"), join(box.work, ".quartermaster", "memory"), { recursive: true });
+  const server = (name: string) => ({ command: process.execPath, args: [join(fixtures, "mcp", "stdio-server.ts"), name] });
+  write(join(box.home, "mcp.json"), JSON.stringify({ mcpServers: { fx: server("fx"), later: server("later") } }));
+  write(
+    join(box.home, "mcp-catalogue", "fx.json"),
+    JSON.stringify({
+      server: "fx",
+      configHash: configHash(server("fx")),
+      builtAt: "2026-12-01T00:00:00.000Z",
+      tools: [{ name: "echo", description: "Say it back.", inputSchema: { type: "object", properties: { text: { type: "string" } } } }],
+    }),
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+
+  const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
+  // The tool set as a session makes it: the built-ins, the core extension tool, then the lookup's two.
+  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "tally_count", "tool_search", "use_tool"]);
+  expect(preview.toolSources.tally_count).toEqual({ name: "tally", source: join(box.home, "extensions", "tally.ts"), layer: "user" });
+  expect(preview.extensions.map((e: any) => [e.name, e.layer])).toEqual([["retro", "builtin"], ["mcp", "builtin"], ["tasks", "builtin"], ["tally", "user"]]);
+  // The catalogue's lines, each with its source.
+  expect(preview.catalogue.sources).toEqual([
+    { source: "fx", by: "mcp", tools: ["mcp__fx__echo"] },
+    { source: "tasks", by: "tasks", tools: ["tasks"] },
+    { source: "tally", by: "tally", tools: ["tally_reset"] },
+  ]);
+  expect(preview.catalogue.late).toEqual([{ source: "later", by: "mcp" }]);
+  const search = preview.tools.find((t: any) => t.name === "tool_search");
+  expect(search.description).toContain(preview.catalogue.text.trim());
+  expect(preview.catalogue.text).toContain("later (tools not listed yet");
+  // {{skills}} and {{memory}}, with their layers.
+  expect(preview.skills.map((s: any) => s.layer)).toContain("project");
+  expect(preview.skills.map((s: any) => s.layer)).toContain("user");
+  expect(preview.memory.text.length).toBeGreaterThan(0);
+  expect(preview.systemPrompt).toContain(preview.memory.text.trim());
+  expect(new Set(preview.memory.pinned.map((m: any) => m.layer))).toEqual(new Set(["user", "project"]));
+  expect(new Set(preview.memory.index.map((m: any) => m.layer))).toEqual(new Set(["user", "project"]));
+
+  fake.script({ chunks: ["Hi."] });
+  const started = await send("/api/sessions", "POST", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  expect(started.status).toBe(201);
+  const { id } = (await started.json()) as any;
+  expect((await send(`/api/sessions/${id}/messages`, "POST", { text: "hello" })).status).toBe(202);
+  for (let i = 0; i < 200 && fake.requests.length === 0; i++) await Bun.sleep(25);
+  const body = fake.requests[0]!.json;
+  expect(body.system.map((block: any) => block.text).join("")).toBe(preview.systemPrompt);
+  expect(body.tools.map((t: any) => t.name)).toEqual(preview.tools.map((t: any) => t.name));
+  for (const [i, tool] of preview.tools.entries()) expect(body.tools[i].description).toBe(tool.description);
+  const start = box.records()[0]!.find((e) => e.type === "session_start") as any;
+  expect(start.systemPrompt).toBe(preview.systemPrompt);
+  expect(JSON.stringify(start.tools)).toBe(JSON.stringify(preview.tools));
+  expect(start.projectFiles).toEqual(expect.arrayContaining(preview.projectFiles));
+}, 30_000);

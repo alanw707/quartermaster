@@ -1,4 +1,5 @@
 import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
+import type { Skill } from "../skills.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
 import type { Connection, ProviderName } from "../gateway.ts";
 import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
@@ -15,6 +16,11 @@ import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
+import type { QueuedMessage, QueueKind } from "../queue.ts";
+import { loadExtensions, type SessionExtensions } from "../extensions.ts";
+import { newSessionId } from "../record.ts";
+import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
+import { loadSettings, type LoadedSettings } from "../settings.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -57,10 +63,24 @@ export type StreamEvent = RunnerEvent | HandoffEvent | { type: "session_ended"; 
 
 export type StreamListener = (event: StreamEvent) => void;
 
+/**
+ * Everything `LiveSessions.start` needs: the settings for `cwd` and its
+ * extensions, loaded (asynchronously) before the session is made. Throws a
+ * `ConfigError` (an `ExtensionError` is one) naming the file that stops the start.
+ */
+export async function startOptions(connection: Connection, cwd: string, permissionLevel: PermissionLevel): Promise<StartOptions> {
+  const settings = loadSettings(cwd);
+  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
+  return { connection, cwd, permissionLevel, settings, extensions };
+}
+
 export type StartOptions = {
   connection: Connection;
   cwd: string;
   permissionLevel: PermissionLevel;
+  /** The settings for `cwd`, read once, and the extensions loaded with them (`startOptions`). */
+  settings: LoadedSettings;
+  extensions: SessionExtensions;
 };
 
 /** What a start from a Handoff is given; each setting left out is the old session's. */
@@ -98,21 +118,26 @@ export class NoDraftingFailure extends Error {}
 /** An answer to a permission prompt from the app. */
 export type PermissionAnswer = "allow" | "deny" | "always";
 
-/** A permission prompt waiting for the developer's answer. */
-export type PendingPrompt = { toolCallId: string; name: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
+/** A permission prompt waiting for the developer's answer; `inner`: for a `use_tool` call, the tool it calls, which is what is asked about (ticket 02). */
+export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
 
 /**
  * Where a running session stands, for the app's session list (ticket 08):
- * `waiting` while a permission prompt waits for the developer, else
+ * `waiting` while a permission prompt or a dialog waits for the developer, else
  * `running`; `busy` while a turn (or a drafting turn) runs.
  */
-export type LiveStatus = { status: "running" | "waiting"; busy: boolean };
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor };
+
+/** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
+export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string };
 
 export function liveStatus(live: LiveSession): LiveStatus {
-  return { status: live.pendingPrompt ? "waiting" : "running", busy: live.busy };
+  const dialog = live.pendingDialogs[0];
+  const waitingFor: WaitingFor | undefined = live.pendingPrompt ? { kind: "permission" } : dialog ? { kind: "dialog", by: dialog.by } : undefined;
+  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor } : { status: "running", busy: live.busy };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -124,7 +149,12 @@ export type LiveChange =
 export type LiveChangeListener = (change: LiveChange) => void;
 
 /** How the runner reaches its live session. */
-type Hooks = { onEvent: RunnerEventListener; readAnswer: (signal?: AbortSignal) => Promise<string | undefined> };
+type Hooks = {
+  onEvent: RunnerEventListener;
+  readAnswer: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** A turn an extension starts (ticket 03): run as the session's turn, so it is busy meanwhile. */
+  startTurn: (run: () => Promise<boolean>) => void;
+};
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
 type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
@@ -157,6 +187,7 @@ export class LiveSession {
           this.prompt = {
             toolCallId: event.toolCallId,
             name: event.name,
+            ...(event.inner !== undefined ? { inner: event.inner } : {}),
             description: event.description,
             arguments: event.arguments,
             ...(event.previous !== undefined ? { previous: event.previous } : {}),
@@ -165,9 +196,11 @@ export class LiveSession {
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         this.broadcast(event);
-        if (event.type === "permission_asked" || event.type === "permission_decided") this.owner.changed(this);
+        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
+      // Later than now: the session may start one while it is being made, before this live session is registered.
+      startTurn: (run) => queueMicrotask(() => this.extensionTurn(run)),
     });
     this.session = made.session;
     this.provider = made.provider;
@@ -176,12 +209,19 @@ export class LiveSession {
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
+    for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
     if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
   }
 
   /** True while a turn runs, a drafting turn included. */
   get busy(): boolean {
     return this.running !== undefined;
+  }
+
+  /** The session's extensions, loaded at its start, with the commands they registered. */
+  get extensions(): SessionExtensions {
+    return this.session.extensions;
   }
 
   /** The permission prompt waiting for an answer, if any. */
@@ -198,6 +238,24 @@ export class LiveSession {
       ...(previous !== undefined ? { previous } : {}),
       ...(proposal !== undefined ? { proposal } : {}),
     };
+  }
+
+  /** The skills that are commands in this session (`Session.skills`). */
+  get skills(): readonly Skill[] {
+    return this.session.skills;
+  }
+
+  /** The extensions' dialogs waiting for an answer (ticket 04), oldest first. */
+  get pendingDialogs(): AskedDialog[] {
+    return this.session.extensions.dialogs.pending;
+  }
+
+  /**
+   * Answer an extension's dialog (ticket 04); undefined answers none, as Cancel
+   * does. Throws `UnknownDialog`, `DialogAlreadyAnswered` or `AnswerDoesNotFit` (dialogs.ts).
+   */
+  answerDialog(dialogId: string, answer: DialogAnswer): void {
+    this.session.extensions.dialogs.answer(dialogId, answer);
   }
 
   /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */
@@ -294,6 +352,26 @@ export class LiveSession {
     this.track(this.session.turn(text).then(() => this.afterTurn()));
   }
 
+  /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */
+  runSkill(name: string, args: string): void {
+    this.refuseUnlessIdle();
+    this.handoff = undefined;
+    this.track(this.session.runSkill(name, args).then(() => this.afterTurn()));
+  }
+
+  /**
+   * A turn an extension's `sendMessage(..., { triggerTurn: true })` started (ticket 03): the session's
+   * turn like any other, once none runs; none once the session has ended.
+   */
+  private extensionTurn(run: () => Promise<boolean>): void {
+    if (this.ended) return;
+    if (this.running) {
+      void this.running.then(() => this.extensionTurn(run));
+      return;
+    }
+    this.track(run().then(() => this.afterTurn()));
+  }
+
   /**
    * The automatic trigger, between turns only, as `qm run` checks it: while
    * the last turn ended at or past `handoff.contextShare`, draft a Handoff
@@ -369,6 +447,31 @@ export class LiveSession {
     this.broadcast({ type: "handoff_ready", handoff: { ...handoff, startedSessionId: null }, ...(contextLimit ? { contextLimit: true as const } : {}) });
   }
 
+  /** The messages queued for the running turn (ticket 05), oldest first. */
+  get queued(): QueuedMessage[] {
+    return this.session.queue.items;
+  }
+
+  /**
+   * Queue a steer or a follow-up for the running turn (`Session.queue`); the
+   * streams hear `queue_changed`. Refused with `SessionEnded`, or `QueueClosed`
+   * while no turn of the developer's runs to take it.
+   */
+  enqueue(text: string, kind: QueueKind): QueuedMessage {
+    if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
+    return this.session.queue.add(text, kind);
+  }
+
+  /** Change a queued message's text; false when none waits with this id. */
+  editQueued(id: string, text: string): boolean {
+    return this.session.queue.edit(id, text);
+  }
+
+  /** Take a queued message out; false when none waits with this id. */
+  removeQueued(id: string): boolean {
+    return this.session.queue.remove(id);
+  }
+
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt() {
     return this.session.interrupt();
@@ -383,8 +486,15 @@ export class LiveSession {
   async end(reason: EndReason): Promise<void> {
     if (this.ended) return;
     this.ended = reason;
+    // A dialog waiting answers undefined first (ticket 04): a turn whose tool waits on one could not end otherwise.
+    this.session.extensions.dialogs.end();
     if (this.running) {
       this.session.interrupt();
+      await this.running;
+    }
+    // Ended by the developer: an extension's `session_ending` handler may run one more turn first (ticket 03).
+    if (reason === "user_exit" && this.session.extensions.events.handles("session_ending")) {
+      this.track(this.session.ending(reason));
       await this.running;
     }
     this.session.end(reason);
@@ -444,10 +554,10 @@ export class LiveSessions {
   }
 
   start(options: StartOptions): LiveSession {
-    const { connection, cwd, permissionLevel } = options;
+    const { connection, cwd, permissionLevel, settings, extensions } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, ...hooks }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,
@@ -477,6 +587,7 @@ export class LiveSessions {
         if (relay) relay.onEvent(event);
         else early.push(event);
       },
+      startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
       readAnswer: async (signal) => {
         await relayed.promise;
         return relay!.readAnswer(signal);
@@ -508,16 +619,20 @@ export class LiveSessions {
   async continueSession(id: string): Promise<LiveSession> {
     // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
     let relay: Hooks | undefined;
+    const relayed = Promise.withResolvers<void>();
     const session = await continueSession(id, {
       onEvent: (event) => relay?.onEvent(event),
       readAnswer: (signal) => relay!.readAnswer(signal),
+      startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
       isRunning: (sessionId) => this.sessions.has(sessionId),
     });
     const live = new LiveSession((hooks) => {
       relay = hooks;
       return { session, ...session.runsOn };
     }, this);
-    return this.register(live);
+    const registered = this.register(live);
+    relayed.resolve();
+    return registered;
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */

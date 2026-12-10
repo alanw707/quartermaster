@@ -8,7 +8,10 @@ import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
-import { Session, type StartedFrom } from "./runner.ts";
+import { Session, type SessionOptions, type StartedFrom } from "./runner.ts";
+import { loadExtensions } from "./extensions.ts";
+import { newSessionId } from "./record.ts";
+import { loadSettings } from "./settings.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 
@@ -41,7 +44,16 @@ export function promptRef(prompt: Pick<PromptText, "source" | "text">): { source
  * developer's place: the Handoff drafting instruction, with its source and
  * hash. Recorded only; never sent to the provider.
  */
-export type WrittenByQuartermaster = { writtenBy: "quartermaster"; purpose: "handoff"; instruction: { source: string; hash: string } };
+export type WrittenByQuartermaster = {
+  writtenBy: "quartermaster";
+  purpose: "handoff";
+  instruction: { source: string; hash: string };
+  /**
+   * What extensions added to the instruction (ticket 10: the retrospective's `RETRO.md`), in order,
+   * each after a blank line: the extension, and the prompt file its text came from.
+   */
+  added?: { by: string; prompt?: { name: string; source: string; hash: string } }[];
+};
 
 /** The instruction a recorded event (`user_message` or `handoff`) names, old records' version included; undefined when none. */
 export function instructionOf(event: SessionEvent): InstructionRef | undefined {
@@ -107,17 +119,29 @@ export async function requestHandoff(session: Session): Promise<HandoffRequest> 
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
   // The instruction the session started with, not the file as it is now (ADR-0012).
   const instruction = session.handoffPrompts.handoff;
-  const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instruction: promptRef(instruction) };
-  const ok = await session.turn(instruction.text, marker);
+  // Extensions ending with the session add to the one drafting turn (ticket 10: the retrospective's
+  // proposals are drafted with the Handoff), and the messages they sent go first in it.
+  const { before, added } = await session.handoffEnding();
+  const marker: WrittenByQuartermaster = {
+    writtenBy: "quartermaster",
+    purpose: "handoff",
+    instruction: promptRef(instruction),
+    ...(added.length > 0 ? { added: added.map(({ by, prompt }) => ({ by, ...(prompt ? { prompt } : {}) })) } : {}),
+  };
+  const text = [instruction.text, ...added.map((each) => each.turn)].join("\n\n");
+  const ok = await session.draft([...before, { text, fields: marker }], marker);
   if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
   if (!ok) {
     const failure = draftingFailure(readEvents(session.record.path));
     if (failure.contextLimit) return { ok: true, handoff: buildHandoffByRules(session) };
     return { ok: false, reason: "failed", error: failure.error };
   }
-  const text = session.lastReply()?.trim();
-  if (!text) return { ok: false, reason: "no_text" };
-  return { ok: true, handoff: endWithHandoff(session, text, "model") };
+  // The reply is split: each extension that added to the instruction takes its part, in order; the rest is the Handoff.
+  let reply = session.lastReply() ?? "";
+  for (const { by, reply: take } of added) if (take) reply = session.replyTo(by, take, reply);
+  const handoffText = reply.trim();
+  if (!handoffText) return { ok: false, reason: "no_text" };
+  return { ok: true, handoff: endWithHandoff(session, handoffText, "model") };
 }
 
 /**
@@ -330,6 +354,8 @@ export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
+  startTurn?: SessionOptions["startTurn"];
   /** The text to start from, when the developer edited the Handoff (ticket 04). */
   text?: string;
   provider?: ProviderName;
@@ -363,6 +389,10 @@ export async function startFromHandoff(
   const text = options.text ?? handoff.text;
   const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
   const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;
+  // Loaded before the claim: `new Session` must write `started_from` synchronously under it.
+  const cwd = options.cwd ?? handoff.cwd;
+  const settings = loadSettings(cwd);
+  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
   // ...and checked again after it, under the claim (handoff-claim.ts): `new Session`
   // writes `started_from` synchronously, so no other start, in this process or
   // another, can come between this scan and that write.
@@ -370,10 +400,13 @@ export async function startFromHandoff(
     refuseSecondStart(handoff.sessionId);
     return new Session({
       connection,
-      cwd: options.cwd ?? handoff.cwd,
+      cwd,
+      settings,
+      extensions,
       permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
       onEvent: options.onEvent,
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+      ...(options.startTurn ? { startTurn: options.startTurn } : {}),
       ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
       startedFrom: {
         sessionId: handoff.sessionId,

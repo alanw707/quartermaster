@@ -7,6 +7,7 @@
  */
 import { batch, signal } from "@preact/signals";
 import { serverEvents } from "../api.ts";
+import { update, type UpdateState } from "./update.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = {
@@ -23,7 +24,7 @@ export type ListEntry = {
   from?: string;
   continued?: number;
   handoffNotStarted?: boolean;
-  live?: { status: "running" | "waiting"; busy: boolean };
+  live?: { status: "running" | "waiting"; busy: boolean; waitingFor?: { kind: "permission" } | { kind: "dialog"; by: string } };
 };
 
 /** Every session, newest first. */
@@ -63,9 +64,13 @@ export function applyListEvent(event: any): void {
       case "started":
       case "ended":
         return put(event.session);
+      case "update":
+        // Self-update (state/update.ts) rides on this stream.
+        update.value = event.update as UpdateState;
+        return;
       case "status": {
         const entry = listed.value.find((e) => e.id === event.id);
-        if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy } });
+        if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy, ...(event.waitingFor ? { waitingFor: event.waitingFor } : {}) } });
         return;
       }
     }
@@ -95,9 +100,14 @@ export function entryOf(id: string): ListEntry | undefined {
   return listed.value.find((e) => e.id === id);
 }
 
-/** Where a session stands, in words: running, idle, waiting for permission, ended (reason), interrupted. */
+/** What a waiting session waits for, in words: a permission prompt, or an extension's dialog (ticket 11). */
+export function waitingWords(waitingFor: { kind: string; by?: string } | undefined): string {
+  return waitingFor?.kind === "dialog" ? `waiting for an answer to ${waitingFor.by}'s dialog` : "waiting for permission";
+}
+
+/** Where a session stands, in words: running, idle, waiting for permission or a dialog's answer, ended (reason), interrupted. */
 export function statusWords(entry: ListEntry): string {
-  if (entry.live) return entry.live.status === "waiting" ? "waiting for permission" : entry.live.busy ? "running" : "idle";
+  if (entry.live) return entry.live.status === "waiting" ? waitingWords(entry.live.waitingFor) : entry.live.busy ? "running" : "idle";
   if (entry.status === "ended") return `ended (${entry.endReason ?? "?"})${entry.handoffNotStarted ? ", Handoff not started" : ""}`;
   return entry.status;
 }

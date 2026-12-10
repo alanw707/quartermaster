@@ -8,8 +8,10 @@ import { openRecord } from "./sessions-api.ts";
  *   GET /api/sessions/:id/requests          the requests the session sent
  *   GET /api/sessions/:id/requests/:n       request n taken apart (see inspect.ts)
  *   GET /api/sessions/:id/requests/:n/raw   its bytes as sent, verified; the
- *                                           statement in `x-qm-verification`.
- *                                           422 when verification fails.
+ *                                           statement in `x-qm-verification`, and
+ *                                           the rebuild check's (ADR-0013) in
+ *                                           `x-qm-rebuild-check`, as `qm request`
+ *                                           prints them. 422 when verification fails.
  */
 export function addInspectorRoutes(router: Router): void {
   router.get("/api/sessions/:id/requests", ({ params }) => {
@@ -33,7 +35,7 @@ export function addInspectorRoutes(router: Router): void {
       throw new ApiError(422, statement, { verified: false, ...hashes });
     }
     return new Response(raw.bytes, {
-      headers: { "content-type": "application/octet-stream", "x-qm-verification": raw.statement },
+      headers: { "content-type": "application/octet-stream", "x-qm-verification": raw.statement, "x-qm-rebuild-check": raw.rebuildCheck.statement },
     });
   });
 }

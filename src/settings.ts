@@ -40,23 +40,53 @@ export type Settings = {
   permissionLevel: PermissionLevel;
   /** The shell the shell tool runs commands in. */
   shell: ShellName;
-  /** Each built-in tool, on (true) or off (false). */
-  tools: Record<ToolName, boolean>;
+  /**
+   * Each built-in tool, on (true) or off (false); and which tools are sent in full (ADR-0014).
+   * `core`: tools sent in full rather than behind the lookup (an extension tool is behind it otherwise).
+   * `lookup`: built-in tools put behind the lookup. Each list replaces the one before it whole.
+   */
+  tools: Record<ToolName, boolean> & { core: string[]; lookup: string[] };
   /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
   search: { gitignore: boolean };
   warnings: WarningSettings;
   handoff: HandoffSettings;
+  /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
+  memory: { recall: boolean; recallCount: number };
+  /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
+  extensions: { off: string[] };
+  /** Self-update of an npm install. `check`: ask the npm registry for a newer version at launch and every few hours (QM_UPDATE_CHECK=0 turns it off too). */
+  updates: { check: boolean };
+  /** Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`. */
+  skills: { off: string[] };
+  /** MCP servers (ticket 08). `off`: names of `mcp.json` servers to leave out (ticket 11). Replaced whole. */
+  mcp: { off: string[] };
+  /**
+   * The retrospective (ticket 10). `auto`: `"end"` runs it when a session of `minTurns` or more turns
+   * ends by `/end` or by Handoff; `"off"` runs it only on `/retro`. `autoApply`: accept every Improvement
+   * Proposal as it is recorded.
+   */
+  retro: RetroSettings;
 };
+
+export type RetroSettings = { auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: null,
   model: null,
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
-  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true },
+  // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
+  memory: { recall: true, recallCount: 3 },
+  // The built-in example extension is off until a config's list leaves it out.
+  extensions: { off: ["example"] },
+  updates: { check: true },
+  skills: { off: [] },
+  mcp: { off: [] },
+  retro: { auto: "end", minTurns: 5, autoApply: false },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -73,6 +103,9 @@ const share = (off: string): Check => (v) =>
     ? undefined
     : `is not a share above 0 and at most 1, such as 0.8 for 80%, or null for ${off}`;
 const boolean: Check = (v) => (typeof v === "boolean" ? undefined : "is not true or false");
+const positiveInteger: Check = (v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3");
+const names = (what: string, example: string): Check => (v) =>
+  Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : `is not a list of ${what}, such as ${example}`;
 const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
@@ -81,7 +114,11 @@ const SCHEMA = {
   model: nameOrNull("a model id"),
   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
-  tools: Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>,
+  tools: {
+    ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
+    core: names("tool names", '["memory_search"]'),
+    lookup: names("built-in tool names", '["ls"]'),
+  },
   search: { gitignore: boolean },
   warnings: {
     // A map of amounts by unit, replaced whole: `{}` turns the cost warning off.
@@ -97,8 +134,28 @@ const SCHEMA = {
   handoff: {
     contextShare: share("off"),
     autoContinue: boolean,
-    autoContinueLimit: (v) =>
-      typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3",
+    autoContinueLimit: positiveInteger,
+  },
+  memory: {
+    recall: boolean,
+    recallCount: positiveInteger,
+  },
+  extensions: {
+    off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
+  },
+  updates: {
+    check: boolean,
+  },
+  skills: {
+    off: names("skill names", '["review"]'),
+  },
+  mcp: {
+    off: names("MCP server names", '["github"]'),
+  },
+  retro: {
+    auto: (v) => (v === "end" || v === "off" ? undefined : 'is not "end" or "off"'),
+    minTurns: positiveInteger,
+    autoApply: boolean,
   },
 } satisfies Schema;
 

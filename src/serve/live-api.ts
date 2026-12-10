@@ -10,6 +10,7 @@ import { ruleProblem } from "../permission-rules.ts";
 import {
   PromptAlreadyDecided,
   SessionEnded,
+  startOptions,
   TurnRunning,
   UnknownPrompt,
   type HandoffEvent,
@@ -18,6 +19,7 @@ import {
   type StreamEvent,
 } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
 
 /**
@@ -55,6 +57,19 @@ import { CannotContinue } from "../continue.ts";
  *   POST /api/sessions/:id/interrupt                 stop the running turn, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
  *
  * A prompt waiting when a stream opens is in `stream_opened.session.permission`.
+ *
+ * Dialogs (milestone five, ticket 04; dialogs.ts): an extension's `ui.confirm`, `ui.select` and `ui.input`
+ * come on the stream as `dialog_asked { dialogId, by, kind, title, message? | options | placeholder? }`,
+ * `ui.notify` as `notified { by, message, level }`.
+ *
+ *   POST /api/sessions/:id/dialogs/:dialogId          answer it: { answer } → 200 { dialogId, answer }; `answer` left out
+ *                                                    answers none (Cancel). 400 for an answer that does not fit (confirm
+ *                                                    true or false, select one of its options, input text); 404 for a
+ *                                                    dialog never asked; 409 for one already answered or ended.
+ *                                                    The answer recorded follows on the stream as `dialog_answered`.
+ *
+ * Dialogs waiting when a stream opens are in `stream_opened.session.dialogs`; one still open when the
+ * session ends answers undefined (`dialog_answered` with `ended: true`).
  *
  * No endpoint changes a running session's model (ADR-0008).
  */
@@ -133,6 +148,10 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
     // A Handoff being drafted, or a drafting failure waiting for the developer's choice (ticket 07).
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
+    // The messages queued for the running turn (milestone five, ticket 05).
+    queue: live.queued,
+    // The extensions' dialogs waiting for an answer (ticket 04), if any.
+    ...(live.pendingDialogs.length > 0 ? { dialogs: live.pendingDialogs } : {}),
   };
 }
 
@@ -155,7 +174,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const { provider, model, cwd, permissionLevel } = await body(request);
     const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
     const connection = await reachProvider(() => connect(settings.provider!, settings.model!));
-    const live = sessions.start({ connection, cwd: settings.cwd!, permissionLevel: settings.permissionLevel! });
+    const live = sessions.start(await startOptions(connection, settings.cwd!, settings.permissionLevel!));
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 
@@ -250,6 +269,21 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       throw error;
     }
     return json({ toolCallId: params.toolCallId, answer, ...(prefix !== undefined ? { prefix: String(prefix).trim() } : {}) });
+  });
+
+  router.post("/api/sessions/:id/dialogs/:dialogId", async ({ request, params }) => {
+    const live = running(params.id!);
+    const { answer } = await body(request);
+    if (answer !== undefined && typeof answer !== "boolean" && typeof answer !== "string") throw new ApiError(400, "answer true, false or text");
+    try {
+      live.answerDialog(params.dialogId!, answer);
+    } catch (error) {
+      if (error instanceof AnswerDoesNotFit) throw new ApiError(400, error.message);
+      if (error instanceof UnknownDialog) throw new ApiError(404, error.message);
+      if (error instanceof DialogAlreadyAnswered) throw new ApiError(409, error.message);
+      throw error;
+    }
+    return json({ dialogId: params.dialogId, ...(answer !== undefined ? { answer } : {}) });
   });
 
   router.post("/api/sessions/:id/interrupt", ({ params }) => {

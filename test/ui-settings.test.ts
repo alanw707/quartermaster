@@ -60,7 +60,7 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
   core = await serve(box, env);
   page = await browser.newPage();
   await page.goto(core.open);
-  await page.locator("#sidebar .sidebar-footer").getByRole("button", { name: "Settings" }).click();
+  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }).click();
   await page.locator("h2", { hasText: "Settings" }).waitFor();
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
@@ -101,7 +101,7 @@ test("changing a setting writes its file and shows its new source", async () => 
 
   // A hand edit shows when the screen is next loaded.
   write(userConfig(), JSON.stringify({ shell: "powershell" }));
-  await page.locator("#sidebar .sidebar-footer").getByRole("button", { name: "Settings" }).click();
+  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }).click();
   await row("shell").locator(".source", { hasText: "user" }).waitFor();
 }, 30_000);
 
@@ -156,7 +156,7 @@ test("the prompt preview matches the first request of a session then started in 
 
   expect(body.system.map((block: any) => block.text).join("")).toBe(shownPrompt!);
   const tools = shownTools.map((text) => JSON.parse(text));
-  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "find", "ls"]);
+  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "find", "ls", "memory_search", "memory_get", "tasks"]);
   expect(body.tools.map((t: any) => t.description)).toEqual(tools.map((t) => t.description));
   const start = box.records()[0]!.find((e) => e.type === "session_start") as any;
   expect(start.systemPrompt).toBe(shownPrompt!);

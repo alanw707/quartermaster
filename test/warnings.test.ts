@@ -77,7 +77,8 @@ test("without a config file a turn over the default of $0.50 is warned about", a
 // --------------------------------------------------------- context warning
 
 test("a context past the share set in the config file is warned about", async () => {
-  writeConfig({ warnings: { contextShare: 0.5 } });
+  // The automatic Handoff is kept out of the way: its default share of 40% (ticket 10) is under these turns.
+  writeConfig({ warnings: { contextShare: 0.5 }, handoff: { contextShare: 0.8, autoContinue: false } });
   fake.script(
     { chunks: ["A."], usage: { input: 90_000, output: 1000 } },
     { chunks: ["B."], usage: { input: 10_000, output: 1000, cacheRead: 90_000 } },
@@ -95,7 +96,9 @@ test("a context past the share set in the config file is warned about", async ()
   expect(warning).toMatchObject({ kind: "context_share", turn: 2, context: { tokens: 101_000, limit: 200_000 }, threshold: 0.5 });
 });
 
-test("without a config file the context warning starts past 80% of the window", async () => {
+test("with no warnings in the config file the context warning starts past 80% of the window", async () => {
+  // Only the automatic Handoff is set, as it was by default before ticket 10, so the turns stay in one session.
+  writeConfig({ handoff: { contextShare: 0.8, autoContinue: false } });
   fake.script(
     { chunks: ["A."], usage: { input: 150_000, output: 1000 } },
     { chunks: ["B."], usage: { input: 10_000, output: 1000, cacheRead: 151_000 } },

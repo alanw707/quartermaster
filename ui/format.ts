@@ -11,3 +11,12 @@ export const when = (iso: string | undefined) => (iso ? iso.replace("T", " ").sl
 
 /** An error's message, for a problem line or the page's alert. */
 export const messageOf = (error: unknown) => String((error as Error)?.message ?? error);
+
+/**
+ * The call a card or prompt shows: for a `use_tool` call (ticket 02), the
+ * tool it calls (`inner`) and that tool's arguments; for any other, the call as made.
+ */
+export function shownCall(call: { name: string; inner?: string; arguments?: unknown }): { name: string; args: unknown } {
+  if (!call.inner) return { name: call.name, args: call.arguments };
+  return { name: call.inner, args: (call.arguments as { arguments?: unknown } | undefined)?.arguments };
+}

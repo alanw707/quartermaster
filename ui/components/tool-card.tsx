@@ -12,6 +12,7 @@
  */
 import { count } from "../format.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
+import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 
 /** What a `write`'s file held before it, as the core carries it (src/tools/previous.ts). */
 export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
@@ -79,6 +80,10 @@ function subject(name: string, args: Args): string | undefined {
       return `${str(args.pattern) ?? ""}${str(args.path) ? ` in ${str(args.path)}` : ""}`;
     case "ls":
       return str(args.path) || ".";
+    case "tasks": {
+      const tasks = tasksOf(args);
+      return tasks ? progress(tasks) : undefined;
+    }
     default:
       return undefined;
   }
@@ -113,6 +118,12 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
     case "ls":
       // The heading says what was looked at; what was found is the full output.
       return null;
+    case "tasks": {
+      // The task list (ticket 07): the list as the call set it.
+      const tasks = tasksOf(args);
+      if (tasks) return <TaskItems tasks={tasks} />;
+      return <pre class="arguments">{JSON.stringify(args, null, 2)}</pre>;
+    }
     default:
       return <pre class="arguments">{JSON.stringify(args, null, 2)}</pre>;
   }
@@ -127,6 +138,8 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
     return exitCode === undefined ? undefined : `exit ${exitCode}`;
   }
   if (name === "write" || name === "edit") return changeCounts(name, args, previous);
+  // The heading already says how far along the list is.
+  if (name === "tasks") return undefined;
   const lines = result.text.split("\n").filter((line) => line !== "").length;
   return `${count(lines)} line${lines === 1 ? "" : "s"}`;
 }

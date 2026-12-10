@@ -1,6 +1,7 @@
 /** One item of a session's exchange, as the record holds it. */
-import { count } from "../format.ts";
+import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
+import { DialogLine } from "./dialog.tsx";
 import { FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 
 /**
@@ -12,7 +13,7 @@ export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
   const calls = new Set(items.filter((item) => item?.kind === "tool_call").map((item) => item.toolCallId));
   const results = new Map<string, ToolResult>();
   for (const item of items) {
-    if (item?.kind === "tool_result" && calls.has(item.toolCallId)) results.set(item.toolCallId, item);
+    if (item?.kind === "tool_result" && calls.has(item.toolCallId)) results.set(item.toolCallId, item.inner ? { ...item, name: item.inner } : item);
   }
   return results;
 }
@@ -29,14 +30,20 @@ export function ExchangeList({ items }: { items: readonly any[] }) {
   );
 }
 
+/** How a queued message the loop took is named (milestone five, ticket 05). */
+export const DELIVERY = { steer: "steer", followUp: "follow-up", nextTurn: "next turn" } as const;
+
 /** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
 export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyMap<string, ToolResult> }) {
   switch (item.kind) {
     case "user":
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
       return (
-        <div class={`item user${item.requestedBy ? " quartermaster" : ""}`}>
-          <div class="who">{item.label ?? "you"}</div>
+        // `source` (ticket 11): whose words these are; live items the record has not given one are the developer's.
+        <div class={`item user${item.requestedBy || item.source === "quartermaster" ? " quartermaster" : ""}`} data-source={item.source ?? (item.by ? "extension" : "developer")}>
+          <div class="who">{item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")}</div>
+          {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
+          {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
           <pre>{item.text}</pre>
         </div>
       );
@@ -49,20 +56,24 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
         </div>
       );
     case "tool_call":
-      return <ToolCard name={item.name} args={item.arguments} previous={item.previous} result={results?.get(item.toolCallId)} />;
+      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} />;
     case "permission":
       // A read-only tool's decision (ticket 04) says nothing its card does not.
       if (item.how === "read_only") return null;
       return (
-        <div class="item meta">
-          {`${item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
+        <div class={`item meta${item.how === "extension" ? " blocked" : ""}`}>
+          {/* Blocked by an extension's `tool_call` handler (ticket 03), with the reason the model was given. */}
+          {item.how === "extension"
+            ? `${item.inner ?? item.name}: blocked by the extension ${item.by}: ${item.reason ?? "no reason given"}`
+            : `${item.inner ?? item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}
         </div>
       );
     case "tool_result":
-      if (results?.has(item.toolCallId)) return null;
+      // A result an extension changed (ticket 03) says so beside its card, which shows what was sent.
+      if (results?.has(item.toolCallId)) return item.changedBy ? <div class="item meta changed">{`${item.inner ?? item.name} result changed by ${item.changedBy.join(", ")}`}</div> : null;
       return (
         <div class="item">
           <FullOutput result={item} />
@@ -80,6 +91,9 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
         </div>
       );
     }
+    case "dialog":
+      // An extension's dialog or notification (milestone five, ticket 04).
+      return <DialogLine item={item} />;
     case "session_end":
       return <div class="item meta">{`session ended (${item.reason})`}</div>;
     case "continued":
@@ -89,6 +103,9 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
           <span>{item.label}</span>
         </div>
       );
+    case "lookup_added":
+      // Ticket 08's record event, labelled (ticket 11): a source's tools joined the lookup when a search listed them.
+      return <div class="item meta lookup-added">{`${item.source}'s tools joined the lookup: ${item.tools.join(", ")}`}</div>;
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
   }

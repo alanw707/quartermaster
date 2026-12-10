@@ -7,9 +7,13 @@ import { setCredential } from "./credentials.ts";
 import { API_KEY_PROVIDERS, connect, GatewayError, isApiKeyProvider, isProvider, PROVIDERS } from "./gateway.ts";
 import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
+import { SteeringInput, steersFromInput } from "./steer-input.ts";
+import { askOnTerminal } from "./dialog-cli.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
+import { commandLine, ExtensionCommandError, extensionsLine, loadExtensions, runExtensionCommand } from "./extensions.ts";
+import { newSessionId } from "./record.ts";
 import { existsSync } from "node:fs";
 import { Session, type AutoContinue } from "./runner.ts";
 import { describeAutoContinueStop, describeTrigger } from "./handoff-settings.ts";
@@ -30,6 +34,8 @@ import { CannotContinue, continueSession } from "./continue.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
+import { updateCommand } from "./update-cli.ts";
+import { MemoryIndex } from "./memory/index.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -56,6 +62,10 @@ const USAGE = `qm, the Quartermaster command line
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
+  qm update                                update Quartermaster when it was installed with npm install -g (the app
+                                           must be closed); --check only says whether a newer version is out
+  qm memory reindex                        rebuild the memory index (QM_HOME's index.db) from the memory files and
+                                           session records, for the current folder's project
 `;
 
 /** The line `qm run` prints when a session starts at the yolo level. */
@@ -113,11 +123,70 @@ async function run(args: string[]) {
   const say = (text: string) => process.stderr.write(text);
   /** True while a Handoff is drafted: its reply is printed once, whole, by `showHandoff`, not streamed as well. */
   let drafting = false;
+  // Lines typed during a turn steer it (ticket 05); `session` is read when a line comes, as a Handoff can replace it.
+  const steering = steersFromInput() ? new SteeringInput(input, () => session.queue, say) : undefined;
   const onEvent = (event: RunnerEvent) => {
+    steering?.hear(event);
     if (drafting && event.type === "text_delta") return;
     printEvent(event, (text) => process.stdout.write(text), say);
+    // An extension's dialog (ticket 04): asked on the terminal, one at a time in the order asked,
+    // the answer given back to the session. One the session's end answered meanwhile stops reading
+    // (its line stays for whoever asks next) and is not answered again.
+    if (event.type === "dialog_asked") {
+      // The prompt waiting for the next message gives way: the dialog reads first (see `nextLine`).
+      promptRead?.abort();
+      const stop = new AbortController();
+      dialogReads.set(event.dialogId, stop);
+      terminalDialogs = terminalDialogs.then(async () => {
+        const answer = stop.signal.aborted ? undefined : await askOnTerminal(event, input, (text) => process.stdout.write(text), stop.signal);
+        dialogReads.delete(event.dialogId);
+        if (!stop.signal.aborted) session.extensions.dialogs.answer(event.dialogId, answer);
+      });
+    }
+    if (event.type === "dialog_answered") dialogReads.get(event.dialogId)?.abort();
   };
+  /** The terminal's dialogs, asked one after another; and the read of each not yet answered, by id. */
+  let terminalDialogs = Promise.resolve();
+  const dialogReads = new Map<string, AbortController>();
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
+  /**
+   * Turns an extension started (`sendMessage` with `triggerTurn`, ticket 03), one after another. They
+   * run while the prompt waits; a line typed meanwhile waits for them (`nextLine`).
+   */
+  let extensionTurns = Promise.resolve();
+  const startTurn = (run: () => Promise<boolean>) => {
+    extensionTurns = extensionTurns
+      .then(() => (steering ? steering.during(run) : run()))
+      .then(
+        () => {},
+        (error) => {
+          say(`qm: a turn an extension started failed: ${(error as Error).message ?? error}
+`);
+        },
+      );
+  };
+  /** The prompt's read of the next message, while it waits; a dialog asked meanwhile stops it. */
+  let promptRead: AbortController | undefined;
+  /**
+   * The developer's next message. Turns an extension started and dialogs (ticket 04) come first: they
+   * read the same input, so the prompt reads only when neither is waiting, and gives way when a dialog
+   * is asked while it reads (an event handler may ask one without awaiting it). The line is not lost.
+   */
+  const nextLine = async (): Promise<string | undefined> => {
+    for (;;) {
+      let turns, dialogs;
+      do {
+        turns = extensionTurns;
+        dialogs = terminalDialogs;
+        await Promise.all([turns, dialogs]);
+      } while (turns !== extensionTurns || dialogs !== terminalDialogs);
+      const reading = new AbortController();
+      promptRead = reading;
+      const line = await input.next(reading.signal);
+      promptRead = undefined;
+      if (!reading.signal.aborted) return line;
+    }
+  };
   let session!: Session;
   let interrupts!: ReturnType<typeof handleInterrupts>;
   const announce = (provider: string, model: string, cwd: string) => {
@@ -125,8 +194,12 @@ async function run(args: string[]) {
     console.error(`Record: ${session.record.path}`);
     // Every folder is trusted, so a project's files apply without asking; this line says when any did.
     if (session.projectFiles.length > 0) console.error(`Project files: ${session.projectFiles.join(", ")}`);
+    const extensions = extensionsLine(session.extensions.sources);
+    if (extensions) console.error(extensions);
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
     for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
+    for (const notice of session.skillNotices) console.error(`qm: ${notice}`);
+    for (const notice of session.memory.notices) console.error(`qm: ${notice}`);
     if (session.permissionLevel === "yolo") console.error(YOLO_WARNING);
     if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
@@ -159,7 +232,7 @@ async function run(args: string[]) {
     }
     let started;
     try {
-      started = await startFromHandoff(handoff, { onEvent, readAnswer, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
+      started = await startFromHandoff(handoff, { onEvent, readAnswer, startTurn, text, ...settings, ...(toolOutputCap !== undefined ? { toolOutputCap } : {}) });
     } catch (error) {
       if (error instanceof HandoffAlreadyStarted) fail(error.message);
       if (error instanceof ConfigError) fail(`${error.message}
@@ -182,7 +255,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       fail("--continue runs on with the session's recorded provider, model, permission level and tool output cap; give it alone");
     }
     try {
-      session = await continueSession(values.continue, { onEvent, readAnswer });
+      session = await continueSession(values.continue, { onEvent, readAnswer, startTurn });
     } catch (error) {
       if (error instanceof CannotContinue || error instanceof GatewayError) fail(error.message);
       throw error;
@@ -235,7 +308,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       throw error;
     }
     try {
-      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+      const extensions = await loadExtensions({ cwd, settings: loaded, model: connection.model.id, sessionId: newSessionId() });
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions });
     } catch (error) {
       // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
       if (error instanceof ConfigError) fail(error.message);
@@ -301,14 +375,28 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
   };
 
   if (process.stdin.isTTY) process.stdout.write("> ");
-  for (let line = await input.next(); line !== undefined; line = await input.next()) {
+  for (let line = await nextLine(); line !== undefined; line = await nextLine()) {
     interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
+    // A skill run as a command (ticket 06): `/name args`, for a skill no built-in command shadows.
+    const skill = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(text);
+    const extensionCommand = commandLine(text, session.extensions.commands);
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
+    } else if (extensionCommand) {
+      // An extension's command (ticket 01): run, its text printed; nothing is sent to the model.
+      try {
+        const output = await runExtensionCommand(extensionCommand.command, extensionCommand.argument, session.extensions);
+        if (output !== undefined) console.log(output);
+      } catch (error) {
+        if (!(error instanceof ExtensionCommandError)) throw error;
+        console.error(`qm: ${error.message}`);
+      }
+    } else if (skill && session.skills.some((s) => s.name === skill[1])) {
+      await session.runSkill(skill[1]!, skill[2] ?? "", text);
     } else if (text) {
-      await session.turn(text);
+      await (steering ? steering.during(() => session.turn(text)) : session.turn(text));
     }
     // The automatic trigger, between turns only: the last turn ended at or past
     // handoff.contextShare. A new session's first turn can reach it too.
@@ -318,6 +406,9 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }
+  // An extension's turn still running ends first; then `session_ending` may run one more (ticket 03).
+  await extensionTurns;
+  await session.ending("user_exit");
   session.end("user_exit");
 }
 
@@ -394,6 +485,8 @@ switch (command) {
     await serve({ port });
     break;
   }
+  case "update":
+    process.exit(await updateCommand(rest));
   case "version":
   case "--version":
     console.log(versionLine());
@@ -408,6 +501,15 @@ switch (command) {
   case "sessions":
     process.stdout.write(listSessions());
     break;
+  case "memory": {
+    if (rest.length !== 1 || rest[0] !== "reindex") fail("usage: qm memory reindex");
+    const index = new MemoryIndex();
+    const { notices, memories, handoffs } = index.rebuild(process.cwd());
+    index.close();
+    for (const notice of notices) console.error(`qm: ${notice}`);
+    console.log(`Memory index rebuilt: ${memories} ${memories === 1 ? "memory" : "memories"} and ${handoffs} ${handoffs === 1 ? "Handoff" : "Handoffs"} for ${process.cwd()}.`);
+    break;
+  }
   case "cost":
     try {
       const chain = rest.includes("--chain");

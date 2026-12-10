@@ -5,6 +5,11 @@
 //! (the token is in its fragment) and let the window go nowhere else, and on
 //! exit close the sidecar's stdin and wait for it, so the core ends its
 //! running sessions as `app_closed` and stops. Everything else lives in the core.
+//!
+//! One more line may follow the address on the core's stdout: `{"exit":"update"}`, when
+//! the developer chose Restart to update (an npm install; see src/serve/update-api.ts).
+//! The app then quits the normal way above, and the update helper reopens it.
+//! The core is told this app's pid (QM_APP_PID), so the helper can wait for it to exit.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -34,6 +39,14 @@ fn allowed(url: &Url) -> bool {
         Some(origin) => url.origin().ascii_serialization() == *origin,
         None => url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"),
     }
+}
+
+/// Whether a later line from `qm serve` asks the app to quit for an update.
+fn asks_to_quit(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line.trim())
+        .ok()
+        .and_then(|value| value.get("exit")?.as_str().map(|exit| exit == "update"))
+        .unwrap_or(false)
 }
 
 /// The `open` address from `qm serve`'s address line.
@@ -67,15 +80,24 @@ fn main() {
 
             // Raw output: stdout arrives in whatever pieces the pipe gives, and is
             // buffered here until the address line is whole.
-            let (mut events, child) = app.shell().sidecar("qm")?.args(["serve"]).set_raw_out(true).spawn()?;
+            let (mut events, child) = app
+                .shell()
+                .sidecar("qm")?
+                .args(["serve"])
+                .env("QM_APP_PID", std::process::id().to_string())
+                .set_raw_out(true)
+                .spawn()?;
             let (exited_tx, exited_rx) = mpsc::channel();
             app.manage(Core { child: Mutex::new(Some(child)), exited: Mutex::new(exited_rx) });
+            let handle = app.handle().clone();
 
             std::thread::spawn(move || {
                 let mut stderr = String::new();
                 // stdout up to the first newline: the address line, however it was split.
                 let mut first_line: Vec<u8> = Vec::new();
                 let mut first_line_read = false;
+                // stdout after the address line, until each later line is whole.
+                let mut later: Vec<u8> = Vec::new();
                 while let Some(event) = events.blocking_recv() {
                     match event {
                         CommandEvent::Stdout(bytes) if !first_line_read => {
@@ -83,6 +105,8 @@ fn main() {
                             let Some(end) = first_line.iter().position(|&b| b == b'\n') else { continue };
                             first_line_read = true;
                             let line = String::from_utf8_lossy(&first_line[..end]);
+                            // What came after the address line, for the later lines below.
+                            later = first_line[end + 1..].to_vec();
                             match open_address(&line) {
                                 Some(url) => {
                                     let _ = CORE_ORIGIN.set(url.origin().ascii_serialization());
@@ -91,6 +115,7 @@ fn main() {
                                 None => stderr.push_str("unexpected first line from qm serve\n"),
                             }
                         }
+                        CommandEvent::Stdout(bytes) => later.extend_from_slice(&bytes),
                         CommandEvent::Stderr(bytes) => {
                             let text = String::from_utf8_lossy(&bytes);
                             eprintln!("{}", text.trim_end());
@@ -107,6 +132,12 @@ fn main() {
                             break;
                         }
                         _ => {}
+                    }
+                    while let Some(end) = later.iter().position(|&b| b == b'\n') {
+                        let line: Vec<u8> = later.drain(..=end).collect();
+                        if asks_to_quit(&String::from_utf8_lossy(&line)) {
+                            handle.exit(0);
+                        }
                     }
                 }
                 if CORE_ORIGIN.get().is_none() {

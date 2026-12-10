@@ -3,8 +3,11 @@
  * Shift+Enter for a new line; `@` completes a path in the session's folder
  * and `/` a slash command, from menus worked by keyboard alone (↑/↓, Tab or
  * Enter to pick, Esc to close); ↑ in an empty composer walks back through
- * the session's earlier messages. While a turn runs it stays editable, but
- * what is written waits until the turn ends.
+ * the session's earlier messages. While a turn runs it stays editable, and
+ * Enter queues what is written as a steer, Ctrl+Enter as a follow-up
+ * (milestone five, ticket 05): each waits as a chip above the composer, to
+ * edit (click) or remove (×) until the loop takes it. With no turn running,
+ * Ctrl+Enter sends as Enter does.
  *
  * What survives switching tabs is on the session (`draft`, `history`,
  * `historyAt`); an open menu does not, as Esc would close it.
@@ -12,8 +15,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
-import type { LiveSession } from "../state/sessions.ts";
+import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
+import { DELIVERY } from "./exchange.tsx";
+import { PinnedTasks } from "./task-list.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
 
@@ -154,6 +159,13 @@ export function Composer({ session }: { session: LiveSession }) {
       void session.submit();
       return;
     }
+    // Ctrl+Enter (⌘+Enter on a Mac): a follow-up while a turn runs, else a send.
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      close();
+      void session.submit(true);
+      return;
+    }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain && caret === event.currentTarget.selectionEnd) {
       if (walk(event.key === "ArrowUp", caret)) {
         event.preventDefault();
@@ -171,6 +183,9 @@ export function Composer({ session }: { session: LiveSession }) {
         void session.submit();
       }}
     >
+      {/* The model's plan (ticket 07), pinned above what is queued and what is being written. */}
+      <PinnedTasks entries={session.entries.value} />
+      <QueueChips session={session} />
       <Field label="Message">
         <textarea
           ref={area}
@@ -179,6 +194,7 @@ export function Composer({ session }: { session: LiveSession }) {
           cols={80}
           value={draft}
           aria-autocomplete="list"
+          aria-describedby="composer-hints"
           aria-controls="completions"
           aria-activedescendant={menu ? option(menu.selected) : undefined}
           onInput={(event) => {
@@ -210,21 +226,85 @@ export function Composer({ session }: { session: LiveSession }) {
           ))}
         </ul>
       )}
-      <p>
-        <button type="submit" disabled={busy}>
-          Send
-        </button>{" "}
-        <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-          Interrupt
-        </button>{" "}
-        <button type="button" disabled={busy} onClick={() => void session.handOff()}>
-          Hand off
-        </button>{" "}
-        <button type="button" onClick={() => void session.end()}>
-          End session
-        </button>
-      </p>
+      {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
+      <div class="composer-row">
+        <span class="hints" id="composer-hints">
+          {busy ? (
+            <>
+              <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
+            </>
+          ) : (
+            <>
+              <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>@</kbd> file · <kbd>/</kbd> command
+            </>
+          )}
+        </span>
+        <span class="buttons">
+          <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
+            Interrupt
+          </button>
+          {busy && (
+            <button type="button" onClick={() => void session.submit(true)}>
+              Follow up
+            </button>
+          )}
+          <button type="submit">{busy ? "Steer" : "Send"}</button>
+        </span>
+      </div>
       <ProblemLine problem={session.problem} />
     </form>
+  );
+}
+
+/** The messages queued for the running turn, oldest first: click one to edit it, × to remove it. */
+function QueueChips({ session }: { session: LiveSession }) {
+  const items = session.queue.value;
+  if (items.length === 0) return null;
+  return (
+    <ul id="queue" aria-label="Queued for the turn">
+      {items.map((item) => (
+        <QueueChip key={item.id} session={session} item={item} />
+      ))}
+    </ul>
+  );
+}
+
+function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessage }) {
+  const [editing, setEditing] = useState<string | undefined>(undefined);
+  const kind = DELIVERY[item.kind];
+  const save = () => {
+    const text = editing?.trim();
+    setEditing(undefined);
+    if (text && text !== item.text) void session.editQueued(item.id, text);
+  };
+  return (
+    <li class={`chip ${item.kind}`}>
+      <span class="kind">{kind}</span>{" "}
+      {editing === undefined ? (
+        <button type="button" class="chip-text" title="Edit" onClick={() => setEditing(item.text)}>
+          {item.text}
+        </button>
+      ) : (
+        <input
+          aria-label={`Edit queued ${kind}`}
+          value={editing}
+          ref={(input) => input?.focus()}
+          onInput={(event) => setEditing(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              save();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setEditing(undefined);
+            }
+          }}
+          onBlur={save}
+        />
+      )}{" "}
+      <button type="button" class="chip-remove" aria-label={`Remove queued ${kind}: ${item.text}`} onClick={() => void session.removeQueued(item.id)}>
+        ×
+      </button>
+    </li>
   );
 }

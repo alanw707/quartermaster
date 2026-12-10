@@ -120,7 +120,15 @@ export function InspectorView({ id, r }: { id: string; r: any }) {
   const total = r.split.total;
   const rows = r.parts.map((p: any) => [
     String(p.position),
-    <Link action={() => setPart(p)}>{p.category}</Link>,
+    // A message part an extension, a skill or memory put there is labelled with its source (ADR-0013).
+    p.source ? (
+      <>
+        <Link action={() => setPart(p)}>{p.category}</Link>
+        <span class="source">{` (${p.source})`}</span>
+      </>
+    ) : (
+      <Link action={() => setPart(p)}>{p.category}</Link>
+    ),
     count(p.characters),
     count(p.estimatedTokens),
     total > 0 ? `${((p.estimatedTokens / total) * 100).toFixed(1)}%` : "-",
@@ -137,6 +145,11 @@ export function InspectorView({ id, r }: { id: string; r: any }) {
     <>
       {header}
       <p class="facts">{`${r.wire}; ${r.verification}`}</p>
+      {r.rebuildCheck && (
+        <p id="rebuild-check" class={r.rebuildCheck.ok ? "facts" : "error"} role={r.rebuildCheck.ok ? undefined : "alert"}>
+          {r.rebuildCheck.statement}
+        </p>
+      )}
       <p id="usage">{usageLine(r.response)}</p>
       <p id="cache" class={r.cache.shorterThanBefore ? "warning" : ""}>
         {cacheLine(r.cache, r.parts)}
@@ -152,6 +165,9 @@ export function InspectorView({ id, r }: { id: string; r: any }) {
         {part && (
           <>
             <h3>{`Part ${part.position}: ${part.category}`}</h3>
+            {part.source && <p class="source">{`from ${part.source}`}</p>}
+            {/* Typed against sent (ticket 11): the part holds what was sent. */}
+            {part.typed !== undefined && <p class="typed meta">{`typed: ${part.typed}`}</p>}
             <Sources category={part.category} sources={r.promptSources} />
             <pre>{part.text}</pre>
           </>

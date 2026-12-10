@@ -133,6 +133,69 @@ export async function networkFetch(call: NetworkCall, address: string, init: Req
   return copy;
 }
 
+/**
+ * `networkFetch` for a response that may be a stream (an MCP server's event
+ * stream, ticket 08): the response is returned as soon as it arrives, and its
+ * line is written when its body ends, fails or is cancelled, with the bytes
+ * read by then. A response without a body is written at once. Headers and
+ * bodies are never written, as for `networkFetch`.
+ */
+export async function networkStreamFetch(call: NetworkCall, input: string | URL, init: RequestInit = {}): Promise<Response> {
+  const address = String(input);
+  const started = Date.now();
+  const entry: NetworkEntry = {
+    time: new Date(started).toISOString(),
+    provider: call.provider,
+    feature: call.feature,
+    method: (init.method ?? "GET").toUpperCase(),
+    url: maskUrl(address),
+    durationMs: 0,
+  };
+  let response: Response;
+  try {
+    response = await unroutedFetch()(address, init);
+  } catch (error) {
+    append({ ...entry, durationMs: Date.now() - started, error: describe(error, address) });
+    throw error;
+  }
+  if (!response.body) {
+    append({ ...entry, status: response.status, durationMs: Date.now() - started });
+    return response;
+  }
+  let bytes = 0;
+  let written = false;
+  const finish = (error?: unknown) => {
+    if (written) return;
+    written = true;
+    append({ ...entry, status: response.status, durationMs: Date.now() - started, bytes, ...(error !== undefined ? { error: describe(error, address) } : {}) });
+  };
+  const reader = response.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          finish();
+          controller.close();
+          return;
+        }
+        bytes += value.byteLength;
+        controller.enqueue(value);
+      } catch (error) {
+        finish(error);
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      finish(reason ?? new DOMException("cancelled", "AbortError"));
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+  const copy = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  Object.defineProperty(copy, "url", { value: response.url });
+  return copy;
+}
+
 /** A logged call and its place in the log: its line number from 0, stable since the log is only appended to. */
 export type NumberedEntry = NetworkEntry & { id: number };
 

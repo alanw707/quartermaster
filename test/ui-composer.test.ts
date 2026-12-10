@@ -97,7 +97,7 @@ const lastUserText = () => {
   return typeof last.content === "string" ? last.content : last.content.map((part: any) => part.text ?? "").join("");
 };
 
-test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter waits", async () => {
+test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter queues a steer", async () => {
   fake.script({ chunks: ["First ", "reply."], holdLast: true }, { chunks: ["Second reply."] });
   await openLive();
 
@@ -111,18 +111,19 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   expect(await composer().inputValue()).toBe("");
   expect(lastUserText()).toBe("line one\nline two");
 
-  // The reply is held: a turn runs. The composer takes text; Enter and Send wait.
+  // The reply is held: a turn runs. The composer takes text; Send waits, and Enter
+  // queues it as a steer (milestone five, ticket 05, where ui-queue.test.ts covers it).
   expect(await composer().isEditable()).toBe(true);
   await page.keyboard.type("next");
+  // While a turn runs the submit button steers it (the UI polish pass); there is no Send.
+  await page.getByRole("button", { name: "Steer", exact: true }).waitFor();
+  expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
   await page.keyboard.press("Enter");
-  expect(await composer().inputValue()).toBe("next");
-  expect(await page.getByRole("button", { name: "Send" }).isDisabled()).toBe(true);
+  await page.locator("#queue .chip-text", { hasText: "next" }).waitFor();
+  expect(await composer().inputValue()).toBe("");
   expect(fake.requests).toHaveLength(1);
 
   fake.release();
-  await page.locator("#live").getByText("First reply.").waitFor();
-  await page.getByRole("button", { name: "Send" }).and(page.locator(":enabled")).waitFor();
-  await page.keyboard.press("Enter");
   await page.locator("#live").getByText("Second reply.").waitFor();
   expect(lastUserText()).toBe("next");
 }, 30_000);
@@ -231,12 +232,12 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   const menu = page.getByRole("listbox", { name: "Commands" });
   await page.keyboard.type("/");
   await menu.getByRole("option").first().waitFor();
-  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end"]);
+  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end", "/retro"]);
   // An unknown command is refused and kept.
   await page.keyboard.type("nope");
   await menu.waitFor({ state: "detached" });
   await page.keyboard.press("Enter");
-  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end.").waitFor();
+  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end, /retro.").waitFor();
   expect(await composer().inputValue()).toBe("/nope");
 
   await composer().fill("");
@@ -257,4 +258,32 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   // Drafted as the button drafts: the same two requests, the second asking for the Handoff.
   expect(fake.requests).toHaveLength(2);
   expect(JSON.stringify(fake.requests[1]!.json.messages)).toContain("Handoff");
+}, 30_000);
+
+test("a skill is a command in the composer: offered with its argument hint, and run as /name args (ticket 06)", async () => {
+  const skill = join(box.work, ".agents", "skills", "review", "SKILL.md");
+  mkdirSync(join(skill, ".."), { recursive: true });
+  writeFileSync(skill, "---\nname: review\ndescription: Review a change\nargument-hint: <file>\n---\nReview $1 for bugs.\n");
+  fake.script({ chunks: ["Looks fine."] });
+  await openLive();
+  await composer().click();
+
+  const menu = page.getByRole("listbox", { name: "Commands" });
+  // "/rev": "/re" also offers /retro (ticket 10), first.
+  await page.keyboard.type("/rev");
+  const option = menu.getByRole("option", { name: /\/review/ });
+  await option.waitFor();
+  expect(await option.textContent()).toContain("<file> — Review a change");
+  await page.keyboard.press("Enter");
+  expect(await composer().inputValue()).toBe("/review ");
+  await page.keyboard.type("src/app.ts");
+  await page.keyboard.press("Enter");
+
+  const live = page.locator("#live");
+  // What was typed shows as the developer's message, then the reply.
+  await live.getByText("/review src/app.ts").waitFor();
+  await live.getByText("Looks fine.").waitFor();
+  expect(asked.some((a) => /^POST \/api\/sessions\/[^/]+\/commands\/review$/.test(a))).toBe(true);
+  const last = fake.requests[0]!.json.messages.at(-1);
+  expect(last.content.map((c: any) => c.text).join("")).toBe("Review src/app.ts for bugs.");
 }, 30_000);
