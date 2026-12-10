@@ -4,11 +4,11 @@
 
 **Blocked by:** 01–12
 
-**Status:** done except logging out of and back in to Copilot and Codex, which is left for the developer
+**Status:** done
 
 **Covers stories:** 24, 47
 
-- [ ] Log in to Copilot and Codex from the Providers screen, then log out and back in. The network log shows the calls with secrets masked. *(Partly checked: both show as logged in, and the network log lists real calls with nothing secret in them. Logging out and back in is left for the developer: see Comments.)*
+- [x] Log in to Copilot and Codex from the Providers screen, then log out and back in. The network log shows the calls with secrets masked.
 - [x] A real project with `AGENTS.md` and a project `.quartermaster/` (one config value, one prompt override, one rule):
   - the session's first request shows them, with their sources in the Inspector;
   - the header shows that project files applied. *(It did not. Fixed here: see Defects.)*
@@ -134,3 +134,5 @@ Models: Copilot `gpt-4.1` for everything, and one short Codex session on `gpt-6-
 No `qm.exe` (or `quartermaster.exe`, or an `OpenWith` the check started) was left running at the end; every app run was closed through its window.
 
 **2026-12-09, coordinator.** The yolo wording is fixed: a decision made by the yolo level now reads "allowed (by yolo)" in the live log and the past-session view (`how === "yolo"`); the page tests pass. The view jumping back to a session (not reproduced) and new folders' sidebar groups starting collapsed are left for milestone six's friction list.
+
+**2026-12-10, developer and coordinator.** The developer logged out of Copilot and Codex on the installed app's Providers screen and back in. The network log shows the Copilot `login` (POST `github.com/login/device/code`, then polls of `github.com/login/oauth/access_token`) and `token exchange` (GET `api.github.com/copilot_internal/v2/token`), and the Codex `login` (POST `auth.openai.com/oauth/token`), all 200. The entries hold only time, provider, feature, method, address, duration, status and bytes; a scan found no token, device code or authorization code in them. Ticket 13 is done.
