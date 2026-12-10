@@ -10,6 +10,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
+import { Extensions, Mcp, Memory, Skills } from "./settings-extensible.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 
@@ -17,7 +18,7 @@ const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 const shown = (value: unknown) => (value === null ? "none" : typeof value === "string" ? value : JSON.stringify(value));
 
 /** Where a value, prompt or rule came from. The project's is marked. */
-function Source({ layer }: { layer: string }) {
+export function Source({ layer }: { layer: string }) {
   return (
     <span class={`source ${layer}`} title={layer === "project" ? "from the project's .quartermaster folder" : undefined}>
       {layer}
@@ -26,7 +27,7 @@ function Source({ layer }: { layer: string }) {
 }
 
 /** A section's data, read each time it is shown or `reload` is called; `error` when the core refused. */
-function useFresh<T>(path: string | undefined): { data?: T; error?: string; reload: () => void; set: (data: T) => void } {
+export function useFresh<T>(path: string | undefined): { data?: T; error?: string; reload: () => void; set: (data: T) => void } {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -45,7 +46,7 @@ function useFresh<T>(path: string | undefined): { data?: T; error?: string; relo
 }
 
 /** A file's path with what can be done with it: open it in the system's app for it, copy the path. */
-function FilePath({ path, exists = true }: { path: string; exists?: boolean }) {
+export function FilePath({ path, exists = true }: { path: string; exists?: boolean }) {
   const [said, setSaid] = useState<string>();
   const cwd = settingsFolder.value;
   return (
@@ -124,6 +125,10 @@ export function SettingsView() {
       {section === "general" && <General key={cwd} cwd={cwd} />}
       {section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
       {section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
+      {section === "extensions" && <Extensions key={cwd} cwd={cwd} />}
+      {section === "skills" && <Skills key={cwd} cwd={cwd} />}
+      {section === "mcp" && <Mcp key={cwd} cwd={cwd} />}
+      {section === "memory" && <Memory key={cwd} cwd={cwd} />}
       {section === "network" && <Network />}
     </div>
   );
@@ -263,7 +268,7 @@ function Row({ row, cwd, onSaved }: { row: SettingRow; cwd: string; onSaved: (vi
   );
 }
 
-function ErrorLine({ message }: { message: string }) {
+export function ErrorLine({ message }: { message: string }) {
   return (
     <p class="error" role="alert">
       {message}
@@ -319,6 +324,7 @@ function Prompts({ cwd }: { cwd: string }) {
         </li>
       </ul>
       <pre id="preview-system">{p.systemPrompt}</pre>
+      <PromptParts preview={p} />
       <h3>Tool definitions</h3>
       {p.tools.map((tool: any) => (
         <div class="tool-preview" data-tool={tool.name}>
@@ -361,6 +367,73 @@ function Prompts({ cwd }: { cwd: string }) {
         </tbody>
       </table>
     </section>
+  );
+}
+
+/**
+ * The parts of a new session's first request that milestone five added
+ * (ticket 11), each labelled with its source: the skills `{{skills}}` lists,
+ * the memories `{{memory}}` lists and pins, and what `tool_search`'s
+ * catalogue line says is behind the lookup.
+ */
+function PromptParts({ preview: p }: { preview: any }) {
+  return (
+    <>
+      <h3>
+        Skills <code class="placeholder">{"{{skills}}"}</code>
+      </h3>
+      {p.skills.length === 0 ? (
+        <p class="muted">No skills: the part is empty.</p>
+      ) : (
+        <ul class="prompt-parts" id="preview-skills">
+          {p.skills.map((skill: any) => (
+            <li data-skill={skill.name} class={skill.layer === "project" ? "from-project" : undefined}>
+              <code>{skill.name}</code> <Source layer={skill.layer} /> {skill.commandOnly && <span class="muted">command only, not listed </span>}
+              <FilePath path={skill.path} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>
+        Memory <code class="placeholder">{"{{memory}}"}</code>
+      </h3>
+      {p.memory.index.length === 0 ? (
+        <p class="muted">No memories: the part is empty.</p>
+      ) : (
+        <ul class="prompt-parts" id="preview-memory">
+          {p.memory.index.map((memory: any) => (
+            <li data-memory={memory.id} class={memory.layer === "project" ? "from-project" : undefined}>
+              <code>{memory.id}</code> <Source layer={memory.layer} />
+              {p.memory.pinned.some((pinned: any) => pinned.id === memory.id && pinned.layer === memory.layer) && <span class="source pinned">pinned: text in full</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>
+        Behind the lookup <code class="placeholder">tool_search</code>
+      </h3>
+      {p.catalogue === null ? (
+        <p class="muted">Nothing is behind the lookup, so tool_search and use_tool are not sent.</p>
+      ) : (
+        <>
+          <ul class="prompt-parts" id="preview-catalogue">
+            {p.catalogue.sources.map((entry: any) => (
+              <li data-source={entry.source}>
+                <strong>{entry.source}</strong>{" "}
+                <span class="source">{entry.by === undefined ? "built-in" : entry.by === entry.source ? "extension" : `${entry.by} extension`}</span>{" "}
+                {entry.tools.length} {entry.tools.length === 1 ? "tool" : "tools"}: <code>{entry.tools.join(", ")}</code>
+              </li>
+            ))}
+            {p.catalogue.late.map((entry: any) => (
+              <li data-source={entry.source}>
+                <strong>{entry.source}</strong> <span class="source">{`${entry.by} extension`}</span> <span class="muted">tools not listed yet: the first search lists them</span>
+              </li>
+            ))}
+          </ul>
+          <pre id="preview-catalogue-text">{p.catalogue.text}</pre>
+        </>
+      )}
+    </>
   );
 }
 

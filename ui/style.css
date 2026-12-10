@@ -289,6 +289,43 @@ table.diff tr.fold td { color: var(--muted); font-style: italic; }
 tr.from-project td:first-child, li.from-project { box-shadow: inset 3px 0 0 var(--warn); padding-left: var(--s-3); }
 #settings-table td.change { white-space: normal; }
 #settings-table td.value { white-space: normal; max-width: 16rem; word-break: break-word; }
+/* Milestone five's tabs (ticket 11): switches, extension cards, the MCP and skills tables, memory. */
+button.switch { display: inline-flex; align-items: center; gap: var(--s-2); background: none; border: 0; padding: var(--s-1); border-radius: var(--radius); font-size: var(--text-xs); color: var(--muted); }
+button.switch:hover:not(:disabled), button.switch:active:not(:disabled) { background: var(--surface-hover); }
+.switch-track { position: relative; width: 2rem; height: 1.125rem; border-radius: 999px; background: var(--surface-active); border: 1px solid var(--control-line); flex: none; transition: background 120ms; }
+.switch-track::after { content: ""; position: absolute; top: 1px; left: 1px; width: 0.875rem; height: 0.875rem; border-radius: 50%; background: var(--bg-raised); border: 1px solid var(--control-line); box-sizing: border-box; transition: transform 120ms; }
+button.switch[aria-checked="true"] { color: var(--text); }
+button.switch[aria-checked="true"] .switch-track { background: var(--accent); border-color: var(--accent); }
+button.switch[aria-checked="true"] .switch-track::after { transform: translateX(0.875rem); border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }
+.switch-text { min-width: 1.5em; text-align: left; }
+.write-to { margin: var(--s-2) 0; font-size: var(--text-sm); }
+.settings-items { list-style: none; margin: var(--s-3) 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.settings-item { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-2) var(--s-3); }
+.settings-item.from-project { box-shadow: inset 3px 0 0 var(--warn); }
+.settings-item-head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.settings-tools { margin: var(--s-2) 0 0; font-size: var(--text-sm); }
+.settings-tools td.sent { color: var(--muted); }
+.settings-commands { margin: var(--s-2) 0 0; padding-left: var(--s-4); font-size: var(--text-sm); }
+.off > td:not(:first-child), .settings-item.off > .settings-item-head > :not(.switch), .memory-item.off .memory-open { color: var(--muted); }
+#mcp-table td, #skills-table td { white-space: normal; }
+#mcp-table td.catalogue { min-width: 11rem; }
+#mcp-table td code, #skills-table td code, .settings-item-head code, .memory-body code { overflow-wrap: anywhere; white-space: normal; }
+.ok { color: var(--ok-text); }
+.source.pinned { color: var(--tool); border-color: var(--tool); }
+code.placeholder { font-size: var(--text-sm); color: var(--muted); font-weight: normal; }
+.memory-search { margin: var(--s-2) 0 var(--s-3); }
+.memory-search button[type="submit"]:not(:disabled) { background: var(--surface); border-color: var(--control-line); color: inherit; font-weight: inherit; }
+.memory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.memory-item { border-bottom: 1px solid var(--line); padding: var(--s-1) 0 var(--s-2); }
+.memory-item.from-project { box-shadow: none; padding-left: 0; }
+.memory-head { display: flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
+button.memory-open { background: none; border: 0; padding: 0; text-align: left; color: var(--text); font-weight: 600; }
+button.memory-open:hover:not(:disabled) { background: none; color: var(--accent); }
+.memory-body { margin: var(--s-2) 0 0 var(--s-3); }
+.memory-text { white-space: pre-wrap; font-size: var(--text-sm); background: var(--surface); border-radius: var(--radius); padding: var(--s-2) var(--s-3); }
+.memory-form textarea { width: min(100%, 40rem); }
+.item.meta.lookup-added { color: var(--tool); }
 .file-path code { word-break: break-all; }
 button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .prompt-parts { padding-left: 1.2em; }

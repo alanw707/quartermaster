@@ -39,7 +39,8 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
     case "user":
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
       return (
-        <div class={`item user${item.requestedBy ? " quartermaster" : ""}`}>
+        // `source` (ticket 11): whose words these are; live items the record has not given one are the developer's.
+        <div class={`item user${item.requestedBy || item.source === "quartermaster" ? " quartermaster" : ""}`} data-source={item.source ?? (item.by ? "extension" : "developer")}>
           <div class="who">{item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")}</div>
           {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
@@ -102,6 +103,9 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
           <span>{item.label}</span>
         </div>
       );
+    case "lookup_added":
+      // Ticket 08's record event, labelled (ticket 11): a source's tools joined the lookup when a search listed them.
+      return <div class="item meta lookup-added">{`${item.source}'s tools joined the lookup: ${item.tools.join(", ")}`}</div>;
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
   }
