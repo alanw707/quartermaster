@@ -20,6 +20,7 @@ import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { resolvePrompt, sessionPrompts, type PromptText, type SessionPrompts } from "./prompts.ts";
+import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -134,6 +135,13 @@ export class Session {
   private interruptedLast = false;
   /** The reply streamed so far and not yet recorded; see `replyInProgress`. */
   private streaming = "";
+  /**
+   * Messages queued for the running turn (ticket 05): steers and follow-ups,
+   * taken by the loop and recorded only then. Open only while a turn runs.
+   */
+  readonly queue = new MessageQueue((items) => this.emit({ type: "queue_changed", items }));
+  /** The queued messages the loop has taken and not yet recorded, and how each was delivered. */
+  private readonly delivering = new Map<AgentMessage, QueueKind>();
   /**
    * The text of the reply being streamed that is not in the record yet: empty
    * once its `assistant_message` is recorded. A client that opens mid-reply
@@ -340,6 +348,8 @@ export class Session {
     const controller = new AbortController();
     this.current = controller;
     this.phase = { during: "reply" };
+    // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
+    if (!marker) this.queue.openForTurn();
 
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
@@ -364,7 +374,15 @@ export class Session {
       if (event.type !== "message_end") return;
       const message = event.message as Message;
       this.meter.observe(message);
-      if (message.role === "user") {
+      const delivery = this.delivering.get(event.message);
+      if (message.role === "user" && delivery) {
+        // A queued message the loop has taken: recorded now, as it goes to the model, never when queued (ticket 05).
+        this.delivering.delete(event.message);
+        this.record.append("user_message", { message, delivery });
+        // The developer typed it, so automatic Handoffs are counted afresh, as for a typed message.
+        this.autoContinueCount = 0;
+        this.emit({ type: "message_delivered", text: textOf(message.content), delivery });
+      } else if (message.role === "user") {
         // The turn's prompt is its first user message; only it carries the marker.
         this.record.append("user_message", { message, ...(promptRecorded ? {} : marker) });
         promptRecorded = true;
@@ -393,8 +411,22 @@ export class Session {
       afterToolCall: async ({ result }) => capResult(result, this.toolOutputCap),
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
       shouldStopAfterTurn: () => controller.signal.aborted,
+      // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
+      // tool calls, none skipped; follow-ups once the loop would stop, with any steer that came too late.
+      getSteeringMessages: async () => (controller.signal.aborted ? [] : this.deliver(this.queue.take(["steer"]))),
+      getFollowUpMessages: async () => {
+        if (controller.signal.aborted) return [];
+        const taken = this.deliver(this.queue.take(["steer", "followUp"]));
+        // Nothing more: the turn is ending, and a message queued from now on would never be taken.
+        if (taken.length === 0) this.queue.close();
+        return taken;
+      },
     }, emit, controller.signal, this.options.connection.stream));
     this.current = undefined;
+    // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
+    const left = this.queue.close();
+    // A message taken by a turn that stopped before it was sent is not delivered; nothing of it is kept.
+    this.delivering.clear();
     // A reply cut off before it was recorded is not in progress any more.
     this.streaming = "";
     const interrupted = controller.signal.aborted;
@@ -414,13 +446,24 @@ export class Session {
       this.emit({ type: "warning", warning });
     }
     if (interrupted) {
-      this.emit({ type: "interrupted", turn: this.turns });
+      this.emit({ type: "interrupted", turn: this.turns, queue: left });
     } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
       this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
     }
-    this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted });
+    const returned = !interrupted && left.length > 0 ? { returned: left } : {};
+    this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted, ...returned });
     return ok;
+  }
+
+  /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */
+  private deliver(taken: QueuedMessage[]): AgentMessage[] {
+    return taken.map(({ text, kind }) => {
+      // A text part, as a turn's prompt is sent.
+      const message: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
+      this.delivering.set(message, kind);
+      return message;
+    });
   }
 
   /**

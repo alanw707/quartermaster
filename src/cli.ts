@@ -7,6 +7,7 @@ import { setCredential } from "./credentials.ts";
 import { API_KEY_PROVIDERS, connect, GatewayError, isApiKeyProvider, isProvider, PROVIDERS } from "./gateway.ts";
 import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
+import { SteeringInput, steersFromInput } from "./steer-input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
@@ -113,7 +114,10 @@ async function run(args: string[]) {
   const say = (text: string) => process.stderr.write(text);
   /** True while a Handoff is drafted: its reply is printed once, whole, by `showHandoff`, not streamed as well. */
   let drafting = false;
+  // Lines typed during a turn steer it (ticket 05); `session` is read when a line comes, as a Handoff can replace it.
+  const steering = steersFromInput() ? new SteeringInput(input, () => session.queue, say) : undefined;
   const onEvent = (event: RunnerEvent) => {
+    steering?.hear(event);
     if (drafting && event.type === "text_delta") return;
     printEvent(event, (text) => process.stdout.write(text), say);
   };
@@ -308,7 +312,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
     } else if (text) {
-      await session.turn(text);
+      await (steering ? steering.during(() => session.turn(text)) : session.turn(text));
     }
     // The automatic trigger, between turns only: the last turn ended at or past
     // handoff.contextShare. A new session's first turn can reach it too.

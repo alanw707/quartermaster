@@ -29,6 +29,9 @@ export function ExchangeList({ items }: { items: readonly any[] }) {
   );
 }
 
+/** How a queued message the loop took is named (milestone five, ticket 05). */
+export const DELIVERY = { steer: "steer", followUp: "follow-up" } as const;
+
 /** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
 export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyMap<string, ToolResult> }) {
   switch (item.kind) {
@@ -36,7 +39,7 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
       return (
         <div class={`item user${item.requestedBy ? " quartermaster" : ""}`}>
-          <div class="who">{item.label ?? "you"}</div>
+          <div class="who">{item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")}</div>
           <pre>{item.text}</pre>
         </div>
       );

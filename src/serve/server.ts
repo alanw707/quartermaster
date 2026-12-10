@@ -9,6 +9,7 @@ import { addNetworkRoutes } from "./network-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
 import { Logins } from "./logins.ts";
 import { addProviderRoutes } from "./providers-api.ts";
+import { addQueueRoutes } from "./queue-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { addSessionEventRoutes } from "./session-events-api.ts";
 import { addSettingsRoutes } from "./settings-api.ts";
@@ -82,6 +83,7 @@ function apiRouter(live: LiveSessions, logins: Logins): Router {
   addLiveRoutes(router, live);
   addHandoffRoutes(router, live);
   addComposerRoutes(router, live);
+  addQueueRoutes(router, live);
   addProviderRoutes(router, logins);
   addRepriceRoutes(router, live);
   addContextRoutes(router, live);

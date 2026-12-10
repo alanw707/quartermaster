@@ -183,3 +183,11 @@ button.small { font-size: 0.85em; }
 .user-code code { font-size: 1.5rem; letter-spacing: 0.15em; }
 .login-flow .address { word-break: break-all; }
 .login-flow .field input { width: 28rem; max-width: 100%; }
+/* Messages queued for the running turn, above the composer (milestone five, ticket 05). */
+#queue { list-style: none; margin: 0 0 0.4rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; max-width: 60rem; }
+#queue .chip { display: inline-flex; align-items: center; gap: 0.25rem; border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.3rem 0.1rem 0.6rem; }
+#queue .chip.followUp { border-style: dashed; }
+#queue .kind { font-size: 0.8em; color: var(--muted); }
+#queue .chip-text, #queue .chip-remove { background: none; border: 0; padding: 0 0.2rem; font: inherit; color: inherit; cursor: pointer; }
+#queue .chip-text { max-width: 30rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#queue input { font: inherit; width: 20rem; }

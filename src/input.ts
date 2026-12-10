@@ -54,6 +54,11 @@ export class LineReader {
     }
   }
 
+  /** Put a line taken back in front, for the next caller: a steer typed as its turn ended becomes the next message (ticket 05). */
+  putBack(line: string): void {
+    this.buffer = `${line}\n${this.buffer}`;
+  }
+
   /** Read one piece of standard input: resumed for it, paused again once it arrives. */
   private fill(): { done: Promise<void>; cancel: () => void } {
     if (this.filling) return this.filling;

@@ -4,6 +4,7 @@ import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
+import { isQueueKind, type QueueKind } from "./queue.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -14,9 +15,9 @@ export type ExchangeItem = { time: string } & (
   /**
    * A user message. One Quartermaster wrote in the developer's place (the
    * Handoff drafting instruction) carries `requestedBy` and the `label` to show
-   * in place of the developer's name.
+   * in place of the developer's name. `delivery`: a queued steer or follow-up, as the loop took it (milestone five, ticket 05).
    */
-  | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string }
+  | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string; delivery?: QueueKind }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. */
@@ -56,6 +57,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(isHandoffRequest(event)
             ? { requestedBy: "quartermaster" as const, label: HANDOFF_REQUESTED }
             : {}),
+          ...(isQueueKind(event.delivery) ? { delivery: event.delivery } : {}),
         });
         break;
       case "assistant_message": {

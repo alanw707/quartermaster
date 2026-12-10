@@ -48,12 +48,22 @@ export function cliText(event: RunnerEvent): CliText {
     case "warning":
       return err(event.warning.text + "\n");
     case "interrupted":
-      return err("qm: the turn was interrupted.\n");
+      return err(`qm: the turn was interrupted.\n${returnedText(event.queue)}`);
+    case "queue_changed":
+      // The app shows the queue; the command line says only what it did with a line.
+      return out("");
+    case "message_delivered":
+      return err(`qm: ${event.delivery === "steer" ? "steering" : "follow-up"}: ${event.text}\n`);
     case "failure":
       return err(event.text + "\n");
     case "turn_ended":
-      return out("");
+      return event.returned ? err(returnedText(event.returned)) : out("");
   }
+}
+
+/** The queued lines a turn never took, said back so nothing typed is lost (ticket 05). */
+function returnedText(queue: readonly { text: string }[]): string {
+  return queue.map((item) => `qm: not sent: ${item.text}\n`).join("");
 }
 
 /** Print one runner event as `qm run` does. */
