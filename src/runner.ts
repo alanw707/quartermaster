@@ -7,7 +7,8 @@ import { newSessionId, SessionRecord, type SessionEvent } from "./record.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel } from "./permissions.ts";
-import { shellProgram } from "./tools/index.ts";
+import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
+import { TOOL_NAMES, type ToolName } from "./settings.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
@@ -15,7 +16,7 @@ import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
-import { loadSettings, type LoadedSettings } from "./settings.ts";
+import { ConfigError, loadSettings, type LoadedSettings } from "./settings.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -98,6 +99,8 @@ export class Session {
    * they always apply, and are listed instead of asked about.
    */
   readonly projectFiles: string[];
+  /** The shell the shell tool runs commands in, from the `shell` setting; `shell.label` is what the system prompt's `{{shell}}` names. */
+  readonly shell: ShellChoice;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
@@ -141,14 +144,33 @@ export class Session {
     this.cwd = recorded?.cwd ?? options.cwd;
     this.systemPrompt = recorded?.systemPrompt ?? SYSTEM_PROMPT;
     this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
-    const available = createTools({ cwd: this.cwd });
-    // A continued session sends the tool definitions it recorded, byte for byte, whatever this version's say.
+    const { settings } = this.settings;
+    // Then the shell: a continued session keeps the shell it recorded; a new one takes it from the
+    // settings, and a `bash` setting without Git Bash stops the session here, naming the file that set it.
+    // Not when the shell tool is off, as nothing would run in it.
+    const shellName = recorded ? (recorded.shell === "bash" ? "bash" : "powershell") : settings.shell;
+    const shellOn = recorded ? recorded.tools.some((t) => t.name === "shell") : settings.tools.shell;
+    let shell = chooseShell(shellName);
+    if (!shell && !shellOn) shell = { name: shellName, program: "bash", recorded: "bash", label: "Git Bash" };
+    if (!shell) {
+      if (recorded) throw new UnusableRecord(`the session ran its shell tool in Git Bash, and ${GIT_BASH_NOT_FOUND}`);
+      const source = this.settings.sources.shell;
+      throw new ConfigError((source === "project" && this.settings.files.project) || this.settings.files.user, `has a "shell" that ${GIT_BASH_NOT_FOUND}`);
+    }
+    this.shell = shell;
+    this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
+    // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
+    // continued session the tools it recorded, sent with their recorded definitions byte for byte.
+    const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
+    const available = createTools(
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore },
+      { on: recorded ? allOn : settings.tools, shell },
+    );
     this.tools = recorded ? recorded.tools.map((definition) => {
       const tool = available.find((t) => t.name === definition.name);
       if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
       return { ...tool, description: definition.description, parameters: definition.parameters };
     }) : available;
-    this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
@@ -183,7 +205,7 @@ export class Session {
         tools: toolDefinitions(this.tools),
         toolOutputCap: this.toolOutputCap,
         permissionLevel: this.permissionLevel,
-        shell: shellProgram(),
+        shell: this.shell.recorded,
         projectFiles: this.projectFiles,
       });
     }
@@ -405,6 +427,8 @@ type Recorded = {
   tools: { name: string; description: string; parameters: any }[];
   toolOutputCap?: number;
   permissionLevel: PermissionLevel;
+  /** The shell its `shell` tool ran in, as `session_start` recorded it (`bash`, `pwsh` or `powershell`). */
+  shell?: string;
   /** The conversation so far: every message of every turn, in record order, as the provider was sent them. */
   messages: AgentMessage[];
   turns: TurnUsage[];
@@ -435,6 +459,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
     tools: start.tools as Recorded["tools"],
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
     permissionLevel,
+    ...(typeof start.shell === "string" ? { shell: start.shell } : {}),
     messages: events
       .filter((event) => event.type === "user_message" || event.type === "assistant_message" || event.type === "tool_result")
       .map((event) => event.message as AgentMessage),

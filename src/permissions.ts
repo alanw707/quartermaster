@@ -18,8 +18,8 @@ export type PermissionDecision = {
   by: "user" | "level" | "end_of_input" | "interrupt";
 };
 
-/** Tools that change nothing and so never go through the permission check. */
-const NO_PERMISSION_NEEDED = new Set(["read"]);
+/** Tools that change nothing and so never go through the permission check: they only read, inside the session's folder. */
+const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls"]);
 /** Tools the "allow-edits" level lets through. */
 const EDITS = new Set(["write", "edit"]);
 
