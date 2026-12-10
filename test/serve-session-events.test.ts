@@ -98,7 +98,7 @@ test("the list's stream opens with the list, then tells each session started, ea
   await list.until((e) => e.type === "status" && e.id === id && e.status === "waiting" && e.busy);
   // The list says so too.
   const listed = (await core.json("/api/sessions")).sessions.find((s: any) => s.id === id);
-  expect(listed.live).toEqual({ status: "waiting", busy: true });
+  expect(listed.live).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "permission" } });
   expect((await post(`/api/sessions/${id}/permissions/toolu_w1`, { answer: "allow" })).status).toBe(200);
   await list.until((e) => e.type === "status" && e.id === id && e.status === "running" && !e.busy);
   const statuses = list.events.filter((e) => e.type === "status").map((e) => `${e.status}${e.busy ? " busy" : ""}`);

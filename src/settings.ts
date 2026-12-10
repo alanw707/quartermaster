@@ -56,6 +56,10 @@ export type Settings = {
   extensions: { off: string[] };
   /** Self-update of an npm install. `check`: ask the npm registry for a newer version at launch and every few hours (QM_UPDATE_CHECK=0 turns it off too). */
   updates: { check: boolean };
+  /** Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`. */
+  skills: { off: string[] };
+  /** MCP servers (ticket 08). `off`: names of `mcp.json` servers to leave out (ticket 11). Replaced whole. */
+  mcp: { off: string[] };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -72,6 +76,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
   updates: { check: true },
+  skills: { off: [] },
+  mcp: { off: [] },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -130,6 +136,12 @@ const SCHEMA = {
   },
   updates: {
     check: boolean,
+  },
+  skills: {
+    off: names("skill names", '["review"]'),
+  },
+  mcp: {
+    off: names("MCP server names", '["github"]'),
   },
 } satisfies Schema;
 

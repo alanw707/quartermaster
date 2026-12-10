@@ -166,6 +166,8 @@ export function InspectorView({ id, r }: { id: string; r: any }) {
           <>
             <h3>{`Part ${part.position}: ${part.category}`}</h3>
             {part.source && <p class="source">{`from ${part.source}`}</p>}
+            {/* Typed against sent (ticket 11): the part holds what was sent. */}
+            {part.typed !== undefined && <p class="typed meta">{`typed: ${part.typed}`}</p>}
             <Sources category={part.category} sources={r.promptSources} />
             <pre>{part.text}</pre>
           </>

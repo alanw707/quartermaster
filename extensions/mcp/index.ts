@@ -23,6 +23,7 @@ import type { ExtensionApi, ExtensionTool } from "../../src/extensions.ts";
 import { readCatalogue, type CatalogueTool } from "../../src/mcp/catalogue.ts";
 import { McpServers, mcpToolName } from "../../src/mcp/client.ts";
 import { loadMcpConfig, stableJson } from "../../src/mcp/config.ts";
+import { loadSettings } from "../../src/settings.ts";
 
 /** A tool name is at most 64 characters (`extensions.ts` `registerTool`). */
 const MAX_TOOL_NAME = 64;
@@ -31,9 +32,12 @@ export default function mcp(qm: ExtensionApi): void {
   const config = loadMcpConfig(qm.session.folder);
   if (config.projectFile) qm.useProjectFile("mcp.json");
   for (const notice of config.notices) qm.warn(notice);
-  if (config.servers.length === 0) return;
+  // A server `mcp.off` names is left out (ticket 11): none of its tools, nothing started.
+  const off = loadSettings(qm.session.folder).settings.mcp.off;
+  const on = config.servers.filter((server) => !off.includes(server.name));
+  if (on.length === 0) return;
 
-  const servers = new McpServers(config.servers);
+  const servers = new McpServers(on);
   qm.registerCleanup(() => servers.stopAll());
   // Each tool's schema change is warned about once a session.
   const warned = new Set<string>();
@@ -73,7 +77,7 @@ export default function mcp(qm: ExtensionApi): void {
     },
   });
 
-  for (const server of config.servers) {
+  for (const server of on) {
     const catalogue = readCatalogue(server.name);
     if (catalogue && catalogue.configHash === server.hash) {
       for (const tool of toolsOf(server.name, catalogue.tools)) qm.registerTool(tool, { source: server.name });

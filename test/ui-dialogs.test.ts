@@ -128,8 +128,9 @@ test("Cancel answers none, and a dialog waiting when the page opens shows at onc
   await page.getByLabel("Message").press("Enter");
   await page.getByRole("dialog").getByRole("heading", { name: "Go ahead?" }).waitFor();
 
-  // Opened afresh: the dialog still waiting is shown from the stream's first event; the session is listed as waiting.
-  await reopen(id, "waiting");
+  // Opened afresh: the dialog still waiting is shown from the stream's first event; the session is listed as
+  // waiting for the dialog's answer, naming the extension, not for permission (ticket 11).
+  await reopen(id, "waiting for an answer to ask's dialog");
   const modal = page.getByRole("dialog");
   await modal.getByRole("heading", { name: "Go ahead?" }).waitFor();
   await modal.getByRole("button", { name: "Cancel" }).click();
