@@ -25,7 +25,7 @@ The milestones so far were each written from a problem (seeing what was sent and
 
 ## Milestone four: Daily driver
 
-Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10) on branch `milestone-4-daily-driver`, not yet merged into main.
+Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10), merged into main by PR #3 (daa9558).
 
 - **Context.** `AGENTS.md` (with `CLAUDE.md` as a fallback) loaded from the user folder, the project and its parents. The system prompt states the OS, shell, folder, date and git branch.
 - **Tools.** `grep`, `find` and `ls` built in. They only read, so they never ask.
