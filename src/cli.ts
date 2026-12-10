@@ -8,6 +8,7 @@ import { API_KEY_PROVIDERS, connect, GatewayError, isApiKeyProvider, isProvider,
 import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
 import { SteeringInput, steersFromInput } from "./steer-input.ts";
+import { askOnTerminal } from "./dialog-cli.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
@@ -125,7 +126,23 @@ async function run(args: string[]) {
     steering?.hear(event);
     if (drafting && event.type === "text_delta") return;
     printEvent(event, (text) => process.stdout.write(text), say);
+    // An extension's dialog (ticket 04): asked on the terminal, one at a time in the order asked,
+    // the answer given back to the session. One the session's end answered meanwhile stops reading
+    // (its line stays for whoever asks next) and is not answered again.
+    if (event.type === "dialog_asked") {
+      const stop = new AbortController();
+      dialogReads.set(event.dialogId, stop);
+      terminalDialogs = terminalDialogs.then(async () => {
+        const answer = stop.signal.aborted ? undefined : await askOnTerminal(event, input, (text) => process.stdout.write(text), stop.signal);
+        dialogReads.delete(event.dialogId);
+        if (!stop.signal.aborted) session.extensions.dialogs.answer(event.dialogId, answer);
+      });
+    }
+    if (event.type === "dialog_answered") dialogReads.get(event.dialogId)?.abort();
   };
+  /** The terminal's dialogs, asked one after another; and the read of each not yet answered, by id. */
+  let terminalDialogs = Promise.resolve();
+  const dialogReads = new Map<string, AbortController>();
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
   let session!: Session;
   let interrupts!: ReturnType<typeof handleInterrupts>;

@@ -317,6 +317,8 @@ export class Session {
     }
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
+    // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
+    options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     if (options.startedFrom && !earlier) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
@@ -587,6 +589,8 @@ export class Session {
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
   end(reason: EndReason): void {
     if (this.endReason) return;
+    // A dialog still open answers undefined, recorded before the end (ticket 04).
+    this.extensions.dialogs.end();
     this.endReason = reason;
     this.record.append("session_end", { reason });
   }

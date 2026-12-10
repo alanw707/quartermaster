@@ -3,6 +3,7 @@ import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import type { QueuedMessage, QueueKind } from "./queue.ts";
+import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -46,6 +47,12 @@ export type RunnerEvent =
   | { type: "message_delivered"; text: string; delivery: QueueKind }
   /** The turn ended in an error. `text` is the line the command line prints, "qm: " included. */
   | { type: "failure"; text: string }
+  /** An extension asks the developer something (dialogs.ts); the answer comes through `Dialogs.answer`. */
+  | ({ type: "dialog_asked" } & AskedDialog)
+  /** A dialog answered, or ended unanswered by the session's end (`ended`), as written to the record. */
+  | ({ type: "dialog_answered" } & AnsweredDialog)
+  /** An extension's `ui.notify`, as written to the record: nothing is asked. */
+  | { type: "notified"; by: string; message: string; level: NotifyLevel }
   /**
    * The turn is over; always the turn's last event. `returned`: messages still queued when a turn
    * ended without an interrupt (a failed request), handed back as an interrupt hands them back.

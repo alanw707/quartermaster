@@ -19,6 +19,7 @@ import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { newSessionId } from "../record.ts";
+import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
 
 /**
@@ -125,13 +126,13 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
 
 /**
  * Where a running session stands, for the app's session list (ticket 08):
- * `waiting` while a permission prompt waits for the developer, else
+ * `waiting` while a permission prompt or a dialog waits for the developer, else
  * `running`; `busy` while a turn (or a drafting turn) runs.
  */
 export type LiveStatus = { status: "running" | "waiting"; busy: boolean };
 
 export function liveStatus(live: LiveSession): LiveStatus {
-  return { status: live.pendingPrompt ? "waiting" : "running", busy: live.busy };
+  return { status: live.pendingPrompt || live.pendingDialogs.length > 0 ? "waiting" : "running", busy: live.busy };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -184,7 +185,7 @@ export class LiveSession {
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         this.broadcast(event);
-        if (event.type === "permission_asked" || event.type === "permission_decided") this.owner.changed(this);
+        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
     });
@@ -229,6 +230,19 @@ export class LiveSession {
   /** The skills that are commands in this session (`Session.skills`). */
   get skills(): readonly Skill[] {
     return this.session.skills;
+  }
+
+  /** The extensions' dialogs waiting for an answer (ticket 04), oldest first. */
+  get pendingDialogs(): AskedDialog[] {
+    return this.session.extensions.dialogs.pending;
+  }
+
+  /**
+   * Answer an extension's dialog (ticket 04); undefined answers none, as Cancel
+   * does. Throws `UnknownDialog`, `DialogAlreadyAnswered` or `AnswerDoesNotFit` (dialogs.ts).
+   */
+  answerDialog(dialogId: string, answer: DialogAnswer): void {
+    this.session.extensions.dialogs.answer(dialogId, answer);
   }
 
   /** The reply streamed so far and not yet recorded (`Session.replyInProgress`). */
@@ -446,6 +460,8 @@ export class LiveSession {
   async end(reason: EndReason): Promise<void> {
     if (this.ended) return;
     this.ended = reason;
+    // A dialog waiting answers undefined first (ticket 04): a turn whose tool waits on one could not end otherwise.
+    this.session.extensions.dialogs.end();
     if (this.running) {
       this.session.interrupt();
       await this.running;

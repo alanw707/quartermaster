@@ -56,6 +56,14 @@ export function cliText(event: RunnerEvent): CliText {
       return err(`qm: ${event.delivery === "steer" ? "steering" : "follow-up"}: ${event.text}\n`);
     case "failure":
       return err(event.text + "\n");
+    case "dialog_asked":
+      // `qm run` asks on the terminal itself (dialog-cli.ts).
+      return out("");
+    case "dialog_answered":
+      // A dialog the session's end answered says so.
+      return out(event.ended ? "\n(no answer: the session ended)\n" : "");
+    case "notified":
+      return err(`[${event.by}] ${event.level === "info" ? "" : `${event.level}: `}${event.message}\n`);
     case "turn_ended":
       return event.returned ? err(returnedText(event.returned)) : out("");
   }

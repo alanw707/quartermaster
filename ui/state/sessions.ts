@@ -18,6 +18,7 @@ import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
 import type { Prompt } from "../components/permission-prompt.tsx";
+import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
 
@@ -38,6 +39,9 @@ export type LiveEntry =
 
 /** A message queued for the running turn (`QueuedMessage` in src/queue.ts; milestone five, ticket 05). */
 export type QueuedMessage = { id: string; text: string; kind: "steer" | "followUp" };
+/** How long a notification shows. */
+const TOAST_MS = 6_000;
+let nextToast = 1;
 
 /** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
 const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
@@ -67,6 +71,10 @@ export class LiveSession {
   private commandsLoad: Promise<void> | undefined;
   /** Messages queued for the running turn, shown as chips above the composer until the loop takes them (ticket 05). */
   readonly queue = signal<QueuedMessage[]>([]);
+  /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
+  readonly dialogs = signal<AskedDialog[]>([]);
+  /** The extensions' notifications shown now, as toasts. */
+  readonly toasts = signal<Toast[]>([]);
   /** The last problem to tell (a failed request, a lost stream), if any. */
   readonly problem = signal<string | undefined>(undefined);
 
@@ -174,6 +182,8 @@ export class LiveSession {
         if (event.session.permission) this.ask(event.session.permission);
         // A drafting failure still waiting for the developer's choice.
         if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
+        // Dialogs asked before this page opened still wait for their answers.
+        this.dialogs.value = event.session.dialogs ?? [];
         this.busy.value = event.session.busy;
         this.queue.value = event.session.queue ?? [];
         return;
@@ -243,7 +253,21 @@ export class LiveSession {
       case "auto_continue_stopped":
         // Beside the Handoff's panel, which waits for the developer.
         return this.line("warning", event.text);
+      case "dialog_asked": {
+        const { type: _type, cli: _cli, ...dialog } = event;
+        this.dialogs.value = [...this.dialogs.value.filter((d) => d.dialogId !== dialog.dialogId), dialog];
+        return;
+      }
+      case "dialog_answered": {
+        this.dialogs.value = this.dialogs.value.filter((d) => d.dialogId !== event.dialogId);
+        const { type: _type, cli: _cli, dialogId: _id, kind, ...rest } = event;
+        return this.add({ kind: "exchange", item: { kind: "dialog", dialog: kind, ...rest } });
+      }
+      case "notified":
+        this.toast(event);
+        return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
       case "session_ended":
+        this.dialogs.value = [];
         this.ended.value = event.reason;
         return this.line("meta", `session ended (${event.reason})`);
     }
@@ -428,6 +452,28 @@ export class LiveSession {
       this.say(error);
       return messageOf(error);
     }
+  }
+
+  /** Answer an extension's dialog; undefined answers none (Cancel). Returns why the core refused, if it did. */
+  async answerDialog(dialogId: string, answer: DialogAnswer): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/dialogs/${encodeURIComponent(dialogId)}`, answer === undefined ? {} : { answer });
+      return undefined;
+    } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  /** Show a notification for a while: an error stays until clicked. */
+  private toast(event: Omit<Toast, "id">): void {
+    const toast: Toast = { id: nextToast++, by: event.by, message: event.message, level: event.level };
+    this.toasts.value = [...this.toasts.value, toast];
+    if (event.level !== "error") setTimeout(() => this.dismissToast(toast.id), TOAST_MS);
+  }
+
+  /** Take a notification away: clicked, or its time is up. */
+  dismissToast(id: number): void {
+    this.toasts.value = this.toasts.value.filter((toast) => toast.id !== id);
   }
 
   async interrupt(): Promise<void> {

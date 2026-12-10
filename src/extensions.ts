@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { BUILTIN_EXTENSIONS, type BuiltinExtension } from "../extensions/index.ts";
 import { qmHome, sessionsDir } from "./paths.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
+import { Dialogs, type ExtensionUi } from "./dialogs.ts";
 import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings } from "./settings.ts";
 
 /**
@@ -98,6 +99,8 @@ export type ExtensionApi = {
   record: { events(): readonly SessionEvent[] };
   /** TypeBox, for a tool's `parameters`: an extension needs no `node_modules` of its own. */
   Type: typeof Type;
+  /** Dialogs (ticket 04): ask the developer, in the app or on the terminal; each answer is recorded. Usable once the session has started. */
+  ui: ExtensionUi;
 };
 
 export type ExtensionFactory = (api: ExtensionApi) => void | Promise<void>;
@@ -116,6 +119,8 @@ export type SessionExtensions = {
   projectFiles: string[];
   /** Ends registration: called once `session_start` is written. */
   close(): void;
+  /** The dialogs the extensions ask (ticket 04); the session attaches itself once started. */
+  dialogs: Dialogs;
 };
 
 /** An extension that cannot be loaded: its file cannot be imported, has no factory, its factory throws, or it registers what it may not. */
@@ -209,6 +214,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   const recordPath = join(sessionsDir(), `${sessionId}.jsonl`);
   const record = { events: () => (existsSync(recordPath) ? readEvents(recordPath) : []) };
   const paths = Object.freeze({ home: qmHome(), project: join(cwd, PROJECT_FOLDER) });
+  const dialogs = new Dialogs();
 
   for (const extension of found) {
     const refuse = (what: string) => new ExtensionError(extension.path, what);
@@ -246,6 +252,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       paths,
       record,
       Type,
+      ui: dialogs.ui(extension.name),
     };
     let module: unknown;
     try {
@@ -273,6 +280,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
     close() {
       open = false;
     },
+    dialogs,
   };
 }
 
@@ -318,7 +326,7 @@ export class ExtensionCommandError extends Error {}
 
 /** A session with no extensions (tests and tools that make a bare session). */
 export function noExtensions(sessionId: string): SessionExtensions {
-  return { sessionId, session: { id: sessionId, folder: "", model: "" }, sources: [], tools: [], commands: [], projectFiles: [], close() {} };
+  return { sessionId, session: { id: sessionId, folder: "", model: "" }, sources: [], tools: [], commands: [], projectFiles: [], close() {}, dialogs: new Dialogs() };
 }
 
 /** One line for a session header naming its extensions, or undefined when it has none. */

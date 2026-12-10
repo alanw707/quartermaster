@@ -5,6 +5,7 @@ import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import { isQueueKind, type QueueKind } from "./queue.ts";
+import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -30,6 +31,22 @@ export type ExchangeItem = { time: string } & (
   | { kind: "warning"; warning?: string; turn?: number; text: string }
   | { kind: "turn_usage"; turn: number; tokens: Tokens; costText: string; context?: TurnUsage["context"] }
   | { kind: "session_end"; reason: string }
+  /**
+   * An extension's dialog (milestone five, ticket 04): `dialog` is its kind, `by` the extension. `answer`
+   * is absent when none was given; `ended` when the session's end answered it. A `notify` has `level` and no answer.
+   */
+  | {
+      kind: "dialog";
+      by: string;
+      dialog: DialogKind | "notify";
+      title: string;
+      message?: string;
+      options?: string[];
+      placeholder?: string;
+      level?: NotifyLevel;
+      answer?: boolean | string;
+      ended?: true;
+    }
   /** The session was continued after the `session_end` before it (`session_resumed`, ticket 06): the break. */
   | { kind: "continued"; label: string }
 );
@@ -135,6 +152,23 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       case "session_end":
         items.push({ time, kind: "session_end", reason: String(event.reason ?? "ended") });
         break;
+      case "dialog": {
+        const dialog = String(event.kind) as Extract<ExchangeItem, { kind: "dialog" }>["dialog"];
+        items.push({
+          time,
+          kind: "dialog",
+          by: String(event.by),
+          dialog,
+          title: String(event.title ?? ""),
+          ...(str(event.message) !== undefined ? { message: str(event.message) } : {}),
+          ...(Array.isArray(event.options) ? { options: event.options.map(String) } : {}),
+          ...(str(event.placeholder) !== undefined ? { placeholder: str(event.placeholder) } : {}),
+          ...(str(event.level) !== undefined ? { level: str(event.level) as NotifyLevel } : {}),
+          ...(typeof event.answer === "boolean" || typeof event.answer === "string" ? { answer: event.answer } : {}),
+          ...(event.ended === true ? { ended: true as const } : {}),
+        });
+        break;
+      }
       case "session_resumed":
         items.push({ time, kind: "continued", label: CONTINUED });
         break;
