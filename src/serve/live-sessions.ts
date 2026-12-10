@@ -129,10 +129,15 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
  * `waiting` while a permission prompt or a dialog waits for the developer, else
  * `running`; `busy` while a turn (or a drafting turn) runs.
  */
-export type LiveStatus = { status: "running" | "waiting"; busy: boolean };
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor };
+
+/** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
+export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string };
 
 export function liveStatus(live: LiveSession): LiveStatus {
-  return { status: live.pendingPrompt || live.pendingDialogs.length > 0 ? "waiting" : "running", busy: live.busy };
+  const dialog = live.pendingDialogs[0];
+  const waitingFor: WaitingFor | undefined = live.pendingPrompt ? { kind: "permission" } : dialog ? { kind: "dialog", by: dialog.by } : undefined;
+  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor } : { status: "running", busy: live.busy };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */

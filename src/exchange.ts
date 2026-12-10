@@ -29,6 +29,8 @@ export type ExchangeItem = { time: string } & (
       /** What the developer typed, when an extension's `input` handler changed it (`changedBy`) or a skill was run (ticket 06). `text` is what was sent. */
       typed?: string;
       changedBy?: string[];
+      /** Whose words these are (ticket 11), for every user message: see `MessageSource`. */
+      source: MessageSource;
     }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
@@ -62,7 +64,49 @@ export type ExchangeItem = { time: string } & (
     }
   /** The session was continued after the `session_end` before it (`session_resumed`, ticket 06): the break. */
   | { kind: "continued"; label: string }
+  /** A tool source's tools joined the lookup when a search listed them (`lookup_added`, ticket 08): an MCP server's, by name. */
+  | { kind: "lookup_added"; source: string; tools: string[] }
 );
+
+/**
+ * Where a user message came from (ADR-0013, ticket 11): the developer's own
+ * words (a skill they ran, or words an extension's `input` handler changed,
+ * are still theirs), an extension's message, a Memory Recall note, the
+ * Handoff a session started from, or Quartermaster (a Handoff's drafting
+ * instruction, or a message recorded `by: "quartermaster"`).
+ */
+export type MessageSource = "developer" | "extension" | "skill" | "memory" | "handoff" | "quartermaster";
+
+/** The label of a session's first message when it is the Handoff it started from. */
+export const handoffLabel = (sessionId: string) => `Handoff (from session ${sessionId.slice(0, 8)})`;
+
+/** A session's Handoff message: the seq of the message that is the Handoff it started from, and that session's id. */
+export type HandoffMessage = { seq: number; from: string };
+
+/**
+ * The message that is the Handoff a session started from: its first user
+ * message no extension or note put there. Undefined for a session not
+ * started from a Handoff.
+ */
+export function handoffMessage(events: readonly SessionEvent[]): HandoffMessage | undefined {
+  const from = events.find((event) => event.type === "started_from");
+  if (!from) return undefined;
+  const message = events.find((event) => event.type === "user_message" && event.by === undefined && event.writtenBy === undefined);
+  return message ? { seq: Number(message.seq), from: String(from.sessionId) } : undefined;
+}
+
+/** A user message's source and the label to show for it; the label is undefined for the developer's own words, which a client calls "you". */
+export function messageSource(event: SessionEvent, handoff: HandoffMessage | undefined): { source: MessageSource; label?: string } {
+  if (isHandoffRequest(event)) return { source: "quartermaster", label: HANDOFF_REQUESTED };
+  if (event.by === "quartermaster") return { source: "quartermaster", label: "Quartermaster" };
+  if (handoff !== undefined && event.seq === handoff.seq) return { source: "handoff", label: handoffLabel(handoff.from) };
+  const label = userLabel(event);
+  const by = str(event.by);
+  if (by === "memory") return { source: "memory", label: label! };
+  if (by !== undefined) return { source: "extension", label: label! };
+  if ((event.skill as { name?: unknown } | undefined)?.name !== undefined) return { source: "skill", label: label! };
+  return label ? { source: "developer", label } : { source: "developer" };
+}
 
 /** The label of the marker at a continued session's break. */
 export const CONTINUED = "continued";
@@ -97,20 +141,20 @@ export function userLabel(event: SessionEvent): string | undefined {
 
 export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
   const items: ExchangeItem[] = [];
+  const handoff = handoffMessage(events);
   for (const event of events) {
     const time = event.time;
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
       case "user_message":
+        const { source, label } = messageSource(event, handoff);
         items.push({
           time,
           kind: "user",
           text: textOf(message.content),
-          ...(isHandoffRequest(event)
-            ? { requestedBy: "quartermaster" as const, label: HANDOFF_REQUESTED }
-            : userLabel(event) !== undefined
-              ? { label: userLabel(event) }
-              : {}),
+          source,
+          ...(isHandoffRequest(event) ? { requestedBy: "quartermaster" as const } : {}),
+          ...(label !== undefined ? { label } : {}),
           ...(isQueueKind(event.delivery) || event.delivery === "nextTurn" ? { delivery: event.delivery } : {}),
           ...(str(event.by) !== undefined ? { by: str(event.by) } : {}),
           ...(str(event.typed) !== undefined ? { typed: str(event.typed) } : {}),
@@ -220,6 +264,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       }
       case "session_resumed":
         items.push({ time, kind: "continued", label: CONTINUED });
+        break;
+      case "lookup_added":
+        items.push({ time, kind: "lookup_added", source: String(event.source), tools: Array.isArray(event.tools) ? event.tools.map(String) : [] });
         break;
     }
   }

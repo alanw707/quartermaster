@@ -2,7 +2,7 @@ import { countTokensLocally, type Tokens } from "./cost.ts";
 import type { SessionEvent } from "./record.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
 import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
-import { userLabel } from "./exchange.ts";
+import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
 
 /**
  * The Inspector (GLOSSARY): pure functions of a session's events that list
@@ -111,6 +111,8 @@ export type Part = {
    * blocked. From the record events the rebuild check found the message was rebuilt from.
    */
   source?: string;
+  /** What the developer typed, when an extension's `input` handler changed it or a skill was run (ticket 11): the part holds what was sent. */
+  typed?: string;
 };
 
 type Json = any;
@@ -419,19 +421,31 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   const previous = before?.ok ? before.parts : [];
   // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
   const checked = checkMessages(events, index);
+  const handoff = handoffMessage(events);
   const sourceOf = (item: number | undefined) => {
     if (!checked.ok || item === undefined) return undefined;
     const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
     const labels = seqs.flatMap((seq) => {
       const event = events.find((e) => e.seq === seq);
-      return event ? sourceLabels(events, event) : [];
+      return event ? sourceLabels(events, event, handoff) : [];
     });
     return labels.length > 0 ? [...new Set(labels)].join("; ") : undefined;
+  };
+  // What the developer typed, for a message an extension changed or a skill expanded.
+  const typedOf = (item: number | undefined) => {
+    if (!checked.ok || item === undefined) return undefined;
+    const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
+    const typed = seqs.flatMap((seq) => {
+      const event = events.find((e) => e.seq === seq);
+      return event?.type === "user_message" && typeof event.typed === "string" ? [event.typed] : [];
+    });
+    return typed.length > 0 ? typed.join("\n") : undefined;
   };
   const parts: SplitPart[] = analysis.parts.map(({ item, ...part }) => {
     const old = previous[part.position];
     const source = sourceOf(item);
-    return { ...part, ...(source ? { source } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
+    const typed = typedOf(item);
+    return { ...part, ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
   const rebuildCheck = checked.ok
     ? { ok: true, statement: rebuiltStatement(index, checked.messages.length) }
@@ -460,12 +474,12 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   return { ...summary, verified: true, hash, verification, rebuildCheck, wire, parts, split, response, cache, promptSources: promptSourcesOf(events) };
 }
 
-/** What a record message event says of its source: who sent a user message, who changed a result, who blocked the call it answers. */
-function sourceLabels(events: SessionEvent[], event: SessionEvent): string[] {
-  if (event.type === "user_message") {
-    const label = userLabel(event);
-    return label ? [label] : [];
-  }
+/**
+ * What a record message event says of its source (ticket 11): whose a user message is (the developer's
+ * own is "you"), who changed a result, who blocked the call it answers.
+ */
+function sourceLabels(events: SessionEvent[], event: SessionEvent, handoff: HandoffMessage | undefined): string[] {
+  if (event.type === "user_message") return [messageSource(event, handoff).label ?? "you"];
   if (event.type !== "tool_result") return [];
   const labels: string[] = [];
   const changedBy = event.changedBy;

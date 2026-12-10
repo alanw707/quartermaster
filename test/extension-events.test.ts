@@ -193,6 +193,8 @@ test("the Exchange and the Inspector label extension messages, transformed input
     ]);
     // Typed versus sent.
     expect(users[1]).toMatchObject({ text: "PLEASE SHOUT THIS", typed: "please shout this", changedBy: ["watcher"] });
+    // Every user item says whose it is (ticket 11).
+    expect(users.map((u: any) => u.source)).toEqual(["extension", "developer", "extension", "extension", "extension", "extension", "extension"]);
     expect(exchange.find((i: any) => i.kind === "permission" && i.how === "extension")).toMatchObject({ name: "shell", by: "watcher", reason: "no shell here" });
     expect(exchange.find((i: any) => i.kind === "tool_result" && i.changedBy)).toMatchObject({ inner: "secret", changedBy: ["watcher"] });
 
@@ -212,6 +214,9 @@ test("the Exchange and the Inspector label extension messages, transformed input
       null,
       "watcher (extension, steer)",
     ]);
+    // Typed against sent, on the part an extension changed (ticket 11).
+    expect(messages[1]).toMatchObject({ source: "you (changed by watcher)", typed: "please shout this" });
+    expect(messages.filter((p: any) => p.typed !== undefined)).toHaveLength(1);
   } finally {
     await core.stop();
   }
