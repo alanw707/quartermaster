@@ -244,20 +244,30 @@ test("an unknown session, a running one, and settings given with --continue are 
 });
 
 test("two continues at once, in two processes: only one wins, the other finds the session running", async () => {
-  box = sandbox();
+  const here = (box = sandbox());
   const wire = await WIRES.anthropic!(box);
   wire.script({ chunks: ["One."] });
   expect((await box.run(wire.run, "one\n", wire.env)).code).toBe(0);
   const id = idOf(box.records()[0]!);
 
+  // Both keep their input open, so the winner is still running when the
+  // other checks, however far apart the two processes start (CI starts them
+  // seconds apart; with input already ended the winner could end the session
+  // again first, and the second continue would rightly win too).
   wire.script({ chunks: ["Two."] });
-  const results = await Promise.all([
-    box.run(["run", "--continue", id], "two\n", wire.env),
-    box.run(["run", "--continue", id], "two\n", wire.env),
-  ]);
-  expect(results.map((r) => r.code).sort()).toEqual([0, 1]);
-  const loser = results.find((r) => r.code === 1)!;
-  expect(loser.stderr).toContain(`qm: session ${id} has not ended`);
+  const both = [0, 1].map(() => {
+    const child = here.spawn(["run", "--continue", id], wire.env);
+    child.stdin.write("two\n");
+    child.stdin.flush();
+    return child;
+  });
+  const first = await Promise.race(both.map((child, i) => child.exited.then((code) => ({ i, code }))));
+  expect(first.code).toBe(1);
+  const loser = both[first.i]!;
+  const winner = both[1 - first.i]!;
+  expect(await new Response(loser.stderr).text()).toContain(`qm: session ${id} has not ended`);
+  winner.stdin.end();
+  expect(await winner.exited).toBe(0);
 
   const events = box.records()[0]!;
   expect(ofType(events, "session_resumed")).toHaveLength(1);

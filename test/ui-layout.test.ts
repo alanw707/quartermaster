@@ -186,7 +186,8 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
 
   // Ended again in its tab, it offers Continue there, and continues in the same tab.
   await page.getByRole("button", { name: "End session" }).click();
-  await live.getByText("session ended (user_exit)").waitFor();
+  // The live line, not the first ending's, which the history shows above it.
+  await live.locator(".item.meta pre", { hasText: "session ended (user_exit)" }).waitFor();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Message").waitFor();
   expect(await page.locator("#tabs [role=tab]").count()).toBe(1);
