@@ -1,0 +1,156 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * Steering and follow-ups in the app (milestone five, ticket 05), driven in
+ * the installed Edge through Playwright against the real `qm serve` with the
+ * fake provider: while a turn runs, Enter queues a steer and Ctrl+Enter a
+ * follow-up; each waits as a chip above the composer, to edit or remove; Stop
+ * hands the queue back to the composer.
+ *
+ * `bun run test:ui` runs these with the other page tests.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+});
+
+afterEach(async () => {
+  fake.release();
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+/** The core, the page on it, and a live session started through the API, open in its tab. */
+async function openLive(): Promise<string> {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await core.api("/api/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "allow-edits" }),
+  });
+  expect(response.status).toBe(201);
+  const id = ((await response.json()) as any).id;
+  const item = page.locator(`#sidebar [data-session="${id}"]`);
+  await item.locator(".status", { hasText: "idle" }).waitFor();
+  await item.getByRole("link").click();
+  await composer().waitFor();
+  return id;
+}
+
+const composer = () => page.getByLabel("Message");
+const chips = () => page.locator("#queue .chip");
+const lastUserText = (n: number) => {
+  const messages = fake.requests[n]!.json.messages as any[];
+  const content = messages.at(-1).content;
+  return typeof content === "string" ? content : content.map((part: any) => part.text).join("");
+};
+
+/** Type a message and press the key that sends or queues it. */
+async function enter(text: string, key = "Enter") {
+  await composer().click();
+  await page.keyboard.type(text);
+  await page.keyboard.press(key);
+}
+
+/** Wait until the chips read `texts`, in order. */
+async function chipsRead(texts: string[]) {
+  for (const deadline = Date.now() + 5_000; ; await Bun.sleep(25)) {
+    const shown = await chips().locator(".chip-text").allTextContents();
+    if (JSON.stringify(shown) === JSON.stringify(texts)) return;
+    if (Date.now() > deadline) expect(shown).toEqual(texts);
+  }
+}
+
+test("while a turn runs, Enter queues a steer and Ctrl+Enter a follow-up as chips, which can be edited and removed before delivery", async () => {
+  fake.script({ chunks: ["First ", "reply."], holdLast: true }, { chunks: ["Steered reply."] }, { chunks: ["Follow-up reply."] });
+  await openLive();
+
+  await enter("start");
+  await page.locator("#live").getByText("First").waitFor();
+
+  await enter("look in src");
+  await chipsRead(["look in src"]);
+  expect(await composer().inputValue()).toBe("");
+  await enter("then write tests", "Control+Enter");
+  await enter("drop this");
+  await chipsRead(["look in src", "then write tests", "drop this"]);
+  expect(await chips().locator(".kind").allTextContents()).toEqual(["steer", "follow-up", "steer"]);
+
+  // Click to edit: Enter saves the new text.
+  await chips().getByRole("button", { name: "look in src", exact: true }).click();
+  const edit = page.getByLabel("Edit queued steer");
+  await edit.fill("look in lib");
+  await edit.press("Enter");
+  await chipsRead(["look in lib", "then write tests", "drop this"]);
+  // × removes one.
+  await page.getByRole("button", { name: "Remove queued steer: drop this" }).click();
+  await chipsRead(["look in lib", "then write tests"]);
+  expect(fake.requests).toHaveLength(1);
+
+  fake.release();
+  await page.locator("#live").getByText("Follow-up reply.").waitFor();
+  // The steer went in the request after the first reply; the follow-up once the loop would stop.
+  expect(fake.requests).toHaveLength(3);
+  expect(lastUserText(1)).toBe("look in lib");
+  expect(lastUserText(2)).toBe("then write tests");
+  expect(JSON.stringify(fake.requests.map((r) => r.json))).not.toContain("drop this");
+  await chipsRead([]);
+  // Each shows in the exchange as it was delivered, marked.
+  const who = await page.locator("#live .item.user .who").allTextContents();
+  expect(who).toEqual(["you", "you (steer)", "you (follow-up)"]);
+}, 30_000);
+
+test("Stop hands the queued messages back to the composer, after what is written there", async () => {
+  fake.script({ chunks: ["Working ", "on it."], holdLast: true });
+  await openLive();
+
+  await enter("start");
+  await page.locator("#live").getByText("Working").waitFor();
+  await enter("first steer");
+  await enter("a follow-up", "Control+Enter");
+  await chipsRead(["first steer", "a follow-up"]);
+  await composer().click();
+  await page.keyboard.type("half written");
+
+  await page.getByRole("button", { name: "Interrupt" }).click();
+  await chipsRead([]);
+  for (const deadline = Date.now() + 5_000; (await composer().inputValue()) === "half written" && Date.now() < deadline; ) await Bun.sleep(25);
+  expect(await composer().inputValue()).toBe("half written\n\nfirst steer\n\na follow-up");
+  expect(fake.requests).toHaveLength(1);
+}, 30_000);
+
+test("with no turn running, Ctrl+Enter sends as Enter does", async () => {
+  fake.script({ chunks: ["Sent."] });
+  await openLive();
+
+  await enter("hello", "Control+Enter");
+  await page.locator("#live").getByText("Sent.").waitFor();
+  expect(lastUserText(0)).toBe("hello");
+  expect(await chips().count()).toBe(0);
+}, 30_000);

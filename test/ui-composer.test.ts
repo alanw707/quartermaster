@@ -97,7 +97,7 @@ const lastUserText = () => {
   return typeof last.content === "string" ? last.content : last.content.map((part: any) => part.text ?? "").join("");
 };
 
-test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter waits", async () => {
+test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter queues a steer", async () => {
   fake.script({ chunks: ["First ", "reply."], holdLast: true }, { chunks: ["Second reply."] });
   await openLive();
 
@@ -111,18 +111,17 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   expect(await composer().inputValue()).toBe("");
   expect(lastUserText()).toBe("line one\nline two");
 
-  // The reply is held: a turn runs. The composer takes text; Enter and Send wait.
+  // The reply is held: a turn runs. The composer takes text; Send waits, and Enter
+  // queues it as a steer (milestone five, ticket 05, where ui-queue.test.ts covers it).
   expect(await composer().isEditable()).toBe(true);
   await page.keyboard.type("next");
-  await page.keyboard.press("Enter");
-  expect(await composer().inputValue()).toBe("next");
   expect(await page.getByRole("button", { name: "Send" }).isDisabled()).toBe(true);
+  await page.keyboard.press("Enter");
+  await page.locator("#queue .chip-text", { hasText: "next" }).waitFor();
+  expect(await composer().inputValue()).toBe("");
   expect(fake.requests).toHaveLength(1);
 
   fake.release();
-  await page.locator("#live").getByText("First reply.").waitFor();
-  await page.getByRole("button", { name: "Send" }).and(page.locator(":enabled")).waitFor();
-  await page.keyboard.press("Enter");
   await page.locator("#live").getByText("Second reply.").waitFor();
   expect(lastUserText()).toBe("next");
 }, 30_000);

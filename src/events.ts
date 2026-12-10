@@ -2,6 +2,7 @@ import type { SessionTotal, TurnUsage } from "./cost.ts";
 import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
+import type { QueuedMessage, QueueKind } from "./queue.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -37,12 +38,19 @@ export type RunnerEvent =
   | { type: "turn_usage"; usage: TurnUsage; total: SessionTotal }
   /** A warning about the turn, as written to the record; `warning.text` is the line printed. */
   | { type: "warning"; warning: Warning }
-  /** The turn was stopped by an interrupt. */
-  | { type: "interrupted"; turn: number }
+  /** The turn was stopped by an interrupt. `queue`: the messages still queued, handed back (ticket 05), oldest first. */
+  | { type: "interrupted"; turn: number; queue: QueuedMessage[] }
+  /** The messages queued for the running turn changed: queued, edited, removed, taken or handed back (ticket 05). */
+  | { type: "queue_changed"; items: QueuedMessage[] }
+  /** The loop took a queued message: it is recorded as a `user_message` with this `delivery`, and goes in the next request. */
+  | { type: "message_delivered"; text: string; delivery: QueueKind }
   /** The turn ended in an error. `text` is the line the command line prints, "qm: " included. */
   | { type: "failure"; text: string }
-  /** The turn is over; always the turn's last event. */
-  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean };
+  /**
+   * The turn is over; always the turn's last event. `returned`: messages still queued when a turn
+   * ended without an interrupt (a failed request), handed back as an interrupt hands them back.
+   */
+  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean; returned?: QueuedMessage[] };
 
 export type RunnerEventListener = (event: RunnerEvent) => void;
 

@@ -55,6 +55,14 @@ _Avoid_: Tool registry, deferred tools
 The model's breakdown of the work into steps (pending, in progress, done), kept through a tool, pinned in the app and carried across a **Handoff**.
 _Avoid_: Todo list, plan
 
+**Steer**:
+A message queued while a turn runs, delivered after the current batch of tool calls and before the next request; no call is skipped. Recorded only when delivered.
+_Avoid_: Interjection, injection
+
+**Follow-up**:
+A message queued while a turn runs, delivered when the agent would otherwise stop, so the turn goes on with it. Recorded only when delivered.
+_Avoid_: Next message, chained prompt
+
 **Improvement Proposal**:
 A change to **Memory**, a **Skill**, an **Instruction File** or a **Prompt File** that a **Retrospective** drafts and that takes effect only after the user approves it. A memory proposal is reconciled against the nearest existing memories: add, update, supersede or nothing.
 _Avoid_: Self-edit, learning, auto-update

@@ -134,6 +134,8 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
     // A Handoff being drafted, or a drafting failure waiting for the developer's choice (ticket 07).
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
+    // The messages queued for the running turn (milestone five, ticket 05).
+    queue: live.queued,
   };
 }
 

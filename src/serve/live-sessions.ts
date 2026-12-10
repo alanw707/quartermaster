@@ -15,6 +15,7 @@ import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
+import type { QueuedMessage, QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { newSessionId } from "../record.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
@@ -389,6 +390,31 @@ export class LiveSession {
     this.handoff = undefined;
     this.ended ??= "handoff";
     this.broadcast({ type: "handoff_ready", handoff: { ...handoff, startedSessionId: null }, ...(contextLimit ? { contextLimit: true as const } : {}) });
+  }
+
+  /** The messages queued for the running turn (ticket 05), oldest first. */
+  get queued(): QueuedMessage[] {
+    return this.session.queue.items;
+  }
+
+  /**
+   * Queue a steer or a follow-up for the running turn (`Session.queue`); the
+   * streams hear `queue_changed`. Refused with `SessionEnded`, or `QueueClosed`
+   * while no turn of the developer's runs to take it.
+   */
+  enqueue(text: string, kind: QueueKind): QueuedMessage {
+    if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
+    return this.session.queue.add(text, kind);
+  }
+
+  /** Change a queued message's text; false when none waits with this id. */
+  editQueued(id: string, text: string): boolean {
+    return this.session.queue.edit(id, text);
+  }
+
+  /** Take a queued message out; false when none waits with this id. */
+  removeQueued(id: string): boolean {
+    return this.session.queue.remove(id);
   }
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
