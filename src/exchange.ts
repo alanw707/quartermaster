@@ -26,7 +26,12 @@ export type ExchangeItem = { time: string } & (
   | { kind: "warning"; warning?: string; turn?: number; text: string }
   | { kind: "turn_usage"; turn: number; tokens: Tokens; costText: string; context?: TurnUsage["context"] }
   | { kind: "session_end"; reason: string }
+  /** The session was continued after the `session_end` before it (`session_resumed`, ticket 06): the break. */
+  | { kind: "continued"; label: string }
 );
+
+/** The label of the marker at a continued session's break. */
+export const CONTINUED = "continued";
 
 
 /** The label of a Handoff's drafting message, which Quartermaster wrote, not the developer. */
@@ -114,6 +119,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       }
       case "session_end":
         items.push({ time, kind: "session_end", reason: String(event.reason ?? "ended") });
+        break;
+      case "session_resumed":
+        items.push({ time, kind: "continued", label: CONTINUED });
         break;
     }
   }

@@ -23,15 +23,32 @@ export type ClaimOptions = {
 };
 
 /** Run `work`, which must not await, while holding the claim on starting from `sessionId`'s Handoff. */
-export async function withHandoffClaim<T>(sessionId: string, work: () => T, options: ClaimOptions = {}): Promise<T> {
+export function withHandoffClaim<T>(sessionId: string, work: () => T, options: ClaimOptions = {}): Promise<T> {
+  return withClaim(claimPath(sessionId), `another start from the Handoff of session ${sessionId} is under way; try again in a moment`, work, options);
+}
+
+/**
+ * The same claim for continuing an ended session (ticket 06 of milestone
+ * four): the check that the record still ends in `session_end` and the write
+ * of `session_resumed` run while it is held, so of two continues at once, in
+ * one process or two, only one wins and the other finds the session running.
+ */
+export function continueClaimPath(sessionId: string): string {
+  return join(sessionsDir(), `${sessionId}.continue-claim`);
+}
+
+/** Run `work`, which must not await, while holding the claim on continuing `sessionId`. */
+export function withContinueClaim<T>(sessionId: string, work: () => T, options: ClaimOptions = {}): Promise<T> {
+  return withClaim(continueClaimPath(sessionId), `another continue of session ${sessionId} is under way; try again in a moment`, work, options);
+}
+
+/** Run `work` while holding the claim file at `path`; `busy` is the error when it cannot be had in time. */
+async function withClaim<T>(path: string, busy: string, work: () => T, options: ClaimOptions): Promise<T> {
   const { waitMs = 5_000, staleMs = 10_000 } = options;
-  const path = claimPath(sessionId);
   mkdirSync(sessionsDir(), { recursive: true });
   for (const deadline = Date.now() + waitMs; ; await Bun.sleep(20)) {
     if (take(path, staleMs)) break;
-    if (Date.now() >= deadline) {
-      throw new Error(`another start from the Handoff of session ${sessionId} is under way; try again in a moment`);
-    }
+    if (Date.now() >= deadline) throw new Error(busy);
   }
   try {
     return work();

@@ -17,6 +17,7 @@ import {
   type StreamEvent,
 } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import { CannotContinue } from "../continue.ts";
 
 /**
  * Running sessions (ticket 04):
@@ -29,6 +30,15 @@ import { ApiError, json, type Router } from "./router.ts";
  *                                        (`cliText`), and `turn_usage` carries `text`, the usage lines alone
  *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
+ *
+ * Continuing an ended session (milestone four, ticket 06; `continueSession` in continue.ts):
+ *
+ *   POST /api/sessions/:id/continue      continue it in its own record, on its recorded settings → 201 { id, record, session },
+ *                                        as POST /api/sessions answers; it then waits for a message. Refusals carry
+ *                                        `reason`: 404 "unknown"; 409 "running" (this core or another runs it, or it
+ *                                        never ended); 409 "handoff" with `handoff: { sessionId, startedSessionId }` (it
+ *                                        goes on through its Handoff, POST /api/sessions/:id/handoff/start); 422 "damaged";
+ *                                        409 with `login` when the provider is not logged in.
  *
  * The stream also carries a session's Handoff events (`HandoffEvent`, ticket 07; see handoff-api.ts) as they are.
  *
@@ -141,6 +151,20 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const connection = await reachProvider(() => connect(settings.provider!, settings.model!));
     const live = sessions.start({ connection, cwd: settings.cwd!, permissionLevel: settings.permissionLevel! });
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
+  });
+
+  router.post("/api/sessions/:id/continue", async ({ params }) => {
+    const id = params.id!;
+    // A session id is letters, digits and dashes; anything else (a path) is no session.
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
+    try {
+      const live = await reachProvider(() => sessions.continueSession(id));
+      return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
+    } catch (error) {
+      if (!(error instanceof CannotContinue)) throw error;
+      const status = { unknown: 404, running: 409, handoff: 409, damaged: 422 }[error.reason];
+      throw new ApiError(status, error.message, { reason: error.reason, ...(error.handoff ? { handoff: error.handoff } : {}) });
+    }
   });
 
   router.get("/api/sessions/:id/events", ({ params }) => {

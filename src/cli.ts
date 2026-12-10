@@ -24,6 +24,7 @@ import {
 import { chooseSettings, chooseStart, editText, showHandoff } from "./handoff-cli.ts";
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
+import { CannotContinue, continueSession } from "./continue.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
@@ -39,6 +40,8 @@ const USAGE = `qm, the Quartermaster command line
       --permissions <level>                ask (default): ask before every write, edit and command;
                                            allow-edits: writes and edits go ahead, commands still ask
   qm run --from <session>                  start a new session from a past session's Handoff, if not yet started
+  qm run --continue <session>              continue an ended session (not one ended by a Handoff) in the same record,
+                                           on its recorded provider, model, folder and permission level
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
   qm sessions                              list past sessions, newest first, with their cost
@@ -85,6 +88,7 @@ async function run(args: string[]) {
       "tool-output-cap": { type: "string" },
       permissions: { type: "string" },
       from: { type: "string" },
+      continue: { type: "string" },
     },
   });
   const capText = values["tool-output-cap"];
@@ -155,7 +159,21 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     return true;
   };
 
-  if (values.from !== undefined) {
+  if (values.continue !== undefined) {
+    if (values.from !== undefined || values.provider !== undefined || values.model !== undefined || values.permissions !== undefined || capText !== undefined) {
+      fail("--continue runs on with the session's recorded provider, model, permission level and tool output cap; give it alone");
+    }
+    try {
+      session = await continueSession(values.continue, { onEvent, readAnswer });
+    } catch (error) {
+      if (error instanceof CannotContinue || error instanceof GatewayError) fail(error.message);
+      throw error;
+    }
+    interrupts = handleInterrupts(session, say);
+    const { provider, model, cwd } = session.settings;
+    announce(provider, model, cwd);
+    console.error(`Continued: new turns go into the same record, after the break.`);
+  } else if (values.from !== undefined) {
     if (values.provider !== undefined || values.model !== undefined || values.permissions !== undefined) {
       fail("--from starts with the Handoff's settings; choose the provider, model and permission level when starting");
     }
