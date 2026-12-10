@@ -13,7 +13,8 @@ import type { InterruptOutcome } from "./interrupt.ts";
 import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
-import { handoffTrigger, loadHandoffSettings, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
+import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
+import { loadSettings, type LoadedSettings } from "./settings.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -40,6 +41,12 @@ export type SessionOptions = {
    * this one included.
    */
   startedFrom?: StartedFrom;
+  /**
+   * The settings for this session's folder, when the client has loaded them
+   * already (`qm run` does, for the default provider and model). Otherwise
+   * they are loaded here, from `cwd`. Either way they are read once, at start.
+   */
+  settings?: LoadedSettings;
 };
 
 /** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
@@ -64,8 +71,16 @@ export class Session {
   private readonly toolOutputCap: number;
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
-  /** The `handoff` settings of the config file, read once at session start. */
+  /** The `handoff` settings, read once at session start. */
   private readonly handoffSettings: HandoffSettings;
+  /** The settings this session started with: values, their sources, and notices about the files. */
+  readonly settings: LoadedSettings;
+  /**
+   * Every project file (`.quartermaster/...`) this session used, relative to
+   * its folder, as its `session_start` lists them. Every folder is trusted:
+   * they always apply, and are listed instead of asked about.
+   */
+  readonly projectFiles: string[];
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
@@ -95,6 +110,9 @@ export class Session {
 
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
+    // First: a config file that cannot be used stops the session before anything is made.
+    this.settings = options.settings ?? loadSettings(options.cwd);
+    this.projectFiles = [...this.settings.projectFiles];
     this.model = connection.model;
     this.tools = createTools({ cwd: options.cwd });
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
@@ -106,8 +124,8 @@ export class Session {
       tools: toolDefinitions(this.tools),
       contextLimit: connection.contextLimit?.tokens,
     });
-    this.warnings = new TurnWarnings();
-    this.handoffSettings = loadHandoffSettings();
+    this.warnings = new TurnWarnings(this.settings.settings.warnings);
+    this.handoffSettings = this.settings.settings.handoff;
     this.autoContinueCount = options.startedFrom?.autoContinueCount ?? 0;
     this.record = new SessionRecord(newSessionId());
     this.record.append("session_start", {
@@ -123,6 +141,7 @@ export class Session {
       toolOutputCap: this.toolOutputCap,
       permissionLevel: this.permissionLevel,
       shell: shellProgram(),
+      projectFiles: this.projectFiles,
     });
     if (options.startedFrom) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;

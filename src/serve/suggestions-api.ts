@@ -1,9 +1,8 @@
 import { basename } from "node:path";
-import { loadHandoffSettings } from "../handoff-settings.ts";
+import { loadSettings } from "../settings.ts";
 import { DamagedRecordError } from "../record.ts";
 import { readSession, recordPaths } from "../sessions.ts";
 import { NOTHING_TO_SUGGEST, priceTables, sessionFacts, suggest, THRESHOLDS, type SessionFacts } from "../suggestions.ts";
-import { loadWarningSettings } from "../warnings.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -31,7 +30,9 @@ export function addSuggestionRoutes(router: Router): void {
       }
     }
 
-    const suggestions = suggest(facts, { contextShare: loadWarningSettings().contextShare, handoffShare: loadHandoffSettings().contextShare });
+    // The user's settings: these sessions span folders, so no project's file applies.
+    const { settings } = loadSettings();
+    const suggestions = suggest(facts, { contextShare: settings.warnings.contextShare, handoffShare: settings.handoff.contextShare });
     return json({
       recent,
       sessions: facts.map((f) => f.id),
