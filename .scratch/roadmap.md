@@ -25,7 +25,7 @@ The milestones so far were each written from a problem (seeing what was sent and
 
 ## Milestone four: Daily driver
 
-Spec: `.scratch/daily-driver/spec.md`.
+Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10) on branch `milestone-4-daily-driver`, not yet merged into main; logging out of and back in to the real Copilot and Codex accounts is left for the developer (ticket 13).
 
 - **Context.** `AGENTS.md` (with `CLAUDE.md` as a fallback) loaded from the user folder, the project and its parents. The system prompt states the OS, shell, folder, date and git branch.
 - **Tools.** `grep`, `find` and `ls` built in. They only read, so they never ask.

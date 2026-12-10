@@ -1,6 +1,6 @@
 # Milestone four: Daily driver
 
-Status: approved (2026-12-09); tickets 01–13 under `issues/`, none started
+Status: done (2026-12-10); tickets 01–13 done, except logging out of and back in to the real Copilot and Codex accounts, left for the developer (ticket 13)
 
 Labels: ready-for-agent
 
