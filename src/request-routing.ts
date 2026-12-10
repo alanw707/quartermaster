@@ -31,6 +31,16 @@ export function routeRequests(): Fetch {
   return realFetch;
 }
 
+/**
+ * The real `fetch`, beneath any routing: what a call that is not a model
+ * request uses, so it never enters a session's record even when it is made
+ * inside a turn (a token renewed just before a request). Only the network log's
+ * wrapper (`src/network-log.ts`) calls it.
+ */
+export function unroutedFetch(): Fetch {
+  return realFetch ?? globalThis.fetch;
+}
+
 /** Run `work` so that every `fetch` it makes, however deep, goes through `sessionFetch`. */
 export function withSessionFetch<T>(sessionFetch: Fetch, work: () => T): T {
   return turnFetch.run(sessionFetch, work);

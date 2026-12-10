@@ -4,6 +4,7 @@ import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
 import { addHandoffRoutes } from "./handoff-api.ts";
 import { addLiveRoutes } from "./live-api.ts";
+import { addNetworkRoutes } from "./network-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
 import { addProviderRoutes } from "./providers-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
@@ -74,6 +75,7 @@ function apiRouter(live: LiveSessions): Router {
   addRepriceRoutes(router, live);
   addContextRoutes(router, live);
   addSuggestionRoutes(router);
+  addNetworkRoutes(router);
   return router;
 }
 

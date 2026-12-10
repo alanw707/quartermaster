@@ -1,4 +1,5 @@
 import { getCredential, removeCredential, setCredential, type Credential } from "./credentials.ts";
+import { networkFetch } from "./network-log.ts";
 
 /**
  * GitHub Copilot through the endpoint route (ADR-0004): device-flow login,
@@ -52,17 +53,17 @@ async function describe(response: Response): Promise<string> {
   return typeof detail === "string" && detail ? `${response.status} (${detail})` : `${response.status}`;
 }
 
-/**
- * The `fetch` as it was when this module loaded, before a session wraps the
- * global one to record and retry its requests to the provider. Login, token
- * exchange and model listing are not requests to the model, so they never go
- * into a session record, even when (as in tests) they share its host.
- */
-const baseFetch = globalThis.fetch;
+type Feature = "login" | "token exchange" | "model listing";
 
-async function request(url: string, init: RequestInit): Promise<Response> {
+/**
+ * Every call here goes through the network log's wrapper, which uses the real
+ * `fetch` beneath a session's: login, token exchange and model listing are not
+ * requests to the model, so they never go into a session record, even when
+ * (as in tests) they share its host.
+ */
+async function request(feature: Feature, url: string, init: RequestInit): Promise<Response> {
   try {
-    return await baseFetch(url, init);
+    return await networkFetch({ provider: COPILOT, feature }, url, init);
   } catch (error) {
     if (init.signal?.aborted) throw error;
     throw new CopilotError(`could not reach ${new URL(url).host}`);
@@ -80,7 +81,7 @@ async function json(response: Response): Promise<Record<string, unknown>> {
 }
 
 function postForm(url: string, fields: Record<string, string>): Promise<Response> {
-  return request(url, {
+  return request("login", url, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -101,7 +102,7 @@ type Exchanged = Pick<CopilotCredential, "copilotToken" | "copilotTokenExpiresAt
 
 /** Swap the long-lived GitHub login for a short-lived Copilot token. */
 async function exchange(githubToken: string, domain: string | undefined, signal?: AbortSignal): Promise<Exchanged> {
-  const response = await request(`${githubApiUrl(domain)}/copilot_internal/v2/token`, {
+  const response = await request("token exchange", `${githubApiUrl(domain)}/copilot_internal/v2/token`, {
     headers: { Accept: "application/json", Authorization: `Bearer ${githubToken}`, ...COPILOT_HEADERS },
     signal,
   });
@@ -222,7 +223,7 @@ export type CopilotModel = {
 /** The chat models Copilot offers this account, read from its listing now. */
 export async function listCopilotModels(): Promise<CopilotModel[]> {
   const get = async (access: CopilotAccess) =>
-    request(`${access.baseUrl}/models`, {
+    request("model listing", `${access.baseUrl}/models`, {
       headers: { Accept: "application/json", Authorization: `Bearer ${access.token}`, ...COPILOT_HEADERS },
     });
   let response = await get(await copilotAccess());
