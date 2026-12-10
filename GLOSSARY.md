@@ -51,6 +51,10 @@ _Avoid_: Plugin, hook, add-on
 The two tools, `tool_search` and `use_tool`, through which a session reaches every tool not sent in full, such as extension and MCP tools. A looked-up tool's schema reaches the model as a tool result.
 _Avoid_: Tool registry, deferred tools
 
+**MCP Catalogue**:
+What an MCP server offered when it last started (each tool's name, description, input schema and annotations), cached per server under `~/.quartermaster/mcp-catalogue/` with a hash of the server's config. The **Lookup** answers from it, so a server starts only when a tool of it is called, or when it has no catalogue for its config yet (ADR-0014).
+_Avoid_: Tool cache, manifest
+
 **Task List**:
 The model's breakdown of the work into steps (pending, in progress, done), kept through a tool, pinned in the app and carried across a **Handoff**.
 _Avoid_: Todo list, plan

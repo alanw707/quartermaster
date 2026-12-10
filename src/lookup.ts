@@ -54,8 +54,18 @@ const NAMES_SHOWN = 5;
 /** How many matches `tool_search` answers. */
 const MATCHES = 5;
 
-/** The catalogue: one line per source, in the order first seen, `<source> (<n> tools): <first few names>`. */
-export function catalogueText(hidden: readonly CatalogueEntry[]): string {
+/**
+ * A source of tools behind the lookup not known when the session starts (an
+ * MCP server with no catalogue yet, ticket 08): the first `tool_search` lists
+ * its tools, which join the lookup for the rest of the session.
+ */
+export type LateSource = { name: string; list(): Promise<HiddenTool[]> };
+
+/**
+ * The catalogue: one line per source, in the order first seen, `<source> (<n> tools): <first few names>`,
+ * then one per late source, whose tools a search lists.
+ */
+export function catalogueText(hidden: readonly CatalogueEntry[], late: readonly string[] = []): string {
   const bySource = new Map<string, string[]>();
   for (const { tool, source } of hidden) bySource.set(source, [...(bySource.get(source) ?? []), tool.name]);
   return [...bySource]
@@ -63,6 +73,7 @@ export function catalogueText(hidden: readonly CatalogueEntry[]): string {
       const shown = names.slice(0, NAMES_SHOWN).join(", ") + (names.length > NAMES_SHOWN ? ", …" : "");
       return `${source} (${names.length} tool${names.length === 1 ? "" : "s"}): ${shown}`;
     })
+    .concat(late.map((source) => `${source} (tools not listed yet: a search lists them)`))
     .join("\n");
 }
 
@@ -119,8 +130,40 @@ export type Lookup = {
  * The lookup over `hidden`. `descriptions` are the two tools' descriptions
  * as sent, their prompt files already filled (prompts.ts `sessionPrompts`).
  */
-export function createLookup(hidden: readonly HiddenTool[], descriptions: { toolSearch: string; useTool: string }): Lookup {
+export function createLookup(
+  given: readonly HiddenTool[],
+  descriptions: { toolSearch: string; useTool: string },
+  late: { sources: readonly LateSource[]; added(source: string, tools: HiddenTool[]): void } = { sources: [], added() {} },
+): Lookup {
+  // Late sources' tools join both once listed, so a later search finds them and use_tool calls them.
+  const hidden = [...given];
   const byName = new Map(hidden.map((entry) => [entry.tool.name, entry.tool]));
+  // Each late source is listed once a session; one that fails says why in that search's answer, and is not asked again.
+  const listing = new Map<string, Promise<string | undefined>>();
+  const listLate = async (): Promise<string[]> => {
+    const notes = await Promise.all(
+      late.sources.map((source) => {
+        let pending = listing.get(source.name);
+        if (!pending) {
+          pending = source.list().then(
+            (tools) => {
+              const fresh = tools.filter((entry) => !byName.has(entry.tool.name));
+              for (const entry of fresh) {
+                hidden.push(entry);
+                byName.set(entry.tool.name, entry.tool);
+              }
+              late.added(source.name, fresh);
+              return undefined;
+            },
+            (error) => `The tools of ${source.name} could not be listed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          listing.set(source.name, pending);
+        }
+        return pending;
+      }),
+    );
+    return notes.filter((note): note is string => note !== undefined);
+  };
 
   const inner = (args: unknown) => {
     const { name, arguments: given } = (args ?? {}) as { name?: unknown; arguments?: unknown };
@@ -139,11 +182,13 @@ export function createLookup(hidden: readonly HiddenTool[], descriptions: { tool
     parameters: Type.Object({ query: Type.String({ description: "A few words for what the tool should do, or its name." }) }),
     async execute(_id, args) {
       const { query } = args as { query: string };
+      const notes = await listLate();
       const found = searchTools(query, hidden);
-      const text =
+      const answer =
         found.length === 0
           ? `No tool matches "${query}". Behind tool_search:\n${catalogueText(hidden)}`
           : `${found.length === 1 ? "1 tool matches" : `${found.length} tools match`} "${query}". Call one with use_tool.\n\n${found.map(describeMatch).join("\n\n")}`;
+      const text = notes.length > 0 ? `${answer}\n\n${notes.join("\n")}` : answer;
       return { content: [{ type: "text", text }], details: {} };
     },
   };
