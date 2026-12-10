@@ -359,6 +359,15 @@ export class UsageMeter {
     this.fixedCharacters = options.systemPrompt.length + (options.tools.length > 0 ? JSON.stringify(options.tools).length : 0);
   }
 
+  /**
+   * A continued session's turns before the break, as its record's
+   * `turn_usage` events give them: the next turn is numbered after them and
+   * the session's total sums across the break.
+   */
+  carryOn(turns: readonly TurnUsage[]): void {
+    this.turns.push(...turns);
+  }
+
   /** Begin a turn. `history` is every message already in the session before it. */
   startTurn(history: readonly unknown[]): void {
     this.contextCharacters = history.reduce((sum: number, message) => sum + messageCharacters(message), 0);

@@ -11,6 +11,9 @@ import builtinRead from "../prompts/tools/read.md" with { type: "text" };
 import builtinWrite from "../prompts/tools/write.md" with { type: "text" };
 import builtinEdit from "../prompts/tools/edit.md" with { type: "text" };
 import builtinShell from "../prompts/tools/shell.md" with { type: "text" };
+import builtinGrep from "../prompts/tools/grep.md" with { type: "text" };
+import builtinFind from "../prompts/tools/find.md" with { type: "text" };
+import builtinLs from "../prompts/tools/ls.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -36,6 +39,9 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/write.md": builtinWrite,
   "tools/edit.md": builtinEdit,
   "tools/shell.md": builtinShell,
+  "tools/grep.md": builtinGrep,
+  "tools/find.md": builtinFind,
+  "tools/ls.md": builtinLs,
 };
 
 /** The source recorded for a built-in text. */
@@ -177,13 +183,6 @@ export type Environment = {
   gitBranch: string;
 };
 
-/** How the shell tool's program is named in the prompt. */
-export function describeShell(program: string): string {
-  if (program === "pwsh") return "PowerShell 7 (pwsh)";
-  if (program === "powershell") return "Windows PowerShell 5.1 (powershell)";
-  return program;
-}
-
 /**
  * The git branch checked out in the repository holding `cwd`, read from
  * `.git/HEAD` (or the worktree's own HEAD when `.git` is a file), without
@@ -215,14 +214,17 @@ export function gitBranchOf(cwd: string): string {
 const localDate = (now: Date) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
+/** `shell` is the shell's name as the model is told it: the shell choice's `label` ("PowerShell", "Git Bash"). */
 export function environmentOf(cwd: string, shell: string, now = new Date()): Environment {
-  return { os: `${version()} (${release()})`, shell: describeShell(shell), cwd, date: localDate(now), gitBranch: gitBranchOf(cwd) };
+  return { os: `${version()} (${release()})`, shell, cwd, date: localDate(now), gitBranch: gitBranchOf(cwd) };
 }
 
 // ------------------------------------------------------------ placeholders
 
 /** The placeholders `SYSTEM.md` and `APPEND_SYSTEM.md` may use. */
 export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions"] as const;
+/** The placeholders a tool description (`tools/<name>.md`) may use: the environment facts, without the instructions. */
+export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch"] as const;
 /** The placeholders `HANDOFF-RULES.md` may use. */
 export const HANDOFF_RULES_PLACEHOLDERS = ["goal", "doneSoFar", "files"] as const;
 
@@ -287,8 +289,10 @@ export type SessionPrompts = {
   /** The instruction files `{{instructions}}` stood for, in order. */
   instructions: InstructionFile[];
   environment: Environment;
-  /** Each tool's description, by tool name. */
+  /** Each tool's description file, by tool name, before its placeholders were filled. */
   tools: Record<string, PromptText>;
+  /** Each tool's description as sent, by tool name: its file with `{{shell}}` and the other environment facts filled. */
+  toolDescriptions: Record<string, string>;
   /** The Handoff drafting instruction. */
   handoff: PromptText;
   /** The rule-built Handoff template. */
@@ -303,7 +307,7 @@ export type SessionPrompts = {
 
 export type SessionPromptOptions = {
   cwd: string;
-  /** The shell tool's program, as recorded in `session_start.shell`. */
+  /** The shell's name for the model, the session's `ShellChoice.label`: "PowerShell" or "Git Bash". */
   shell: string;
   /** The session's tool names, in order: each needs `tools/<name>.md`. */
   tools: readonly string[];
@@ -328,6 +332,9 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions) };
   const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
   const systemPrompt = filled.join("\n\n");
+  const toolDescriptions = Object.fromEntries(
+    Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, environment).trimEnd()]),
+  );
 
   const used = [system, handoff, handoffRules, ...Object.values(tools)];
   const sources = Object.fromEntries(used.map((prompt) => [prompt.name, prompt.source]));
@@ -338,7 +345,8 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const notices = [
     ...[system, ...appendSystem].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
     placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
+    ...Object.values(tools).map((prompt) => placeholderNotice(prompt, TOOL_PLACEHOLDERS)),
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { systemPrompt, system, appendSystem, instructions, environment, tools, handoff, handoffRules, sources, projectFiles, notices };
+  return { systemPrompt, system, appendSystem, instructions, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

@@ -106,7 +106,7 @@ export type HandoffRequest =
 export async function requestHandoff(session: Session): Promise<HandoffRequest> {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
   // The instruction the session started with, not the file as it is now (ADR-0012).
-  const instruction = session.prompts.handoff;
+  const instruction = session.handoffPrompts.handoff;
   const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instruction: promptRef(instruction) };
   const ok = await session.turn(instruction.text, marker);
   if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
@@ -127,7 +127,7 @@ export async function requestHandoff(session: Session): Promise<HandoffRequest> 
  */
 export function buildHandoffByRules(session: Session): Handoff {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be built`);
-  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path), session.prompts.handoffRules.text), "rules");
+  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path), session.handoffPrompts.handoffRules.text), "rules");
 }
 
 /**
@@ -135,7 +135,7 @@ export function buildHandoffByRules(session: Session): Handoff {
  * prompt files, and a rule-built one also the template it was built from.
  */
 function endWithHandoff(session: Session, text: string, drafted: Drafted): Handoff {
-  const { handoff, handoffRules } = session.prompts;
+  const { handoff, handoffRules } = session.handoffPrompts;
   session.record.append("handoff", { text, drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
   session.end("handoff");
   return handoffOf(readEvents(session.record.path))!;

@@ -74,7 +74,8 @@ function localDate(): string {
 /** The environment block the built-in SYSTEM.md gives a session in `cwd` outside a repository. */
 function environmentBlock(cwd: string): string {
   const date = localDate();
-  const shell = Bun.which("pwsh") ? "PowerShell 7 (pwsh)" : "Windows PowerShell 5.1 (powershell)";
+  // The shell's label, from the `shell` setting (PowerShell by default).
+  const shell = "PowerShell";
   return ["Environment:", `- OS: ${version()} (${release()})`, `- Shell: ${shell}`, `- Folder: ${cwd}`, `- Date: ${date}`].join("\n");
 }
 
@@ -108,11 +109,17 @@ test("with no prompt files, the first request is as before apart from the enviro
   const expected = [OLD_SYSTEM_PROMPT, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
   expect(systemOf(request!)).toBe(expected);
 
-  // The tool definitions are byte for byte what they were.
-  expect(sha256(JSON.stringify(request!.json.tools))).toBe(OLD_TOOLS_HASH);
-  // And the whole request, with the old system prompt put back, hashes as the old one did.
+  // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
+  // and ls after them, so the provider's cache marker, then on shell, is now on ls: put it back.
+  const tools = request!.json.tools;
+  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls"]);
+  const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
+  oldTools[3].cache_control = { type: "ephemeral" };
+  expect(sha256(JSON.stringify(oldTools))).toBe(OLD_TOOLS_HASH);
+  // And the whole request, with the old system prompt and those four tools, hashes as the old one did.
   const body = request!.json;
   body.system[0].text = OLD_SYSTEM_PROMPT;
+  body.tools = oldTools;
   expect(sha256(JSON.stringify(body))).toBe(OLD_FIRST_REQUEST_HASH);
 
   expect(start(events)).toMatchObject({
@@ -125,6 +132,9 @@ test("with no prompt files, the first request is as before apart from the enviro
       "tools/write.md": "builtin",
       "tools/edit.md": "builtin",
       "tools/shell.md": "builtin",
+      "tools/grep.md": "builtin",
+      "tools/find.md": "builtin",
+      "tools/ls.md": "builtin",
     },
     appendSystem: [],
     projectFiles: [],
@@ -139,7 +149,7 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
   write(userPrompt("SYSTEM.md"), "User system prompt.\n");
   write(userPrompt("tools/read.md"), "User read description.\n");
   write(userPrompt("tools/shell.md"), "User shell description.");
-  write(projectPrompt("tools/shell.md"), "Project shell description.\r\n");
+  write(projectPrompt("tools/shell.md"), "Project shell description, in {{shell}}.\r\n");
   write(projectPrompt("HANDOFF.md"), "Project drafting instruction.");
   fake.script({ chunks: ["Hi."] });
 
@@ -149,8 +159,8 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
   const [request] = fake.requests;
   expect(systemOf(request!)).toBe("User system prompt.");
   expect(descriptionOf(request!, "read")).toBe("User read description.");
-  // A project file wins over the user's; its Windows line ending is not sent.
-  expect(descriptionOf(request!, "shell")).toBe("Project shell description.");
+  // A project file wins over the user's, its {{shell}} filled; its Windows line ending is not sent.
+  expect(descriptionOf(request!, "shell")).toBe("Project shell description, in PowerShell.");
   expect(descriptionOf(request!, "write")).toBe("Create a file in the session's folder, or replace its whole content.");
 
   const events = box.records()[0]!;
@@ -162,6 +172,9 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
     "tools/write.md": "builtin",
     "tools/edit.md": "builtin",
     "tools/shell.md": projectPrompt("tools/shell.md"),
+    "tools/grep.md": "builtin",
+    "tools/find.md": "builtin",
+    "tools/ls.md": "builtin",
   });
   // Project files always apply, and are listed and shown.
   expect(start(events).projectFiles).toEqual([".quartermaster/prompts/HANDOFF.md", ".quartermaster/prompts/tools/shell.md"]);
@@ -317,6 +330,27 @@ test("editing prompt files during a running session changes none of its requests
   expect(events.find((e) => e.type === "user_message" && e.writtenBy === "quartermaster")).toMatchObject({ purpose: "handoff", instruction });
   expect(events.find((e) => e.type === "handoff")).toMatchObject({ drafted: "model", instruction });
   expectEveryRequestVerifies(events);
+});
+
+test("a continued session sends its recorded system prompt and tool descriptions, whatever the prompt files say now", async () => {
+  write(projectPrompt("SYSTEM.md"), "System as started.");
+  write(projectPrompt("tools/shell.md"), "Shell as started, in {{shell}}.");
+  fake.script({ chunks: ["One."] }, { chunks: ["Two."] });
+  expect((await box.run(RUN, "one\n", env)).code).toBe(0);
+  const id = String(start(box.records()[0]!).sessionId);
+
+  write(projectPrompt("SYSTEM.md"), "System changed.");
+  write(projectPrompt("tools/shell.md"), "Shell changed.");
+  write(join(box.work, "AGENTS.md"), "New instructions.");
+  expect((await box.run(["run", "--continue", id], "two\n", env)).code).toBe(0);
+
+  expect(fake.requests).toHaveLength(2);
+  for (const request of fake.requests) {
+    expect(systemOf(request)).toBe("System as started.");
+    expect(descriptionOf(request, "shell")).toBe("Shell as started, in PowerShell.");
+  }
+  expect(JSON.stringify(fake.requests[1]!.json.tools)).toBe(JSON.stringify(fake.requests[0]!.json.tools));
+  expectEveryRequestVerifies(box.records()[0]!);
 });
 
 // ------------------------------------------------------------ Handoffs

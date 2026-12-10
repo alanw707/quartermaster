@@ -68,9 +68,9 @@
   - `sources: Record<name, source>` (what `session_start.prompts` records);
   - `projectFiles: string[]`, `notices: string[]` (warning lines, unknown placeholders).
 - `resolvePrompt(name, cwd?): PromptText`, where `PromptText` is `{ name, text, source, layer: "builtin" | "user" | "project" }`. `source` is an absolute path or `"builtin"`. Without `cwd` the project layer is skipped. Throws for a name with no built-in.
-- Also: `BUILTIN_PROMPTS` (name → bundled text), `toolPromptName(tool)` (`tools/<tool>.md`), `userPromptsDir()`, `projectPromptsDir(cwd)`, `appendSystemFiles(cwd)`, `findInstructionFiles(cwd)`, `fillPlaceholders(template, values, unknown?)`, `unknownPlaceholders(text, names)`, `describeShell(program)`, `gitBranchOf(cwd)`.
-- **A new tool** (ticket 03) takes two edits: add `prompts/tools/<name>.md` with its description, and import it into `BUILTIN_PROMPTS`. Its module returns an `UndescribedTool` (from `tools/context.ts`) and is added to `undescribedTools` in `tools/index.ts`. `createTools(context, describe)` is the two steps in one. A tool with no built-in file makes `resolvePrompt` throw at session start.
-- **The shell** (ticket 03): `{{shell}}` is `describeShell(program)`: `PowerShell 7 (pwsh)`, `Windows PowerShell 5.1 (powershell)`, else the program as given. Add a case for Git Bash there. The runner passes the same `shell` it records. `tools/shell.md` still says PowerShell. If its text must follow the setting, either fill placeholders in tool descriptions with `fillPlaceholders` (nothing does yet) or choose between two files.
+- Also: `BUILTIN_PROMPTS` (name → bundled text), `toolPromptName(tool)` (`tools/<tool>.md`), `userPromptsDir()`, `projectPromptsDir(cwd)`, `appendSystemFiles(cwd)`, `findInstructionFiles(cwd)`, `fillPlaceholders(template, values, unknown?)`, `unknownPlaceholders(text, names)`, `gitBranchOf(cwd)`.
+- **A new tool** takes two edits: add `prompts/tools/<name>.md` with its description, and import it into `BUILTIN_PROMPTS`. Its module returns an `UndescribedTool` (from `tools/context.ts`) and is added to `undescribedTools` in `tools/index.ts`. `createTools(context, choices, describe)` is the two steps in one. A tool with no built-in file makes `resolvePrompt` throw at session start.
+- **The shell:** `{{shell}}` is the session's `ShellChoice.label` ("PowerShell" or "Git Bash"), in `SYSTEM.md` and in tool descriptions (see the integration note below).
 
 **Decisions.**
 
@@ -87,3 +87,22 @@
 - **A session inside the Quartermaster home's parent** reads `prompts/` once, as the user's, as ticket 01 does for `config.json`.
 - **Handoff template recorded.** A rule-built `handoff` event also records `template: { source, hash }`, so its template is as traceable as the drafting instruction (story 11).
 - **Tests and time zones.** `bun test` runs in UTC, so the tests ask a child process for the local date. They also allow for instruction files in folders above the temporary folder: these are read from what the record lists, and the tests' own files are checked to come last, in order.
+
+**Integration with tickets 01, 03, 04, 05, 06 and 07** (merged from `milestone-4-daily-driver` at `6e31ce0`).
+
+- **Ticket 03 (tools, shell setting).**
+  - All seven tool descriptions are prompt files. `grep`, `find` and `ls` were taken from ticket 03's code word for word.
+  - The search tools also return an `UndescribedTool`. The split is now `undescribedTools(context, { on, shell })`, then `describeTools`; `createTools(context, choices, describe)` does both.
+  - `tools/shell.md` reads `Run a command in {{shell}} in the session's folder ...`. Tool descriptions take the environment placeholders (`TOOL_PLACEHOLDERS`: all but `{{instructions}}`), with unknown ones warned about.
+  - `{{shell}}` is `session.shell.label` everywhere ("PowerShell" or "Git Bash"). `describeShell` is gone, so the system prompt now says `- Shell: PowerShell`.
+  - `SessionPrompts` gains `toolDescriptions` (filled, as sent), beside `tools` (the files).
+  - With the default shell, the first four tools still hash as before ticket 02 (`61f275bf…`), once the provider's cache marker is moved back from `ls` to `shell`. So does the whole first request, with the old system prompt and those four tools (`cc3b9a72…`). The first prompt test checks both.
+- **Ticket 06 (continuing).**
+  - A continued session never re-resolves what it sends: it keeps `recorded.systemPrompt` and the recorded tool definitions, byte for byte.
+  - `session.prompts` is `SessionPrompts | undefined`: undefined for a continued session.
+  - The Handoff reads `session.handoffPrompts` (`{ handoff, handoffRules }`). For a continued session these are resolved when it is continued, as they are not in the record.
+  - `session_resumed` stays bare, as ticket 06's tests require. Which instruction or template a continued session's Handoff used is still traceable from the drafting turn's and the `handoff` event's `{ source, hash }`.
+  - A new test checks a continuation after the prompt files changed.
+  - `SYSTEM_PROMPT` is gone.
+- **Ticket 04 (permission rules).** `projectFiles` lists, in order: `config.json`, then `permissions.json`, then the prompt files.
+- **Ticket 07 (Preact page).** The Inspector's sources moved into `ui/views/inspector.tsx`, as a `Sources` component under the part view. The Playwright test passes unchanged.

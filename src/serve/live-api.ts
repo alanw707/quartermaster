@@ -6,6 +6,7 @@ import { readEvents } from "../record.ts";
 import type { EndReason } from "../events.ts";
 import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
+import { ruleProblem } from "../permission-rules.ts";
 import {
   PromptAlreadyDecided,
   SessionEnded,
@@ -17,6 +18,7 @@ import {
   type StreamEvent,
 } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import { CannotContinue } from "../continue.ts";
 
 /**
  * Running sessions (ticket 04):
@@ -30,12 +32,26 @@ import { ApiError, json, type Router } from "./router.ts";
  *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
+ * Continuing an ended session (milestone four, ticket 06; `continueSession` in continue.ts):
+ *
+ *   POST /api/sessions/:id/continue      continue it in its own record, on its recorded settings → 201 { id, record, session },
+ *                                        as POST /api/sessions answers; it then waits for a message. Refusals carry
+ *                                        `reason`: 404 "unknown"; 409 "running" (this core or another runs it, or it
+ *                                        never ended); 409 "handoff" with `handoff: { sessionId, startedSessionId }` (it
+ *                                        goes on through its Handoff, POST /api/sessions/:id/handoff/start); 422 "damaged";
+ *                                        409 with `login` when the provider is not logged in.
+ *
  * The stream also carries a session's Handoff events (`HandoffEvent`, ticket 07; see handoff-api.ts) as they are.
  *
  * Permission prompts and interrupts (ticket 05):
  *
- *   POST /api/sessions/:id/permissions/:toolCallId   answer the waiting prompt: { answer: "allow" | "deny" } → 200 { toolCallId, answer };
- *                                                    404 for a prompt never asked, 409 for one already decided
+ *   POST /api/sessions/:id/permissions/:toolCallId   answer the waiting prompt: { answer: "allow" | "deny" | "always", prefix? } → 200 { toolCallId, answer, prefix? };
+ *                                                    404 for a prompt never asked, 409 for one already decided.
+ *                                                    "always" allows the call and saves a rule in the project's
+ *                                                    .quartermaster/permissions.json (ticket 04): for a shell call, for
+ *                                                    commands starting with `prefix` (default: the first word or two);
+ *                                                    400 for a prefix with anything else or one that chains commands.
+ *                                                    The rule saved is in `permission_decided.saved`.
  *   POST /api/sessions/:id/interrupt                 stop the running turn, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
  *
  * A prompt waiting when a stream opens is in `stream_opened.session.permission`.
@@ -143,6 +159,20 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 
+  router.post("/api/sessions/:id/continue", async ({ params }) => {
+    const id = params.id!;
+    // A session id is letters, digits and dashes; anything else (a path) is no session.
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
+    try {
+      const live = await reachProvider(() => sessions.continueSession(id));
+      return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
+    } catch (error) {
+      if (!(error instanceof CannotContinue)) throw error;
+      const status = { unknown: 404, running: 409, handoff: 409, damaged: 422 }[error.reason];
+      throw new ApiError(status, error.message, { reason: error.reason, ...(error.handoff ? { handoff: error.handoff } : {}) });
+    }
+  });
+
   router.get("/api/sessions/:id/events", ({ params }) => {
     const live = running(params.id!);
     const encoder = new TextEncoder();
@@ -201,16 +231,25 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/permissions/:toolCallId", async ({ request, params }) => {
     const live = running(params.id!);
-    const { answer } = await body(request);
-    if (answer !== "allow" && answer !== "deny") throw new ApiError(400, 'answer "allow" or "deny"');
+    const { answer, prefix } = await body(request);
+    if (answer !== "allow" && answer !== "deny" && answer !== "always") throw new ApiError(400, 'answer "allow", "deny" or "always"');
+    if (prefix !== undefined) {
+      if (answer !== "always") throw new ApiError(400, 'a prefix goes with "always" only');
+      const pending = live.pendingPrompt;
+      if (pending && pending.toolCallId === params.toolCallId && pending.name !== "shell") {
+        throw new ApiError(400, "a prefix is for a shell command's rule only");
+      }
+      const problem = ruleProblem({ tool: "shell", prefix });
+      if (problem) throw new ApiError(400, `the rule ${problem}`);
+    }
     try {
-      live.answer(params.toolCallId!, answer === "allow");
+      live.answer(params.toolCallId!, answer, prefix === undefined ? undefined : String(prefix).trim());
     } catch (error) {
       if (error instanceof PromptAlreadyDecided) throw new ApiError(409, error.message);
       if (error instanceof UnknownPrompt) throw new ApiError(404, error.message);
       throw error;
     }
-    return json({ toolCallId: params.toolCallId, answer });
+    return json({ toolCallId: params.toolCallId, answer, ...(prefix !== undefined ? { prefix: String(prefix).trim() } : {}) });
   });
 
   router.post("/api/sessions/:id/interrupt", ({ params }) => {

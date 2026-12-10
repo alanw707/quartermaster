@@ -10,7 +10,9 @@ import {
   type StartFromHandoff,
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
+import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
+import { continueSession } from "../continue.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -91,6 +93,9 @@ export class UnknownPrompt extends Error {}
 /** A Handoff built by fixed rules when no drafting failure waits for that choice. The API answers 409. */
 export class NoDraftingFailure extends Error {}
 
+/** An answer to a permission prompt from the app. */
+export type PermissionAnswer = "allow" | "deny" | "always";
+
 /** A permission prompt waiting for the developer's answer. */
 export type PendingPrompt = { toolCallId: string; name: string; description: string };
 
@@ -118,7 +123,7 @@ export class LiveSession {
   /** Whether `session_ended` has been sent and the streams closed. */
   private closed = false;
   /** The prompt waiting for an answer, and how to give it once the runner reads it. */
-  private prompt: (PendingPrompt & { give?: (answer: string | undefined) => void }) | undefined;
+  private prompt: (PendingPrompt & { arguments: unknown; give?: (answer: string | undefined) => void }) | undefined;
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
   private readonly asked = new Set<string>();
   private handoff: PendingHandoff | undefined;
@@ -128,7 +133,7 @@ export class LiveSession {
       onEvent: (event) => {
         if (event.type === "permission_asked") {
           this.asked.add(event.toolCallId);
-          this.prompt = { toolCallId: event.toolCallId, name: event.name, description: event.description };
+          this.prompt = { toolCallId: event.toolCallId, name: event.name, description: event.description, arguments: event.arguments };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         this.broadcast(event);
@@ -184,14 +189,24 @@ export class LiveSession {
   }
 
   /**
-   * Answer the waiting prompt for `toolCallId`, as typing y or n answers it
-   * on the command line. Refused with `PromptAlreadyDecided` for a prompt already
+   * Answer the waiting prompt for `toolCallId`, as typing y, n or a answers it
+   * on the command line. "always" allows the call and saves a rule in the
+   * project's `.quartermaster/permissions.json`: for a shell call, for commands
+   * starting with `prefix`, or the prefix the command line would propose when
+   * none is given. Refused with `PromptAlreadyDecided` for a prompt already
    * decided, and with `UnknownPrompt` for one never asked.
    */
-  answer(toolCallId: string, allow: boolean): void {
+  answer(toolCallId: string, answer: PermissionAnswer, prefix?: string): void {
     const prompt = this.prompt;
     if (prompt?.toolCallId === toolCallId && prompt.give) {
-      prompt.give(allow ? "y" : "n");
+      if (answer !== "always") prompt.give(answer === "allow" ? "y" : "n");
+      else if (prompt.name !== "shell") prompt.give("always");
+      else {
+        const command = String((prompt.arguments as { command?: unknown } | undefined)?.command ?? "");
+        const chosen = prefix ?? proposePrefix(command);
+        // A command with no prefix to propose: allowed, with no rule saved.
+        prompt.give(chosen ? `always ${chosen}` : "y");
+      }
       return;
     }
     if (this.asked.has(toolCallId)) throw new PromptAlreadyDecided(`the permission prompt for ${toolCallId} has already been decided`);
@@ -257,7 +272,7 @@ export class LiveSession {
   /** The drafting turn (`requestHandoff`, the core operation), told to the streams as it goes. */
   private async draft(trigger?: HandoffTrigger): Promise<void> {
     this.handoff = { state: "drafting" };
-    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: this.session.prompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
+    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: this.session.handoffPrompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
     // Read before drafting, as `qm run` does; the drafting turn does not change the count.
     const decision = trigger ? this.session.autoContinueDecision : undefined;
     let result;
@@ -405,6 +420,29 @@ export class LiveSessions {
     }, this);
     for (const event of early) relay!.onEvent(event);
     relayed.resolve();
+    this.sessions.set(live.id, live);
+    return live;
+  }
+
+  /**
+   * Continue an ended session as a live session (`continueSession`, the core
+   * operation `qm run --continue` calls): its record gets `session_resumed`
+   * and the session waits for its next message. Throws as that does:
+   * `CannotContinue` (a session this core is running counts as running),
+   * `GatewayError` when the provider cannot be reached.
+   */
+  async continueSession(id: string): Promise<LiveSession> {
+    // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
+    let relay: Hooks | undefined;
+    const session = await continueSession(id, {
+      onEvent: (event) => relay?.onEvent(event),
+      readAnswer: (signal) => relay!.readAnswer(signal),
+      isRunning: (sessionId) => this.sessions.has(sessionId),
+    });
+    const live = new LiveSession((hooks) => {
+      relay = hooks;
+      return { session, ...session.runsOn };
+    }, this);
     this.sessions.set(live.id, live);
     return live;
   }

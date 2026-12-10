@@ -1,0 +1,143 @@
+import type { RunnerEventListener } from "./events.ts";
+import { connect, isProvider } from "./gateway.ts";
+import { withContinueClaim } from "./handoff-claim.ts";
+import { startedFromHandoffOf } from "./handoff.ts";
+import { DamagedRecordError, lastEnd, readRecord, type SessionEvent } from "./record.ts";
+import { findRecord, ReprintError } from "./reprint.ts";
+import { Session, UnusableRecord } from "./runner.ts";
+
+/**
+ * Continuing an ended session (milestone four, ticket 06): the core operation
+ * both clients call, `qm run --continue <session>` and `qm serve`'s
+ * `POST /api/sessions/:id/continue`.
+ *
+ * A session whose record ends in `session_end` for any reason but `handoff`
+ * is reopened: the conversation is rebuilt from the record, `session_resumed`
+ * is appended, and the session runs on with the model, system prompt, tool
+ * definitions, tool output cap, folder and permission level it recorded. The
+ * provider connection is made fresh. Nothing in the record is rewritten
+ * (ADR-0003), and the model never changes (ADR-0008).
+ *
+ * Readers treat a session as running again from `session_resumed` until its
+ * next `session_end` (`lastEnd`).
+ */
+
+/** Why a session cannot be continued. */
+export type CannotContinueReason =
+  /** No session has that id (or the prefix fits none, or several). */
+  | "unknown"
+  /** Its record has no `session_end` after its last start or `session_resumed`: running, here or in another process, or killed. */
+  | "running"
+  /** It ended in a Handoff: a Session Chain stays a chain, so it goes on only through its Handoff (ADR-0002). */
+  | "handoff"
+  /** Its record cannot be read, or lacks what its requests need. */
+  | "damaged";
+
+/** A continue refused. `message` says why and, for a Handoff, how to go on instead. */
+export class CannotContinue extends Error {
+  constructor(
+    readonly reason: CannotContinueReason,
+    message: string,
+    /** For `handoff`: the session whose Handoff it is, and the session already started from it, if any. */
+    readonly handoff?: { sessionId: string; startedSessionId: string | null },
+  ) {
+    super(message);
+  }
+}
+
+/** What a client gives to continue a session. */
+export type ContinueOptions = {
+  /** Hears the continued session's events, as `SessionOptions.onEvent`. */
+  onEvent: RunnerEventListener;
+  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** Whether the client is running this session itself (`qm serve`'s live sessions), so it is refused as running. */
+  isRunning?: (sessionId: string) => boolean;
+};
+
+/**
+ * A session's record read strictly, checked to be one that may be continued.
+ * Throws `CannotContinue` otherwise.
+ */
+function continuable(path: string, isRunning?: (sessionId: string) => boolean): SessionEvent[] {
+  let events: SessionEvent[];
+  let torn = false;
+  try {
+    events = readRecord(path, () => {
+      torn = true;
+    });
+  } catch (error) {
+    if (error instanceof DamagedRecordError) throw new CannotContinue("damaged", error.message);
+    throw error;
+  }
+  const start = events.find((event) => event.type === "session_start");
+  const id = String(start?.sessionId ?? path);
+  if (!start) throw new CannotContinue("damaged", `the record ${path} has no session_start, so session ${id} cannot be continued`);
+  if (isRunning?.(id)) throw new CannotContinue("running", `session ${id} is running; it can be continued once it has ended`);
+  const end = lastEnd(events);
+  if (!end) {
+    throw new CannotContinue(
+      "running",
+      `session ${id} has not ended: it is running, here or in another qm, or qm stopped without ending it, so it cannot be continued`,
+    );
+  }
+  if (end.reason === "handoff") {
+    const started = startedFromHandoffOf(id) ?? null;
+    throw new CannotContinue(
+      "handoff",
+      started
+        ? `session ${id} ended in a Handoff, which started session ${started}; continue that session instead`
+        : `session ${id} ended in a Handoff; start a new session from it with qm run --from ${id}`,
+      { sessionId: id, startedSessionId: started },
+    );
+  }
+  // Appending after a torn line would leave it inside the record, where it reads as damage.
+  if (torn) throw new CannotContinue("damaged", `the last line of ${path} is incomplete, so session ${id} cannot be continued`);
+  return events;
+}
+
+/**
+ * Continue an ended session. Refused with `CannotContinue` before anything
+ * is connected or written; `GatewayError` when the provider cannot be reached
+ * (no credentials), in which case nothing is written either. On success the
+ * record has `session_resumed` and the returned session waits for its next
+ * message, which goes into the same record.
+ *
+ * Of two continues at once, in one process or two, only one wins: the check
+ * and the `session_resumed` write run under the continue claim
+ * (handoff-claim.ts), and the other then finds the session running.
+ */
+export async function continueSession(session: string, options: ContinueOptions): Promise<Session> {
+  let path: string;
+  try {
+    path = findRecord(session);
+  } catch (error) {
+    if (error instanceof ReprintError) throw new CannotContinue("unknown", error.message);
+    throw error;
+  }
+  // Refused before connecting, so a refusal costs nothing...
+  const events = continuable(path, options.isRunning);
+  const start = events.find((event) => event.type === "session_start")!;
+  const id = String(start.sessionId);
+  const provider = String(start.provider);
+  if (!isProvider(provider)) throw new CannotContinue("damaged", `the record of session ${id} names an unknown provider "${provider}"`);
+  // A fresh connection, to the model the session recorded (ADR-0008).
+  const connection = await connect(provider, String(start.model));
+  // ...and checked again under the claim, read afresh: `new Session` writes
+  // `session_resumed` synchronously, so no other continue comes between.
+  return withContinueClaim(id, () => {
+    const current = continuable(path, options.isRunning);
+    try {
+      return new Session({
+        connection,
+        cwd: String(start.cwd),
+        onEvent: options.onEvent,
+        ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+        continuing: current,
+      });
+    } catch (error) {
+      // A record lacking what a request needs (the runner checks before it writes anything).
+      if (error instanceof UnusableRecord) throw new CannotContinue("damaged", error.message);
+      throw error;
+    }
+  });
+}

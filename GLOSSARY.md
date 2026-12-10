@@ -90,3 +90,7 @@ _Avoid_: Template, prompt override
 **Instruction File**:
 An `AGENTS.md` (or, where a folder has none, `CLAUDE.md`) that a session puts into its system prompt, headed by its path: the user's, then each folder's from the filesystem root down to the session's folder.
 _Avoid_: Rules file, memory, context file
+
+**Network Log**:
+The append-only list, kept on this machine, of every call to a provider that is not a model request: logins, token exchange and renewal, model listings. Each line has the time, method, address with secrets masked, status, duration and size, never headers or bodies. Model requests are in **Session Records**, not here.
+_Avoid_: Request log, traffic log
