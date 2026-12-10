@@ -15,8 +15,12 @@
 /** How a queued message is delivered: `steer` after the current batch of tool calls, `followUp` once the loop would stop. */
 export type QueueKind = "steer" | "followUp";
 
-/** A message waiting in the queue; `id` names it for an edit or a removal until it is taken. */
-export type QueuedMessage = { id: string; text: string; kind: QueueKind };
+/**
+ * A message waiting in the queue; `id` names it for an edit or a removal
+ * until it is taken. `by`: the extension that sent it (`sendMessage`, ticket
+ * 03), absent for the developer's own; it is recorded on the `user_message`.
+ */
+export type QueuedMessage = { id: string; text: string; kind: QueueKind; by?: string };
 
 /** Whether a client's `kind` names a queue kind. */
 export const isQueueKind = (value: unknown): value is QueueKind => value === "steer" || value === "followUp";
@@ -44,9 +48,9 @@ export class MessageQueue {
   }
 
   /** Queue a message for the running turn. Throws `QueueClosed` when no turn takes it. */
-  add(text: string, kind: QueueKind): QueuedMessage {
+  add(text: string, kind: QueueKind, by?: string): QueuedMessage {
     if (!this.taking) throw new QueueClosed("no turn is running to take the message; send it as a message instead");
-    const item = { id: `q${this.next++}`, text, kind };
+    const item: QueuedMessage = { id: `q${this.next++}`, text, kind, ...(by !== undefined ? { by } : {}) };
     this.pending.push(item);
     this.tell();
     return { ...item };

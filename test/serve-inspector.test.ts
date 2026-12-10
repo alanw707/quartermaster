@@ -209,9 +209,14 @@ test("a request's raw bytes are the bytes sent, verified against their hash, wit
   const bytes = new Uint8Array(await response.arrayBuffer());
   expect(Buffer.from(bytes).equals(Buffer.from(fake.requests[1]!.bytes))).toBe(true);
   const statement = response.headers.get("x-qm-verification");
-  expect(statement).toBe(printed.stderr.trim());
+  // Beside it, the rebuild check's statement (ADR-0013): the two lines `qm request` prints.
+  const rebuilt = response.headers.get("x-qm-rebuild-check");
+  expect(`${statement}
+${rebuilt}`).toBe(printed.stderr.trim());
+  expect(rebuilt).toBe("Rebuilt: each of request 2's 3 messages follows from the record's message events, one by one.");
   const inspected = await core.json(`/api/sessions/${id}/requests/2`);
   expect(inspected.verification).toBe(statement);
+  expect(inspected.rebuildCheck).toEqual({ ok: true, statement: rebuilt });
 }, 30_000);
 
 test("a tampered record is refused: the inspector shows no parts and no bytes, and says why", async () => {
@@ -222,6 +227,7 @@ test("a tampered record is refused: the inspector shows no parts and no bytes, a
   const text = readFileSync(file, "utf8");
   expect(text).toContain("second line");
   writeFileSync(file, text.replaceAll("second line", "forged line"));
+  box.skipRebuildCheck("the record is tampered with on purpose");
 
   core = await serve(box);
   const inspected = await core.json(`/api/sessions/${id}/requests/2`);

@@ -32,7 +32,7 @@ export type RunnerEvent =
    */
   | { type: "permission_prefix_asked"; toolCallId: string; name: string; inner?: string; proposal: string; problem?: string }
   /** How a call was decided, as written to the record: every call, a read-only one included. `inner` as on `tool_call`. */
-  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & PermissionDecision)
+  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & (PermissionDecision | ExtensionBlock))
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
   | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
   /** A failed request is being sent again. `text` is the line the command line prints. */
@@ -46,7 +46,15 @@ export type RunnerEvent =
   /** The messages queued for the running turn changed: queued, edited, removed, taken or handed back (ticket 05). */
   | { type: "queue_changed"; items: QueuedMessage[] }
   /** The loop took a queued message: it is recorded as a `user_message` with this `delivery`, and goes in the next request. */
-  | { type: "message_delivered"; text: string; delivery: QueueKind }
+  | { type: "message_delivered"; text: string; delivery: QueueKind | "nextTurn"; by?: string }
+  /**
+   * A message an extension sent (`sendMessage`, ticket 03) that waits for the next turn: it is recorded
+   * when that turn sends it, before the developer's message. Steers and follow-ups for a running turn
+   * are told as `queue_changed` instead.
+   */
+  | { type: "message_waiting"; by: string; text: string }
+  /** An extension's `input` handler handled the developer's message (ticket 03): nothing was sent or recorded. */
+  | { type: "input_handled"; by: string; text: string }
   /** The turn ended in an error. `text` is the line the command line prints, "qm: " included. */
   | { type: "failure"; text: string }
   /** An extension asks the developer something (dialogs.ts); the answer comes through `Dialogs.answer`. */
@@ -60,6 +68,12 @@ export type RunnerEvent =
    * ended without an interrupt (a failed request), handed back as an interrupt hands them back.
    */
   | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean; returned?: QueuedMessage[] };
+
+/**
+ * A call an extension's `tool_call` handler blocked (ticket 03; ADR-0013), as the record's `permission`
+ * holds it: `by` names the extension, `reason` is what the model was told.
+ */
+export type ExtensionBlock = { decision: "denied"; by: string; how: "extension"; reason: string };
 
 export type RunnerEventListener = (event: RunnerEvent) => void;
 

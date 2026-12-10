@@ -18,14 +18,27 @@ export type ExchangeItem = { time: string } & (
    * Handoff drafting instruction) carries `requestedBy` and the `label` to show
    * in place of the developer's name. `delivery`: a queued steer or follow-up, as the loop took it (milestone five, ticket 05).
    */
-  | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string; delivery?: QueueKind }
+  | {
+      kind: "user";
+      text: string;
+      requestedBy?: "quartermaster";
+      label?: string;
+      delivery?: QueueKind | "nextTurn";
+      /** Who put the message there, when the developer did not type it (ticket 03): an extension's name, or `memory` (a recall note). `label` names it. */
+      by?: string;
+      /** What the developer typed, when an extension's `input` handler changed it (`changedBy`) or a skill was run (ticket 06). `text` is what was sent. */
+      typed?: string;
+      changedBy?: string[];
+    }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. `inner`: for `use_tool`, the tool it calls (ticket 02). */
   | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
   /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
-  | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; rules?: unknown; saved?: unknown }
-  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
+  /** `how: "extension"` (ticket 03): an extension's `tool_call` handler blocked the call; `by` names it and `reason` is what the model was told. */
+  | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; reason?: string; rules?: unknown; saved?: unknown }
+  /** `changedBy` (ticket 03): the extensions whose `tool_result` handlers changed the result; `text` is what was sent. */
+  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[] }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
   | { kind: "warning"; warning?: string; turn?: number; text: string }
@@ -59,6 +72,28 @@ export const CONTINUED = "continued";
 export const HANDOFF_REQUESTED = "Handoff requested by Quartermaster";
 
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+const names = (value: unknown) => (Array.isArray(value) && value.length > 0 ? value.map(String) : undefined);
+
+/** How each way of delivering a message is named in a label. */
+const DELIVERED: Record<QueueKind | "nextTurn", string> = { steer: "steer", followUp: "follow-up", nextTurn: "next turn" };
+
+/**
+ * The label a user message shows in place of "you", naming its source (ADR-0013): an extension's
+ * message, a recall note, a skill the developer ran, or a typed message an extension changed.
+ * Undefined for the developer's own words, which the app labels itself.
+ */
+export function userLabel(event: SessionEvent): string | undefined {
+  const delivery = str(event.delivery);
+  const how = delivery && delivery in DELIVERED ? DELIVERED[delivery as keyof typeof DELIVERED] : undefined;
+  const by = str(event.by);
+  if (by === "memory") return "memory (recall)";
+  if (by !== undefined) return `${by} (extension${how ? `, ${how}` : ""})`;
+  const skill = (event.skill as { name?: unknown } | undefined)?.name;
+  if (typeof skill === "string") return `you (skill ${skill})`;
+  const changedBy = names(event.changedBy);
+  if (changedBy) return `you (changed by ${changedBy.join(", ")})`;
+  return undefined;
+}
 
 export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
   const items: ExchangeItem[] = [];
@@ -73,8 +108,13 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           text: textOf(message.content),
           ...(isHandoffRequest(event)
             ? { requestedBy: "quartermaster" as const, label: HANDOFF_REQUESTED }
-            : {}),
-          ...(isQueueKind(event.delivery) ? { delivery: event.delivery } : {}),
+            : userLabel(event) !== undefined
+              ? { label: userLabel(event) }
+              : {}),
+          ...(isQueueKind(event.delivery) || event.delivery === "nextTurn" ? { delivery: event.delivery } : {}),
+          ...(str(event.by) !== undefined ? { by: str(event.by) } : {}),
+          ...(str(event.typed) !== undefined ? { typed: str(event.typed) } : {}),
+          ...(names(event.changedBy) ? { changedBy: names(event.changedBy) } : {}),
         });
         break;
       case "assistant_message": {
@@ -113,6 +153,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           decision: String(event.decision),
           by: String(event.by),
           ...(str(event.how) ? { how: str(event.how) } : {}),
+          ...(str(event.reason) !== undefined ? { reason: str(event.reason) } : {}),
           ...(event.rules !== undefined ? { rules: event.rules } : {}),
           ...(event.saved !== undefined ? { saved: event.saved } : {}),
         });
@@ -129,6 +170,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(inner ? { inner } : {}),
           text: textOf(message.content),
           isError: Boolean(message.isError),
+          ...(names(event.changedBy) ? { changedBy: names(event.changedBy) } : {}),
         });
         break;
       }

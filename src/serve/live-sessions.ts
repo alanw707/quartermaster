@@ -144,7 +144,12 @@ export type LiveChange =
 export type LiveChangeListener = (change: LiveChange) => void;
 
 /** How the runner reaches its live session. */
-type Hooks = { onEvent: RunnerEventListener; readAnswer: (signal?: AbortSignal) => Promise<string | undefined> };
+type Hooks = {
+  onEvent: RunnerEventListener;
+  readAnswer: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** A turn an extension starts (ticket 03): run as the session's turn, so it is busy meanwhile. */
+  startTurn: (run: () => Promise<boolean>) => void;
+};
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
 type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
@@ -189,6 +194,8 @@ export class LiveSession {
         if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
+      // Later than now: the session may start one while it is being made, before this live session is registered.
+      startTurn: (run) => queueMicrotask(() => this.extensionTurn(run)),
     });
     this.session = made.session;
     this.provider = made.provider;
@@ -348,6 +355,19 @@ export class LiveSession {
   }
 
   /**
+   * A turn an extension's `sendMessage(..., { triggerTurn: true })` started (ticket 03): the session's
+   * turn like any other, once none runs; none once the session has ended.
+   */
+  private extensionTurn(run: () => Promise<boolean>): void {
+    if (this.ended) return;
+    if (this.running) {
+      void this.running.then(() => this.extensionTurn(run));
+      return;
+    }
+    this.track(run().then(() => this.afterTurn()));
+  }
+
+  /**
    * The automatic trigger, between turns only, as `qm run` checks it: while
    * the last turn ended at or past `handoff.contextShare`, draft a Handoff
    * before the next message is taken. A drafting turn clears it.
@@ -467,6 +487,11 @@ export class LiveSession {
       this.session.interrupt();
       await this.running;
     }
+    // Ended by the developer: an extension's `session_ending` handler may run one more turn first (ticket 03).
+    if (reason === "user_exit" && this.session.extensions.events.handles("session_ending")) {
+      this.track(this.session.ending(reason));
+      await this.running;
+    }
     this.session.end(reason);
     this.close(reason);
   }
@@ -557,6 +582,7 @@ export class LiveSessions {
         if (relay) relay.onEvent(event);
         else early.push(event);
       },
+      startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
       readAnswer: async (signal) => {
         await relayed.promise;
         return relay!.readAnswer(signal);
@@ -588,16 +614,20 @@ export class LiveSessions {
   async continueSession(id: string): Promise<LiveSession> {
     // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
     let relay: Hooks | undefined;
+    const relayed = Promise.withResolvers<void>();
     const session = await continueSession(id, {
       onEvent: (event) => relay?.onEvent(event),
       readAnswer: (signal) => relay!.readAnswer(signal),
+      startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
       isRunning: (sessionId) => this.sessions.has(sessionId),
     });
     const live = new LiveSession((hooks) => {
       relay = hooks;
       return { session, ...session.runsOn };
     }, this);
-    return this.register(live);
+    const registered = this.register(live);
+    relayed.resolve();
+    return registered;
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */

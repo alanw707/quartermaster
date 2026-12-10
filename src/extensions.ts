@@ -7,6 +7,7 @@ import { BUILTIN_EXTENSIONS, type BuiltinExtension } from "../extensions/index.t
 import { qmHome, sessionsDir } from "./paths.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { Dialogs, type ExtensionUi } from "./dialogs.ts";
+import { ExtensionEvents, type ExtensionEventsApi } from "./extension-events.ts";
 import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings } from "./settings.ts";
 
 /**
@@ -120,7 +121,7 @@ export type ExtensionApi = {
   Type: typeof Type;
   /** Dialogs (ticket 04): ask the developer, in the app or on the terminal; each answer is recorded. Usable once the session has started. */
   ui: ExtensionUi;
-};
+} & ExtensionEventsApi;
 
 export type ExtensionFactory = (api: ExtensionApi) => void | Promise<void>;
 
@@ -146,6 +147,8 @@ export type SessionExtensions = {
   warnings: ExtensionWarnings;
   /** Run every cleanup the extensions registered (the session calls it when it ends). Once only; never throws. */
   cleanup(): Promise<void>;
+  /** The extensions' event handlers and messages (ticket 03); the session attaches itself once started. */
+  events: ExtensionEvents;
 };
 
 /** A warning an extension gave, as the record's `warning` holds it. */
@@ -280,6 +283,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   const record = { events: () => (existsSync(recordPath) ? readEvents(recordPath) : []) };
   const paths = Object.freeze({ home: qmHome(), project: join(cwd, PROJECT_FOLDER) });
   const dialogs = new Dialogs();
+  const events = new ExtensionEvents();
 
   for (const extension of found) {
     const refuse = (what: string) => new ExtensionError(extension.path, what);
@@ -336,6 +340,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       record,
       Type,
       ui: dialogs.ui(extension.name),
+      ...events.api(extension.name, refuse),
     };
     let module: unknown;
     try {
@@ -366,10 +371,12 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
     ],
     close() {
       open = false;
+      events.close();
     },
     dialogs,
     warnings,
     cleanup: cleanupsOf(cleanups),
+    events,
   };
 }
 
@@ -427,6 +434,7 @@ export function noExtensions(sessionId: string): SessionExtensions {
     dialogs: new Dialogs(),
     warnings: new ExtensionWarnings(),
     cleanup: async () => {},
+    events: new ExtensionEvents(),
   };
 }
 
