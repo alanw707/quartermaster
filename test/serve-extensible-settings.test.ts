@@ -53,6 +53,7 @@ test("Extensions: each extension with its layer, on or off, its tools (core or l
   const view = await core.json(`/api/settings/extensions${q(box.work)}`);
   expect(view.extensions.map((e: any) => [e.name, e.layer, e.on])).toEqual([
     ["example", "builtin", false],
+    ["retro", "builtin", true],
     ["tasks", "builtin", true],
     ["tally", "user", true],
     ["greet", "project", true],

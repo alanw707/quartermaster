@@ -90,6 +90,8 @@ declare module "@quartermaster/extension" {
     prompt(name: string): string;
     readonly session: ExtensionSession;
     readonly paths: { readonly home: string; readonly project: string };
+    /** The settings the session started with, read-only, as `qm config` lists them. */
+    readonly settings: { readonly [section: string]: any };
     /** Read-only access to the session's record. */
     readonly record: { events(): readonly SessionEvent[] };
     /** TypeBox's `Type`, for a tool's `parameters`. */
@@ -113,7 +115,27 @@ declare module "@quartermaster/extension" {
      * message. With no turn running, a steer or follow-up waits for the next turn as well, and
      * `triggerTurn` starts that turn now. Usable once the session has started.
      */
-    sendMessage(text: string, options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean }): void;
+    sendMessage(text: string, options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean; prompt?: PromptRef }): void;
+    /**
+     * Record Improvement Proposals in the session's record, as `improvement_proposal` events by this extension.
+     * Each changes one file (`target`) to `after` once the developer accepts it in the app (`retro.autoApply`
+     * accepts each at once). Returns them as recorded, each with its id.
+     */
+    propose(proposals: readonly ProposalDraft[]): (ProposalDraft & { id: string; by: string })[];
+  };
+
+  /** A prompt file a message was made from, recorded with it: its name, its path or "builtin", and the SHA-256 of its text. */
+  export type PromptRef = { name: string; source: string; hash: string };
+
+  /** An Improvement Proposal: one file's new text, with its text when proposed (absent for a new file). */
+  export type ProposalDraft = {
+    kind: "memory_add" | "memory_update" | "memory_supersede" | "memory_remove" | "file_edit";
+    target: string;
+    before?: string;
+    after: string;
+    memoryId?: string;
+    supersedes?: { id: string; path: string };
+    why?: string;
   };
 
   /**
@@ -138,7 +160,13 @@ declare module "@quartermaster/extension" {
     /** Change the result before it is recorded and sent: the record names this extension in `changedBy`. */
     tool_result: { event: SeenToolCall & { content: (TextContent | ImageContent)[]; isError: boolean }; result: { content?: (TextContent | ImageContent)[]; isError?: boolean } | void };
     /** The developer is ending the session: return a prompt to run one more turn with it first. */
-    session_ending: { event: { reason: string }; result: { turn: string } | void };
+    /**
+     * One more turn before the session ends, with `turn` as its prompt (`prompt`: the prompt file it came from).
+     * `reply` is given that turn's reply. When the session ends by Handoff (`reason: "handoff"`), `turn` is added
+     * to the Handoff's drafting instruction instead, and `reply` is given the drafting reply and returns what is
+     * left of it for the Handoff.
+     */
+    session_ending: { event: { reason: string }; result: { turn: string; prompt?: PromptRef; reply?: (text: string) => string | void } | void };
   };
 
   /** `qm.ui`. */

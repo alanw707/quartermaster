@@ -59,9 +59,9 @@ test("extensions load from the user's folder then the project's; a project's rep
   expect(result.code).toBe(0);
 
   const recorded = start(box.records()[0]!);
-  // After the built-in task list (ticket 07), which every session loads.
-  expect(recorded.extensions[0]).toMatchObject({ name: "tasks", layer: "builtin" });
-  expect(recorded.extensions.slice(1)).toEqual([
+  // After the built-ins that every session loads: the retrospective (ticket 10), then the task list (ticket 07).
+  expect(recorded.extensions.slice(0, 2)).toMatchObject([{ name: "retro", layer: "builtin" }, { name: "tasks", layer: "builtin" }]);
+  expect(recorded.extensions.slice(2)).toEqual([
     { name: "folder", path: join(userFolder(), "folder", "index.ts"), layer: "user", sha256: sha256(join(userFolder(), "folder", "index.ts")) },
     { name: "greet", path: join(userFolder(), "greet.ts"), layer: "user", sha256: sha256(join(userFolder(), "greet.ts")) },
     { name: "later", path: join(userFolder(), "later.js"), layer: "user", sha256: sha256(join(userFolder(), "later.js")) },
@@ -70,7 +70,7 @@ test("extensions load from the user's folder then the project's; a project's rep
   // A project's extension is a project file, listed beside the others.
   expect(recorded.projectFiles).toEqual([".quartermaster/extensions/shared.ts"]);
   // The header lists them.
-  expect(result.stderr).toContain("Extensions: tasks (builtin), folder (user), greet (user), later (user), shared (project)");
+  expect(result.stderr).toContain("Extensions: retro (builtin), tasks (builtin), folder (user), greet (user), later (user), shared (project)");
 
   // Their tools, the async factory's included, sit behind the lookup (ticket 02), which names each extension.
   const tools = fake.requests[0]!.json.tools.map((t: any) => t.name);
@@ -133,6 +133,7 @@ test("an extension command is listed and run by the composer's routes", async ()
   // The session header's data names the extensions, from `session_start`.
   const { start: facts } = (await (await core.api(`/api/sessions/${id}`)).json()) as any;
   expect(facts.extensions).toEqual([
+    { name: "retro", layer: "builtin" },
     { name: "tasks", layer: "builtin" },
     { name: "folder", layer: "user" },
     { name: "greet", layer: "user" },
@@ -141,7 +142,7 @@ test("an extension command is listed and run by the composer's routes", async ()
   ]);
 
   const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "folder", "hello", "shared"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "retro", "folder", "hello", "shared"]);
   expect(commands.find((c: any) => c.name === "hello")).toEqual({
     name: "hello",
     description: "Say hello (the greet extension)",
@@ -167,7 +168,7 @@ test("extensions.off leaves an extension out: not loaded, not listed, its tool a
   const result = await box.run(RUN, "/hello Ada\n", env);
   expect(result.code).toBe(0);
   const recorded = start(box.records()[0]!);
-  expect(recorded.extensions.map((e: any) => e.name)).toEqual(["tasks", "folder", "later", "shared"]);
+  expect(recorded.extensions.map((e: any) => e.name)).toEqual(["retro", "tasks", "folder", "later", "shared"]);
   expect(recorded.tools.map((t: any) => t.name)).not.toContain("greet");
   expect(result.stderr).not.toContain("greet");
   // `/hello` is no command now: the line goes to the model as a message.
@@ -177,8 +178,8 @@ test("extensions.off leaves an extension out: not loaded, not listed, its tool a
 test("the built-in example extension is off by default and listed as builtin when a config turns it on", async () => {
   fake.script({ chunks: ["Hi."] }, { chunks: ["Hi."] });
   await box.run(RUN, "hi\n", env);
-  // Only the task list (ticket 07), the built-in that is on by default.
-  expect(start(box.records()[0]!).extensions.map((e: any) => e.name)).toEqual(["tasks"]);
+  // Only the built-ins on by default: the retrospective (ticket 10) and the task list (ticket 07).
+  expect(start(box.records()[0]!).extensions.map((e: any) => e.name)).toEqual(["retro", "tasks"]);
 
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
   writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ extensions: { off: [] } }));
@@ -186,8 +187,11 @@ test("the built-in example extension is off by default and listed as builtin whe
   expect(result.code).toBe(0);
   // Two sessions started in the same second sort by a random suffix: find the second by what it loaded.
   const starts = box.records().map(start);
-  expect(starts.map((s: any) => s.extensions.length).sort()).toEqual([1, 2]);
-  const [example] = starts.find((s: any) => s.extensions.length === 2).extensions;
+  expect(starts.map((s: any) => s.extensions.length).sort()).toEqual([2, 3]);
+  const loaded = starts.find((s: any) => s.extensions.length === 3).extensions;
+  // The built-ins load in their listed order: the example, the retrospective (ticket 10), the task list (ticket 07).
+  expect(loaded.map((e: any) => e.name)).toEqual(["example", "retro", "tasks"]);
+  const [example] = loaded;
   expect(example).toMatchObject({ name: "example", path: "builtin:example", layer: "builtin" });
   expect(example.sha256).toMatch(/^sha256:[0-9a-f]{64}$/);
   expect(result.stdout).toContain("runs claude-sonnet-4-5");

@@ -60,7 +60,15 @@ export type Settings = {
   skills: { off: string[] };
   /** MCP servers (ticket 08). `off`: names of `mcp.json` servers to leave out (ticket 11). Replaced whole. */
   mcp: { off: string[] };
+  /**
+   * The retrospective (ticket 10). `auto`: `"end"` runs it when a session of `minTurns` or more turns
+   * ends by `/end` or by Handoff; `"off"` runs it only on `/retro`. `autoApply`: accept every Improvement
+   * Proposal as it is recorded.
+   */
+  retro: RetroSettings;
 };
+
+export type RetroSettings = { auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: null,
@@ -78,6 +86,7 @@ export const DEFAULT_SETTINGS: Settings = {
   updates: { check: true },
   skills: { off: [] },
   mcp: { off: [] },
+  retro: { auto: "end", minTurns: 5, autoApply: false },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -142,6 +151,11 @@ const SCHEMA = {
   },
   mcp: {
     off: names("MCP server names", '["github"]'),
+  },
+  retro: {
+    auto: (v) => (v === "end" || v === "off" ? undefined : 'is not "end" or "off"'),
+    minTurns: positiveInteger,
+    autoApply: boolean,
   },
 } satisfies Schema;
 

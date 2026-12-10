@@ -69,9 +69,13 @@ test("with no config files every setting is its default, and says so", async () 
     "tools.shell": "true (default)",
     "warnings.turnCost": `{"USD":0.5,"credits":50} (default)`,
     "warnings.contextShare": "0.8 (default)",
-    "handoff.contextShare": "0.8 (default)",
-    "handoff.autoContinue": "false (default)",
-    "handoff.autoContinueLimit": "3 (default)",
+    // The smart-zone defaults (milestone five, ticket 10).
+    "handoff.contextShare": "0.4 (default)",
+    "handoff.autoContinue": "true (default)",
+    "handoff.autoContinueLimit": "10 (default)",
+    "retro.auto": `"end" (default)`,
+    "retro.minTurns": "5 (default)",
+    "retro.autoApply": "false (default)",
   });
 });
 
@@ -103,7 +107,7 @@ test("a user value overrides the default, and a project value the user's, key by
     // Nested objects merge: the project's autoContinue, the user's contextShare.
     "handoff.contextShare": "0.6 (user)",
     "handoff.autoContinue": "false (project)",
-    "handoff.autoContinueLimit": "3 (default)",
+    "handoff.autoContinueLimit": "10 (default)",
     // A map of amounts is one value, replaced whole: the default's USD is gone.
     "warnings.turnCost": `{"credits":1} (project)`,
     "warnings.contextShare": "0.8 (default)",
@@ -197,7 +201,7 @@ test("an unknown key is kept and warned about once, naming the file", async () =
   const config = await box.run(["config"]);
   expect(config.stdout).toContain(`colour  "blue"  (user)`);
   expect(config.stdout).toContain(`handoff.autoContinu  true  (user)`);
-  expect(config.stdout).toMatch(/^handoff\.autoContinue\s+false  \(default\)$/m);
+  expect(config.stdout).toMatch(/^handoff\.autoContinue\s+true  \(default\)$/m);
 });
 
 // --------------------------------------------------------- malformed files

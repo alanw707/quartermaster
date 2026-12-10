@@ -9,7 +9,7 @@ import { readEvents, type SessionEvent } from "./record.ts";
 import { Dialogs, type ExtensionUi } from "./dialogs.ts";
 import { ExtensionEvents, type ExtensionEventsApi } from "./extension-events.ts";
 import { resolvePrompt } from "./prompts.ts";
-import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings } from "./settings.ts";
+import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings, type Settings } from "./settings.ts";
 
 /**
  * Extensions (milestone five, ticket 01; ADR-0013).
@@ -122,6 +122,8 @@ export type ExtensionApi = {
   prompt(name: string): string;
   session: ExtensionSessionInfo;
   paths: { readonly home: string; readonly project: string };
+  /** The settings the session starts with, read-only (ticket 10: the retrospective reads `retro`). */
+  settings: Readonly<Settings>;
   /** Read-only access to the session's record. */
   record: { events(): readonly SessionEvent[] };
   /** TypeBox, for a tool's `parameters`: an extension needs no `node_modules` of its own. */
@@ -292,6 +294,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   const recordPath = join(sessionsDir(), `${sessionId}.jsonl`);
   const record = { events: () => (existsSync(recordPath) ? readEvents(recordPath) : []) };
   const paths = Object.freeze({ home: qmHome(), project: join(cwd, PROJECT_FOLDER) });
+  const frozenSettings = deepFrozen(structuredClone(settings.settings));
   const dialogs = new Dialogs();
   const events = new ExtensionEvents();
 
@@ -360,6 +363,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       },
       session,
       paths,
+      settings: frozenSettings,
       record,
       Type,
       ui: dialogs.ui(extension.name),
@@ -466,4 +470,13 @@ export function noExtensions(sessionId: string): SessionExtensions {
 export function extensionsLine(sources: readonly ExtensionSource[]): string | undefined {
   if (sources.length === 0) return undefined;
   return `Extensions: ${sources.map((s) => `${s.name} (${s.layer})`).join(", ")}`;
+}
+
+/** A value made read-only all the way down. */
+function deepFrozen<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) deepFrozen(inner);
+  }
+  return value;
 }

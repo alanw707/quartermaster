@@ -232,12 +232,12 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   const menu = page.getByRole("listbox", { name: "Commands" });
   await page.keyboard.type("/");
   await menu.getByRole("option").first().waitFor();
-  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end"]);
+  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end", "/retro"]);
   // An unknown command is refused and kept.
   await page.keyboard.type("nope");
   await menu.waitFor({ state: "detached" });
   await page.keyboard.press("Enter");
-  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end.").waitFor();
+  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end, /retro.").waitFor();
   expect(await composer().inputValue()).toBe("/nope");
 
   await composer().fill("");
@@ -269,7 +269,8 @@ test("a skill is a command in the composer: offered with its argument hint, and 
   await composer().click();
 
   const menu = page.getByRole("listbox", { name: "Commands" });
-  await page.keyboard.type("/re");
+  // "/rev": "/re" also offers /retro (ticket 10), first.
+  await page.keyboard.type("/rev");
   const option = menu.getByRole("option", { name: /\/review/ });
   await option.waitFor();
   expect(await option.textContent()).toContain("<file> — Review a change");

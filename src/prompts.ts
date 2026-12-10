@@ -8,6 +8,7 @@ import { discoverSkills, skillsText, type FoundSkills, type Skill } from "./skil
 import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
 import builtinHandoff from "../prompts/HANDOFF.md" with { type: "text" };
 import builtinHandoffRules from "../prompts/HANDOFF-RULES.md" with { type: "text" };
+import builtinRetro from "../prompts/RETRO.md" with { type: "text" };
 import builtinRead from "../prompts/tools/read.md" with { type: "text" };
 import builtinWrite from "../prompts/tools/write.md" with { type: "text" };
 import builtinEdit from "../prompts/tools/edit.md" with { type: "text" };
@@ -45,6 +46,8 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "SYSTEM.md": builtinSystem,
   "HANDOFF.md": builtinHandoff,
   "HANDOFF-RULES.md": builtinHandoffRules,
+  // The retrospective's instruction (ticket 10), resolved by the built-in retro extension when a session starts.
+  "RETRO.md": builtinRetro,
   "tools/read.md": builtinRead,
   "tools/write.md": builtinWrite,
   "tools/edit.md": builtinEdit,

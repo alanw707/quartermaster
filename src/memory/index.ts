@@ -409,9 +409,9 @@ export class MemoryIndex {
     this.db.query("INSERT INTO hits (record, id, time) VALUES (?, ?, ?)").run(record, id, time);
   }
 
-  /** Each memory's strength: its recall and `memory_get` hits in the last 90 days. */
-  strengths(now = new Date()): Map<string, number> {
-    const since = new Date(now.getTime() - STRENGTH_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  /** Each memory's strength: its recall and `memory_get` hits in the last `days` days (90 by default; the retrospective asks for 60). */
+  strengths(now = new Date(), days = STRENGTH_DAYS): Map<string, number> {
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
     const rows = this.db.query("SELECT id, count(*) AS n FROM hits WHERE time >= ? GROUP BY id").all(since) as { id: string; n: number }[];
     return new Map(rows.map((row) => [row.id, row.n]));
   }

@@ -387,6 +387,6 @@ test("a session's header lists the extensions it loaded (milestone five, ticket 
   await page.goto(core.open);
   await item(id).getByRole("link").click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator("#extensions").textContent()).toBe("extensions: tasks (builtin), noter (project)");
+  expect(await page.locator("#extensions").textContent()).toBe("extensions: retro (builtin), tasks (builtin), noter (project)");
   expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/extensions/noter.ts");
 }, 30_000);

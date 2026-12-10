@@ -7,6 +7,7 @@ import type { ExtensionFactory } from "../src/extensions.ts";
 import example from "./example/index.ts";
 import mcp from "./mcp/index.ts";
 import tasks from "./tasks/index.ts";
+import retro from "./retro/index.ts";
 import { existsSync } from "node:fs";
 import { projectMcpPath, userMcpPath } from "../src/mcp/config.ts";
 
@@ -24,6 +25,8 @@ export type BuiltinExtension = {
 
 export const BUILTIN_EXTENSIONS: readonly BuiltinExtension[] = [
   { name: "example", factory: example },
+  // The retrospective (ticket 10): `/retro`, and a last turn when a session of `retro.minTurns` turns ends.
+  { name: "retro", factory: retro },
   // The MCP bridge (ticket 08): loaded only where an mcp.json exists, and it starts nothing unless a session uses a server.
   { name: "mcp", factory: mcp, wanted: (cwd) => existsSync(userMcpPath()) || existsSync(projectMcpPath(cwd)) },
   // The task list (ticket 07): its `tasks` tool is in the built-in config's `tools.core`.

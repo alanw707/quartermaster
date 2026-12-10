@@ -76,10 +76,10 @@ test("without an mcp.json the bridge is not loaded: no extension listed, no look
   fake.script({ chunks: ["Hi."] });
   const result = await box.run(RUN, "hi\n", env);
   expect(result.code).toBe(0);
-  // Only the built-in task list (ticket 07), which every session loads.
-  expect(start(box.records()[0]! as any[]).extensions.map((e: any) => e.name)).toEqual(["tasks"]);
+  // Only the built-ins on by default: the retrospective (ticket 10) and the task list (ticket 07).
+  expect(start(box.records()[0]! as any[]).extensions.map((e: any) => e.name)).toEqual(["retro", "tasks"]);
   expect(searchDescription()).toBeUndefined();
-  expect(result.stderr).not.toContain("mcp (builtin)");
+  expect(result.stderr).toContain("Extensions: retro (builtin), tasks (builtin)\n");
 }, 30_000);
 
 test("tool_search builds the catalogue once, and a later session reuses it without starting the server", async () => {
