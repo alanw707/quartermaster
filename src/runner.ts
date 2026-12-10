@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
-import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools } from "./tools/index.ts";
+import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import type { Connection } from "./gateway.ts";
 import { SessionRecord, type SessionEvent } from "./record.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
@@ -20,10 +20,11 @@ import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
-import { resolvePrompt, sessionPrompts, type PromptText, type SessionPrompts } from "./prompts.ts";
+import { environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
+import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
@@ -140,6 +141,12 @@ export class Session {
   readonly extensions: SessionExtensions;
   /** The extension tools that run without asking. */
   private readonly readOnlyTools: ReadonlySet<string>;
+  /** `tool_search` and `use_tool`, over the tools behind them (ADR-0014); undefined when nothing is behind the lookup. */
+  private readonly lookup: Lookup | undefined;
+  /** The tools behind the lookup, by name, in catalogue order, as `session_start.lookup` records them. */
+  private readonly hiddenNames: readonly string[];
+  /** The tool each running `use_tool` call calls, by call id, for its `tool_result` event. */
+  private readonly innerNames = new Map<string, string>();
   /** The "always allow" rules: the user's and the project's, read afresh at each call. */
   private readonly rules: RuleBook;
   /** The session's memory (ADR-0015): `{{memory}}` at start, recall before developer messages, and the memory tools. */
@@ -203,7 +210,7 @@ export class Session {
     // settings, and a `bash` setting without Git Bash stops the session here, naming the file that set it.
     // Not when the shell tool is off, as nothing would run in it.
     const shellName = recorded ? (recorded.shell === "bash" ? "bash" : "powershell") : settings.shell;
-    const shellOn = recorded ? recorded.tools.some((t) => t.name === "shell") : settings.tools.shell;
+    const shellOn = recorded ? recorded.tools.some((t) => t.name === "shell") || recorded.lookup.includes("shell") : settings.tools.shell;
     let shell = chooseShell(shellName);
     if (!shell && !shellOn) shell = { name: shellName, program: "bash", recorded: "bash", label: "Git Bash" };
     if (!shell) {
@@ -237,7 +244,9 @@ export class Session {
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
     this.extensions = options.extensions;
     const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+    const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.by ?? BUILTIN_SOURCE;
     this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
+    const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
     if (recorded) {
       // A continued session never reads its prompt files again for what it sends: the system
       // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
@@ -245,16 +254,52 @@ export class Session {
       this.prompts = undefined;
       this.handoffPrompts = { handoff: resolvePrompt("HANDOFF.md", this.cwd), handoffRules: resolvePrompt("HANDOFF-RULES.md", this.cwd) };
       this.systemPrompt = recorded.systemPrompt;
+      // Behind its lookup: the tools `session_start.lookup` names, as far as this version still has them; nothing
+      // loaded since joins (ADR-0006). A built-in's description is resolved as a new session's would be.
+      const environment = environmentOf(this.cwd, shell.label);
+      const describedBuiltin = (tool: UndescribedTool<any>) => ({
+        ...tool,
+        description: fillPlaceholders(resolvePrompt(toolPromptName(tool.name), this.cwd).text, environment),
+      });
+      const hidden = recorded.lookup.flatMap((name) => {
+        const builtin = available.find((t) => t.name === name);
+        return builtin ? [describedBuiltin(builtin)] : extensionTools.filter((t) => t.name === name);
+      });
+      const recordedDescription = (name: string) => recorded.tools.find((definition) => definition.name === name)?.description ?? "";
+      const lookup = recorded.tools.some((definition) => definition.name === TOOL_SEARCH)
+        ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) })
+        : undefined;
+      this.lookup = lookup;
+      this.hiddenNames = recorded.lookup;
       this.tools = recorded.tools.map((definition) => {
-        const tool = available.find((t) => t.name === definition.name) ?? extensionTools.find((t) => t.name === definition.name);
+        const tool =
+          available.find((t) => t.name === definition.name) ??
+          extensionTools.find((t) => t.name === definition.name) ??
+          lookup?.tools.find((t) => t.name === definition.name);
         if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
     } else {
-      this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name), skills: found, memory: memoryStart!.text });
+      // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
+      const split = splitTools(available, extensionTools, settings.tools);
+      this.hiddenNames = split.hidden.map((tool) => tool.name);
+      // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
+      const lookupNames = split.hidden.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+      this.prompts = sessionPrompts({
+        cwd: this.cwd,
+        shell: shell.label,
+        tools: [...available.map((tool) => tool.name), ...lookupNames],
+        catalogue: catalogueText(sourced(split.hidden)),
+        skills: found,
+        memory: memoryStart!.text,
+      });
       this.handoffPrompts = this.prompts;
       this.systemPrompt = this.prompts.systemPrompt;
-      this.tools = [...describeTools(available, (name) => this.prompts!.toolDescriptions[name]!), ...extensionTools];
+      const descriptions = this.prompts.toolDescriptions;
+      const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
+      this.lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
+      // Sent in full: the built-ins, the extension tools `tools.core` names, then the lookup's two.
+      this.tools = [...sent, ...(this.lookup?.tools ?? [])];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
@@ -296,6 +341,8 @@ export class Session {
         ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
+        // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
+        ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
         toolOutputCap: this.toolOutputCap,
         permissionLevel: this.permissionLevel,
         shell: this.shell.recorded,
@@ -348,26 +395,33 @@ export class Session {
   private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
     // A call reached after Ctrl+C does not run, and nobody is asked about it.
     if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
+    // A `use_tool` call is decided as the call it makes, by the inner tool's own name (ADR-0014). One whose
+    // tool is not behind the lookup, or whose arguments do not match its schema, throws here: the loop
+    // answers it as a tool error, and it is never asked about, as a top-level call with bad arguments is not.
+    const inner = name === USE_TOOL && this.lookup ? this.lookup.inner(args) : undefined;
+    const asked = inner ? inner.name : name;
+    const askedArgs = inner ? inner.arguments : args;
+    const via = inner ? { inner: inner.name } : {};
     const previous = this.previous?.toolCallId === toolCallId ? { previous: this.previous.content } : {};
     // For a shell call, the prefix "always" would save, so the app can offer it to confirm or edit.
-    const command = (args as { command?: unknown } | undefined)?.command;
-    const proposal = name === "shell" && typeof command === "string" ? { proposal: proposePrefix(command) } : {};
+    const command = (askedArgs as { command?: unknown } | undefined)?.command;
+    const proposal = asked === "shell" && typeof command === "string" ? { proposal: proposePrefix(command) } : {};
     const ask = (description: string) =>
-      this.emit({ type: "permission_asked", toolCallId, name, arguments: args, description, ...previous, ...proposal });
+      this.emit({ type: "permission_asked", toolCallId, name, ...via, arguments: askedArgs, description, ...previous, ...proposal });
     this.phase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
-      this.emit({ type: "permission_prefix_asked", toolCallId, name, proposal, ...(problem ? { problem } : {}) });
+      this.emit({ type: "permission_prefix_asked", toolCallId, name, ...via, proposal, ...(problem ? { problem } : {}) });
     const decision = await decide(
       { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools },
-      name,
-      args,
+      asked,
+      askedArgs,
     );
     this.phase = { during: "tool", toolCallId };
     // Recorded before the tool runs, or before the denial is sent to the model.
-    this.record.append("permission", { toolCallId, name, ...decision });
-    this.emit({ type: "permission_decided", toolCallId, name, ...decision });
+    this.record.append("permission", { toolCallId, name, ...via, ...decision });
+    this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
     if (decision.by === "interrupt") return { block: true, reason: INTERRUPTED_REASON };
-    return decision.decision === "denied" ? { block: true, reason: deniedReason(name) } : undefined;
+    return decision.decision === "denied" ? { block: true, reason: deniedReason(asked) } : undefined;
   }
 
   /**
@@ -425,11 +479,17 @@ export class Session {
       if (event.type === "tool_execution_start") {
         // Recorded before the tool runs: the loop awaits this before executing.
         // A write's file as it was, for the app's diff: never part of a message, so never sent (ADR-0003).
-        const content = previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
+        // A `use_tool` call records the tool it names beside its own, whether or not that tool turns out to exist.
+        const named = event.toolName === USE_TOOL ? (event.args as { name?: unknown; arguments?: unknown } | undefined) : undefined;
+        const via = typeof named?.name === "string" ? { inner: named.name } : {};
+        if (via.inner) this.innerNames.set(event.toolCallId, via.inner);
+        const content = via.inner
+          ? previousContent(this.cwd, via.inner, named!.arguments, this.toolOutputCap)
+          : previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
         this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
         const previous = content === undefined ? {} : { previous: content };
-        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, arguments: event.args, ...previous });
-        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, arguments: event.args, ...previous });
+        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
+        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
       if (event.type === "tool_execution_end") {
@@ -458,7 +518,16 @@ export class Session {
       } else if (message.role === "toolResult") {
         // Recorded before the loop sends it back to the model in the next request.
         this.record.append("tool_result", { message });
-        this.emit({ type: "tool_result", toolCallId: message.toolCallId, name: message.toolName, text: textOf(message.content), isError: message.isError });
+        const inner = this.innerNames.get(message.toolCallId);
+        this.innerNames.delete(message.toolCallId);
+        this.emit({
+          type: "tool_result",
+          toolCallId: message.toolCallId,
+          name: message.toolName,
+          ...(inner ? { inner } : {}),
+          text: textOf(message.content),
+          isError: message.isError,
+        });
       }
     };
 
@@ -615,6 +684,8 @@ type Recorded = {
   permissionLevel: PermissionLevel;
   /** The shell its `shell` tool ran in, as `session_start` recorded it (`bash`, `pwsh` or `powershell`). */
   shell?: string;
+  /** The tools behind its lookup, by name, as `session_start.lookup` recorded them; empty without a lookup. */
+  lookup: string[];
   /** The conversation so far: every message of every turn, in record order, as the provider was sent them. */
   messages: AgentMessage[];
   turns: TurnUsage[];
@@ -640,7 +711,9 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   const permissionLevel = String(start.permissionLevel);
   if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
   const startedFrom = events.find((event) => event.type === "started_from");
+  const lookup = Array.isArray(start.lookup) ? start.lookup.filter((name): name is string => typeof name === "string") : [];
   return {
+    lookup,
     sessionId: start.sessionId,
     cwd: start.cwd,
     systemPrompt: start.systemPrompt,

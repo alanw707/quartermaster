@@ -17,6 +17,8 @@ import builtinFind from "../prompts/tools/find.md" with { type: "text" };
 import builtinLs from "../prompts/tools/ls.md" with { type: "text" };
 import builtinMemorySearch from "../prompts/tools/memory_search.md" with { type: "text" };
 import builtinMemoryGet from "../prompts/tools/memory_get.md" with { type: "text" };
+import builtinToolSearch from "../prompts/tools/tool_search.md" with { type: "text" };
+import builtinUseTool from "../prompts/tools/use_tool.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -48,6 +50,8 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/ls.md": builtinLs,
   "tools/memory_search.md": builtinMemorySearch,
   "tools/memory_get.md": builtinMemoryGet,
+  "tools/tool_search.md": builtinToolSearch,
+  "tools/use_tool.md": builtinUseTool,
 };
 
 /** The source recorded for a built-in text. */
@@ -229,8 +233,12 @@ export function environmentOf(cwd: string, shell: string, now = new Date()): Env
 
 /** The placeholders `SYSTEM.md` and `APPEND_SYSTEM.md` may use. */
 export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions", "skills", "memory"] as const;
-/** The placeholders a tool description (`tools/<name>.md`) may use: the environment facts, without the instructions. */
-export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch"] as const;
+/**
+ * The placeholders a tool description (`tools/<name>.md`) may use: the
+ * environment facts, without the instructions, and `{{catalogue}}`, what is
+ * behind the lookup (lookup.ts `catalogueText`; `tools/tool_search.md` uses it).
+ */
+export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "catalogue"] as const;
 /** The placeholders `HANDOFF-RULES.md` may use. */
 export const HANDOFF_RULES_PLACEHOLDERS = ["goal", "doneSoFar", "files"] as const;
 
@@ -331,6 +339,8 @@ export type SessionPromptOptions = {
   tools: readonly string[];
   /** The skills found at start, when the caller has found them already (the runner does, for `read`); otherwise found here. */
   skills?: FoundSkills;
+  /** What `{{catalogue}}` stands for: the lookup's catalogue lines (lookup.ts `catalogueText`); empty without a lookup. */
+  catalogue?: string;
   now?: Date;
   /** What `{{memory}}` stands for (memory/session.ts); empty when left out. */
   memory?: string;
@@ -356,7 +366,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
   const systemPrompt = filled.join("\n\n");
   const toolDescriptions = Object.fromEntries(
-    Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, environment).trimEnd()]),
+    Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
 
   const used = [system, handoff, handoffRules, ...Object.values(tools)];

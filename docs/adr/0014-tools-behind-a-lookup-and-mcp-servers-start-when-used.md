@@ -38,3 +38,8 @@ Any schema the model sees arrives as a recorded tool result, so the tool definit
 - **Cost of a non-core tool:** its first use costs a `tool_search` round trip.
 - **A stale catalogue:** a server whose tools changed since its catalogue was cached is still called; a warning is recorded and the catalogue is refreshed. Settings has a button to refresh every catalogue.
 - **Mid-session changes:** enabling an extension or MCP server mid-session still takes effect only in the next session (ADR-0006).
+
+## Amendment (2026-12-09, ticket 02)
+
+- **No lookup without something behind it.** `tool_search` and `use_tool` are sent only when at least one tool is behind the lookup. A session with no extension tools and no MCP servers pays nothing for a search that could find nothing. The choice is made once, when the session starts, so the definitions still never change during it.
+- **The tools behind the lookup are recorded** as `session_start.lookup`, by name. A continued session rebuilds its lookup from that list, so an extension loaded after the session started is not reachable through it (ADR-0006).

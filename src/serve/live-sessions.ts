@@ -118,8 +118,8 @@ export class NoDraftingFailure extends Error {}
 /** An answer to a permission prompt from the app. */
 export type PermissionAnswer = "allow" | "deny" | "always";
 
-/** A permission prompt waiting for the developer's answer. */
-export type PendingPrompt = { toolCallId: string; name: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
+/** A permission prompt waiting for the developer's answer; `inner`: for a `use_tool` call, the tool it calls, which is what is asked about (ticket 02). */
+export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
@@ -177,6 +177,7 @@ export class LiveSession {
           this.prompt = {
             toolCallId: event.toolCallId,
             name: event.name,
+            ...(event.inner !== undefined ? { inner: event.inner } : {}),
             description: event.description,
             arguments: event.arguments,
             ...(event.previous !== undefined ? { previous: event.previous } : {}),
