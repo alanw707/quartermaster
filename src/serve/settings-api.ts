@@ -131,16 +131,22 @@ function shownFiles(cwd: string | undefined): string[] {
 /** A command line split into words, plain or quoted: `"C:\Program Files\x.exe" --wait`. */
 const commandWords = (command: string) => [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
 
+/**
+ * The command that opens `file` in the system's app for it. On Windows it
+ * is ShellExecute's "open" through rundll32: a file type with no app set
+ * (`.md` on a fresh machine) gets Windows' "How do you want to open this
+ * file?" picker, where `explorer.exe <file>` silently did nothing (found in
+ * ticket 13's manual check). No shell parses the path.
+ */
+export function openCommand(file: string, platform: NodeJS.Platform = process.platform, custom = process.env.QM_OPEN_COMMAND?.trim()): string[] {
+  if (custom) return [...commandWords(custom), file];
+  if (platform === "win32") return ["rundll32.exe", "shell32.dll,ShellExec_RunDLL", file];
+  return platform === "darwin" ? ["open", file] : ["xdg-open", file];
+}
+
 /** Open a file in the system's default app for it, or with `QM_OPEN_COMMAND` when set. Not waited for. */
 function openFile(file: string): void {
-  const custom = process.env.QM_OPEN_COMMAND?.trim();
-  const command = custom
-    ? [...commandWords(custom), file]
-    : process.platform === "win32"
-      ? ["explorer.exe", file]
-      : process.platform === "darwin"
-        ? ["open", file]
-        : ["xdg-open", file];
+  const command = openCommand(file);
   const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   child.unref();
 }

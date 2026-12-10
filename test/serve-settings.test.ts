@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BUILTIN_PROMPTS } from "../src/prompts.ts";
+import { openCommand } from "../src/serve/settings-api.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -235,4 +236,13 @@ test("a file Settings shows opens in the configured app; any other path is refus
   // A file the screen shows only for that folder needs the folder.
   expect((await send("/api/files/open", "POST", { path: projectConfig() })).status).toBe(404);
   expect((await send("/api/files/open", "POST", { path: "config.json" })).status).toBe(400);
+});
+
+test("with no QM_OPEN_COMMAND, Windows opens through ShellExecute, so a type with no app set gets the 'Open with' picker", () => {
+  // `explorer.exe <file>` did nothing at all for a `.md` with no app set (ticket 13's manual check).
+  const file = String.raw`C:\work\my project\.quartermaster\prompts\tools\ls.md`;
+  expect(openCommand(file, "win32", undefined)).toEqual(["rundll32.exe", "shell32.dll,ShellExec_RunDLL", file]);
+  expect(openCommand(file, "darwin", undefined)).toEqual(["open", file]);
+  expect(openCommand(file, "linux", undefined)).toEqual(["xdg-open", file]);
+  expect(openCommand(file, "win32", String.raw`"C:\Program Files\Ed\ed.exe" --wait`)).toEqual([String.raw`C:\Program Files\Ed\ed.exe`, "--wait", file]);
 });
