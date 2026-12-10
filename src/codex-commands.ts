@@ -1,5 +1,6 @@
 import { CodexError, formatCodexModels, listCodexModels, loginCodex } from "./codex.ts";
 import { LineReader } from "./input.ts";
+import { openInBrowser } from "./browser.ts";
 
 /** The command line's Codex commands: login and the model table. */
 
@@ -14,18 +15,7 @@ function fail(message: string): never {
  * QM_NO_BROWSER is not set. The address is printed either way.
  */
 function openBrowser(url: string): void {
-  if (!process.stdout.isTTY || process.env.QM_NO_BROWSER) return;
-  const command =
-    process.platform === "win32"
-      ? ["rundll32", "url.dll,FileProtocolHandler", url]
-      : process.platform === "darwin"
-        ? ["open", url]
-        : ["xdg-open", url];
-  try {
-    Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  } catch {
-    // No browser to open; the printed address is enough.
-  }
+  if (process.stdout.isTTY) openInBrowser(url);
 }
 
 /** `qm login codex` */

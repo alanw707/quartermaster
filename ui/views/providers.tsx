@@ -1,0 +1,186 @@
+/**
+ * The Providers screen (story 43): each provider's login state, with login
+ * and logout, so that no terminal is needed.
+ * - Anthropic takes a pasted key, which goes to the core and is not shown again.
+ * - Copilot shows the device code and the address to enter it at, then waits.
+ * - Codex opens the browser and the core takes the browser's return; the
+ *   address the browser ended on can be pasted instead.
+ */
+import { useSignal } from "@preact/signals";
+import { useEffect } from "preact/hooks";
+import { Field, useLoad } from "../components/common.tsx";
+import { ProvidersState, type LoginView, type ProviderEntry } from "../state/providers.ts";
+
+const TITLES: Record<string, string> = { anthropic: "Anthropic", copilot: "GitHub Copilot", codex: "Codex (ChatGPT sign-in)" };
+const titleOf = (name: string) => TITLES[name] ?? name;
+
+export function ProvidersView({ provider }: { provider?: string }) {
+  const state = useLoad(() => new ProvidersState().load());
+  useEffect(() => () => state?.dispose(), [state]);
+  useEffect(() => {
+    if (state && provider) document.querySelector(`[data-provider="${CSS.escape(provider)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [state, provider]);
+  if (!state) return null;
+  return (
+    <>
+      <h2>Providers</h2>
+      <p class="facts">Logins are kept in this machine's credentials file, shared with the qm command line.</p>
+      <div id="providers">
+        {state.entries.value.map((entry) => (
+          <ProviderPanel state={state} entry={entry} focused={entry.name === provider} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry: ProviderEntry; focused: boolean }) {
+  const enterprise = useSignal("");
+  const flow = entry.flow;
+  const waiting = flow?.state === "waiting";
+  const problem = state.problems.value[entry.name];
+  const name = entry.name;
+  return (
+    <section class={`provider${focused ? " focused" : ""}`} data-provider={name} aria-labelledby={`login-${name}`}>
+      <h3 id={`login-${name}`}>{titleOf(name)}</h3>
+      <p class={`login-state ${entry.loggedIn ? "in" : "out"}`}>
+        {entry.loggedIn ? "Logged in" : "Not logged in"}
+        {entry.enterpriseDomain && ` (GitHub Enterprise: ${entry.enterpriseDomain})`}
+      </p>
+      {!waiting && (
+        <div class="login-actions">
+          {name === "copilot" && !entry.loggedIn && (
+            <Field label="GitHub Enterprise domain (optional)">
+              <input value={enterprise.value} placeholder="company.ghe.com" onInput={(e) => (enterprise.value = e.currentTarget.value)} />
+            </Field>
+          )}
+          <button type="button" onClick={() => void state.logIn(name, { enterprise: enterprise.value.trim() || undefined })}>
+            {entry.loggedIn ? "Log in again" : "Log in"}
+          </button>{" "}
+          {entry.loggedIn && (
+            <button type="button" onClick={() => void state.logOut(name)}>
+              Log out
+            </button>
+          )}
+        </div>
+      )}
+      {flow && <FlowPanel state={state} entry={entry} flow={flow} />}
+      {problem && (
+        <p class="error" role="alert">
+          {problem}
+        </p>
+      )}
+      <p class="muted">
+        From a terminal: <code>{entry.login}</code>
+      </p>
+    </section>
+  );
+}
+
+function FlowPanel({ state, entry, flow }: { state: ProvidersState; entry: ProviderEntry; flow: LoginView }) {
+  const name = entry.name;
+  if (flow.state === "done") return entry.loggedIn ? <p class="login-done">Logged in to {titleOf(name)}.</p> : null;
+  if (flow.state === "cancelled") return <p class="muted login-cancelled">The login was cancelled.</p>;
+  if (flow.state === "failed")
+    return (
+      <p class="error login-failed" role="alert">
+        The login failed: {flow.error}
+      </p>
+    );
+  const show = flow.show;
+  const cancel = (
+    <button type="button" onClick={() => void state.cancel(name)}>
+      Cancel
+    </button>
+  );
+  if (!show || show.kind === "key") return <KeyForm state={state} name={name} cancel={cancel} />;
+  if (show.kind === "device-code")
+    return (
+      <div class="login-flow device-code">
+        <p>
+          Open <code class="address">{show.verificationUri}</code> and enter the code:
+        </p>
+        <p class="user-code">
+          <code>{show.userCode}</code>
+        </p>
+        <p class="muted">Waiting for approval…</p>
+        <p>
+          <button type="button" onClick={() => void state.openAgain(name)}>
+            Open the address in the browser
+          </button>{" "}
+          {cancel}
+        </p>
+      </div>
+    );
+  return <BrowserFlow state={state} name={name} show={show} cancel={cancel} />;
+}
+
+/** The Anthropic key, typed or pasted. Posted to the core, then cleared: it is never shown again. */
+function KeyForm({ state, name, cancel }: { state: ProvidersState; name: string; cancel: preact.JSX.Element }) {
+  const key = useSignal("");
+  return (
+    <form
+      class="login-flow key"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const text = key.value;
+        key.value = "";
+        await state.paste(name, text);
+      }}
+    >
+      <Field label={`${titleOf(name)} API key`}>
+        <input type="password" autoComplete="off" spellcheck={false} value={key.value} onInput={(e) => (key.value = e.currentTarget.value)} />
+      </Field>
+      <p>
+        <button type="submit">Save key</button> {cancel}
+      </p>
+    </form>
+  );
+}
+
+function BrowserFlow({
+  state,
+  name,
+  show,
+  cancel,
+}: {
+  state: ProvidersState;
+  name: string;
+  show: Extract<NonNullable<LoginView["show"]>, { kind: "browser" }>;
+  cancel: preact.JSX.Element;
+}) {
+  const pasted = useSignal("");
+  return (
+    <div class="login-flow browser">
+      <p>{show.opened ? "Your browser was opened to sign in with your ChatGPT account. If it did not open, use this address:" : "Sign in with your ChatGPT account at this address:"}</p>
+      <p>
+        <code class="address">{show.url}</code>
+      </p>
+      <p class="muted">
+        {show.listening
+          ? `Waiting for the browser to come back to ${show.callback}.`
+          : `Port ${new URL(show.callback).port} is in use, so the browser cannot hand the sign-in back by itself: paste the address it ended on below.`}
+      </p>
+      <p>
+        <button type="button" onClick={() => void state.openAgain(name)}>
+          Open the address in the browser
+        </button>{" "}
+        {cancel}
+      </p>
+      <form
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (await state.paste(name, pasted.value)) pasted.value = "";
+        }}
+      >
+        <Field label="Address the browser ended on">
+          <input value={pasted.value} placeholder="http://localhost:1455/auth/callback?code=…" onInput={(e) => (pasted.value = e.currentTarget.value)} />
+        </Field>
+        <p>
+          <button type="submit">Finish sign-in</button>
+        </p>
+      </form>
+      <p class="muted">Quartermaster signs in as the Codex command line does and is not an approved OpenAI partner; OpenAI may stop this at any time.</p>
+    </div>
+  );
+}

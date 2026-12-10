@@ -20,6 +20,8 @@ export type Route =
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }
   | { view: "suggestions" }
+  /** The logins; `provider` is the one a "log in" link came for, shown first in view. */
+  | { view: "providers"; provider?: string }
   | { view: "error"; message: string }
   | { view: "none" };
 

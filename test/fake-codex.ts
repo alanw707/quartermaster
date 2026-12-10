@@ -200,7 +200,8 @@ export function startFakeCodex(): FakeCodex {
   const url = `http://localhost:${server.port}`;
   const fake: FakeCodex = {
     url,
-    env: { QM_OPENAI_AUTH_BASE_URL: url, QM_CODEX_BASE_URL: url, QM_CODEX_CALLBACK_PORT: "0" },
+    // QM_NO_BROWSER: a login started by `qm serve` would otherwise open the real browser.
+    env: { QM_OPENAI_AUTH_BASE_URL: url, QM_CODEX_BASE_URL: url, QM_CODEX_CALLBACK_PORT: "0", QM_NO_BROWSER: "1" },
     requests,
     hits: (path) => requests.filter((r) => r.path === path),
     accountId: "acct-fake-7c1d2e9b0f",

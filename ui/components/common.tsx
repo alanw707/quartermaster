@@ -3,6 +3,7 @@ import { cloneElement, createContext, type ComponentChildren, type JSX } from "p
 import { useContext, useEffect, useState } from "preact/hooks";
 import type { Problem } from "../state/start-settings.ts";
 import { fail, openSessionView } from "../state/route.ts";
+import { ProblemText } from "./login-link.tsx";
 
 /** A link that runs `action` instead of navigating. */
 export function Link({ action, children }: { action: () => void; children: ComponentChildren }) {
@@ -73,11 +74,11 @@ export function Field({ label, children }: { label: string; children: JSX.Elemen
   );
 }
 
-/** A paragraph for problems, hidden while there is none. */
+/** A paragraph for problems, hidden while there is none. A missing login links to the Providers screen. */
 export function ProblemLine({ problem }: { problem: Problem }) {
   return (
     <p class="error" role="alert" hidden={!problem.value}>
-      {problem.value ?? ""}
+      {problem.value ? <ProblemText message={problem.value} /> : ""}
     </p>
   );
 }

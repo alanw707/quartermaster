@@ -170,12 +170,16 @@ export type LoginPrompt = {
  * to open. The login finishes when the browser returns to the local callback,
  * or when `pasted` gives the address the browser ended on (or the code alone),
  * whichever comes first. `pasted` resolves undefined when input has ended. On
- * success the login is in the credential store.
+ * success the login is in the credential store. Aborting `signal` (the
+ * app's Cancel) stops the waiting and the callback, and rejects with its
+ * reason; nothing is stored.
  */
 export async function loginCodex(options: {
   show: (prompt: LoginPrompt) => void;
   pasted: (signal: AbortSignal) => Promise<string | undefined>;
+  signal?: AbortSignal;
 }): Promise<void> {
+  options.signal?.throwIfAborted();
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
   const state = randomBytes(16).toString("hex");
@@ -246,13 +250,21 @@ export async function loginCodex(options: {
     const pastedOrWait = fromPaste.then((result) =>
       result ?? (server ? new Promise<never>(() => {}) : { error: "no sign-in address was pasted, and the callback port was taken" }),
     );
-    const result = await Promise.race([fromBrowser, pastedOrWait, timeout]);
+    const cancelled = new Promise<never>((_, reject) => {
+      const signal = options.signal;
+      if (!signal) return;
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true, signal: stopReading.signal });
+    });
+    const result = await Promise.race([fromBrowser, pastedOrWait, timeout, cancelled]);
     if ("error" in result) throw new CodexError(result.error.startsWith("the ") ? result.error : `the sign-in failed: ${result.error}`);
 
     const tokens = await tokenRequest(
       { grant_type: "authorization_code", client_id: CLIENT_ID, code: result.code, code_verifier: verifier, redirect_uri: redirectUri },
       (status) => `OpenAI refused the sign-in: ${status}`,
+      options.signal,
     );
+    options.signal?.throwIfAborted();
     const { rotated: _, ...stored } = tokens;
     if (!stored.refreshToken) throw new CodexError("OpenAI issued no refresh token, so the login could not be kept");
     setCredential(CODEX, { kind: "codex", ...stored });

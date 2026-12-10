@@ -25,13 +25,12 @@ afterEach(async () => {
 
 test("the providers are listed, each with the command that logs in to it", async () => {
   core = await serve(box, fake.env);
-  expect(await core.json("/api/providers")).toEqual({
-    providers: [
-      { name: "anthropic", login: "qm login anthropic" },
-      { name: "copilot", login: "qm login copilot" },
-      { name: "codex", login: "qm login codex" },
-    ],
-  });
+  const { providers } = await core.json("/api/providers");
+  expect(providers.map(({ name, login }: any) => ({ name, login }))).toEqual([
+    { name: "anthropic", login: "qm login anthropic" },
+    { name: "copilot", login: "qm login copilot" },
+    { name: "codex", login: "qm login codex" },
+  ]);
 });
 
 test("Copilot's models come from its listing, with the context limit a session would use, as qm models lists them", async () => {

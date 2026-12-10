@@ -12,6 +12,8 @@ import { RepriceView } from "./views/reprice.tsx";
 import { SessionView } from "./views/session.tsx";
 import { SessionsView } from "./views/sessions.tsx";
 import { SuggestionsView } from "./views/suggestions.tsx";
+import { ProvidersView } from "./views/providers.tsx";
+import { ProblemText } from "./components/login-link.tsx";
 
 function View({ route }: { route: Route }) {
   switch (route.view) {
@@ -29,12 +31,14 @@ function View({ route }: { route: Route }) {
       return <ContextView id={route.id} />;
     case "inspector":
       return <InspectorScreen id={route.id} n={route.n} />;
+    case "providers":
+      return <ProvidersView provider={route.provider} />;
     case "suggestions":
       return <SuggestionsView />;
     case "error":
       return (
         <p class="error" role="alert">
-          {route.message}
+          <ProblemText message={route.message} />
         </p>
       );
     case "none":

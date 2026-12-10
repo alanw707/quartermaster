@@ -95,3 +95,17 @@ caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
 .item.user.quartermaster { border-color: #64748b; }
 #handoff-panel textarea { width: 100%; max-width: 60rem; }
 #handoff-panel .field:has(textarea) label { display: block; }
+/* The sidebar's footer (Providers), and the Providers screen (ticket 11). */
+#sidebar { display: flex; flex-direction: column; }
+.sidebar-footer { margin-top: auto; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+.sidebar-footer button { background: none; border: 0; padding: 0.2rem 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; }
+.sidebar-footer button[aria-current="page"] { font-weight: 600; }
+#providers { display: flex; flex-direction: column; gap: 1rem; max-width: 50rem; }
+.provider { border-left: 3px solid var(--line); padding: 0.25rem 0.8rem; }
+.provider.focused { border-color: #3b82f6; }
+.provider h3 { margin: 0.2rem 0; font-size: 1rem; }
+.login-state.in { color: #10b981; font-weight: 600; }
+.login-state.out { color: var(--muted); }
+.user-code code { font-size: 1.5rem; letter-spacing: 0.15em; }
+.login-flow .address { word-break: break-all; }
+.login-flow .field input { width: 28rem; max-width: 100%; }
