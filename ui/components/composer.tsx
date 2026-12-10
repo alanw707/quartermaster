@@ -7,7 +7,8 @@
  * Enter queues what is written as a steer, Ctrl+Enter as a follow-up
  * (milestone five, ticket 05): each waits as a chip above the composer, to
  * edit (click) or remove (×) until the loop takes it. With no turn running,
- * Ctrl+Enter sends as Enter does.
+ * Ctrl+Enter sends as Enter does. Its footer's model button switches the
+ * model, thinking level or context window from the next message (ADR-0018).
  *
  * What survives switching tabs is on the session (`draft`, `history`,
  * `historyAt`); an open menu does not, as Esc would close it.
@@ -19,6 +20,7 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { PinnedTasks } from "./task-list.tsx";
+import { ModelMenu } from "./model-menu.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
 
@@ -228,6 +230,8 @@ export function Composer({ session }: { session: LiveSession }) {
       )}
       {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
       <div class="composer-row">
+        {/* The model, thinking level and context window the next message goes with (ADR-0018). */}
+        <ModelMenu session={session} />
         <span class="hints" id="composer-hints">
           {busy ? (
             <>

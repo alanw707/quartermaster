@@ -393,14 +393,14 @@ test("a session cannot start on a provider with no login, and the error names th
   expect(box.recordFiles()).toEqual([]);
 });
 
-test("no endpoint changes a running session's model (ADR-0008)", async () => {
+test("a message cannot change the model, nor can the session's own address: only POST .../model does (ADR-0018)", async () => {
   fake.script({ chunks: ["Same model."] });
   await startCore();
   const { id } = await start();
 
   const switched = await post(`/api/sessions/${id}/messages`, { text: "hi", model: "claude-opus-4-1" });
   expect(switched.status).toBe(400);
-  expect(((await switched.json()) as any).error).toContain("ADR-0008");
+  expect(((await switched.json()) as any).error).toContain(`/api/sessions/${id}/model`);
   for (const method of ["PUT", "PATCH", "POST"]) {
     const response = await core!.api(`/api/sessions/${id}`, { method, body: JSON.stringify({ model: "claude-opus-4-1" }) });
     expect(response.status).toBe(405);

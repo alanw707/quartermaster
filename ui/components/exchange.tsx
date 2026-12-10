@@ -3,6 +3,7 @@ import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
+import { Thinking, Turns, type Role, type Row } from "./turns.tsx";
 
 /**
  * The results to show inside their call's card, by tool call id: every
@@ -18,16 +19,38 @@ export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
   return results;
 }
 
-/** A recorded exchange: each item in order, a tool call's result inside its card. */
+/** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
 export function ExchangeList({ items }: { items: readonly any[] }) {
   const results = resultsInCards(items);
-  return (
-    <>
-      {items.map((item) => (
-        <ExchangeItem item={item} results={results} />
-      ))}
-    </>
-  );
+  return <Turns running={false} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
+}
+
+/** What a recorded item is to its turn (turns.tsx). */
+export function itemRole(item: any): Role {
+  switch (item?.kind) {
+    case "user":
+      // An extension's message or a recall note (`by`) is a note to the model, not the developer's turn.
+      return item.by ? "work" : "developer";
+    case "reply":
+      return item.stopReason === "error" || item.stopReason === "aborted" ? "keep" : "reply";
+    case "warning":
+    case "dialog":
+    case "interrupt":
+      return "keep";
+    // A model switch (ADR-0018) is made between turns, and shows there.
+    case "model_changed":
+    case "session_end":
+    case "continued":
+      return "apart";
+    default:
+      return "work";
+  }
+}
+
+/** A recorded item as a row of its turn: timed by the record. */
+export function itemRow(item: any, key: string | number, node: preact.ComponentChildren): Row {
+  const time = typeof item?.time === "string" ? Date.parse(item.time) : undefined;
+  return { key, role: itemRole(item), node, ...(item?.kind === "turn_usage" ? { ends: true } : {}), ...(item?.kind === "tool_call" ? { tool: true } : {}), ...(time !== undefined && !Number.isNaN(time) ? { time } : {}) };
 }
 
 /** How a queued message the loop took is named (milestone five, ticket 05). */
@@ -47,6 +70,8 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
           <pre>{item.text}</pre>
         </div>
       );
+    case "thinking":
+      return <Thinking text={item.text} ms={item.ms} />;
     case "reply":
       return (
         <div class="item reply">
@@ -106,6 +131,9 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
     case "lookup_added":
       // Ticket 08's record event, labelled (ticket 11): a source's tools joined the lookup when a search listed them.
       return <div class="item meta lookup-added">{`${item.source}'s tools joined the lookup: ${item.tools.join(", ")}`}</div>;
+    case "model_changed":
+      // ADR-0018: the model, thinking level or context window changed from the next request on.
+      return <div class="item meta model-changed">{item.text}</div>;
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
   }

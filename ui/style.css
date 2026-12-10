@@ -103,6 +103,8 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 .brand { font-size: var(--text-lg); margin: 0 0 var(--s-3); padding: 0 var(--s-1); }
 .brand a { color: inherit; text-decoration: none; }
 .sidebar-actions { margin: 0 0 var(--s-4); }
+/* Only the sessions scroll: the update banner and the footer stay in view however many there are. */
+.sidebar-sessions { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-bottom: var(--s-2); }
 a.new-session { display: block; text-align: center; text-decoration: none; border: 1px solid; border-radius: var(--radius); padding: 0.375rem var(--s-3); font-size: var(--text-md); }
 #sidebar ul { list-style: none; margin: var(--s-1) 0 var(--s-3); padding: 0; }
 #sidebar summary { font-weight: 600; font-size: var(--text-xs); color: var(--muted); text-transform: none; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--s-1); }
@@ -426,3 +428,41 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .proposal-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
 .proposal-actions button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .proposal-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* Turns (ADR-0017): a finished turn folds its work into one line between the message and the last reply. */
+.turn { display: flex; flex-direction: column; gap: var(--s-2); }
+#live > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-4); }
+details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-sm); padding: var(--s-1) var(--s-3); border-radius: var(--radius); width: fit-content; }
+details.worked > summary::-webkit-details-marker { display: none; }
+details.worked > summary::after { content: "›"; display: inline-block; margin-left: 0.4em; transition: transform 120ms; }
+details.worked[open] > summary::after { transform: rotate(90deg); }
+details.worked > summary:hover { color: inherit; background: var(--surface); }
+.worked-items { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-2) 0 0 var(--s-3); padding-left: var(--s-3); border-left: 1px dashed var(--line); }
+.item.thinking { border-color: var(--line); color: var(--muted); font-size: var(--text-sm); }
+details.item.thinking > summary { cursor: pointer; width: fit-content; }
+details.item.thinking > summary:hover { color: inherit; }
+details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
+.item.ticker { border-color: transparent; font-variant-numeric: tabular-nums; }
+.item.thinking .item.ticker { padding: 0; }
+@media (prefers-reduced-motion: reduce) { details.worked > summary::after { transition: none; } }
+
+/* Model menu (ADR-0018): the composer footer's model button, and its menu of models, thinking levels and context windows. */
+.model-menu { position: relative; flex: none; }
+.model-button { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-1) var(--s-2); font-size: var(--text-sm); color: inherit; white-space: nowrap; }
+.model-button:hover:not(:disabled) { background: var(--surface-hover); }
+.model-button:disabled { color: var(--muted); }
+.model-popover { position: absolute; bottom: calc(100% + var(--s-1)); left: 0; z-index: 20; min-width: 18rem; max-height: 24rem; overflow-y: auto; padding: var(--s-1) 0; border: 1px solid var(--raised-line); border-radius: var(--radius); background: var(--bg-raised); box-shadow: var(--shadow-raised); font-size: var(--text-sm); }
+.model-group + .model-group, .model-row { border-top: 1px solid var(--line); margin-top: var(--s-1); padding-top: var(--s-1); }
+.model-group-name, .model-row-name { color: var(--muted); font-size: var(--text-xs); padding: var(--s-1) var(--s-3); }
+.model-item { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-1) var(--s-3); cursor: pointer; }
+.model-item:hover, .model-item:focus { background: var(--accent-soft); outline: none; }
+.model-item:focus-visible { box-shadow: inset 2px 0 0 var(--accent); }
+.model-item .check { width: 1em; color: var(--accent); }
+.model-item .label { flex: 1; }
+.model-item .detail { color: var(--muted); font-size: var(--text-xs); }
+.model-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); padding-left: 0; padding-right: var(--s-2); }
+.model-row .model-row-name { flex-basis: 100%; }
+.model-row .model-item { flex: none; padding: var(--s-1) var(--s-2); border-radius: var(--radius); }
+.model-row .model-item[aria-checked="true"] { background: var(--surface); }
+.model-note { color: var(--muted); padding: var(--s-1) var(--s-3); margin: 0; }
+.item.model-changed { color: var(--muted); font-size: var(--text-sm); }

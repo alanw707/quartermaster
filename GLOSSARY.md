@@ -83,6 +83,10 @@ _Avoid_: Review, reflection, post-mortem
 A document that holds what a fresh session needs to continue the same work. The session's own model drafts it in a last turn (when drafting fails, it is built from the record by fixed rules and marked rule-built), the user may edit it, and drafting it ends the session. A new session is started from it, on the same or another model.
 _Avoid_: Summary, compaction, checkpoint
 
+**Model Switch**:
+A change of a live session's provider, model, thinking level or context window between turns, recorded as `model_changed` and applied from the next request (ADR-0018). The session, its record and its tools stay the same; a **Handoff** starts a new session instead.
+_Avoid_: Model change, re-model, rerouting
+
 **Session Chain**:
 Sessions linked by **Handoffs**, each started from the one before. Cost is reported per session and per chain. Not a **Session Tree**, which is a chief and its workers.
 _Avoid_: Lineage, thread, continuation

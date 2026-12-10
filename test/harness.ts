@@ -7,6 +7,17 @@ import { checkRecord } from "../src/rebuild-check.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 /**
+ * Open every finished turn's "Worked for" line on the page (ADR-0017), so the
+ * tool cards, thinking and earlier replies folded inside are visible to click
+ * and wait on. Call it after the turn has ended: a turn that finishes later
+ * folds again. Sets `open` directly rather than clicking, so it cannot race a
+ * turn finishing mid-click. Takes anything with `evaluate`, as a Playwright page does.
+ */
+export async function openTurns(page: { evaluate(script: string): Promise<unknown> }): Promise<void> {
+  await page.evaluate(`document.querySelectorAll("details.worked").forEach((d) => { d.open = true; })`);
+}
+
+/**
  * The built-in Handoff drafting instruction as records name it: its source
  * and the SHA-256 of its text. The hash is the one the constant instruction
  * had before it moved to `prompts/HANDOFF.md`, so a match proves the text unchanged.

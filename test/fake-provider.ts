@@ -24,6 +24,8 @@ export type Script = {
    * nothing about cached tokens.
    */
   noCachedCounts?: boolean;
+  /** Anthropic messages only: begin the reply with a thinking block of these pieces ("" for one with no summary), signed. */
+  thinking?: string[];
   /** End the reply with a tool call (stop reason `tool_use`). With no chunks, the reply is the tool call alone. */
   toolUse?: { id?: string; name: string; input: unknown };
   /** Answer with this HTTP error status and an error body in the wire format instead of a reply. See `failure`. */
@@ -251,13 +253,23 @@ export function scriptedProvider(): ScriptedProvider {
             usage: usage ? { input_tokens: usage.input, output_tokens: 0, cache_creation_input_tokens: usage.cacheWrite ?? 0, cache_read_input_tokens: usage.cacheRead ?? 0 } : {},
           },
         }));
+        const thought = script.thinking ? 1 : 0;
+        if (script.thinking) {
+          send(sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }));
+          for (const piece of script.thinking) {
+            if (piece) send(sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: piece } }));
+            await Bun.sleep(5);
+          }
+          send(sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "fake-signature" } }));
+          send(sse("content_block_stop", { type: "content_block_stop", index: 0 }));
+        }
         const hasText = !tool || script.chunks.length > 0;
-        if (hasText) send(sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
-        await chunks((text) => send(sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })));
+        if (hasText) send(sse("content_block_start", { type: "content_block_start", index: thought, content_block: { type: "text", text: "" } }));
+        await chunks((text) => send(sse("content_block_delta", { type: "content_block_delta", index: thought, delta: { type: "text_delta", text } })));
         if (script.dropMidStream) return dropNow();
-        if (hasText) send(sse("content_block_stop", { type: "content_block_stop", index: 0 }));
+        if (hasText) send(sse("content_block_stop", { type: "content_block_stop", index: thought }));
         if (tool) {
-          const index = hasText ? 1 : 0;
+          const index = thought + (hasText ? 1 : 0);
           send(sse("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: tool.id ?? `toolu_fake_${n}`, name: tool.name, input: {} } }));
           send(sse("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(tool.input) } }));
           send(sse("content_block_stop", { type: "content_block_stop", index }));

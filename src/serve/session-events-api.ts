@@ -12,6 +12,7 @@ import type { UpdateState, Updates } from "./update-api.ts";
  *     { type: "snapshot", sessions }        first, the list as GET /api/sessions gives its `sessions` (newest first)
  *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
  *     { type: "status", id, status, busy }  where a running session stands: "running" | "waiting" (for permission); `busy` while a turn runs
+ *     { type: "changed", session }          a running session switched model (ADR-0018): its list entry, read from its record
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
  *     { type: "update", update }          self-update (update-api.ts): after the snapshot, and on every change; only when an `Updates` is given
  *
@@ -25,6 +26,7 @@ export type SessionListEvent =
   | { type: "snapshot"; sessions: ServedListEntry[] }
   | { type: "started"; session: ServedListEntry }
   | ({ type: "status"; id: string } & LiveStatus)
+  | { type: "changed"; session: ServedListEntry }
   | { type: "ended"; id: string; reason: EndReason; session: ServedListEntry }
   | { type: "update"; update: UpdateState };
 
@@ -35,6 +37,8 @@ function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
       return { type: "started", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
     case "status":
       return { type: "status", id: change.live.id, status: change.status, busy: change.busy };
+    case "model":
+      return { type: "changed", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
     case "ended":
       return { type: "ended", id: change.live.id, reason: change.reason, session: listEntry(summariseFile(change.live.record)) };
   }

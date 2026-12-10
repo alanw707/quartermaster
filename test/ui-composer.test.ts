@@ -252,6 +252,7 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   const text = page.getByLabel("Handoff text");
   await text.waitFor();
   expect(await text.inputValue()).toBe(HANDOFF);
+  // Attached: the live session-end line folds into the finished turn (ADR-0017), unlike a past session's.
   await live.getByText("session ended (handoff)").waitFor();
   expect(asked.some((a) => /^GET \/api\/sessions\/[^/]+\/commands$/.test(a))).toBe(true);
   expect(asked.some((a) => /^POST \/api\/sessions\/[^/]+\/commands\/handoff$/.test(a))).toBe(true);

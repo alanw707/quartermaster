@@ -28,6 +28,8 @@ export type LiveEntry =
   | { kind: "exchange"; item: any }
   /** A reply streaming: its text grows as pieces arrive. */
   | { kind: "reply"; text: Signal<string> }
+  /** The model thinking (ADR-0017): its summary grows as pieces arrive; `ms` once it has ended. `since`: when it began. */
+  | { kind: "thinking"; text: Signal<string>; ms: Signal<number | undefined>; since: number }
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
   | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
@@ -36,6 +38,9 @@ export type LiveEntry =
   | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
+
+/** When each entry was added to the log, for the time a turn took (ui/components/turns.tsx); the record's items carry their own. */
+export const addedAt = new WeakMap<LiveEntry, number>();
 
 /** A message queued for the running turn (`QueuedMessage` in src/queue.ts; milestone five, ticket 05). */
 export type QueuedMessage = { id: string; text: string; kind: "steer" | "followUp" };
@@ -46,9 +51,37 @@ let nextToast = 1;
 /** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
 const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
 
+/** A streamed `model_changed` as the exchange words it: the command line's line without its `qm: ` and full stop (ADR-0018). */
+const switchedLine = (event: { cli: { out: string; err: string } }) => {
+  const line = cliLine(event);
+  return (line.startsWith("qm: ") ? line.slice(4) : line).replace(/\.$/, "");
+};
+
+/** A context window a model offers (ADR-0018). */
+export type ContextWindow = { tokens: number; source: string };
+
+/** What a session's next request is sent with, and what its model offers (`modelChoice` in src/runner.ts; ADR-0018). */
+export type ModelChoice = {
+  provider: string;
+  model: string;
+  wire: string;
+  thinking: string;
+  contextLimit: ContextWindow | null;
+  thinkingLevels: string[];
+  contextWindows: ContextWindow[];
+};
+
+/** A model switch as the app asks for it (`POST /api/sessions/:id/model`). */
+export type ModelSwitch = { provider: string; model: string; thinking?: string; contextWindow?: number };
+
 export class LiveSession {
-  /** The record's facts as the session was opened: provider, model, cwd, status. */
-  readonly session: any;
+  /** The record's facts as the session was opened (provider, model, cwd, status), the model kept up to date as it switches (ADR-0018). */
+  private readonly facts: Signal<any>;
+  get session(): any {
+    return this.facts.value;
+  }
+  /** The model, thinking level and context limit the next message goes with, once the stream has said (ADR-0018). */
+  readonly modelChoice = signal<ModelChoice | undefined>(undefined);
   /** The header facts from the record's start: permission level and project files (undefined from an older core). */
   readonly start: StartFactsBody | undefined;
   readonly entries: Signal<LiveEntry[]>;
@@ -81,6 +114,8 @@ export class LiveSession {
   private readonly stop = new AbortController();
   /** The reply being streamed, if any. */
   private reply: Signal<string> | undefined;
+  /** The thinking streaming now, until its end. */
+  private thinking: Extract<LiveEntry, { kind: "thinking" }> | undefined;
   /** The prompts still waiting, by tool call id. */
   private readonly waiting = new Map<string, Signal<boolean>>();
 
@@ -88,7 +123,7 @@ export class LiveSession {
     readonly id: string,
     body: any,
   ) {
-    this.session = body.session;
+    this.facts = signal(body.session);
     this.start = body.start;
     this.entries = signal(body.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item })));
     // The developer's own messages so far; not those Quartermaster wrote in their place.
@@ -130,6 +165,7 @@ export class LiveSession {
   }
 
   private add(entry: LiveEntry): void {
+    addedAt.set(entry, Date.now());
     this.entries.value = [...this.entries.value, entry];
   }
 
@@ -167,7 +203,7 @@ export class LiveSession {
   }
 
   private applyNow(event: any): void {
-    if (event.type !== "text_delta") this.reply = undefined;
+    if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.reply = undefined;
     if (event.type === "permission_decided") {
       const waiting = this.waiting.get(event.toolCallId);
       if (waiting) waiting.value = false;
@@ -188,6 +224,25 @@ export class LiveSession {
         this.dialogs.value = event.session.dialogs ?? [];
         this.busy.value = event.session.busy;
         this.queue.value = event.session.queue ?? [];
+        if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
+        return;
+      case "model_changed": {
+        // ADR-0018: the header, the tab and the menu follow; the exchange says so, as the record does.
+        const { provider, model, wire, thinking, thinkingLevels, contextWindows } = event;
+        const contextLimit = event.contextLimit ?? null;
+        this.facts.value = { ...this.facts.value, provider, model };
+        this.modelChoice.value = { provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows };
+        return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit } });
+      }
+      case "thinking_start":
+        this.thinking = { kind: "thinking", text: signal(""), ms: signal(undefined), since: Date.now() };
+        return this.add(this.thinking);
+      case "thinking_delta":
+        if (this.thinking) this.thinking.text.value += event.text;
+        return;
+      case "thinking_end":
+        if (this.thinking) this.thinking.ms.value = event.ms;
+        this.thinking = undefined;
         return;
       case "text_delta":
         if (!this.reply) this.streamReply("");
@@ -281,7 +336,7 @@ export class LiveSession {
       case "session_ended":
         this.dialogs.value = [];
         this.ended.value = event.reason;
-        return this.line("meta", `session ended (${event.reason})`);
+        return this.line("meta ended", `session ended (${event.reason})`);
     }
   }
 
@@ -486,6 +541,21 @@ export class LiveSession {
   /** Take a notification away: clicked, or its time is up. */
   dismissToast(id: number): void {
     this.toasts.value = this.toasts.value.filter((toast) => toast.id !== id);
+  }
+
+  /**
+   * Switch the model, thinking level or context window from the next message on (ADR-0018). The
+   * change arrives on the stream as `model_changed`; returns why the core refused, if it did.
+   */
+  async switchModel(change: ModelSwitch): Promise<string | undefined> {
+    try {
+      const answer = await post(`${this.base}/model`, change);
+      if (answer.session?.modelChoice) this.modelChoice.value = answer.session.modelChoice;
+      return undefined;
+    } catch (error) {
+      this.say(error);
+      return messageOf(error);
+    }
   }
 
   async interrupt(): Promise<void> {

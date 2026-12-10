@@ -15,6 +15,13 @@ export type RunnerEvent =
   /** A piece of the reply as it streams. */
   | { type: "text_delta"; text: string }
   /**
+   * The model's thinking (ADR-0017): it began, a piece of its readable summary streamed, it ended after `ms`.
+   * A provider that sends thinking encrypted sends a start and an end with no pieces between.
+   */
+  | { type: "thinking_start" }
+  | { type: "thinking_delta"; text: string }
+  | { type: "thinking_end"; ms: number }
+  /**
    * The model called a tool. Sent after the call is recorded and before it is checked or run.
    * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
    * For a `use_tool` call, `inner` is the tool it calls (lookup.ts), as the record has it; `arguments` are `use_tool`'s own.
@@ -55,6 +62,21 @@ export type RunnerEvent =
   | { type: "message_waiting"; by: string; text: string }
   /** An extension's `input` handler handled the developer's message (ticket 03): nothing was sent or recorded. */
   | { type: "input_handled"; by: string; text: string }
+  /**
+   * The session switched provider, model, thinking level or context window (ADR-0018), as its record's
+   * `model_changed` holds it; it takes effect from the next request. `contextLimit` left out: the price table's.
+   */
+  | {
+      type: "model_changed";
+      provider: string;
+      model: string;
+      wire: string;
+      thinking: string;
+      contextLimit?: { tokens: number; source: string };
+      /** Not recorded: what the new model offers to switch to, for the app's menu. */
+      thinkingLevels: string[];
+      contextWindows: { tokens: number; source: string }[];
+    }
   /** The turn ended in an error. `text` is the line the command line prints, "qm: " included. */
   | { type: "failure"; text: string }
   /** An extension asks the developer something (dialogs.ts); the answer comes through `Dialogs.answer`. */

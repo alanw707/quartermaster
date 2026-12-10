@@ -330,9 +330,10 @@ export function codexSecrets(): string[] {
  */
 const LISTING_CLIENT_VERSION = "0.200.0";
 
-export type CodexModel = { id: string; name: string; contextWindow: number | null; hidden: boolean };
+/** `maxContextWindow`: the listing's `max_context_window`, the ceiling the backend enforces (ADR-0011); null when not listed. */
+export type CodexModel = { id: string; name: string; contextWindow: number | null; maxContextWindow?: number | null; hidden: boolean };
 
-type ListingEntry = { slug?: unknown; display_name?: unknown; visibility?: unknown; context_window?: unknown };
+type ListingEntry = { slug?: unknown; display_name?: unknown; visibility?: unknown; context_window?: unknown; max_context_window?: unknown };
 
 /**
  * The models the Codex backend offers this account, in its priority order,
@@ -354,10 +355,12 @@ export async function listCodexModels(options: { signal?: AbortSignal } = {}): P
   return (body.models as ListingEntry[]).flatMap((entry) => {
     if (typeof entry.slug !== "string") return [];
     const window = entry.context_window;
+    const max = entry.max_context_window;
     return [{
       id: entry.slug,
       name: typeof entry.display_name === "string" ? entry.display_name : entry.slug,
       contextWindow: typeof window === "number" && window > 0 ? window : null,
+      maxContextWindow: typeof max === "number" && max > 0 ? max : null,
       hidden: entry.visibility === "hide",
     }];
   });

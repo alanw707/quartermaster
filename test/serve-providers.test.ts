@@ -47,6 +47,9 @@ test("Copilot's models come from its listing, with the context limit a session w
     id: "claude-sonnet-4.5",
     name: "claude-sonnet-4.5",
     contextLimit: { tokens: 128000, source: "Copilot model listing: max_prompt_tokens" },
+    // What a switch can choose (ADR-0018): Copilot enforces the prompt limit, so it is the one window.
+    contextWindows: [{ tokens: 128000, source: "Copilot model listing: max_prompt_tokens" }],
+    thinkingLevels: ["off", "minimal", "low", "medium", "high"],
   });
   for (const model of body.models) expect(printed.stdout).toContain(model.id);
 });

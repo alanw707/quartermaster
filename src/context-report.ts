@@ -1,6 +1,7 @@
 import { loadPriceTable, type PriceTable } from "./cost.ts";
 import { inspectRequest, listRequests, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
 import type { SessionEvent } from "./record.ts";
+import { modelInEffect } from "./model-switch.ts";
 
 /**
  * The Context Usage Report (GLOSSARY): a pure function of a session's events
@@ -14,7 +15,8 @@ import type { SessionEvent } from "./record.ts";
 /** The categories in the order a request carries them. */
 export const CATEGORIES: readonly PartCategory[] = ["system_prompt", "tool_definitions", "user_message", "model_reply", "tool_result"];
 
-export type ContextLimitSource = "session_start" | "price_table";
+/** Where the limit came from: the provider at session start, a model switch's choice (ADR-0018), or the price table. */
+export type ContextLimitSource = "session_start" | "model_changed" | "price_table";
 
 /** One turn of the report. */
 export type TurnContext =
@@ -80,17 +82,18 @@ const LABEL = "estimated split: each request's reported input total shared out o
  * price table's for the session's model.
  */
 function contextLimit(events: readonly SessionEvent[], table: PriceTable | null | undefined): ContextReport["limit"] {
-  const start = events.find((e) => e.type === "session_start");
-  const stated = Number((start?.contextLimit as { tokens?: unknown } | undefined)?.tokens);
-  if (stated > 0) return { tokens: stated, source: "session_start" };
-  const model = typeof start?.model === "string" ? start.model : undefined;
+  // The model in effect at the end: after a switch, its limit and its model's (ADR-0018).
+  const inEffect = modelInEffect(events);
+  const stated = inEffect.contextLimit?.tokens ?? 0;
+  if (stated > 0) return { tokens: stated, source: inEffect.changedAt !== undefined ? "model_changed" : "session_start" };
+  const model = inEffect.model;
   const listed = model ? table?.models[model]?.contextLimit : undefined;
   if (typeof listed === "number" && listed > 0) return { tokens: listed, source: "price_table" };
   return { tokens: null, source: null };
 }
 
 function defaultTable(events: readonly SessionEvent[]): PriceTable | undefined {
-  const provider = events.find((e) => e.type === "session_start")?.provider;
+  const provider = modelInEffect(events).provider;
   return typeof provider === "string" ? loadPriceTable(provider) : undefined;
 }
 

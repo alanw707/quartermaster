@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { openTurns, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
  * Ticket 09: how the conversation renders. Replies as markdown with
@@ -136,6 +136,46 @@ test("a reply renders as markdown with its code highlighted, loading only its la
   expect(await page.locator("#exchange .reply .markdown").nth(1).textContent()).toBe("Plain text, no code.\n");
 }, 30_000);
 
+test("a finished turn folds its work into one 'Worked for' line between the message and the last reply; thinking shows timed (ADR-0017)", async () => {
+  writeFileSync(join(box.work, "notes.txt"), "first\nsecond\n");
+  fake.script(
+    { thinking: ["The notes are ", "in notes.txt."], chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } },
+    { chunks: ["Read them."] },
+  );
+  const id = await session("read the notes\n");
+  await openPast(id);
+
+  const turn = page.locator("#exchange section.turn");
+  expect(await turn.count()).toBe(1);
+  // At a glance: the message, one line for the work, and the last reply.
+  const message = turn.locator(".item.user pre");
+  expect(await message.isVisible()).toBe(true);
+  expect(await message.textContent()).toBe("read the notes");
+  const worked = turn.locator("details.worked");
+  expect(await worked.locator("> summary").textContent()).toMatch(/^Worked for \d+s · 1 tool call$/);
+  const last = turn.locator(".reply", { hasText: "Read them." });
+  expect(await last.isVisible()).toBe(true);
+  // The tool card, the reply before the last and the thinking are folded inside it.
+  const card = worked.locator(".card[data-tool='read']");
+  expect(await card.count()).toBe(1);
+  expect(await card.isVisible()).toBe(false);
+  expect(await worked.locator(".reply", { hasText: "Reading." }).isVisible()).toBe(false);
+  expect(await turn.locator(".reply", { hasText: "Reading." }).count()).toBe(1);
+
+  // Opened from its line, the work shows.
+  await worked.locator("> summary").click();
+  expect(await card.isVisible()).toBe(true);
+  expect(await card.locator(".subject").textContent()).toBe("notes.txt");
+  const thinking = worked.locator("details.thinking");
+  expect(await thinking.locator("summary").textContent()).toMatch(/^Thought for \d+s$/);
+  // The thinking opens to its summary.
+  const thought = thinking.locator(".markdown");
+  expect(await thought.isVisible()).toBe(false);
+  await thinking.locator("summary").click();
+  expect(await thought.isVisible()).toBe(true);
+  expect((await thought.textContent())!.trim()).toBe("The notes are in notes.txt.");
+}, 30_000);
+
 test("a streamed reply in a live session renders as markdown too", async () => {
   fake.script({ chunks: ["Here is **bold** and ", "a list:\n\n- one\n- two\n"] });
   await liveSession("say it", "ask");
@@ -184,7 +224,8 @@ test("edit and write cards show the file and a line diff, with the full output a
   expect(await fresh.locator("tr.add td.code").allTextContents()).toEqual(["one", "two"]);
   expect(await fresh.locator("tr.del, tr.same").count()).toBe(0);
 
-  // The full output: folded, then shown with a click.
+  // The full output: folded, then shown with a click (the turn's work opened first: ADR-0017).
+  await openTurns(page);
   const output = edit.locator(".result pre");
   expect(await output.isVisible()).toBe(false);
   await edit.locator(".result summary").click();
@@ -214,7 +255,8 @@ test("a shell card shows the command, its exit code and its output; read and unk
   await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   const shell = live.locator(".card[data-tool='shell']");
-  await shell.locator(".status", { hasText: "exit 3" }).waitFor();
+  // Attached, not visible: the turn may finish and fold its cards (ADR-0017) before this wait.
+  await shell.locator(".status", { hasText: "exit 3" }).waitFor({ state: "attached" });
   expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
   expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
   expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
@@ -248,7 +290,8 @@ test("a continued session's exchange marks the break where it was continued", as
 
   const marker = page.locator("#exchange").getByRole("separator", { name: "continued" });
   await marker.waitFor();
-  const items = await page.locator("#exchange > .item").allTextContents();
+  // The session's end and the marker sit between turns; each turn's items sit in its section (ADR-0017).
+  const items = await page.locator("#exchange > .item, #exchange > .turn .item").allTextContents();
   const at = items.indexOf("continued");
   expect(items[at - 1]).toContain("session ended");
   expect(items.slice(at).join("\n")).toContain("After the break.");
@@ -287,7 +330,9 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
 
   await page.locator("#live").getByText("Both done.").waitFor();
   expect(readFileSync(join(box.work, "notes.txt"), "utf8")).toBe("alpha\nBETA\ndelta\n");
-  // Answered, the prompts keep their diffs and lose their buttons.
+  // Answered, the prompts keep their diffs and lose their buttons (the finished turn opened to look).
+  await page.locator("#live details.worked").waitFor({ state: "attached" });
+  await openTurns(page);
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   expect(await page.locator("#live .prompt table.diff").count()).toBe(2);
 }, 60_000);

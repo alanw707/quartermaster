@@ -99,6 +99,9 @@ function expectEveryRequestVerifies(events: SessionEvent[]) {
 // ------------------------------------------------------------ the built-ins
 
 test("with no prompt files, the first request is as before apart from the environment facts", async () => {
+  // Thinking off, as every request was before ADR-0017 made medium the default.
+  mkdirSync(box.home, { recursive: true });
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "off" }));
   fake.script({ chunks: ["Hi."] });
 
   const result = await box.run(RUN, "hello\n", env);

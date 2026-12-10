@@ -21,11 +21,14 @@ import {
 import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
+import { SwitchRefused } from "../runner.ts";
+import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
 
 /**
  * Running sessions (ticket 04):
  *
- *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel } → 201 { id, record, session }
+ *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel, thinking?, contextWindow? } → 201 { id, record, session };
+ *                                        `thinking` and `contextWindow` as for a switch (below), checked the same way
  *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange, replying }`
  *                                        (the exchange so far, from the record),
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
@@ -71,7 +74,17 @@ import { CannotContinue } from "../continue.ts";
  * Dialogs waiting when a stream opens are in `stream_opened.session.dialogs`; one still open when the
  * session ends answers undefined (`dialog_answered` with `ended: true`).
  *
- * No endpoint changes a running session's model (ADR-0008).
+ * Switching model mid-session (ADR-0018):
+ *
+ *   POST /api/sessions/:id/model         { provider, model, thinking?, contextWindow? } → 200 { session }, the session as
+ *                                        `liveEntry` gives it, `modelChoice` the new one. From the next message on, requests
+ *                                        go to that model, with that thinking level (one of the model's `thinkingLevels`;
+ *                                        left out, the current level as near as the model allows) and measured against
+ *                                        that context window in tokens (one of its `contextWindows`; left out, its default).
+ *                                        Recorded as `model_changed`, told on the stream as `model_changed`. 400 for a
+ *                                        provider, model, level or window that will not do; 409 while a turn runs (switch
+ *                                        once it has ended), and with `login` when the provider is not logged in.
+ *                                        GET /api/providers/:name/models lists each model's levels and windows.
  */
 
 /** The `login` command named in a "not logged in" message, e.g. `qm login copilot`. */
@@ -120,6 +133,20 @@ export function checkSettings(fields: Record<string, unknown>, required: boolean
 }
 
 /**
+ * A thinking level and context window as a client gives them, at start or at a switch (ADR-0018):
+ * each optional; 400 for one that is not a level or not a whole number of tokens. Whether the
+ * model offers it is checked once the model is reached.
+ */
+export function checkChoice(fields: Record<string, unknown>): { thinking?: ThinkingSetting; contextWindow?: number } {
+  const { thinking, contextWindow } = fields;
+  if (thinking !== undefined && !isThinkingSetting(thinking)) throw new ApiError(400, `name a thinking level: ${THINKING_LEVELS.join(", ")}`);
+  if (contextWindow !== undefined && !(typeof contextWindow === "number" && Number.isInteger(contextWindow) && contextWindow > 0)) {
+    throw new ApiError(400, "give the context window as a whole number of tokens");
+  }
+  return { ...(thinking !== undefined ? { thinking } : {}), ...(contextWindow !== undefined ? { contextWindow } : {}) };
+}
+
+/**
  * Run `reach`, which connects to a provider, answering a `GatewayError`:
  * 409 with the `login` command when one is named, 400 otherwise. Nothing is
  * recorded when it is refused.
@@ -152,6 +179,8 @@ export function liveEntry(live: LiveSession) {
     queue: live.queued,
     // The extensions' dialogs waiting for an answer (ticket 04), if any.
     ...(live.pendingDialogs.length > 0 ? { dialogs: live.pendingDialogs } : {}),
+    // The model, thinking level and context limit in effect, with what the model offers (ADR-0018).
+    modelChoice: live.modelChoice,
   };
 }
 
@@ -171,10 +200,18 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   const running = (id: string) => runningSession(sessions, id);
 
   router.post("/api/sessions", async ({ request }) => {
-    const { provider, model, cwd, permissionLevel } = await body(request);
+    const { provider, model, cwd, permissionLevel, ...rest } = await body(request);
     const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
-    const connection = await reachProvider(() => connect(settings.provider!, settings.model!));
-    const live = sessions.start(await startOptions(connection, settings.cwd!, settings.permissionLevel!));
+    const { thinking, contextWindow } = checkChoice(rest);
+    const reached = await reachProvider(() => connect(settings.provider!, settings.model!));
+    // A thinking level and context window chosen at start (ADR-0018), as a switch would choose them.
+    if (thinking !== undefined && !reached.thinkingLevels.includes(thinking)) {
+      throw new ApiError(400, `${reached.model.id} takes thinking ${reached.thinkingLevels.join(", ")}, not ${thinking}`);
+    }
+    const window = contextWindow === undefined ? undefined : reached.contextWindows.find((each) => each.tokens === contextWindow);
+    if (contextWindow !== undefined && !window) throw new ApiError(400, `${reached.model.id} has no context window of ${contextWindow} tokens`);
+    const connection = window ? { ...reached, contextLimit: window } : reached;
+    const live = sessions.start(await startOptions(connection, settings.cwd!, settings.permissionLevel!, thinking));
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 
@@ -229,7 +266,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const live = running(params.id!);
     const { text, ...rest } = await body(request);
     if ("model" in rest || "provider" in rest) {
-      throw new ApiError(400, "a session keeps its provider and model from start to end (ADR-0008); start a new session for another model");
+      throw new ApiError(400, `a message does not change the model; POST /api/sessions/${params.id}/model switches it (ADR-0018)`);
     }
     if (typeof text !== "string" || text.trim().length === 0) throw new ApiError(400, "the message has no text");
     try {
@@ -239,6 +276,25 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       throw error;
     }
     return json({ turn: "started" }, 202);
+  });
+
+  router.post("/api/sessions/:id/model", async ({ request, params }) => {
+    const live = running(params.id!);
+    const fields = await body(request);
+    // Both are required; `checkSettings` says what is wrong with either.
+    const { provider, model } = checkSettings({ provider: fields.provider ?? null, model: fields.model ?? null }, false);
+    const { thinking, contextWindow } = checkChoice(fields);
+    // Refused before the provider is reached, so a refusal costs nothing.
+    if (live.busy) throw new ApiError(409, `a turn is running in session ${live.id}; switch the model once it has ended`);
+    const connection = await reachProvider(() => connect(provider!, model!));
+    try {
+      live.switchModel(connection, { ...(thinking !== undefined ? { thinking } : {}), ...(contextWindow !== undefined ? { contextTokens: contextWindow } : {}) });
+    } catch (error) {
+      if (error instanceof SwitchRefused) throw new ApiError(400, error.message);
+      if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);
+      throw error;
+    }
+    return json({ session: liveEntry(live) });
   });
 
   router.post("/api/sessions/:id/end", async ({ params }) => {

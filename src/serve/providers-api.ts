@@ -11,7 +11,9 @@ import { ApiError, json, type Router } from "./router.ts";
  * new-session form):
  *
  *   GET  /api/providers                     { providers: [{ name, login, method, loggedIn, enterpriseDomain?, flow }] }
- *   GET  /api/providers/:name/models        { provider, models: [{ id, name, contextLimit: { tokens, source } | null }] }
+ *   GET  /api/providers/:name/models        { provider, models: [{ id, name, contextLimit: { tokens, source } | null,
+ *                                             contextWindows: [{ tokens, source }], thinkingLevels: ["off", ...] }] }
+ *                                           `contextWindows` and `thinkingLevels`: what a session may switch to on it (ADR-0018)
  *   POST /api/providers/:name/login         { enterprise? }  → 200 LoginView: starts a login, with what to show
  *   GET  /api/providers/:name/login         → 200 LoginView: the latest login's progress; 404 when none was started
  *   POST /api/providers/:name/login/paste   { text }  → 200 LoginView: the Anthropic key, or the address Codex's browser ended on

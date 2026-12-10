@@ -62,6 +62,7 @@ export function applyListEvent(event: any): void {
         for (const entry of event.sessions) bump(entry.id);
         return;
       case "started":
+      case "changed":
       case "ended":
         return put(event.session);
       case "update":

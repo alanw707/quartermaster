@@ -12,6 +12,7 @@ import { Session, type SessionOptions, type StartedFrom } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
 import { loadSettings } from "./settings.ts";
+import { modelInEffect } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 
@@ -259,7 +260,9 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   const start = events.find((event) => event.type === "session_start");
   const handoff = events.findLast((event) => event.type === "handoff");
   if (!start || !handoff) return undefined;
-  const provider = String(start.provider);
+  // A Handoff carries on with the model the session ended on (ADR-0018).
+  const inEffect = modelInEffect(events);
+  const provider = String(inEffect.provider);
   const permissionLevel = String(start.permissionLevel);
   const damaged = (what: string) => new Error(`the record of session ${String(start.sessionId)} names an unknown ${what}`);
   if (!isProvider(provider)) throw damaged(`provider "${provider}"`);
@@ -270,7 +273,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
     drafted: handoff.drafted === "rules" ? "rules" : "model",
     instruction: instructionOf(handoff) ?? { version: 1 },
     provider,
-    model: String(start.model),
+    model: String(inEffect.model),
     cwd: String(start.cwd),
     permissionLevel,
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
