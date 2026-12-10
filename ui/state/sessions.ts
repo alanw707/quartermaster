@@ -382,12 +382,13 @@ export class LiveSession {
   }
 
   /** Show a notification for a while: an error stays until clicked. */
-  private toast(event: { by: string; message: string; level: string }): void {
+  private toast(event: Omit<Toast, "id">): void {
     const toast: Toast = { id: nextToast++, by: event.by, message: event.message, level: event.level };
     this.toasts.value = [...this.toasts.value, toast];
     if (event.level !== "error") setTimeout(() => this.dismissToast(toast.id), TOAST_MS);
   }
 
+  /** Take a notification away: clicked, or its time is up. */
   dismissToast(id: number): void {
     this.toasts.value = this.toasts.value.filter((toast) => toast.id !== id);
   }

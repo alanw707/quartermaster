@@ -20,11 +20,13 @@ export type AskedDialog = {
   placeholder?: string;
 };
 
+/** An answer: Yes or No, the option chosen, the text typed; undefined for Cancel. */
 export type DialogAnswer = boolean | string | undefined;
 
 /** A notification shown as a toast. */
-export type Toast = { id: number; by: string; message: string; level: string };
+export type Toast = { id: number; by: string; message: string; level: "info" | "warning" | "error" };
 
+/** The waiting dialog over the middle pane; `answer` resolves to why the core refused, if it did. */
 export function DialogModal({ dialog, answer }: { dialog: AskedDialog; answer: (answer: DialogAnswer) => Promise<string | undefined> }) {
   const [problem, setProblem] = useState<string>();
   const [text, setText] = useState("");

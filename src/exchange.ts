@@ -4,6 +4,7 @@ import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
+import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -36,12 +37,12 @@ export type ExchangeItem = { time: string } & (
   | {
       kind: "dialog";
       by: string;
-      dialog: "confirm" | "select" | "input" | "notify";
+      dialog: DialogKind | "notify";
       title: string;
       message?: string;
       options?: string[];
       placeholder?: string;
-      level?: string;
+      level?: NotifyLevel;
       answer?: boolean | string;
       ended?: true;
     }
@@ -160,7 +161,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(str(event.message) !== undefined ? { message: str(event.message) } : {}),
           ...(Array.isArray(event.options) ? { options: event.options.map(String) } : {}),
           ...(str(event.placeholder) !== undefined ? { placeholder: str(event.placeholder) } : {}),
-          ...(str(event.level) ? { level: str(event.level) } : {}),
+          ...(str(event.level) !== undefined ? { level: str(event.level) as NotifyLevel } : {}),
           ...(typeof event.answer === "boolean" || typeof event.answer === "string" ? { answer: event.answer } : {}),
           ...(event.ended === true ? { ended: true as const } : {}),
         });

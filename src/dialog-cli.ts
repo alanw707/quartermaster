@@ -10,16 +10,17 @@ import type { LineReader } from "./input.ts";
  *   select   a numbered list, then the number; an empty line chooses none;
  *   input    one line, taken as typed.
  *
- * Input ending answers undefined, as the app's Cancel does.
+ * Input ending answers undefined, as the app's Cancel does; so does `signal`
+ * aborting (the session's end answered it), and the line not yet read stays unread.
  */
-export async function askOnTerminal(dialog: AskedDialog, input: LineReader, write: (text: string) => void): Promise<DialogAnswer> {
+export async function askOnTerminal(dialog: AskedDialog, input: LineReader, write: (text: string) => void, signal?: AbortSignal): Promise<DialogAnswer> {
   const heading = `\n[${dialog.by}] ${dialog.title}`;
   switch (dialog.kind) {
     case "confirm": {
       write(`${heading}\n${dialog.message ? `${dialog.message}\n` : ""}`);
       for (;;) {
         write("[y]es · [n]o ");
-        const line = await input.next();
+        const line = await input.next(signal);
         if (line === undefined) return undefined;
         const answer = line.trim().toLowerCase();
         if (answer === "y" || answer === "yes") return true;
@@ -31,7 +32,7 @@ export async function askOnTerminal(dialog: AskedDialog, input: LineReader, writ
       write(`${heading}\n${options.map((option, i) => `  ${i + 1}. ${option}\n`).join("")}`);
       for (;;) {
         write(`Choose 1-${options.length} (Enter for none): `);
-        const line = await input.next();
+        const line = await input.next(signal);
         if (line === undefined) return undefined;
         const answer = line.trim();
         if (answer === "") return undefined;
@@ -41,6 +42,6 @@ export async function askOnTerminal(dialog: AskedDialog, input: LineReader, writ
     }
     case "input":
       write(`${heading}${dialog.placeholder ? ` (${dialog.placeholder})` : ""}: `);
-      return input.next();
+      return input.next(signal);
   }
 }

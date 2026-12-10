@@ -18,6 +18,7 @@
  */
 import type { RunnerEvent } from "./events.ts";
 
+/** What a dialog asks for: yes or no, one of a list, or a line of text. */
 export type DialogKind = "confirm" | "select" | "input";
 
 /** How a notification is shown. */
@@ -37,8 +38,11 @@ type Question = AskedDialog extends infer D ? (D extends AskedDialog ? Omit<D, "
 /** An answer: confirm's boolean, the option selected, the text typed; undefined for none. */
 export type DialogAnswer = boolean | string | undefined;
 
+/** How a dialog closed: its answer, absent when none was given; `ended` when the session's end closed it. */
+export type DialogOutcome = { answer?: boolean | string; ended?: true };
+
 /** A dialog answered or ended, as `dialog_answered` carries it and the record's `dialog` event holds it. */
-export type AnsweredDialog = AskedDialog & { answer?: boolean | string; ended?: true };
+export type AnsweredDialog = AskedDialog & DialogOutcome;
 
 /** What an extension calls: `qm.ui`. */
 export type ExtensionUi = {
@@ -65,8 +69,14 @@ export class DialogAlreadyAnswered extends Error {}
 /** An answer that does not fit the dialog: not a boolean for confirm, not one of the options, not text. */
 export class AnswerDoesNotFit extends Error {}
 
+/** An open dialog, and how to give the extension its answer. */
 type Open = { asked: AskedDialog; resolve: (answer: DialogAnswer) => void };
 
+/**
+ * A session's dialogs: those open, by id, and those closed, so a second answer is told so.
+ * Ids are `d1`, `d2`, ... in the order asked. A `notify` is recorded with its message as `title`:
+ * the record's `dialog { by, kind, title }` shape, with no answer.
+ */
 export class Dialogs {
   private host: DialogHost | undefined;
   private ended = false;
@@ -148,7 +158,7 @@ export class Dialogs {
     this.ended = true;
   }
 
-  private close(open: Open, outcome: { answer?: boolean | string; ended?: true }): void {
+  private close(open: Open, outcome: DialogOutcome): void {
     const { asked } = open;
     this.open.delete(asked.dialogId);
     this.closed.add(asked.dialogId);
