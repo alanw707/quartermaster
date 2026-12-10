@@ -20,6 +20,8 @@ import { continueSession } from "../src/continue.ts";
 import { exchange } from "../src/exchange.ts";
 import { modelInEffect } from "../src/model-switch.ts";
 import { sessionList } from "../src/sessions.ts";
+import { cliText } from "../src/cli-output.ts";
+import { formatCost } from "../src/cost.ts";
 import { startFakeProvider, ANTHROPIC_PATH, CHAT_COMPLETIONS_PATH, type FakeProvider } from "./fake-provider.ts";
 import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
 
@@ -97,6 +99,9 @@ test("a switch to another provider's model sends the next request there, on its 
     ["anthropic", "claude-sonnet-4-5"],
     ["copilot", "gpt-4.1"],
   ]);
+  // The session total keeps Anthropic's known cost beside Copilot's unknown one (gpt-4.1 has no price), never a made-up sum.
+  const anthropicCost = formatCost(usage[0]!.usage.cost!);
+  expect(cliText(usage[1]!).err).toContain(`session cost: ${anthropicCost} + price unknown (copilot) over 2 turns\n`);
   // The cache starts over on a switch: no warning about it.
   expect(events.some((e) => e.type === "warning" && e.warning.kind === "no_cache")).toBe(false);
 
@@ -111,7 +116,7 @@ test("a switch to another provider's model sends the next request there, on its 
   expect(exchange(record).find((item) => item.kind === "model_changed")).toMatchObject({ text: "Switched to gpt-4.1 (Copilot), thinking off, 64k context" });
   expect(modelInEffect(record)).toMatchObject({ provider: "copilot", model: "gpt-4.1", wire: "openai-completions" });
   // The session list names the model it runs on now.
-  expect(sessionList().sessions[0]).toMatchObject({ provider: "copilot", model: "gpt-4.1" });
+  expect(sessionList().sessions[0]).toMatchObject({ provider: "copilot", model: "gpt-4.1", costText: `${anthropicCost} + price unknown (copilot)` });
 
   // Continued, it runs on the model it ended on.
   const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });

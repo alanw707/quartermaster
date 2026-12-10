@@ -1,4 +1,4 @@
-import { addCosts, costOf, formatCost, loadPriceTable, priceFor, respondedTo, sessionTotal, type Cost, type PriceTable, type Tokens, type TurnUsage } from "./cost.ts";
+import { addCosts, costOf, formatCost, formatCostParts, loadPriceTable, priceFor, respondedTo, sessionTotal, type Cost, type PriceTable, type Tokens, type TurnUsage } from "./cost.ts";
 import type { SessionEvent } from "./record.ts";
 
 /**
@@ -129,7 +129,8 @@ export function reprice(
       costText: total ? formatCost(total, ...marks) : "no usage",
       own: {
         cost: own.cost,
-        costText: own.cost ? formatCost(own.cost, ...marks) : own.responded === 0 ? "no usage" : `price unknown (${provider})`,
+        // A session that switched provider (ADR-0018) has its own costs side by side.
+        costText: own.cost ? formatCost(own.cost, ...marks) : (formatCostParts(own) ?? (own.responded === 0 ? "no usage" : `price unknown (${provider})`)),
       },
     },
     overLimit,

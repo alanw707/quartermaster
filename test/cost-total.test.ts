@@ -1,0 +1,85 @@
+/**
+ * A session's cost total when its turns ran on more than one provider
+ * (ADR-0018): costs that add are added, the rest are shown side by side, and
+ * "price unknown" is kept for a turn whose price really is unknown.
+ */
+import { expect, test } from "bun:test";
+import { formatTurnUsage, sessionTotal, type Cost, type TurnUsage } from "../src/cost.ts";
+import { costReport, costTotals, listEntry, summarise } from "../src/sessions.ts";
+import type { SessionEvent } from "../src/record.ts";
+
+const ANTHROPIC: Cost = { provider: "anthropic", unit: "USD", amount: 0.42 };
+const COPILOT: Cost = { provider: "copilot", unit: "credits", amount: 3, alsoIn: [{ unit: "USD", amount: 0.03 }] };
+
+function turn(n: number, provider: string, model: string, cost: Cost | null, extra: Partial<TurnUsage> = {}): TurnUsage {
+  return {
+    turn: n,
+    provider,
+    model,
+    requests: 1,
+    countedLocally: false,
+    tokens: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 },
+    price: null,
+    cost,
+    context: { tokens: 110, limit: null },
+    ...extra,
+  };
+}
+
+const events = (turns: TurnUsage[]): SessionEvent[] =>
+  [
+    { seq: 1, time: "2026-12-10T10:00:00.000Z", type: "session_start", sessionId: "s1", cwd: "/work" },
+    ...turns.map((t, i) => ({ seq: i + 2, time: "2026-12-10T10:00:01.000Z", type: "turn_usage", ...t })),
+    { seq: turns.length + 2, time: "2026-12-10T10:00:02.000Z", type: "session_end", reason: "user_exit" },
+  ] as unknown as SessionEvent[];
+
+test("a session on one provider still totals to one cost, with no other field", () => {
+  const total = sessionTotal([turn(1, "anthropic", "claude-sonnet-4-5", ANTHROPIC), turn(2, "anthropic", "claude-haiku-4-5", { ...ANTHROPIC, amount: 0.08 })]);
+  expect(total.cost).toEqual({ provider: "anthropic", unit: "USD", amount: 0.5 });
+  expect(Object.keys(total).sort()).toEqual(["cacheUnreported", "cost", "countedLocally", "responded", "tokens", "turns"]);
+});
+
+test("a session that switched provider totals each provider's costs apart instead of going unknown", () => {
+  const turns = [
+    turn(1, "anthropic", "claude-sonnet-4-5", ANTHROPIC),
+    turn(2, "copilot", "claude-sonnet-4.6", COPILOT),
+    turn(3, "anthropic", "claude-sonnet-4-5", { ...ANTHROPIC, amount: 0.08 }),
+  ];
+  const total = sessionTotal(turns);
+  expect(total.cost).toBeNull();
+  expect(total.costs).toEqual([{ provider: "anthropic", unit: "USD", amount: 0.5 }, COPILOT]);
+  expect(total.unpriced).toBeUndefined();
+
+  expect(formatTurnUsage(turns[2]!, total)).toContain(
+    "session cost: $0.500000 (anthropic, USD) + [3.000000 (copilot, credits) = $0.030000 (copilot, USD)] over 3 turns\n",
+  );
+
+  const summary = summarise("/sessions/s1.jsonl", events(turns), 0);
+  expect(listEntry(summary).costText).toBe("$0.500000 (anthropic, USD) + [3.000000 (copilot, credits) = $0.030000 (copilot, USD)]");
+  expect(costReport(summary).total.costText).toBe("$0.500000 (anthropic, USD) + [3.000000 (copilot, credits) = $0.030000 (copilot, USD)]");
+});
+
+test("a turn whose price is unknown keeps the total unknown, but the known part is still shown", () => {
+  const turns = [turn(1, "anthropic", "claude-sonnet-4-5", ANTHROPIC), turn(2, "copilot", "gpt-4.1", null)];
+  const total = sessionTotal(turns);
+  expect(total.cost).toBeNull();
+  expect(total.costs).toEqual([ANTHROPIC]);
+  expect(total.unpriced).toEqual(["copilot"]);
+  expect(formatTurnUsage(turns[1]!, total)).toContain("session cost: $0.420000 (anthropic, USD) + price unknown (copilot) over 2 turns\n");
+  // Nothing priced at all reads as before.
+  const none = sessionTotal([turn(1, "copilot", "gpt-4.1", null)]);
+  expect(none.costs).toBeUndefined();
+  expect(formatTurnUsage(turns[1]!, none)).toContain("session cost: price unknown (copilot) over 1 turn\n");
+});
+
+test("totals across sessions take each part of a switched session into its own provider's total", () => {
+  const switched = summarise("/sessions/s1.jsonl", events([turn(1, "anthropic", "claude-sonnet-4-5", ANTHROPIC), turn(2, "copilot", "claude-sonnet-4.6", COPILOT)]), 0);
+  const plain = summarise("/sessions/s2.jsonl", events([turn(1, "anthropic", "claude-sonnet-4-5", { ...ANTHROPIC, amount: 0.08 })]), 0);
+  const partial = summarise("/sessions/s3.jsonl", events([turn(1, "anthropic", "claude-sonnet-4-5", ANTHROPIC), turn(2, "copilot", "gpt-4.1", null)]), 0);
+  const { totals, unpriced } = costTotals([switched, plain, partial]);
+  expect(totals.map((t) => t.text)).toEqual([
+    "total: $0.920000 (anthropic, USD) over 3 sessions",
+    "total: 3.000000 (copilot, credits) = $0.030000 (copilot, USD) over 1 session",
+  ]);
+  expect(unpriced.map((u) => u.text)).toEqual(["price unknown (copilot) for 1 session, not in any total"]);
+});

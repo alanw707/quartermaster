@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
+import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
@@ -109,8 +109,12 @@ export type SessionListEntry = {
   /** The status as `qm sessions` prints it, with "Handoff not started" when that is so. */
   statusText: string;
   endReason?: string;
-  /** Null when there is no priced cost: unknown price, no turns or no usage. */
+  /** Null when there is no priced cost: unknown price, no turns or no usage, or costs that do not add into one. */
   cost: Cost | null;
+  /** As in `SessionTotal`: the costs side by side, present only when they do not add into one. */
+  costs?: Cost[];
+  /** As in `SessionTotal`: providers whose price is unknown, present only with `costs`. */
+  unpriced?: string[];
   /** The cost as `qm sessions` prints it, or why there is none. */
   costText: string;
   countedLocally: boolean;
@@ -162,7 +166,7 @@ export type CostRow = {
 export type CostReport = {
   session: SessionListEntry;
   turns: CostRow[];
-  total: { tokens: Tokens; cost: Cost | null; costText: string };
+  total: { tokens: Tokens; cost: Cost | null; costs?: Cost[]; unpriced?: string[]; costText: string };
   /** Notes about the record's state, as `qm cost` prints them on stderr. */
   notes: string[];
 };
@@ -187,6 +191,17 @@ function costCell(
   return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
 }
 
+/** A session total's cost cell: one cost, or its costs side by side when they do not add into one (ADR-0018). */
+function totalCell(s: SessionSummary): string {
+  return formatCostParts(s.total) ?? costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported);
+}
+
+/** The total's `costs` and `unpriced`, when it has them, to spread into an entry. */
+const costParts = (total: SessionTotal) => ({
+  ...(total.costs ? { costs: total.costs } : {}),
+  ...(total.unpriced ? { unpriced: total.unpriced } : {}),
+});
+
 export function listEntry(s: SessionSummary): SessionListEntry {
   const status = s.endReason ? "ended" : "interrupted";
   return {
@@ -200,7 +215,8 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     statusText: status,
     endReason: s.endReason,
     cost: s.total.cost,
-    costText: costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
+    ...costParts(s.total),
+    costText: totalCell(s),
     countedLocally: s.total.countedLocally,
     cacheUnreported: s.total.cacheUnreported,
     ...(s.from ? { from: s.from } : {}),
@@ -258,29 +274,35 @@ export function sessionList(): SessionList {
  * Totals over sessions, kept apart by provider and unit: Copilot's costs and
  * Anthropic's dollars are never added, even where both are in dollars.
  * Notional costs (Codex) are kept apart from real ones even within one
- * provider and unit. Sessions with usage but no price are counted per
- * provider, in no total.
+ * provider and unit. A session that switched provider (ADR-0018) adds each
+ * of its parts to that part's own total and counts as a session in each.
+ * Sessions with usage but no price are counted per provider, in no total;
+ * so is a switched session's unpriced part.
  */
 export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionList, "totals" | "unpriced"> {
   const groups = new Map<string, Omit<CostTotal, "text" | "provider" | "unit" | "notional">>();
   const unpriced = new Map<string, number>();
+  const countUnpriced = (provider: string) => unpriced.set(provider, (unpriced.get(provider) ?? 0) + 1);
   for (const s of sessions) {
-    const cost = s.total.cost;
-    if (!cost) {
-      if (s.total.responded > 0) unpriced.set(s.provider ?? "?", (unpriced.get(s.provider ?? "?") ?? 0) + 1);
+    const parts = s.total.cost ? [s.total.cost] : (s.total.costs ?? []);
+    if (parts.length === 0) {
+      if (s.total.responded > 0) countUnpriced(s.provider ?? "?");
       continue;
     }
-    const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
-    const group = groups.get(key);
-    if (!group) {
-      groups.set(key, { cost, sessions: 1, countedLocally: s.total.countedLocally, cacheUnreported: s.total.cacheUnreported });
-      continue;
+    for (const provider of s.total.unpriced ?? []) countUnpriced(provider);
+    for (const cost of parts) {
+      const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
+      const group = groups.get(key);
+      if (!group) {
+        groups.set(key, { cost, sessions: 1, countedLocally: s.total.countedLocally, cacheUnreported: s.total.cacheUnreported });
+        continue;
+      }
+      // Same provider and unit, so this cannot be null.
+      group.cost = addCosts(group.cost, cost)!;
+      group.sessions += 1;
+      group.countedLocally ||= s.total.countedLocally;
+      group.cacheUnreported ||= s.total.cacheUnreported;
     }
-    // Same provider and unit, so this cannot be null.
-    group.cost = addCosts(group.cost, cost)!;
-    group.sessions += 1;
-    group.countedLocally ||= s.total.countedLocally;
-    group.cacheUnreported ||= s.total.cacheUnreported;
   }
   return {
     totals: [...groups.values()].map((g) => ({
@@ -322,7 +344,8 @@ export function costReport(s: SessionSummary): CostReport {
     total: {
       tokens: s.total.tokens,
       cost: s.total.cost,
-      costText: costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported),
+      ...costParts(s.total),
+      costText: totalCell(s),
     },
     notes,
   };
