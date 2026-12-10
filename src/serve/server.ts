@@ -7,6 +7,7 @@ import { addHandoffRoutes } from "./handoff-api.ts";
 import { addLiveRoutes } from "./live-api.ts";
 import { addNetworkRoutes } from "./network-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
+import { Logins } from "./logins.ts";
 import { addProviderRoutes } from "./providers-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { addSessionEventRoutes } from "./session-events-api.ts";
@@ -71,7 +72,7 @@ function sameSecret(given: string, token: string): boolean {
 }
 
 /** All API routes. Later endpoints are added here, each module adding its own. */
-function apiRouter(live: LiveSessions): Router {
+function apiRouter(live: LiveSessions, logins: Logins): Router {
   const router = new Router();
   // Before the session routes, so `/api/sessions/events` is not taken for a session id.
   addSessionEventRoutes(router, live);
@@ -81,7 +82,7 @@ function apiRouter(live: LiveSessions): Router {
   addLiveRoutes(router, live);
   addHandoffRoutes(router, live);
   addComposerRoutes(router, live);
-  addProviderRoutes(router);
+  addProviderRoutes(router, logins);
   addRepriceRoutes(router, live);
   addContextRoutes(router, live);
   addSuggestionRoutes(router);
@@ -93,7 +94,8 @@ function apiRouter(live: LiveSessions): Router {
 export function startCore(options: ServeOptions = {}): Core {
   const token = options.token || newToken();
   const live = new LiveSessions();
-  const router = apiRouter(live);
+  const logins = new Logins();
+  const router = apiRouter(live, logins);
   let host = "";
   let origin = "";
 
@@ -136,6 +138,7 @@ export function startCore(options: ServeOptions = {}): Core {
     stop: async () => {
       // Before the server stops, so each open stream hears `session_ended`.
       await live.endAll("app_closed");
+      await logins.cancelAll();
       await server.stop(true);
     },
   };

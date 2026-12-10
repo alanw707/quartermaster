@@ -35,11 +35,14 @@ export function Sidebar() {
           </ul>
         </details>
       ))}
-      <p class="sidebar-footer">
+      <footer class="sidebar-footer">
+        <button type="button" aria-current={route.value.route.view === "providers" ? "page" : undefined} onClick={() => go({ view: "providers" })}>
+          Providers
+        </button>
         <button type="button" aria-current={route.value.route.view === "settings" ? "page" : undefined} onClick={() => go({ view: "settings" })}>
           Settings
         </button>
-      </p>
+      </footer>
     </nav>
   );
 }

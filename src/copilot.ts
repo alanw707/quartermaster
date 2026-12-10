@@ -80,8 +80,9 @@ async function json(response: Response): Promise<Record<string, unknown>> {
   throw new CopilotError(`unexpected response from ${new URL(response.url).host}`);
 }
 
-function postForm(url: string, fields: Record<string, string>): Promise<Response> {
+function postForm(url: string, fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
   return request("login", url, {
+    signal,
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -124,20 +125,41 @@ async function exchange(githubToken: string, domain: string | undefined, signal?
   return { copilotToken: body.token, copilotTokenExpiresAt: body.expires_at * 1000, apiBaseUrl };
 }
 
+/** Wait `ms`, or reject with the signal's reason as soon as it aborts. */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return Bun.sleep(ms);
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
 export type DeviceCodePrompt = { userCode: string; verificationUri: string };
 
 /**
  * Log in with a device code. `show` is called once with the code to enter and
  * the address to enter it at; the promise settles when GitHub approves or
- * refuses. On success the login is in the credential store.
+ * refuses. On success the login is in the credential store. Aborting
+ * `signal` (the app's Cancel) stops the waiting and rejects with its reason;
+ * nothing is stored.
  */
 export async function loginCopilot(options: {
   /** A GitHub Enterprise domain such as company.ghe.com; github.com when absent. */
   enterpriseDomain?: string;
   show: (prompt: DeviceCodePrompt) => void;
+  signal?: AbortSignal;
 }): Promise<void> {
   const domain = options.enterpriseDomain;
-  const started = await postForm(`${githubUrl(domain)}/login/device/code`, { client_id: CLIENT_ID, scope: "read:user" });
+  const signal = options.signal;
+  const started = await postForm(`${githubUrl(domain)}/login/device/code`, { client_id: CLIENT_ID, scope: "read:user" }, signal);
   if (!started.ok) throw new CopilotError(`GitHub refused to start the login: ${await describe(started)}`);
   const device = await json(started);
   if (typeof device.device_code !== "string" || typeof device.user_code !== "string" || typeof device.verification_uri !== "string") {
@@ -151,13 +173,13 @@ export async function loginCopilot(options: {
   let githubToken: string | undefined;
   while (!githubToken) {
     // A little over the stated interval, so clock jitter does not earn a slow_down.
-    await Bun.sleep(Math.ceil(intervalMs * 1.2));
+    await abortableSleep(Math.ceil(intervalMs * 1.2), signal);
     if (Date.now() > deadline) throw new CopilotError("the device code expired before it was approved. Run the login again.");
     const polled = await postForm(`${githubUrl(domain)}/login/oauth/access_token`, {
       client_id: CLIENT_ID,
       device_code: device.device_code,
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    });
+    }, signal);
     if (!polled.ok) throw new CopilotError(`GitHub refused the login: ${await describe(polled)}`);
     const body = await json(polled);
     if (typeof body.access_token === "string") {
@@ -171,7 +193,8 @@ export async function loginCopilot(options: {
   }
 
   // Exchanging now proves the account has Copilot before anything is stored.
-  const exchanged = await exchange(githubToken, domain);
+  const exchanged = await exchange(githubToken, domain, signal);
+  signal?.throwIfAborted();
   setCredential(COPILOT, { kind: "copilot", githubToken, ...exchanged, ...(domain ? { enterpriseDomain: domain } : {}) });
 }
 
