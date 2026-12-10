@@ -136,7 +136,7 @@ test("Cancel answers none, and a dialog waiting when the page opens shows at onc
   await modal.getByRole("button", { name: "Cancel" }).click();
   await modal.getByRole("heading", { name: "Pick a colour" }).waitFor();
   // Escape cancels too, wherever the focus is: off the dialog here, as on a slow machine before its focus moves in.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.evaluate("document.activeElement?.blur()");
   await page.keyboard.press("Escape");
   await modal.getByRole("heading", { name: "Your name" }).waitFor();
   await modal.getByRole("button", { name: "Cancel" }).click();
