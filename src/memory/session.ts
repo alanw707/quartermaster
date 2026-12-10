@@ -1,0 +1,173 @@
+import type { SessionEvent } from "../record.ts";
+import { qmHome } from "../paths.ts";
+import { MemoryIndex, type IndexedDoc, type Match, type MemoryKind } from "./index.ts";
+
+/**
+ * What a session knows of memory (ADR-0015), every piece recorded:
+ *
+ *   1. at start, `{{memory}}` in the system prompt: one index line per memory
+ *      (4 KB at most) and the bodies of pinned ones (1 KB at most), their
+ *      paths and hashes in `session_start.memory`;
+ *   2. before each developer message, a Memory Recall note: the best unseen
+ *      matches above a threshold, appended as a `user_message` with
+ *      `by: "memory"`;
+ *   3. the tools `memory_search` and `memory_get` (tools/memory.ts).
+ *
+ * A memory is "seen" once the session has had it: its body pinned at start,
+ * recalled, or fetched with `memory_get`. A seen memory is not recalled again.
+ */
+
+/** The most bytes of index lines `{{memory}}` holds. */
+export const INDEX_CAP = 4096;
+/** The most bytes of pinned bodies `{{memory}}` holds. */
+export const PINNED_CAP = 1024;
+/** The least score a match needs to be recalled. A match on a common word or two scores below it. */
+export const RECALL_THRESHOLD = 1;
+
+/** A memory as the record names it. */
+export type MemoryRef = { id: string; path: string; hash: string };
+
+/** What `session_start.memory` records: the memories listed in `{{memory}}`, and those whose bodies were pinned there. */
+export type StartMemory = { index: MemoryRef[]; pinned: MemoryRef[] };
+
+const ref = ({ id, path, hash }: IndexedDoc): MemoryRef => ({ id, path, hash });
+const bytes = (text: string) => Buffer.byteLength(text, "utf8");
+
+/** The text `{{memory}}` stands for, from the memories in the order they are listed, and what of them it holds. */
+export function memoryPromptText(docs: readonly IndexedDoc[]): { text: string; recorded: StartMemory } {
+  if (docs.length === 0) return { text: "", recorded: { index: [], pinned: [] } };
+  const lines: string[] = [];
+  const index: MemoryRef[] = [];
+  let used = 0;
+  for (const doc of docs) {
+    const line = `- ${doc.id} [${doc.type}] ${doc.description}`;
+    const size = bytes(line) + 1;
+    if (used + size > INDEX_CAP) break;
+    used += size;
+    lines.push(line);
+    index.push(ref(doc));
+  }
+  const left = docs.length - lines.length;
+  if (left > 0) lines.push(`- (${left} more not listed: find them with memory_search)`);
+
+  const bodies: string[] = [];
+  const pinned: MemoryRef[] = [];
+  used = 0;
+  for (const doc of docs) {
+    if (!doc.pinned || !index.some((listed) => listed.id === doc.id && listed.path === doc.path) || !doc.body) continue;
+    const block = `${doc.id}:\n${doc.body}`;
+    const size = bytes(block) + 2;
+    // One that does not fit is left out whole; a smaller one after it may still fit.
+    if (used + size > PINNED_CAP) continue;
+    used += size;
+    bodies.push(block);
+    pinned.push(ref(doc));
+  }
+
+  let text = `Memories (lasting facts from earlier sessions; read one whole with memory_get):\n${lines.join("\n")}`;
+  if (bodies.length > 0) text += `\n\nPinned memories:\n\n${bodies.join("\n\n")}`;
+  return { text, recorded: { index, pinned } };
+}
+
+/** A recall note: the text of the `user_message` and the memories it names. */
+export type Recall = { text: string; memories: MemoryRef[] };
+
+/** The text of a recall note: id, description and score of each match, best first. */
+export function recallText(matches: readonly Match[]): string {
+  const lines = matches.map((m) => `- ${m.id}: ${m.description} (score ${m.score.toFixed(2)})`);
+  return `Memories that may bear on the next message (read one whole with memory_get):\n${lines.join("\n")}`;
+}
+
+export type SessionMemoryOptions = {
+  cwd: string;
+  /** The Quartermaster home holding the memory folder, the sessions and the index. Defaults to `qmHome()`. */
+  home?: string;
+  /** `memory.recall` and `memory.recallCount`. */
+  recall: boolean;
+  recallCount: number;
+  /** A continued session's record: what it has seen is read from it. */
+  earlier?: readonly SessionEvent[];
+};
+
+/**
+ * One session's memory. Opens the index and brings it up to date when made
+ * (session start); a failure to open it leaves memory out of the session,
+ * with a notice, rather than stop it.
+ */
+export class SessionMemory {
+  private readonly index: MemoryIndex | undefined;
+  private readonly cwd: string;
+  private readonly seen = new Set<string>();
+  /** Warning lines (unreadable memory files, an index that could not be opened), for a client to show once. */
+  readonly notices: string[] = [];
+
+  constructor(private readonly options: SessionMemoryOptions) {
+    this.cwd = options.cwd;
+    try {
+      this.index = new MemoryIndex(options.home ?? qmHome());
+      this.notices.push(...this.index.refresh(this.cwd).notices);
+    } catch (error) {
+      this.index = undefined;
+      this.notices.push(`warning: the memory index could not be used, so this session has no memory: ${(error as Error).message}`);
+    }
+    if (options.earlier) for (const id of seenIn(options.earlier)) this.seen.add(id);
+  }
+
+  /** `{{memory}}` for a new session, and what `session_start.memory` records. Its pinned memories count as seen. */
+  start(now?: Date): { text: string; recorded: StartMemory } {
+    if (!this.index) return memoryPromptText([]);
+    const prompt = memoryPromptText(this.index.listed(this.cwd, now));
+    for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
+    return prompt;
+  }
+
+  /**
+   * The recall note for a developer message, or undefined when recall is off
+   * or nothing unseen scores at or above the threshold. The memories it names count as seen.
+   */
+  recall(text: string, now?: Date): Recall | undefined {
+    if (!this.index || !this.options.recall || this.options.recallCount < 1) return undefined;
+    const matches = this.index
+      .search(text, { cwd: this.cwd, kind: "memory", limit: 50, ...(now ? { now } : {}) })
+      .filter((match) => match.score >= RECALL_THRESHOLD && !this.seen.has(match.id))
+      .slice(0, this.options.recallCount);
+    if (matches.length === 0) return undefined;
+    for (const match of matches) this.seen.add(match.id);
+    return { text: recallText(matches), memories: matches.map(ref) };
+  }
+
+  /** `memory_search`: the best matches, compact. */
+  search(query: string, kind: MemoryKind = "memory"): Match[] {
+    if (!this.index) throw new Error("Memory is not available in this session: its index could not be opened.");
+    return this.index.search(query, { cwd: this.cwd, kind, limit: 10 });
+  }
+
+  /** `memory_get`: a memory or Handoff whole. A memory read counts as seen. */
+  get(id: string): ReturnType<MemoryIndex["get"]> {
+    if (!this.index) throw new Error("Memory is not available in this session: its index could not be opened.");
+    const found = this.index.get(id, this.cwd);
+    if (found && "doc" in found) this.seen.add(found.doc.id);
+    return found;
+  }
+
+  close(): void {
+    this.index?.close();
+  }
+}
+
+/** The memories a record shows its session has seen: pinned at start, recalled, or fetched. */
+export function seenIn(events: readonly SessionEvent[]): string[] {
+  const seen: string[] = [];
+  for (const event of events) {
+    if (event.type === "session_start") {
+      const memory = event.memory as StartMemory | undefined;
+      for (const pinned of memory?.pinned ?? []) seen.push(pinned.id);
+    } else if (event.type === "user_message" && event.by === "memory" && Array.isArray(event.memories)) {
+      for (const memory of event.memories as MemoryRef[]) seen.push(memory.id);
+    } else if (event.type === "tool_call" && event.name === "memory_get") {
+      const id = (event.arguments as { id?: unknown } | undefined)?.id;
+      if (typeof id === "string") seen.push(id);
+    }
+  }
+  return seen;
+}

@@ -20,6 +20,7 @@ import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { resolvePrompt, sessionPrompts, type PromptText, type SessionPrompts } from "./prompts.ts";
+import { SessionMemory } from "./memory/session.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -117,6 +118,8 @@ export class Session {
   readonly shell: ShellChoice;
   /** The "always allow" rules: the user's and the project's, read afresh at each call. */
   private readonly rules: RuleBook;
+  /** The session's memory (ADR-0015): `{{memory}}` at start, recall before developer messages, and the memory tools. */
+  readonly memory: SessionMemory;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
@@ -182,10 +185,14 @@ export class Session {
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
+    // Memory: the index brought up to date, and what a continued session has seen read from its record.
+    this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
     const available = undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore },
-      { on: recorded ? allOn : settings.tools, shell },
+      { on: recorded ? allOn : settings.tools, shell, memory: this.memory },
     );
+    // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
+    const memoryStart = recorded ? undefined : this.memory.start();
     if (recorded) {
       // A continued session never reads its prompt files again for what it sends: the system
       // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
@@ -199,7 +206,7 @@ export class Session {
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
     } else {
-      this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name) });
+      this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name), memory: memoryStart!.text });
       this.handoffPrompts = this.prompts;
       this.systemPrompt = this.prompts.systemPrompt;
       this.tools = describeTools(available, (name) => this.prompts!.toolDescriptions[name]!);
@@ -253,6 +260,8 @@ export class Session {
         instructionFiles: this.prompts!.instructions.map((file) => file.path),
         // The settings in effect, fixed for the session (story 10).
         settings: this.settings.settings,
+        // The memories `{{memory}}` listed and those whose bodies it pinned, by path and hash (ADR-0015).
+        memory: memoryStart!.recorded,
       });
     }
     if (options.startedFrom && !earlier) {
@@ -327,7 +336,6 @@ export class Session {
     const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
     const context: AgentContext = { systemPrompt: this.systemPrompt, messages: this.messages, tools: this.tools };
     let ok = true;
-    let promptRecorded = false;
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
     this.attempts.startStep();
@@ -336,6 +344,12 @@ export class Session {
     const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
     const typedByDeveloper = !marker && !handoffSent;
     if (typedByDeveloper) this.autoContinueCount = 0;
+    // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
+    const recall = typedByDeveloper ? this.recall(text) : undefined;
+    const recallMessage: AgentMessage[] = recall ? [{ role: "user", content: [{ type: "text", text: recall.text }], timestamp: Date.now() }] : [];
+    // What each of the turn's user messages carries in its `user_message`, in order: the recall note's
+    // source and memories, then the prompt's marker. Any later user message carries nothing.
+    const userMessageFields: (Record<string, unknown> | undefined)[] = [...(recall ? [{ by: "memory", memories: recall.memories }] : []), marker];
     this.turns++;
     const controller = new AbortController();
     this.current = controller;
@@ -365,9 +379,7 @@ export class Session {
       const message = event.message as Message;
       this.meter.observe(message);
       if (message.role === "user") {
-        // The turn's prompt is its first user message; only it carries the marker.
-        this.record.append("user_message", { message, ...(promptRecorded ? {} : marker) });
-        promptRecorded = true;
+        this.record.append("user_message", { message, ...userMessageFields.shift() });
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
         this.streaming = "";
@@ -380,7 +392,7 @@ export class Session {
     };
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
-    const newMessages = await this.responses.within(() => runAgentLoop([prompt], context, {
+    const newMessages = await this.responses.within(() => runAgentLoop([...recallMessage, prompt], context, {
       model: this.model,
       convertToLlm: (messages) => messages as Message[],
       // Hidden retries would send requests the record never sees (ADR-0003).
@@ -472,6 +484,16 @@ export class Session {
     if (this.endReason) return;
     this.endReason = reason;
     this.record.append("session_end", { reason });
+    this.memory.close();
+  }
+
+  /** The recall note for a developer message; none when the index fails, which must not stop the turn. */
+  private recall(text: string) {
+    try {
+      return this.memory.recall(text);
+    } catch {
+      return undefined;
+    }
   }
 }
 

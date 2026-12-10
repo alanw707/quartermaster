@@ -5,6 +5,7 @@ import { editTool } from "./edit.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
 import { lsTool } from "./ls.ts";
+import { memoryGetTool, memorySearchTool, type MemoryHost } from "./memory.ts";
 import { readTool } from "./read.ts";
 import { shellTool, type ShellChoice } from "./shell.ts";
 import { writeTool } from "./write.ts";
@@ -13,11 +14,12 @@ export { capResult, DEFAULT_TOOL_OUTPUT_CAP } from "./cap.ts";
 export type { ToolContext, UndescribedTool } from "./context.ts";
 export { chooseShell, GIT_BASH_NOT_FOUND, shellProgram, type ShellChoice } from "./shell.ts";
 export { findGitBash } from "./git-bash.ts";
+export { MEMORY_TOOL_NAMES, type MemoryHost } from "./memory.ts";
 export { Gitignore, matchRules, parseGitignore, type GitignoreRule } from "./gitignore.ts";
 export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
 
 /** What chooses a session's tools: which are on (the `tools` setting), and the shell the shell tool runs. */
-export type ToolChoices = { on: Record<ToolName, boolean>; shell: ShellChoice };
+export type ToolChoices = { on: Record<ToolName, boolean>; shell: ShellChoice; memory?: MemoryHost };
 
 /**
  * The session's tools, before their descriptions: every built-in tool the
@@ -36,7 +38,8 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
     find: () => findTool(context),
     ls: () => lsTool(context),
   };
-  return TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]());
+  // The memory tools are core (ADR-0015): sent in every session, after the built-ins, whatever `tools` says.
+  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), memorySearchTool(choices.memory), memoryGetTool(choices.memory)];
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */

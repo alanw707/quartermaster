@@ -22,6 +22,9 @@ const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
 
 /** The system prompt every session sent before prompt files. */
 const OLD_SYSTEM_PROMPT = "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
+/** The line on the memory tools the built-in SYSTEM.md ends with since milestone five (ADR-0015), when there are no memories. */
+const MEMORY_LINE =
+  "Memory holds lasting facts from earlier sessions. Look things up with memory_search and read a memory whole with memory_get; notes before a message list memories that may bear on it.";
 /**
  * Hashes taken before the texts moved to `prompts/`, from the first request of
  * a session saying "hello" to claude-sonnet-4-5: the whole body, and its tool definitions.
@@ -106,13 +109,14 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [OLD_SYSTEM_PROMPT, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
+  const expected = [OLD_SYSTEM_PROMPT, environmentBlock(box.work), ...(instructions ? [instructions] : []), MEMORY_LINE].join("\n\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
-  // and ls after them, so the provider's cache marker, then on shell, is now on ls: put it back.
+  // and ls after them, and milestone five the memory tools, so the provider's cache marker, then
+  // on shell, is now on memory_get: put it back.
   const tools = request!.json.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get"]);
   const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
   oldTools[3].cache_control = { type: "ephemeral" };
   expect(sha256(JSON.stringify(oldTools))).toBe(OLD_TOOLS_HASH);
@@ -175,6 +179,8 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
     "tools/grep.md": "builtin",
     "tools/find.md": "builtin",
     "tools/ls.md": "builtin",
+    "tools/memory_search.md": "builtin",
+    "tools/memory_get.md": "builtin",
   });
   // Project files always apply, and are listed and shown.
   expect(start(events).projectFiles).toEqual([".quartermaster/prompts/HANDOFF.md", ".quartermaster/prompts/tools/shell.md"]);
@@ -285,6 +291,7 @@ test("AGENTS.md files go into the prompt in order, user first then root-most fol
       `# Instructions from ${ours[2]}\n\nWork instructions.\nSecond line.`,
       `# Instructions from ${ours[3]}\n\nA instructions.`,
       `# Instructions from ${ours[4]}\n\nDeepest instructions, with a {{cwd}} left alone.`,
+      MEMORY_LINE,
     ].join("\n\n"),
   );
   expect(system).toContain(`# Instructions from ${ours[0]}\n\nUser instructions.`);

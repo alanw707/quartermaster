@@ -320,10 +320,10 @@ test("a tool turned off is missing from the first request and the record, and th
 
   expect(result.code).toBe(0);
   const names = (request: { json: any }) => request.json.tools.map((t: any) => t.name);
-  expect(names(fake.requests[0]!)).toEqual(["read", "write", "edit", "grep", "ls"]);
+  expect(names(fake.requests[0]!)).toEqual(["read", "write", "edit", "grep", "ls", "memory_search", "memory_get"]);
   expect(JSON.stringify(fake.requests[1]!.json.tools)).toBe(JSON.stringify(fake.requests[0]!.json.tools));
   const start = box.records()[0]![0] as any;
-  expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "grep", "ls"]);
+  expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "grep", "ls", "memory_search", "memory_get"]);
 });
 
 test("every built-in tool is on by default, the search tools after the others", async () => {
@@ -331,7 +331,7 @@ test("every built-in tool is on by default, the search tools after the others", 
 
   await box.run(RUN, "hi\n", env);
 
-  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls"]);
+  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get"]);
 });
 
 // ------------------------------------------------------------------- shell

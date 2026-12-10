@@ -46,6 +46,8 @@ export type Settings = {
   search: { gitignore: boolean };
   warnings: WarningSettings;
   handoff: HandoffSettings;
+  /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
+  memory: { recall: boolean; recallCount: number };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
+  memory: { recall: true, recallCount: 3 },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -99,6 +102,10 @@ const SCHEMA = {
     autoContinue: boolean,
     autoContinueLimit: (v) =>
       typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3",
+  },
+  memory: {
+    recall: boolean,
+    recallCount: (v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? undefined : "is not a whole number above zero, such as 3"),
   },
 } satisfies Schema;
 
