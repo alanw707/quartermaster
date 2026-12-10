@@ -18,6 +18,8 @@ export type UpdateState = {
   canUpdate: boolean;
   applying: null | { state: "waiting"; running: number } | { state: "restarting" };
   failure: null | { version: string; message: string; log: string };
+  /** Why the last restart did not go ahead, when the registry asked again did not confirm the version. */
+  refused: null | { version: string; message: string };
 };
 
 /** The core's update state; null until the stream has told it. */
@@ -42,6 +44,8 @@ export async function restartToUpdate(when?: "idle" | "now"): Promise<void> {
     runningAsk.value = null;
   } catch (error) {
     if (error instanceof ApiProblem && error.body.reason === "running") runningAsk.value = Number(error.body.running);
+    // The state's `refused` says why, or the developer cancelled it.
+    else if (error instanceof ApiProblem && (error.body.reason === "not-ready" || error.body.reason === "cancelled")) runningAsk.value = null;
     else updateProblem.value = messageOf(error);
   }
 }
