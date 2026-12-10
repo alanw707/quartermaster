@@ -9,6 +9,8 @@ import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type StartedFrom } from "./runner.ts";
+import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
+import { sha256 } from "./requests.ts";
 
 /**
  * Handoffs (ADR-0002, amended 2026-12-08): the core operations both clients
@@ -21,47 +23,38 @@ import { Session, type StartedFrom } from "./runner.ts";
  *   and whose first message is the Handoff text alone.
  */
 
-/** Recorded with the drafting turn and in the `handoff` event. Raise it whenever the instruction's text changes. */
-export const HANDOFF_INSTRUCTION_VERSION = 1;
+/**
+ * Which drafting instruction a Handoff used: its prompt file's `source` (a
+ * path, or `builtin`) and the SHA-256 of its text (ADR-0012). Records written
+ * before prompt files carry `{ version: 1 }` instead: the instruction was a
+ * constant, numbered by hand.
+ */
+export type InstructionRef = { source: string; hash: string } | { version: number };
+
+/** The reference recorded for a prompt text: its source and the hash of its text. */
+export function promptRef(prompt: Pick<PromptText, "source" | "text">): { source: string; hash: string } {
+  return { source: prompt.source, hash: sha256(prompt.text) };
+}
 
 /**
  * Added to the `user_message` event of a message Quartermaster wrote in the
- * developer's place: the Handoff drafting instruction, with its version.
- * Recorded only; never sent to the provider.
+ * developer's place: the Handoff drafting instruction, with its source and
+ * hash. Recorded only; never sent to the provider.
  */
-export type WrittenByQuartermaster = { writtenBy: "quartermaster"; purpose: "handoff"; instructionVersion: number };
+export type WrittenByQuartermaster = { writtenBy: "quartermaster"; purpose: "handoff"; instruction: { source: string; hash: string } };
+
+/** The instruction a recorded event (`user_message` or `handoff`) names, old records' version included; undefined when none. */
+export function instructionOf(event: SessionEvent): InstructionRef | undefined {
+  const instruction = event.instruction as { source?: unknown; hash?: unknown } | undefined;
+  if (typeof instruction?.source === "string" && typeof instruction.hash === "string") return { source: instruction.source, hash: instruction.hash };
+  if (typeof event.instructionVersion === "number") return { version: event.instructionVersion };
+  return undefined;
+}
 
 /** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
 export function isHandoffRequest(event: SessionEvent): boolean {
   return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
 }
-
-/** The drafting instruction: the user message of a Handoff's drafting turn. */
-export const HANDOFF_INSTRUCTION = `This session is ending. Write a Handoff: a document from which a fresh session, which sees nothing of this one, can continue the same work.
-
-Reply with the Handoff as text only. Do not call any tools, and do not add anything before or after it.
-
-Use exactly these sections, in this order, each as a level-two Markdown heading:
-
-## Goal
-What the work is for and what done looks like.
-
-## Done so far
-What has been done and found, with enough detail not to redo it.
-
-## Decisions made
-Each decision taken and why, so it is not reopened.
-
-## Files involved
-Each file read, written or edited that matters, with a word on its part in the work.
-
-## Next steps
-What to do next, in order.
-
-## Open questions
-What is still unknown or waiting on the developer.
-
-Write "None." under a section with nothing in it. Be concise: the Handoff is the whole of what the next session starts from.`;
 
 /** How a Handoff's text was made: drafted by the session's model, or built from the record by fixed rules (ticket 05). */
 export type Drafted = "model" | "rules";
@@ -72,7 +65,8 @@ export type Handoff = {
   sessionId: string;
   text: string;
   drafted: Drafted;
-  instructionVersion: number;
+  /** The drafting instruction the session had; `{ version: 1 }` in records older than prompt files. */
+  instruction: InstructionRef;
   provider: ProviderName;
   model: string;
   cwd: string;
@@ -111,8 +105,10 @@ export type HandoffRequest =
  */
 export async function requestHandoff(session: Session): Promise<HandoffRequest> {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
-  const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instructionVersion: HANDOFF_INSTRUCTION_VERSION };
-  const ok = await session.turn(HANDOFF_INSTRUCTION, marker);
+  // The instruction the session started with, not the file as it is now (ADR-0012).
+  const instruction = session.handoffPrompts.handoff;
+  const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instruction: promptRef(instruction) };
+  const ok = await session.turn(instruction.text, marker);
   if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
   if (!ok) {
     const failure = draftingFailure(readEvents(session.record.path));
@@ -131,11 +127,16 @@ export async function requestHandoff(session: Session): Promise<HandoffRequest> 
  */
 export function buildHandoffByRules(session: Session): Handoff {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be built`);
-  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path)), "rules");
+  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path), session.handoffPrompts.handoffRules.text), "rules");
 }
 
+/**
+ * The `handoff` event names the session's drafting instruction, as before
+ * prompt files, and a rule-built one also the template it was built from.
+ */
 function endWithHandoff(session: Session, text: string, drafted: Drafted): Handoff {
-  session.record.append("handoff", { text, drafted, instructionVersion: HANDOFF_INSTRUCTION_VERSION });
+  const { handoff, handoffRules } = session.handoffPrompts;
+  session.record.append("handoff", { text, drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
   session.end("handoff");
   return handoffOf(readEvents(session.record.path))!;
 }
@@ -151,8 +152,12 @@ const WRITING_TOOLS = new Set(["write", "edit"]);
  * once, in the order first touched. Drafting turns count for none of them. Decisions
  * made, Next steps and Open questions are left empty for the developer to
  * fill. A section with nothing in it is its heading alone.
+ *
+ * The text is `template` (the session's `HANDOFF-RULES.md`; the built-in one
+ * by default) with `{{goal}}`, `{{doneSoFar}}` and `{{files}}` filled; a line
+ * whose placeholders all come out empty is left out (`fillPlaceholders`).
  */
-export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
+export function ruleBuiltHandoff(events: readonly SessionEvent[], template = normalizeText(BUILTIN_PROMPTS["HANDOFF-RULES.md"]!)): string {
   let goal: string | undefined;
   let doneSoFar = "";
   const files: string[] = [];
@@ -184,15 +189,8 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[]): string {
       if (path !== undefined && !message?.isError && !files.includes(path)) files.push(path);
     }
   }
-  const sections: [string, string][] = [
-    ["Goal", goal ?? ""],
-    ["Done so far", doneSoFar],
-    ["Decisions made", ""],
-    ["Files involved", files.map((file) => `- ${file}`).join("\n")],
-    ["Next steps", ""],
-    ["Open questions", ""],
-  ];
-  return sections.map(([heading, body]) => (body ? `## ${heading}\n${body}` : `## ${heading}`)).join("\n\n");
+  const values = { goal: goal ?? "", doneSoFar, files: files.map((file) => `- ${file}`).join("\n") };
+  return fillPlaceholders(template, values).trim();
 }
 
 /** The text of a recorded message's content, trimmed. */
@@ -246,7 +244,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
     sessionId: String(start.sessionId),
     text: String(handoff.text),
     drafted: handoff.drafted === "rules" ? "rules" : "model",
-    instructionVersion: Number(handoff.instructionVersion),
+    instruction: instructionOf(handoff) ?? { version: 1 },
     provider,
     model: String(start.model),
     cwd: String(start.cwd),

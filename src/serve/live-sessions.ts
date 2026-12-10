@@ -4,7 +4,6 @@ import type { Connection, ProviderName } from "../gateway.ts";
 import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
 import {
   buildHandoffByRules,
-  HANDOFF_INSTRUCTION,
   requestHandoff,
   startFromHandoff,
   type Handoff,
@@ -296,7 +295,7 @@ export class LiveSession {
   /** The drafting turn (`requestHandoff`, the core operation), told to the streams as it goes. */
   private async draft(trigger?: HandoffTrigger): Promise<void> {
     this.handoff = { state: "drafting" };
-    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: HANDOFF_INSTRUCTION, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
+    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: this.session.handoffPrompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
     // Read before drafting, as `qm run` does; the drafting turn does not change the count.
     const decision = trigger ? this.session.autoContinueDecision : undefined;
     let result;

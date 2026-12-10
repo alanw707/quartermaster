@@ -1,6 +1,15 @@
+import type { AgentTool } from "@mariozechner/pi-agent-core";
+import type { TSchema } from "@mariozechner/pi-ai";
 import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "./cap.ts";
+
+/**
+ * A tool as its module builds it: everything but the description, which
+ * comes from the prompt file `tools/<name>.md` (ADR-0012). Parameter
+ * descriptions stay in code, with the parameters.
+ */
+export type UndescribedTool<P extends TSchema> = Omit<AgentTool<P>, "description">;
 
 /** What every tool is given when the session's tool set is built. */
 export type ToolContext = {

@@ -1,7 +1,7 @@
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
-import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
+import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools } from "./tools/index.ts";
 import type { Connection } from "./gateway.ts";
 import { newSessionId, SessionRecord, type SessionEvent } from "./record.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
@@ -17,13 +17,11 @@ import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
-import { ConfigError, loadSettings, type LoadedSettings } from "./settings.ts";
+import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
+import { resolvePrompt, sessionPrompts, type PromptText, type SessionPrompts } from "./prompts.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
-
-export const SYSTEM_PROMPT =
-  "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
 
 export type SessionOptions = {
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
@@ -83,8 +81,22 @@ export class Session {
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
-  /** Sent as the system prompt of every request: the constant, or what a continued session recorded. */
+  /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
   private readonly systemPrompt: string;
+  /**
+   * Every text a new session's model reads (system prompt, tool descriptions,
+   * Handoff instruction and template), resolved from the prompt files once,
+   * here, and never read again: editing a file changes only later sessions
+   * (ADR-0012). Undefined for a continued session, which sends its recorded
+   * system prompt and tool definitions.
+   */
+  readonly prompts: SessionPrompts | undefined;
+  /**
+   * The Handoff drafting instruction and rule-built template this session
+   * uses: a new session's from `prompts`; a continued one's resolved when it
+   * was continued (they are not in the record); the drafting turn records which it used.
+   */
+  readonly handoffPrompts: { handoff: PromptText; handoffRules: PromptText };
   /** The permission level, fixed for the session and in its `session_start`; a continued session keeps its recorded one. */
   readonly permissionLevel: PermissionLevel;
   private readonly toolOutputCap: number;
@@ -148,7 +160,6 @@ export class Session {
     this.rules = ruleBook(recorded?.cwd ?? options.cwd);
     this.model = connection.model;
     this.cwd = recorded?.cwd ?? options.cwd;
-    this.systemPrompt = recorded?.systemPrompt ?? SYSTEM_PROMPT;
     this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
     const { settings } = this.settings;
     // Then the shell: a continued session keeps the shell it recorded; a new one takes it from the
@@ -168,15 +179,32 @@ export class Session {
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
-    const available = createTools(
+    const available = undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore },
       { on: recorded ? allOn : settings.tools, shell },
     );
-    this.tools = recorded ? recorded.tools.map((definition) => {
-      const tool = available.find((t) => t.name === definition.name);
-      if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
-      return { ...tool, description: definition.description, parameters: definition.parameters };
-    }) : available;
+    if (recorded) {
+      // A continued session never reads its prompt files again for what it sends: the system
+      // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
+      // not in the record, are resolved now, and `session_resumed` names their sources.
+      this.prompts = undefined;
+      this.handoffPrompts = { handoff: resolvePrompt("HANDOFF.md", this.cwd), handoffRules: resolvePrompt("HANDOFF-RULES.md", this.cwd) };
+      this.systemPrompt = recorded.systemPrompt;
+      this.tools = recorded.tools.map((definition) => {
+        const tool = available.find((t) => t.name === definition.name);
+        if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
+        return { ...tool, description: definition.description, parameters: definition.parameters };
+      });
+    } else {
+      this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name) });
+      this.handoffPrompts = this.prompts;
+      this.systemPrompt = this.prompts.systemPrompt;
+      this.tools = describeTools(available, (name) => this.prompts!.toolDescriptions[name]!);
+    }
+    const handoffProjectFiles = Object.values(this.handoffPrompts)
+      .filter((prompt) => prompt.layer === "project")
+      .map((prompt) => projectFileName("prompts", prompt.name));
+    this.projectFiles.push(...(this.prompts ? this.prompts.projectFiles : handoffProjectFiles));
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
@@ -196,6 +224,8 @@ export class Session {
       this.meter.carryOn(recorded.turns);
       this.turns = recorded.turns.length;
       this.autoContinueCount = recorded.autoContinueCount;
+      // Bare, as ticket 06 has it. The Handoff texts resolved for this continuation are not listed
+      // here: a drafting turn records its instruction's source and hash, and a rule-built Handoff its template's.
       this.record.append("session_resumed");
     } else {
       this.record = new SessionRecord(newSessionId());
@@ -213,6 +243,13 @@ export class Session {
         permissionLevel: this.permissionLevel,
         shell: this.shell.recorded,
         projectFiles: this.projectFiles,
+        // Where every text the model reads came from (ADR-0012): each prompt file's path or "builtin",
+        // the APPEND_SYSTEM.md files added, and the instruction files, in prompt order.
+        prompts: this.prompts!.sources,
+        appendSystem: this.prompts!.appendSystem.map((prompt) => prompt.source),
+        instructionFiles: this.prompts!.instructions.map((file) => file.path),
+        // The settings in effect, fixed for the session (story 10).
+        settings: this.settings.settings,
       });
     }
     if (options.startedFrom && !earlier) {

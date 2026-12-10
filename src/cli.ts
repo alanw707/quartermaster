@@ -126,6 +126,7 @@ async function run(args: string[]) {
     // Every folder is trusted, so a project's files apply without asking; this line says when any did.
     if (session.projectFiles.length > 0) console.error(`Project files: ${session.projectFiles.join(", ")}`);
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
+    for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
     if (session.permissionLevel === "yolo") console.error(YOLO_WARNING);
     if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);

@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { startFakeCodex, loginToFakeCodex } from "./fake-codex.ts";
 import { startFakeCopilot } from "./fake-copilot.ts";
 import { contextOverflow, failure, startFakeProvider, type ScriptedProvider } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { BUILTIN_HANDOFF_INSTRUCTION, sandbox, type Sandbox } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
-import { HANDOFF_INSTRUCTION_VERSION, ruleBuiltHandoff } from "../src/handoff.ts";
+import { ruleBuiltHandoff } from "../src/handoff.ts";
 
 /**
  * When drafting fails (ticket 05): a drafting request that fails at the
@@ -116,7 +116,7 @@ for (const variant of VARIANTS) {
       const events = box.records()[0]!;
       const handoff = ofType(events, "handoff");
       expect(handoff).toHaveLength(1);
-      expect(handoff[0]).toMatchObject({ text: RULE_BUILT, drafted: "rules", instructionVersion: HANDOFF_INSTRUCTION_VERSION });
+      expect(handoff[0]).toMatchObject({ text: RULE_BUILT, drafted: "rules", instruction: BUILTIN_HANDOFF_INSTRUCTION, template: { source: "builtin" } });
       expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "handoff" });
     });
 
@@ -258,7 +258,7 @@ describe("ruleBuiltHandoff", () => {
   const reply = (text: string, stopReason = "stop") => ({ type: "assistant_message", message: { role: "assistant", content: text ? [{ type: "text", text }] : [], stopReason } });
   const call = (id: string, name: string, path: string) => ({ type: "tool_call", toolCallId: id, name, arguments: { path } });
   const result = (id: string, isError = false) => ({ type: "tool_result", message: { role: "toolResult", toolCallId: id, isError, content: [] } });
-  const drafting = { writtenBy: "quartermaster", purpose: "handoff", instructionVersion: HANDOFF_INSTRUCTION_VERSION };
+  const drafting = { writtenBy: "quartermaster", purpose: "handoff", instruction: BUILTIN_HANDOFF_INSTRUCTION };
 
   test("takes the first user message, the files written or edited, and the last reply outside drafting turns", () => {
     const events = [

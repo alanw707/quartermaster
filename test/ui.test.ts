@@ -140,6 +140,29 @@ test("the inspector opens on a request from the session's request list, with its
   expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
 });
 
+test("the inspector's system-prompt part names its prompt file and each instruction file, and the tool definitions part each description file", async () => {
+  await Bun.write(`${box.work}/AGENTS.md`, "Use tabs.\n");
+  await Bun.write(`${box.home}/prompts/tools/read.md`, "Read a file, as the user put it.\n");
+  fake.script({ chunks: ["Hi."] });
+  const id = await session("hello\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#requests tbody tr").first().getByRole("link").click();
+  const parts = page.locator("#parts tbody tr");
+
+  await parts.filter({ hasText: "system_prompt" }).getByRole("link").click();
+  await page.locator("#part").getByText("Use tabs.").waitFor();
+  const sources = await page.locator("#sources").textContent();
+  expect(sources).toContain("SYSTEM.md: builtin");
+  expect(sources).toContain(`instructions: ${join(box.work, "AGENTS.md")}`);
+
+  await parts.filter({ hasText: "tool_definitions" }).getByRole("link").click();
+  await page.locator("#part").getByText("Read a file, as the user put it.").waitFor();
+  expect(await page.locator("#sources").textContent()).toContain(`tools/read.md: ${join(box.home, "prompts", "tools", "read.md")}`);
+});
+
 test("the inspector shows a part the cache ended inside as partly cached, with its estimated cached tokens", async () => {
   const long = "the long message ".repeat(6000).trim();
   fake.script(

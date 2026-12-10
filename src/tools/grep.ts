@@ -1,7 +1,6 @@
-import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { Type } from "@mariozechner/pi-ai";
 import { CappedLines } from "./cap.ts";
-import { outputCapOf, searchStart, type ToolContext } from "./context.ts";
+import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from "./context.ts";
 import { globMatcher, walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
@@ -23,13 +22,10 @@ function shorten(line: string): string {
   return line.length <= MAX_LINE_CHARS ? line : `${line.slice(0, MAX_LINE_CHARS)}... [${line.length - MAX_LINE_CHARS} more characters]`;
 }
 
-export function grepTool(context: ToolContext): AgentTool<typeof parameters> {
+export function grepTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "grep",
     label: "Grep",
-    description:
-      "Search the contents of files in the session's folder for a regular expression. Returns matching lines as `path:line: text`, sorted by path; " +
-      "context lines, when asked for, as `path-line- text`. Skips files ignored by .gitignore, the .git folder and binary files.",
     parameters,
     async execute(_id, { pattern, path, glob, ignoreCase, context: around = 0 }, signal) {
       let regex: RegExp;

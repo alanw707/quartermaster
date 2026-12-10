@@ -1,7 +1,6 @@
-import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { Type } from "@mariozechner/pi-ai";
 import { CappedLines } from "./cap.ts";
-import { outputCapOf, searchStart, type ToolContext } from "./context.ts";
+import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from "./context.ts";
 import { globMatcher, walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
@@ -9,13 +8,10 @@ const parameters = Type.Object({
   path: Type.Optional(Type.String({ description: "The folder to search in, relative to the session's folder. Defaults to the whole folder." })),
 });
 
-export function findTool(context: ToolContext): AgentTool<typeof parameters> {
+export function findTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "find",
     label: "Find",
-    description:
-      "Find files and folders in the session's folder whose path matches a glob. Returns paths relative to the session's folder, sorted, " +
-      "folders ending in /. Skips what .gitignore ignores and the .git folder.",
     parameters,
     async execute(_id, { pattern, path }, signal) {
       const start = searchStart(context, path);

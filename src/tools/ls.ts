@@ -1,21 +1,17 @@
-import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { Type } from "@mariozechner/pi-ai";
 import { statSync } from "node:fs";
 import { CappedLines } from "./cap.ts";
-import { outputCapOf, searchStart, type ToolContext } from "./context.ts";
+import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from "./context.ts";
 import { walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
   path: Type.Optional(Type.String({ description: "The folder to list, relative to the session's folder. Defaults to the session's folder itself." })),
 });
 
-export function lsTool(context: ToolContext): AgentTool<typeof parameters> {
+export function lsTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "ls",
     label: "List",
-    description:
-      "List one folder in the session's folder: each entry on a line, folders ending in /, files with their size in bytes, " +
-      "links to folders marked (link). Skips what .gitignore ignores and the .git folder, and says how many were skipped.",
     parameters,
     async execute(_id, { path }, signal) {
       const start = searchStart(context, path);

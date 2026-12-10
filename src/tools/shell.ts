@@ -1,7 +1,6 @@
-import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { Type } from "@mariozechner/pi-ai";
 import type { ShellName } from "../settings.ts";
-import type { ToolContext } from "./context.ts";
+import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 
 /**
@@ -74,11 +73,10 @@ function parametersFor(shell: ShellChoice) {
   });
 }
 
-export function shellTool(context: ToolContext, shell: ShellChoice): AgentTool<ReturnType<typeof parametersFor>> {
+export function shellTool(context: ToolContext, shell: ShellChoice): UndescribedTool<ReturnType<typeof parametersFor>> {
   return {
     name: "shell",
     label: "Shell",
-    description: `Run a command in ${shell.label} in the session's folder and return its output and exit code.`,
     parameters: parametersFor(shell),
     async execute(_id, { command }, signal) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");

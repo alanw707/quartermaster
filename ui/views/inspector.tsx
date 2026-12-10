@@ -56,6 +56,42 @@ function cacheLine(cache: any, parts: any[]): string {
   return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${partly}${broke}`;
 }
 
+/**
+ * Where a part's text came from (ADR-0012), from the request's
+ * `promptSources`: for the system prompt, its prompt file, the
+ * APPEND_SYSTEM.md files and each instruction file; for the tool
+ * definitions, each tool's description file. Nothing for other parts, or for
+ * a session recorded before prompt files.
+ */
+function Sources({ category, sources }: { category: string; sources: any }) {
+  if (!sources) return null;
+  const prompts = sources.prompts as Record<string, string>;
+  let items: string[];
+  if (category === "system_prompt") {
+    items = [
+      `SYSTEM.md: ${prompts["SYSTEM.md"] ?? "?"}`,
+      ...sources.appendSystem.map((path: string) => `APPEND_SYSTEM.md: ${path}`),
+      ...sources.instructionFiles.map((path: string) => `instructions: ${path}`),
+    ];
+  } else if (category === "tool_definitions") {
+    items = Object.entries(prompts)
+      .filter(([name]) => name.startsWith("tools/"))
+      .map(([name, source]) => `${name}: ${source}`);
+  } else {
+    return null;
+  }
+  return (
+    <>
+      <p>Sources:</p>
+      <ul id="sources">
+        {items.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** One request taken apart (`r` as `GET .../requests/:n` gives it). */
 export function InspectorView({ id, r }: { id: string; r: any }) {
   const [part, setPart] = useState<any>();
@@ -116,6 +152,7 @@ export function InspectorView({ id, r }: { id: string; r: any }) {
         {part && (
           <>
             <h3>{`Part ${part.position}: ${part.category}`}</h3>
+            <Sources category={part.category} sources={r.promptSources} />
             <pre>{part.text}</pre>
           </>
         )}
