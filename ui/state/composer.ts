@@ -14,6 +14,8 @@ export type SlashCommand = {
   startsTurn: boolean;
   /** It may run while a turn runs; otherwise it waits, as Send does. */
   whileBusy: boolean;
+  /** Running it sends the developer's message (a skill): the page shows what was typed, as Send does. */
+  sendsMessage?: boolean;
 };
 
 /**

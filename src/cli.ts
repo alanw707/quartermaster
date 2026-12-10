@@ -135,6 +135,7 @@ async function run(args: string[]) {
     if (extensions) console.error(extensions);
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
     for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
+    for (const notice of session.skillNotices) console.error(`qm: ${notice}`);
     if (session.permissionLevel === "yolo") console.error(YOLO_WARNING);
     if (session.handoffTriggerUnavailable) {
       console.error(`qm: the context limit of ${model} is unknown, so the automatic Handoff is off; /handoff still works.`);
@@ -314,6 +315,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
+    // A skill run as a command (ticket 06): `/name args`, for a skill no built-in command shadows.
+    const skill = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(text);
     const extensionCommand = commandLine(text, session.extensions.commands);
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
@@ -326,6 +329,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
         if (!(error instanceof ExtensionCommandError)) throw error;
         console.error(`qm: ${error.message}`);
       }
+    } else if (skill && session.skills.some((s) => s.name === skill[1])) {
+      await session.runSkill(skill[1]!, skill[2] ?? "", text);
     } else if (text) {
       await (steering ? steering.during(() => session.turn(text)) : session.turn(text));
     }

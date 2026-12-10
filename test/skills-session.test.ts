@@ -1,0 +1,261 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { SessionEvent } from "../src/record.ts";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * Skills in a session (milestone five, ticket 06): found in the four
+ * folders, listed in the first request's system prompt, readable by `read`
+ * outside the session's folder, and run as `/name args` from `qm run` and
+ * from the app's composer. Driven over pipes and HTTP against the fake provider.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+
+let fake: FakeProvider;
+let box: Sandbox;
+let env: Record<string, string>;
+let core: Served | undefined;
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  env = { QM_ANTHROPIC_BASE_URL: fake.url };
+  await box.run(["login", "anthropic"], KEY + "\n");
+});
+
+afterEach(async () => {
+  fake.release();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+const put = (path: string, text: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const start = (events: SessionEvent[]) => events.find((e) => e.type === "session_start") as any;
+const systemOf = (request: { json: any }) => request.json.system.map((block: any) => block.text).join("");
+const lastUserText = (request: { json: any }) => {
+  const last = request.json.messages.at(-1);
+  return typeof last.content === "string" ? last.content : last.content.map((c: any) => c.text ?? "").join("");
+};
+const sha256 = (path: string) => "sha256:" + createHash("sha256").update(readFileSync(path)).digest("hex");
+
+/** The fixture skills in test/fixtures/skills/, copied into the four folders; returns the paths of their SKILL.md files. */
+function fixtureSkills() {
+  const fixtures = join(import.meta.dir, "fixtures", "skills");
+  const projectAgents = join(box.work, ".agents", "skills");
+  const projectQm = join(box.work, ".quartermaster", "skills");
+  const userQm = join(box.home, "skills");
+  const userAgents = join(box.agents, "skills");
+  cpSync(join(fixtures, "project-agents"), projectAgents, { recursive: true });
+  cpSync(join(fixtures, "project-quartermaster"), projectQm, { recursive: true });
+  cpSync(join(fixtures, "user-quartermaster"), userQm, { recursive: true });
+  cpSync(join(fixtures, "user-agents"), userAgents, { recursive: true });
+  return {
+    review: join(projectAgents, "review", "SKILL.md"),
+    reviewClash: join(projectQm, "review", "SKILL.md"),
+    badName: join(projectQm, "Bad-Name", "SKILL.md"),
+    deploy: join(projectQm, "ops", "deploy", "SKILL.md"),
+    noDescription: join(userQm, "silent", "SKILL.md"),
+    commit: join(userQm, "commit", "SKILL.md"),
+    explain: join(userAgents, "explain", "SKILL.md"),
+    end: join(userAgents, "end", "SKILL.md"),
+  };
+}
+
+test("the first request's system prompt lists the skills the model may use, in order; session_start records every skill", async () => {
+  const paths = fixtureSkills();
+  fake.script({ chunks: ["Hi."] });
+
+  const result = await box.run(RUN, "hello\n", env);
+
+  expect(result.code).toBe(0);
+  const system = systemOf(fake.requests[0]!);
+  expect(system).toContain(
+    [
+      "Skills (when a task matches a skill's description, read its SKILL.md with the read tool and follow it):",
+      `- review: Review a change for bugs (${paths.review})`,
+      `- deploy: Deploy: the steps, in order (${paths.deploy})`,
+      `- end: Clashes with the built-in /end (${paths.end})`,
+      `- explain: Explain code (${paths.explain})`,
+    ].join("\n"),
+  );
+  // Command-only, invalid and clashing skills are not listed.
+  // The skill named like the built-in /end is still the model's to use: only its command is shadowed.
+  expect(result.stderr).toContain(`the skill end (${paths.end}) is not a command: /end is already one`);
+  for (const left of ["commit", "Bad-Name", "silent", "The project's other review"]) expect(system).not.toContain(left);
+
+  const recorded = start(box.records()[0]!).skills;
+  expect(recorded).toEqual([
+    { name: "review", path: paths.review, hash: sha256(paths.review) },
+    { name: "deploy", path: paths.deploy, hash: sha256(paths.deploy) },
+    { name: "commit", path: paths.commit, hash: sha256(paths.commit), commandOnly: true },
+    { name: "end", path: paths.end, hash: sha256(paths.end) },
+    { name: "explain", path: paths.explain, hash: sha256(paths.explain) },
+  ]);
+  // The project's skills are project files, listed as every one is.
+  expect(start(box.records()[0]!).projectFiles).toEqual([".agents/skills/review/SKILL.md", ".quartermaster/skills/ops/deploy/SKILL.md"]);
+  expect(result.stderr).toContain("Project files: .agents/skills/review/SKILL.md, .quartermaster/skills/ops/deploy/SKILL.md");
+  // Each skipped skill is warned about once, at start.
+  expect(result.stderr).toContain(`the skill ${paths.badName} is skipped`);
+  expect(result.stderr).toContain(`the skill review in ${paths.reviewClash} is skipped`);
+  expect(result.stderr).toContain(`the skill ${paths.noDescription} is skipped: it has no description`);
+});
+
+test("the prompt preview has the {{skills}} part, as a session started in the folder sends it", async () => {
+  const paths = fixtureSkills();
+  fake.script({ chunks: ["Hi."] });
+  core = await serve(box, env);
+  const preview = await core.json(`/api/prompts/preview?cwd=${encodeURIComponent(box.work)}`);
+  expect(preview.systemPrompt).toContain(`- review: Review a change for bugs (${paths.review})`);
+  expect(preview.skills.map((s: any) => [s.name, s.layer, s.commandOnly])).toEqual([
+    ["review", "project", false],
+    ["deploy", "project", false],
+    ["commit", "user", true],
+    ["end", "user", false],
+    ["explain", "user", false],
+  ]);
+  expect(preview.notices).toContainEqual(expect.stringContaining(`the skill ${paths.noDescription} is skipped`));
+
+  const created = await core.api("/api/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" }),
+  });
+  const { id } = (await created.json()) as any;
+  await core.api(`/api/sessions/${id}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello" }) });
+  for (let i = 0; i < 1500 && fake.requests.length < 1; i++) await Bun.sleep(10);
+  expect(systemOf(fake.requests[0]!)).toBe(preview.systemPrompt);
+});
+
+test("with no skills the system prompt has no skills line", async () => {
+  fake.script({ chunks: ["Hi."] });
+  await box.run(RUN, "hello\n", env);
+  expect(systemOf(fake.requests[0]!)).not.toContain("Skills");
+  expect(start(box.records()[0]!).skills).toEqual([]);
+});
+
+test("read reaches a user skill's files outside the session's folder, and nothing beside the skills folder", async () => {
+  fixtureSkills();
+  const notes = join(box.agents, "skills", "explain", "notes.md");
+  const beside = join(box.agents, "secrets.txt");
+  put(beside, "not for the model\n");
+  // A path that starts inside the skill's folder and climbs out of it.
+  const climbing = join(box.agents, "skills", "explain", "..", "..", "secrets.txt");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_1", name: "read", input: { path: notes } } },
+    { chunks: [], toolUse: { id: "toolu_2", name: "read", input: { path: beside } } },
+    { chunks: [], toolUse: { id: "toolu_3", name: "read", input: { path: climbing } } },
+    { chunks: ["Done."] },
+  );
+
+  const result = await box.run(RUN, "read the notes\n", env);
+
+  expect(result.code).toBe(0);
+  const results = box.records()[0]!.filter((e) => e.type === "tool_result").map((e: any) => ({
+    text: e.message.content.map((c: any) => c.text).join(""),
+    isError: e.message.isError,
+  }));
+  expect(results[0]).toEqual({ text: "the explain skill's notes\n", isError: false });
+  expect(results[1]!.isError).toBe(true);
+  expect(results[1]!.text).toContain("is outside the session's folder");
+  expect(results[2]!.isError).toBe(true);
+});
+
+test("/name args in qm run sends the skill's body with the arguments, recorded with what was typed and the skill's source and hash", async () => {
+  const paths = fixtureSkills();
+  fake.script({ chunks: ["Reviewed."] }, { chunks: ["Committed."] }, { chunks: ["Ended?"] });
+
+  const result = await box.run(RUN, '/review src/app.ts "error handling"\n/commit fix the parser\n/end\n', env);
+
+  expect(result.code).toBe(0);
+  expect(lastUserText(fake.requests[0]!)).toBe("Review src/app.ts, looking for error handling.");
+  // A body with no placeholder gets the arguments as the request; a command-only skill is still a command.
+  expect(lastUserText(fake.requests[1]!)).toBe("Write a commit message for the staged change.\n\nUser request: fix the parser");
+  // `/end` is no command in qm run, and a skill of that name is not one either: it goes as typed.
+  expect(lastUserText(fake.requests[2]!)).toBe("/end");
+
+  const messages = box.records()[0]!.filter((e) => e.type === "user_message") as any[];
+  expect(messages[0]).toMatchObject({
+    typed: '/review src/app.ts "error handling"',
+    skill: { name: "review", source: paths.review, hash: sha256(paths.review) },
+  });
+  expect(messages[1]).toMatchObject({ typed: "/commit fix the parser", skill: { name: "commit", source: paths.commit } });
+  expect(messages[2].skill).toBeUndefined();
+  expect(messages[2].typed).toBeUndefined();
+});
+
+test("the composer offers every skill as a command with its argument hint, built-ins first and winning a clash; running one starts a turn", async () => {
+  const paths = fixtureSkills();
+  fake.script({ chunks: ["Reviewed."] });
+  core = await serve(box, env);
+  const post = (path: string, body: unknown = {}) =>
+    core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const created = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = (await created.json()) as any;
+
+  const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "review", "deploy", "commit", "explain"]);
+  expect(commands.find((c: any) => c.name === "review")).toEqual({
+    name: "review",
+    description: "Review a change for bugs",
+    argument: "<file> [focus]",
+    startsTurn: true,
+    whileBusy: false,
+    sendsMessage: true,
+  });
+  expect(commands.find((c: any) => c.name === "deploy").argument).toBe("");
+
+  const ran = await post(`/api/sessions/${id}/commands/review`, { argument: "src/app.ts" });
+  expect(ran.status).toBe(202);
+  expect(await ran.json()).toEqual({ turn: "started" });
+  for (let i = 0; i < 1500 && fake.requests.length < 1; i++) await Bun.sleep(10);
+  expect(lastUserText(fake.requests[0]!)).toBe("Review src/app.ts, looking for anything wrong.");
+  let message: any;
+  for (let i = 0; i < 1500 && !message; i++) {
+    message = box.records()[0]?.find((e) => e.type === "user_message");
+    if (!message) await Bun.sleep(10);
+  }
+  expect(message).toMatchObject({ typed: "/review src/app.ts", skill: { name: "review", source: paths.review, hash: sha256(paths.review) } });
+});
+
+test("a continued session's read still reaches the skills its record lists", async () => {
+  fixtureSkills();
+  const notes = join(box.agents, "skills", "explain", "notes.md");
+  fake.script({ chunks: ["Hi."] }, { chunks: [], toolUse: { id: "toolu_1", name: "read", input: { path: notes } } }, { chunks: ["Done."] });
+  expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
+  const id = start(box.records()[0]!).sessionId;
+
+  const result = await box.run(["run", "--continue", id], "read the notes\n", env);
+
+  expect(result.code).toBe(0);
+  const read = box.records()[0]!.find((e) => e.type === "tool_result") as any;
+  expect(read.message.isError).toBe(false);
+  expect(read.message.content[0].text).toBe("the explain skill's notes\n");
+});
+
+test("an extension's command wins a name clash with a skill, with a warning (ticket 01 with ticket 06)", async () => {
+  cpSync(join(import.meta.dir, "fixtures", "extensions", "user", "greet.ts"), join(box.home, "extensions", "greet.ts"));
+  const hello = join(box.work, ".agents", "skills", "hello", "SKILL.md");
+  put(hello, "---\nname: hello\ndescription: A skill named like the greet extension's command\n---\n\nNever a command.\n");
+  fake.script({ chunks: ["Hi."] });
+
+  const result = await box.run(RUN, "/hello there\nhi\n", env);
+
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain(`the skill hello (${hello}) is not a command: /hello is already one`);
+  // `/hello` ran the extension's command, which sends nothing; only "hi" went to the model.
+  expect(result.stdout).toContain("Hello, there, from session");
+  expect(fake.requests).toHaveLength(1);
+  expect(lastUserText(fake.requests[0]!)).toBe("hi");
+  // The model is still told of the skill: only its command is shadowed.
+  expect(systemOf(fake.requests[0]!)).toContain(`- hello: A skill named like the greet extension's command (${hello})`);
+});

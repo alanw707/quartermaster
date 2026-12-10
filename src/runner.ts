@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
@@ -21,6 +22,7 @@ import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./han
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { resolvePrompt, sessionPrompts, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
+import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import type { SessionExtensions } from "./extensions.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
@@ -124,6 +126,15 @@ export class Session {
   readonly projectFiles: string[];
   /** The shell the shell tool runs commands in, from the `shell` setting; `shell.label` is what the system prompt's `{{shell}}` names. */
   readonly shell: ShellChoice;
+  /**
+   * The skills that are commands in this session, `/name args` (ticket 06):
+   * every skill found at start whose name no built-in command has. Found
+   * afresh when a session is continued; its `session_start` keeps what the
+   * model was told.
+   */
+  readonly skills: Skill[];
+  /** Warning lines about skills that are not commands because a built-in command has their name (and, continued, skills skipped). */
+  readonly skillNotices: string[];
   /** The extensions loaded at start, in `session_start` order, with what they registered. */
   readonly extensions: SessionExtensions;
   /** The extension tools that run without asking. */
@@ -202,8 +213,18 @@ export class Session {
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
+    // Skills, found once (ticket 06). `read` may read inside each skill's folder: for a continued
+    // session, those its `session_start` recorded, which are the ones its model was told of.
+    const found = discoverSkills(this.cwd);
+    // A continued session also reaches the folders of skills found now: one may be run as a command.
+    const readRoots = [...(recorded?.skillFolders ?? []), ...found.skills.map((skill) => skill.folder)];
+    // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
+    const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
+    this.skills = commands.skills;
+    // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
+    this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
     const available = undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore },
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
       { on: recorded ? allOn : settings.tools, shell },
     );
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -223,7 +244,7 @@ export class Session {
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
     } else {
-      this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name) });
+      this.prompts = sessionPrompts({ cwd: this.cwd, shell: shell.label, tools: available.map((tool) => tool.name), skills: found });
       this.handoffPrompts = this.prompts;
       this.systemPrompt = this.prompts.systemPrompt;
       this.tools = [...describeTools(available, (name) => this.prompts!.toolDescriptions[name]!), ...extensionTools];
@@ -277,6 +298,8 @@ export class Session {
         prompts: this.prompts!.sources,
         appendSystem: this.prompts!.appendSystem.map((prompt) => prompt.source),
         instructionFiles: this.prompts!.instructions.map((file) => file.path),
+        // Every skill found, in clash order, with its file's hash (ticket 06); `{{skills}}` listed those not command-only.
+        skills: this.prompts!.skills.map(recordedSkill),
         // The settings in effect, fixed for the session (story 10).
         settings: this.settings.settings,
         // Which code ran (ADR-0013): each extension's name, file, layer and hash.
@@ -352,10 +375,11 @@ export class Session {
 
   /**
    * Run one turn. Returns false when the provider reported an error. `marker`
-   * marks a message Quartermaster wrote in place of the developer; it goes
-   * into the record's `user_message` for `text` only, never to the provider.
+   * marks a message Quartermaster wrote in place of the developer; `note`, a
+   * skill the developer ran as a command. Either goes into the record's
+   * `user_message` for `text` only, never to the provider.
    */
-  async turn(text: string, marker?: WrittenByQuartermaster): Promise<boolean> {
+  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote): Promise<boolean> {
     // Sent as a text part, not a bare string, so its bytes stay the same once
     // the provider's cache marker moves on from it to a newer message.
     const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
@@ -410,7 +434,7 @@ export class Session {
         this.emit({ type: "message_delivered", text: textOf(message.content), delivery });
       } else if (message.role === "user") {
         // The turn's prompt is its first user message; only it carries the marker.
-        this.record.append("user_message", { message, ...(promptRecorded ? {} : marker) });
+        this.record.append("user_message", { message, ...(promptRecorded ? {} : { ...marker, ...note }) });
         promptRecorded = true;
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message });
@@ -493,6 +517,17 @@ export class Session {
   }
 
   /**
+   * Run a skill as a command, `/name args`: a turn with its body expanded,
+   * recorded with `typed` (what the developer typed) and the skill's source
+   * and hash. Throws for a name that is not one of `skills`.
+   */
+  runSkill(name: string, args: string, typed = `/${name}${args.trim() ? ` ${args.trim()}` : ""}`): Promise<boolean> {
+    const skill = this.skills.find((s) => s.name === name);
+    if (!skill) throw new Error(`no skill command "/${name}"`);
+    return this.turn(skillPrompt(skill, args), undefined, skillNote(skill, typed));
+  }
+
+  /**
    * Whether the automatic Handoff is on in the settings but can never fire,
    * because the model's context limit is unknown. A client says so once at
    * session start: only an asked-for Handoff will come.
@@ -559,6 +594,8 @@ type Recorded = {
   turns: TurnUsage[];
   /** The auto-continue count the session started with (its `started_from`), carried until the developer types. */
   autoContinueCount: number;
+  /** The folders of the skills `session_start` recorded, which `read` may read inside. */
+  skillFolders: string[];
 };
 
 /**
@@ -585,6 +622,10 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
     permissionLevel,
     ...(typeof start.shell === "string" ? { shell: start.shell } : {}),
+    skillFolders: (Array.isArray(start.skills) ? start.skills : [])
+      .map((skill: { path?: unknown }) => skill?.path)
+      .filter((path): path is string => typeof path === "string")
+      .map((path) => dirname(path)),
     messages: events
       .filter((event) => event.type === "user_message" || event.type === "assistant_message" || event.type === "tool_result")
       .map((event) => event.message as AgentMessage),

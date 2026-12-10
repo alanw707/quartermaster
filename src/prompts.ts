@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { release, version } from "node:os";
-import { dirname, join, parse, resolve, sep } from "node:path";
+import { dirname, join, parse, relative, resolve, sep } from "node:path";
 import { qmHome } from "./paths.ts";
 import { PROJECT_FOLDER, projectFileName } from "./settings.ts";
+import { discoverSkills, skillsText, type FoundSkills, type Skill } from "./skills.ts";
 // The built-in texts, embedded in the executable as text (as prices/ is), so `qm.exe` needs no file beside it.
 import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
 import builtinHandoff from "../prompts/HANDOFF.md" with { type: "text" };
@@ -25,7 +26,8 @@ import builtinLs from "../prompts/tools/ls.md" with { type: "text" };
  * `.quartermaster/` is added to the end of the system prompt.
  *
  * `SYSTEM.md` (and each `APPEND_SYSTEM.md`) may use placeholders for facts
- * about the session; `{{instructions}}` is the `AGENTS.md` files. A session's
+ * about the session; `{{instructions}}` is the `AGENTS.md` files and
+ * `{{skills}}` the skills the model may use (skills.ts). A session's
  * texts are resolved once, when it starts (`sessionPrompts`), and their
  * sources written into its `session_start`.
  */
@@ -222,7 +224,7 @@ export function environmentOf(cwd: string, shell: string, now = new Date()): Env
 // ------------------------------------------------------------ placeholders
 
 /** The placeholders `SYSTEM.md` and `APPEND_SYSTEM.md` may use. */
-export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions"] as const;
+export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions", "skills"] as const;
 /** The placeholders a tool description (`tools/<name>.md`) may use: the environment facts, without the instructions. */
 export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch"] as const;
 /** The placeholders `HANDOFF-RULES.md` may use. */
@@ -288,6 +290,8 @@ export type SessionPrompts = {
   appendSystem: PromptText[];
   /** The instruction files `{{instructions}}` stood for, in order. */
   instructions: InstructionFile[];
+  /** Every skill found at start, in clash order; `{{skills}}` lists those not command-only. */
+  skills: Skill[];
   environment: Environment;
   /** Each tool's description file, by tool name, before its placeholders were filled. */
   tools: Record<string, PromptText>;
@@ -301,7 +305,7 @@ export type SessionPrompts = {
   sources: Record<string, string>;
   /** The project files used, as `session_start.projectFiles` lists them (`.quartermaster/prompts/SYSTEM.md`). */
   projectFiles: string[];
-  /** Warning lines about the files (unknown placeholders), for a client to show once. */
+  /** Warning lines about the files (unknown placeholders, skills skipped), for a client to show once. */
   notices: string[];
 };
 
@@ -311,6 +315,8 @@ export type SessionPromptOptions = {
   shell: string;
   /** The session's tool names, in order: each needs `tools/<name>.md`. */
   tools: readonly string[];
+  /** The skills found at start, when the caller has found them already (the runner does, for `read`); otherwise found here. */
+  skills?: FoundSkills;
   now?: Date;
 };
 
@@ -328,8 +334,9 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const appendSystem = appendSystemFiles(cwd);
   const instructions = findInstructionFiles(cwd);
   const environment = environmentOf(cwd, options.shell, options.now);
+  const found = options.skills ?? discoverSkills(cwd);
 
-  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions) };
+  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions), skills: skillsText(found.skills) };
   const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
   const systemPrompt = filled.join("\n\n");
   const toolDescriptions = Object.fromEntries(
@@ -341,12 +348,15 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const projectFiles = [
     ...used.filter((prompt) => prompt.layer === "project").map((prompt) => projectFileName("prompts", ...prompt.name.split("/"))),
     ...appendSystem.filter((prompt) => prompt.layer === "project").map(() => projectFileName("APPEND_SYSTEM.md")),
+    // The project's skills reach the system prompt too: listed, as every project file is (ADR-0012).
+    ...found.skills.filter((skill) => skill.layer === "project").map((skill) => relative(cwd, skill.path).split(sep).join("/")),
   ];
   const notices = [
     ...[system, ...appendSystem].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
     placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
     ...Object.values(tools).map((prompt) => placeholderNotice(prompt, TOOL_PLACEHOLDERS)),
+    ...found.notices,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { systemPrompt, system, appendSystem, instructions, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { systemPrompt, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

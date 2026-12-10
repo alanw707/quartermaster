@@ -19,6 +19,11 @@ export type ToolContext = {
   outputCap?: number;
   /** Whether the search tools skip what `.gitignore` files ignore. On unless turned off. `.git/` is always skipped. */
   gitignore?: boolean;
+  /**
+   * Folders outside the session's folder that `read` alone may read inside:
+   * each skill's folder (ticket 06). Fixed at start, as the tool set is.
+   */
+  readRoots?: readonly string[];
 };
 
 export function outputCapOf(context: ToolContext): number {
@@ -59,6 +64,24 @@ export function resolveInFolder(context: ToolContext, path: string): string {
     throw new Error(`${path} is outside the session's folder: it leads out through a link.`);
   }
   return full;
+}
+
+/**
+ * Resolve a path the model gave to `read`: inside the session's folder, as
+ * `resolveInFolder` does, or else inside one of `readRoots`, checked the
+ * same way (no `..` or link leading out of it). Throws the session folder's
+ * refusal when it is in neither.
+ */
+export function resolveForRead(context: ToolContext, path: string): string {
+  try {
+    return resolveInFolder(context, path);
+  } catch (refusal) {
+    const full = resolve(context.cwd, path);
+    for (const root of context.readRoots ?? []) {
+      if (inside(root, full) && inside(realOrNearest(resolve(root)), realOrNearest(full))) return full;
+    }
+    throw refusal;
+  }
 }
 
 /**
