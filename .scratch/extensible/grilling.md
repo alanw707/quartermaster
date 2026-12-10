@@ -168,3 +168,5 @@ The spec takes it as follows.
 
   Together they are what "not losing context" means.
 - **Why these defaults move:** they follow directly from the stated goal and are flagged to the developer in the hand-back for a veto.
+
+**Confirmed (2026-12-09):** the developer kept the new Handoff defaults (`handoff.contextShare` 0.4, `handoff.autoContinue` true, `handoff.autoContinueLimit` 10).
