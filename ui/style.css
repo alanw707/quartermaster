@@ -95,3 +95,11 @@ caption { text-align: left; color: var(--muted, inherit); font-size: 0.9em; }
 .item.user.quartermaster { border-color: #64748b; }
 #handoff-panel textarea { width: 100%; max-width: 60rem; }
 #handoff-panel .field:has(textarea) label { display: block; }
+
+/* The composer's completion menus (ticket 10). */
+#composer textarea { width: 100%; max-width: 60rem; }
+#composer .field:has(textarea) label { display: block; }
+#completions { list-style: none; margin: 0; padding: 0.2rem 0; max-width: 60rem; max-height: 14rem; overflow-y: auto; border: 1px solid #bbb; border-radius: 4px; background: Canvas; }
+#completions li { padding: 0.15rem 0.5rem; cursor: pointer; font-family: ui-monospace, monospace; }
+#completions li[aria-selected="true"] { background: Highlight; color: HighlightText; }
+#completions .detail { opacity: 0.75; font-family: system-ui, sans-serif; }

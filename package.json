@@ -9,7 +9,7 @@
   "scripts": {
     "qm": "bun run src/cli.ts",
     "test": "bun test",
-    "test:ui": "bun test test/ui.test.ts test/ui-layout.test.ts",
+    "test:ui": "bun test test/ui.test.ts test/ui-layout.test.ts test/ui-composer.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "build": "bun run scripts/build.ts",
     "build:app": "bun run scripts/build-app.ts",

@@ -14,6 +14,7 @@
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
 import { messageOf } from "../format.ts";
+import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
 
@@ -48,6 +49,13 @@ export class LiveSession {
   readonly continuedIn = signal<string | undefined>(undefined);
   /** The message being written. */
   readonly draft = signal("");
+  /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
+  readonly history: Signal<string[]>;
+  /** Which of `history` the composer shows while ↑ walks back through it; undefined when not walking. */
+  readonly historyAt = signal<number | undefined>(undefined);
+  /** The slash commands the core offers this session, once loaded (`loadCommands`). */
+  readonly commands = signal<SlashCommand[]>([]);
+  private commandsLoad: Promise<void> | undefined;
   /** The last problem to tell (a failed request, a lost stream), if any. */
   readonly problem = signal<string | undefined>(undefined);
 
@@ -63,6 +71,12 @@ export class LiveSession {
   ) {
     this.session = body.session;
     this.entries = signal(body.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item })));
+    // The developer's own messages so far; not those Quartermaster wrote in their place.
+    this.history = signal(
+      body.exchange
+        .filter((item: any) => item.kind === "user" && item.requestedBy === undefined && typeof item.text === "string")
+        .map((item: any) => item.text as string),
+    );
   }
 
   /**
@@ -209,6 +223,79 @@ export class LiveSession {
     }
   }
 
+  /** The slash commands this session offers, loaded once from the core (`GET /api/sessions/:id/commands`). */
+  loadCommands(): Promise<void> {
+    this.commandsLoad ??= api(`${this.base}/commands`).then(
+      (body) => void (this.commands.value = body.commands),
+      (error) => {
+        this.commandsLoad = undefined;
+        this.say(error);
+      },
+    );
+    return this.commandsLoad;
+  }
+
+  /** Up to 50 paths in the session's folder matching `prefix`, for `@` completion (`GET /api/sessions/:id/files`). */
+  async files(prefix: string, signal?: AbortSignal): Promise<string[]> {
+    return (await api(`${this.base}/files?prefix=${encodeURIComponent(prefix)}`, { signal })).files;
+  }
+
+  /** A message or command sent: the newest in `history`, and any walk back through it ends. */
+  private remember(text: string): void {
+    this.history.value = [...this.history.value, text];
+    this.historyAt.value = undefined;
+  }
+
+  /**
+   * What Enter (or Send) does with the draft: a slash command the core offers
+   * is run; `/word` naming none is refused and kept in the composer; anything
+   * else is sent as a message. While a turn runs nothing goes, except a
+   * command that may run meanwhile (`/end`): the draft waits.
+   */
+  async submit(): Promise<void> {
+    const text = this.draft.value.trim();
+    if (!text) return;
+    const typed = commandIn(text);
+    if (typed) {
+      await this.loadCommands();
+      const command = this.commands.value.find((c) => c.name === typed.name);
+      if (!command) {
+        const offered = this.commands.value.map((c) => `/${c.name}`).join(", ");
+        this.problem.value = `/${typed.name} is not a command here${offered ? `; there are ${offered}` : ""}.`;
+        return;
+      }
+      if (this.busy.value && !command.whileBusy) return;
+      return this.runCommand(command, typed.argument);
+    }
+    if (this.busy.value) return;
+    return this.send();
+  }
+
+  /**
+   * Run a slash command (`POST /api/sessions/:id/commands/:name`). One that
+   * starts a turn shows it running at once, as Hand off does, and stops
+   * showing it if the core refuses.
+   */
+  async runCommand(command: SlashCommand, argument?: string): Promise<void> {
+    const text = this.draft.value.trim();
+    batch(() => {
+      this.problem.value = undefined;
+      if (command.startsTurn) this.busy.value = true;
+    });
+    try {
+      await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
+      batch(() => {
+        this.remember(text);
+        this.draft.value = "";
+      });
+    } catch (error) {
+      batch(() => {
+        if (command.startsTurn) this.busy.value = false;
+        this.say(error);
+      });
+    }
+  }
+
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
   async send(): Promise<void> {
     const text = this.draft.value.trim();
@@ -222,7 +309,10 @@ export class LiveSession {
     });
     try {
       await post(`${this.base}/messages`, { text });
-      this.draft.value = "";
+      batch(() => {
+        this.remember(text);
+        this.draft.value = "";
+      });
     } catch (error) {
       batch(() => {
         this.remove((entry) => entry === mine);
