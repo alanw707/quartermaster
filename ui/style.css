@@ -346,3 +346,14 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .toast.error { border-color: var(--bad); background: var(--bad-bg); }
 .dialog-item.warning { color: var(--warn); }
 .dialog-item.error { color: var(--bad); }
+/* The drawer's Proposals tab (milestone five, ticket 10): one card per Improvement Proposal, its diff, and its decision. */
+.proposals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.proposal { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-3); background: var(--bg); }
+.proposal-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); font-size: var(--text-sm); }
+.proposal-head strong { font-family: var(--font-mono); font-weight: 600; overflow-wrap: anywhere; }
+.proposal-head .counts { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+.proposal .facts { overflow-wrap: anywhere; margin: var(--s-1) 0; }
+.proposal textarea { width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); }
+.proposal-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
+.proposal-actions button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.proposal-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }

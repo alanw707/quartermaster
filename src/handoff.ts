@@ -44,7 +44,16 @@ export function promptRef(prompt: Pick<PromptText, "source" | "text">): { source
  * developer's place: the Handoff drafting instruction, with its source and
  * hash. Recorded only; never sent to the provider.
  */
-export type WrittenByQuartermaster = { writtenBy: "quartermaster"; purpose: "handoff"; instruction: { source: string; hash: string } };
+export type WrittenByQuartermaster = {
+  writtenBy: "quartermaster";
+  purpose: "handoff";
+  instruction: { source: string; hash: string };
+  /**
+   * What extensions added to the instruction (ticket 10: the retrospective's `RETRO.md`), in order,
+   * each after a blank line: the extension, and the prompt file its text came from.
+   */
+  added?: { by: string; prompt?: { name: string; source: string; hash: string } }[];
+};
 
 /** The instruction a recorded event (`user_message` or `handoff`) names, old records' version included; undefined when none. */
 export function instructionOf(event: SessionEvent): InstructionRef | undefined {
@@ -110,17 +119,29 @@ export async function requestHandoff(session: Session): Promise<HandoffRequest> 
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be drafted`);
   // The instruction the session started with, not the file as it is now (ADR-0012).
   const instruction = session.handoffPrompts.handoff;
-  const marker: WrittenByQuartermaster = { writtenBy: "quartermaster", purpose: "handoff", instruction: promptRef(instruction) };
-  const ok = await session.turn(instruction.text, marker);
+  // Extensions ending with the session add to the one drafting turn (ticket 10: the retrospective's
+  // proposals are drafted with the Handoff), and the messages they sent go first in it.
+  const { before, added } = await session.handoffEnding();
+  const marker: WrittenByQuartermaster = {
+    writtenBy: "quartermaster",
+    purpose: "handoff",
+    instruction: promptRef(instruction),
+    ...(added.length > 0 ? { added: added.map(({ by, prompt }) => ({ by, ...(prompt ? { prompt } : {}) })) } : {}),
+  };
+  const text = [instruction.text, ...added.map((each) => each.turn)].join("\n\n");
+  const ok = await session.draft([...before, { text, fields: marker }], marker);
   if (session.lastTurnInterrupted) return { ok: false, reason: "interrupted" };
   if (!ok) {
     const failure = draftingFailure(readEvents(session.record.path));
     if (failure.contextLimit) return { ok: true, handoff: buildHandoffByRules(session) };
     return { ok: false, reason: "failed", error: failure.error };
   }
-  const text = session.lastReply()?.trim();
-  if (!text) return { ok: false, reason: "no_text" };
-  return { ok: true, handoff: endWithHandoff(session, text, "model") };
+  // The reply is split: each extension that added to the instruction takes its part, in order; the rest is the Handoff.
+  let reply = session.lastReply() ?? "";
+  for (const { by, reply: take } of added) if (take) reply = session.replyTo(by, take, reply);
+  const handoffText = reply.trim();
+  if (!handoffText) return { ok: false, reason: "no_text" };
+  return { ok: true, handoff: endWithHandoff(session, handoffText, "model") };
 }
 
 /**

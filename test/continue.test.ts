@@ -118,8 +118,8 @@ for (const [name, setUp] of Object.entries(WIRES)) {
     const events = box.records()[0]!;
     const types = events.map((e) => e.type);
     const resumed = types.indexOf("session_resumed");
-    // The extensions loaded for the continuation are recorded with it (none here).
-    expect((events[resumed] as any).extensions).toEqual([]);
+    // The extensions loaded for the continuation are recorded with it (here only the built-in retrospective, ticket 10).
+    expect((events[resumed] as any).extensions).toEqual([{ name: "retro", path: "builtin:retro", layer: "builtin", sha256: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) }]);
     expect(resumed).toBeGreaterThan(0);
     // `session_resumed` follows the last `session_end`, and the continued session ends again.
     expect(types[resumed - 1]).toBe("session_end");

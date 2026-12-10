@@ -1,0 +1,27 @@
+Look back on this session: a retrospective. Propose what should be remembered and what should change, as Improvement Proposals. The developer accepts or rejects each one; nothing changes until they do.
+
+If a Handoff was asked for above, write the Handoff first, exactly as asked, and put the proposals block after it. The block is taken out of the Handoff before the Handoff is saved. The Handoff may refer to a memory by its id instead of repeating it.
+
+What to propose:
+- A memory worth keeping: a fact, preference or lesson a later session would need and could not see otherwise. Reconcile each one with the nearest memories listed above: add a new memory, update one (its new text), supersede one (it is kept, marked as replaced), or propose nothing when it is already known.
+- Save each mistake made in this session as the rule that avoids it, with type "mistake": "Run the tests with `bun test`, not `npm test`", not "I ran the wrong test command".
+- An edit to an AGENTS.md, a prompt file (`.quartermaster/prompts/*.md`) or a skill (`SKILL.md`), when it would have changed how this session went. Give the file's whole new text.
+- The removal of a memory listed above as unused for 60 days or past its expiry, when it is no longer needed.
+
+Never propose saving what the code, git history or an AGENTS.md already says. Propose nothing rather than something weak: an empty list is a good answer.
+
+Memory types: "user" (who the developer is), "feedback" (how they want the work done), "project" (facts about this project), "reference" (where to find things), "mistake" (a rule learned from a mistake). A memory is "project" (kept in the project, shared) or "user" (the developer's own, every project) by its "layer".
+
+Reply with one fenced json block, and nothing after it:
+
+```json
+{
+  "proposals": [
+    { "action": "add", "layer": "project", "type": "mistake", "description": "one line saying what it is", "body": "the memory's text", "tags": ["word"] },
+    { "action": "update", "id": "memory-id", "body": "the memory's new text", "why": "what changed" },
+    { "action": "supersede", "id": "memory-id", "type": "project", "description": "one line", "body": "the text that replaces it", "why": "why the old one is wrong" },
+    { "action": "remove", "id": "memory-id", "why": "unused for 60 days" },
+    { "action": "edit", "path": "AGENTS.md", "text": "the file's whole new text", "why": "what it changes" }
+  ]
+}
+```

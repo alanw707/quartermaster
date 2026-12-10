@@ -1,4 +1,19 @@
 import type { EndReason } from "./events.ts";
+import type { Proposal, ProposalDraft } from "./proposals.ts";
+
+/** A prompt file a message was made from (ADR-0012): recorded with the message as `prompt`. */
+export type PromptRef = { name: string; source: string; hash: string };
+
+/**
+ * What a `session_ending` handler may return (ticket 10 adds `prompt` and `reply`):
+ *   turn    the prompt of one more turn;
+ *   prompt  the prompt file `turn` was made from, recorded with it;
+ *   reply   called with that turn's reply once it is recorded. When the session ends by
+ *           Handoff (`reason: "handoff"`), `turn` is added to the Handoff's drafting
+ *           instruction instead of running a turn of its own, and `reply` is given the
+ *           drafting reply and returns what is left of it for the Handoff (its own part taken out).
+ */
+export type EndingTurn = { turn: string; prompt?: PromptRef; reply?: (text: string) => string | void };
 
 /**
  * Extension events and messages (milestone five, ticket 03; ADR-0013).
@@ -53,7 +68,7 @@ export type ExtensionEventMap = {
   turn_end: { payload: { turn: number; ok: boolean; interrupted: boolean }; result: { message: string } | void };
   tool_call: { payload: SeenToolCall; result: { block: true; reason?: string } | void };
   tool_result: { payload: SeenToolCall & { content: ResultContent[]; isError: boolean }; result: { content?: ResultContent[]; isError?: boolean } | void };
-  session_ending: { payload: { reason: EndReason }; result: { turn: string } | void };
+  session_ending: { payload: { reason: EndReason }; result: EndingTurn | void };
 };
 
 export type ExtensionHandler<E extends ExtensionEventName> = (
@@ -70,7 +85,13 @@ export type ExtensionHandler<E extends ExtensionEventName> = (
 export type DeliverAs = "steer" | "followUp" | "nextTurn";
 export const DELIVER_AS: readonly DeliverAs[] = ["steer", "followUp", "nextTurn"];
 
-export type SendOptions = { deliverAs?: DeliverAs; triggerTurn?: boolean };
+/** `prompt`: the prompt file the text was made from, recorded with the message (ticket 10). */
+export type SendOptions = { deliverAs?: DeliverAs; triggerTurn?: boolean; prompt?: PromptRef };
+
+const isPromptRef = (value: unknown): value is PromptRef =>
+  typeof value === "object" &&
+  value !== null &&
+  ["name", "source", "hash"].every((key) => typeof (value as Record<string, unknown>)[key] === "string");
 
 /** What an extension's factory is given for events and messages: part of `ExtensionApi`. */
 export type ExtensionEventsApi = {
@@ -81,6 +102,12 @@ export type ExtensionEventsApi = {
    * session has started.
    */
   sendMessage(text: string, options?: SendOptions): void;
+  /**
+   * Record Improvement Proposals (ticket 10) in the session's record, as
+   * `improvement_proposal` events by this extension; with `retro.autoApply`,
+   * each is accepted as it is recorded. Returns them as recorded.
+   */
+  propose(drafts: readonly ProposalDraft[]): Proposal[];
 };
 
 /** How the events reach the running session. */
@@ -89,6 +116,8 @@ export type EventHost = {
   warn(by: string, event: ExtensionEventName, problem: string): void;
   /** An extension's `sendMessage`. */
   send(by: string, text: string, options: SendOptions): void;
+  /** An extension's `propose`. */
+  propose(by: string, drafts: readonly ProposalDraft[]): Proposal[];
 };
 
 type Registered = { by: string; event: ExtensionEventName; handler: (payload: unknown) => unknown };
@@ -127,7 +156,11 @@ function misfit(event: ExtensionEventName, result: unknown): string | undefined 
       case "tool_result":
         return (result.content === undefined || isContent(result.content)) && (result.isError === undefined || typeof result.isError === "boolean");
       case "session_ending":
-        return typeof result.turn === "string";
+        return (
+          typeof result.turn === "string" &&
+          (result.prompt === undefined || isPromptRef(result.prompt)) &&
+          (result.reply === undefined || typeof result.reply === "function")
+        );
       default:
         // A notification takes nothing back; whatever comes back is let go.
         return true;
@@ -171,7 +204,15 @@ export class ExtensionEvents {
         if (options.deliverAs !== undefined && !DELIVER_AS.includes(options.deliverAs)) {
           throw new Error(`the extension "${by}" sent a message to be delivered as "${String(options.deliverAs)}"; one of ${DELIVER_AS.join(", ")}`);
         }
+        if (options.prompt !== undefined && !isPromptRef(options.prompt)) {
+          throw new Error(`the extension "${by}" sent a message whose prompt is not { name, source, hash }`);
+        }
         this.host.send(by, text, options);
+      },
+      propose: (drafts) => {
+        if (!this.host) throw new Error(`the extension "${by}" proposed before the session started`);
+        if (!Array.isArray(drafts)) throw new Error(`the extension "${by}" proposed something that is not a list of proposals`);
+        return this.host.propose(by, drafts);
       },
     };
   }

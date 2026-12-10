@@ -27,7 +27,8 @@ export type HandoffSettings = {
   autoContinueLimit: number;
 };
 
-export const DEFAULT_HANDOFF_SETTINGS: HandoffSettings = { contextShare: 0.8, autoContinue: false, autoContinueLimit: 3 };
+/** The smart zone (milestone five; ADR-0002, amended): hand off at 40% of the context window and carry on, up to ten in a row. */
+export const DEFAULT_HANDOFF_SETTINGS: HandoffSettings = { contextShare: 0.4, autoContinue: true, autoContinueLimit: 10 };
 
 /** Why the runner asks for a Handoff on its own: the turn that reached the share, and the figures. */
 export type HandoffTrigger = {

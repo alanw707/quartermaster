@@ -45,14 +45,14 @@ const send = (path: string, method: string, body: unknown) =>
 const setting = (view: any, key: string) => view.settings.find((s: any) => s.key === key);
 
 test("the config read gives every setting's value in effect and its source, read afresh each time", async () => {
-  write(userConfig(), JSON.stringify({ shell: "powershell", handoff: { autoContinue: true } }));
+  write(userConfig(), JSON.stringify({ shell: "powershell", handoff: { autoContinue: false } }));
   write(projectConfig(), JSON.stringify({ handoff: { autoContinueLimit: 5 }, tools: { ls: false } }));
   core = await serve(box);
 
   const userOnly = await core.json("/api/config");
   expect(userOnly.files.project).toBeUndefined();
   expect(setting(userOnly, "tools.ls")).toMatchObject({ value: true, source: "default" });
-  expect(setting(userOnly, "handoff.autoContinue")).toMatchObject({ value: true, source: "user", layers: { default: false, user: true } });
+  expect(setting(userOnly, "handoff.autoContinue")).toMatchObject({ value: false, source: "user", layers: { default: true, user: false } });
 
   const view = await core.json(`/api/config${q(box.work)}`);
   expect(view.files).toEqual({ user: userConfig(), project: projectConfig() });
@@ -86,12 +86,12 @@ test("a write sets one key at one layer, keeps the file's other keys in 2-space 
   core = await serve(box);
 
   // The user's file: the new key goes in a new section, the rest kept in their order, unknown ones too.
-  let response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", value: true });
+  let response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", value: false });
   expect(response.status).toBe(200);
   expect(readFileSync(userConfig(), "utf8")).toBe(
-    JSON.stringify({ zebra: 1, handoff: { contextShare: 0.7, autoContinue: true }, model: "m1" }, null, 2) + "\n",
+    JSON.stringify({ zebra: 1, handoff: { contextShare: 0.7, autoContinue: false }, model: "m1" }, null, 2) + "\n",
   );
-  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: true, source: "user" });
+  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: false, source: "user" });
 
   // The project's file is made, with its folder.
   expect(existsSync(projectConfig())).toBe(false);
@@ -118,7 +118,7 @@ test("a write sets one key at one layer, keeps the file's other keys in 2-space 
   response = await send("/api/config", "POST", { key: "handoff.contextShare", layer: "user", clear: true });
   response = await send("/api/config", "POST", { key: "handoff.autoContinue", layer: "user", clear: true });
   expect(readFileSync(userConfig(), "utf8")).toBe(JSON.stringify({ zebra: 1, model: "m1" }, null, 2) + "\n");
-  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: false, source: "default" });
+  expect(setting(await response.json(), "handoff.autoContinue")).toMatchObject({ value: true, source: "default" });
   // Clearing what is not there changes nothing.
   expect((await send("/api/config", "POST", { key: "provider", layer: "user", clear: true })).status).toBe(200);
   expect(readFileSync(userConfig(), "utf8")).toBe(JSON.stringify({ zebra: 1, model: "m1" }, null, 2) + "\n");

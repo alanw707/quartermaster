@@ -60,6 +60,8 @@ test("extensions load from the user's folder then the project's; a project's rep
 
   const recorded = start(box.records()[0]!);
   expect(recorded.extensions).toEqual([
+    // The built-in retrospective (ticket 10) loads first, as built-ins do.
+    { name: "retro", path: "builtin:retro", layer: "builtin", sha256: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) },
     { name: "folder", path: join(userFolder(), "folder", "index.ts"), layer: "user", sha256: sha256(join(userFolder(), "folder", "index.ts")) },
     { name: "greet", path: join(userFolder(), "greet.ts"), layer: "user", sha256: sha256(join(userFolder(), "greet.ts")) },
     { name: "later", path: join(userFolder(), "later.js"), layer: "user", sha256: sha256(join(userFolder(), "later.js")) },
@@ -68,7 +70,7 @@ test("extensions load from the user's folder then the project's; a project's rep
   // A project's extension is a project file, listed beside the others.
   expect(recorded.projectFiles).toEqual([".quartermaster/extensions/shared.ts"]);
   // The header lists them.
-  expect(result.stderr).toContain("Extensions: folder (user), greet (user), later (user), shared (project)");
+  expect(result.stderr).toContain("Extensions: retro (builtin), folder (user), greet (user), later (user), shared (project)");
 
   // Their tools, the async factory's included, sit behind the lookup (ticket 02), which names each extension.
   const tools = fake.requests[0]!.json.tools.map((t: any) => t.name);
@@ -131,6 +133,7 @@ test("an extension command is listed and run by the composer's routes", async ()
   // The session header's data names the extensions, from `session_start`.
   const { start: facts } = (await (await core.api(`/api/sessions/${id}`)).json()) as any;
   expect(facts.extensions).toEqual([
+    { name: "retro", layer: "builtin" },
     { name: "folder", layer: "user" },
     { name: "greet", layer: "user" },
     { name: "later", layer: "user" },
@@ -138,7 +141,7 @@ test("an extension command is listed and run by the composer's routes", async ()
   ]);
 
   const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "folder", "hello", "shared"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "retro", "folder", "hello", "shared"]);
   expect(commands.find((c: any) => c.name === "hello")).toEqual({
     name: "hello",
     description: "Say hello (the greet extension)",
@@ -164,7 +167,7 @@ test("extensions.off leaves an extension out: not loaded, not listed, its tool a
   const result = await box.run(RUN, "/hello Ada\n", env);
   expect(result.code).toBe(0);
   const recorded = start(box.records()[0]!);
-  expect(recorded.extensions.map((e: any) => e.name)).toEqual(["folder", "later", "shared"]);
+  expect(recorded.extensions.map((e: any) => e.name)).toEqual(["retro", "folder", "later", "shared"]);
   expect(recorded.tools.map((t: any) => t.name)).not.toContain("greet");
   expect(result.stderr).not.toContain("greet");
   // `/hello` is no command now: the line goes to the model as a message.
@@ -174,7 +177,8 @@ test("extensions.off leaves an extension out: not loaded, not listed, its tool a
 test("the built-in example extension is off by default and listed as builtin when a config turns it on", async () => {
   fake.script({ chunks: ["Hi."] }, { chunks: ["Hi."] });
   await box.run(RUN, "hi\n", env);
-  expect(start(box.records()[0]!).extensions).toEqual([]);
+  // Only the built-in retrospective (ticket 10), which is on by default.
+  expect(start(box.records()[0]!).extensions).toEqual([{ name: "retro", path: "builtin:retro", layer: "builtin", sha256: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) }]);
 
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
   writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ extensions: { off: [] } }));
@@ -182,8 +186,11 @@ test("the built-in example extension is off by default and listed as builtin whe
   expect(result.code).toBe(0);
   // Two sessions started in the same second sort by a random suffix: find the second by what it loaded.
   const starts = box.records().map(start);
-  expect(starts.map((s: any) => s.extensions.length).sort()).toEqual([0, 1]);
-  const [example] = starts.find((s: any) => s.extensions.length === 1).extensions;
+  expect(starts.map((s: any) => s.extensions.length).sort()).toEqual([1, 2]);
+  const loaded = starts.find((s: any) => s.extensions.length === 2).extensions;
+  // The built-ins load in their listed order: the example, then the retrospective (ticket 10).
+  expect(loaded.map((e: any) => e.name)).toEqual(["example", "retro"]);
+  const [example] = loaded;
   expect(example).toMatchObject({ name: "example", path: "builtin:example", layer: "builtin" });
   expect(example.sha256).toMatch(/^sha256:[0-9a-f]{64}$/);
   expect(result.stdout).toContain("runs claude-sonnet-4-5");

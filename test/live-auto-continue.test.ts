@@ -82,6 +82,8 @@ test("with no hook, qm serve's own: handoff.autoContinue starts the new session,
 });
 
 test("with no hook and handoff.autoContinue off, an automatic Handoff waits for the developer", async () => {
+  // Off explicitly: it is on by default since milestone five (ticket 10).
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ handoff: { contextShare: 0.5, autoContinue: false } }));
   const { events } = await triggered();
   expect(events.some((e) => e.type === "handoff_started" || e.type === "auto_continue_stopped")).toBe(false);
   expect(box.recordFiles()).toHaveLength(1);

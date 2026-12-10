@@ -111,7 +111,7 @@ test("the slash commands come from one list the core serves", async () => {
   const response = await core!.api(`/api/sessions/${id}/commands`);
   expect(response.status).toBe(200);
   const { commands } = (await response.json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "retro"]);
   for (const command of commands) {
     expect(typeof command.description).toBe("string");
     expect(typeof command.startsTurn).toBe("boolean");

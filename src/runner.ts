@@ -16,7 +16,8 @@ import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
 import type { EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
-import type { DeliverAs, ExtensionEventName, SendOptions } from "./extension-events.ts";
+import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
+import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
@@ -186,7 +187,9 @@ export class Session {
    * Messages extensions sent for the next turn (`nextTurn`, or a steer or follow-up with no turn
    * to take it; ticket 03), oldest first: sent before the developer's next message, and recorded then.
    */
-  private readonly waiting: { by: string; text: string }[] = [];
+  private readonly waiting: { by: string; text: string; prompt?: PromptRef }[] = [];
+  /** Improvement Proposals recorded in this session so far (ticket 10), for the next one's id. */
+  private proposalCount = 0;
   /** Whether an extension's `triggerTurn` has asked the client to start a turn that has not started yet. */
   private turnAsked = false;
   /** The extensions that changed each tool result (`tool_result` handlers), by call id, for its `tool_result` event. */
@@ -361,6 +364,7 @@ export class Session {
       this.meter.carryOn(recorded.turns);
       this.turns = recorded.turns.length;
       this.autoContinueCount = recorded.autoContinueCount;
+      this.proposalCount = earlier.filter((event) => event.type === "improvement_proposal").length;
       // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
       // its instruction's source and hash, and a rule-built Handoff its template's. The extensions are:
       // they are loaded afresh for the continuation, so their code may differ from `session_start`'s (ADR-0013).
@@ -411,6 +415,7 @@ export class Session {
     options.extensions.events.attach({
       warn: (by, event, problem) => this.extensionWarning(by, event, problem),
       send: (by, text, sendOptions) => this.sendMessage(by, text, sendOptions),
+      propose: (by, drafts) => this.propose(by, drafts),
     });
     if (options.startedFrom && !earlier) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
@@ -541,7 +546,9 @@ export class Session {
 
   /** The messages extensions sent for the next turn, taken: each recorded `by` its extension, delivered `nextTurn`. */
   private takeWaiting(): { text: string; fields: Record<string, unknown> }[] {
-    return this.waiting.splice(0).map(({ by, text }) => ({ text, fields: { by, delivery: "nextTurn" satisfies DeliverAs } }));
+    return this.waiting
+      .splice(0)
+      .map(({ by, text, prompt }) => ({ text, fields: { by, delivery: "nextTurn" satisfies DeliverAs, ...(prompt ? { prompt } : {}) } }));
   }
 
   /**
@@ -748,7 +755,7 @@ export class Session {
       this.queue.add(text, deliverAs, by);
       return;
     }
-    this.waiting.push({ by, text });
+    this.waiting.push({ by, text, ...(options.prompt ? { prompt: options.prompt } : {}) });
     this.emit({ type: "message_waiting", by, text });
     if (options.triggerTurn && !this.current && !this.turnAsked) {
       this.turnAsked = true;
@@ -772,15 +779,80 @@ export class Session {
   /**
    * Before the session ends (ticket 03): each extension whose `session_ending` handler asks for it gets
    * one more turn, sending the prompt it gave, recorded `by` it. A client calls this before `end`,
-   * when the developer ends the session (not for a Handoff, nor an interrupt).
+   * when the developer ends the session (not for an interrupt). A Handoff calls `handoffEnding` instead (ticket 10).
+   * A handler's `reply` is given its turn's reply once recorded.
    */
   async ending(reason: EndReason): Promise<void> {
     if (this.ended || !this.extensions.events.handles("session_ending")) return;
     for (const { by, result } of await this.extensions.events.run("session_ending", () => ({ reason }))) {
       if (this.ended) return;
-      this.waiting.push({ by, text: result.turn });
-      await this.run(this.takeWaiting());
+      this.waiting.push({ by, text: result.turn, ...(result.prompt ? { prompt: result.prompt } : {}) });
+      const ok = await this.run(this.takeWaiting());
+      // Its reply goes back to the extension (ticket 10), once recorded; not after a failure or Ctrl+C.
+      if (ok && !this.interruptedLast && result.reply) this.replyTo(by, result.reply, this.lastReply() ?? "");
     }
+  }
+
+  /**
+   * Before a Handoff is drafted (ticket 10): each extension whose `session_ending` handler, told
+   * `reason: "handoff"`, asks for a turn adds its prompt to the drafting instruction instead. Returns
+   * the messages those handlers sent meanwhile (sent first in the drafting turn, recorded `by` them),
+   * and what each added. Messages sent earlier for the next turn are left waiting: a Handoff drops them.
+   */
+  async handoffEnding(): Promise<{ before: { text: string; fields: Record<string, unknown> }[]; added: (EndingTurn & { by: string })[] }> {
+    if (this.ended || !this.extensions.events.handles("session_ending")) return { before: [], added: [] };
+    const already = this.waiting.length;
+    const results = await this.extensions.events.run("session_ending", () => ({ reason: "handoff" }));
+    const sent = this.waiting.splice(already);
+    return {
+      before: sent.map(({ by, text, prompt }) => ({ text, fields: { by, delivery: "nextTurn" satisfies DeliverAs, ...(prompt ? { prompt } : {}) } })),
+      added: results.map(({ by, result }) => ({ by, ...result })),
+    };
+  }
+
+  /** A Handoff's drafting turn (handoff.ts): `prompts` are sent in order, the last carrying the marker. */
+  draft(prompts: { text: string; fields: Record<string, unknown> }[], marker: WrittenByQuartermaster): Promise<boolean> {
+    return this.run(prompts, marker);
+  }
+
+  /** Hand an extension the reply to its turn; what it returns, when text, is what is left (a Handoff's part). One that throws is a warning. */
+  replyTo(by: string, reply: (text: string) => string | void, text: string): string {
+    try {
+      const rest = reply(text);
+      return typeof rest === "string" ? rest : text;
+    } catch (error) {
+      this.extensionWarning(by, "session_ending", `threw when given its turn's reply: ${error instanceof Error ? error.message : String(error)}`);
+      return text;
+    }
+  }
+
+  /**
+   * Record an extension's Improvement Proposals (ticket 10), each as an `improvement_proposal`
+   * `by` it, numbered `p1`, `p2`, ... in the session. With `retro.autoApply`, each is accepted at
+   * once: its file written and a `proposal_decision` `by: "autoApply"` recorded; one that cannot be
+   * applied is left waiting, with a warning.
+   */
+  private propose(by: string, drafts: readonly ProposalDraft[]): Proposal[] {
+    if (this.ended) throw new Error(`the extension "${by}" proposed after the session ended`);
+    const recorded = drafts.map((draft) => {
+      const proposal: Proposal = { id: `p${++this.proposalCount}`, by, ...draft };
+      this.record.append("improvement_proposal", proposal);
+      return proposal;
+    });
+    if (this.settings.settings.retro.autoApply && recorded.length > 0) {
+      for (const proposal of recorded) {
+        try {
+          const written = applyProposal(proposal);
+          this.record.append("proposal_decision", decisionFields(proposal, "accepted", "autoApply", undefined, written));
+        } catch (error) {
+          const warning = { kind: "extension" as const, by, text: `qm: proposal ${proposal.id} could not be applied (retro.autoApply): ${(error as Error).message}` };
+          this.record.append("warning", warning);
+          this.emit({ type: "warning", warning });
+        }
+      }
+      refreshIndex(this.cwd);
+    }
+    return recorded;
   }
 
   /**

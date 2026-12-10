@@ -54,7 +54,15 @@ export type Settings = {
   memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
   extensions: { off: string[] };
+  /**
+   * The retrospective (ticket 10). `auto`: `"end"` runs it when a session of `minTurns` or more turns
+   * ends by `/end` or by Handoff; `"off"` runs it only on `/retro`. `autoApply`: accept every Improvement
+   * Proposal as it is recorded.
+   */
+  retro: RetroSettings;
 };
+
+export type RetroSettings = { auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: null,
@@ -69,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
+  retro: { auto: "end", minTurns: 5, autoApply: false },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -124,6 +133,11 @@ const SCHEMA = {
   },
   extensions: {
     off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
+  },
+  retro: {
+    auto: (v) => (v === "end" || v === "off" ? undefined : 'is not "end" or "off"'),
+    minTurns: positiveInteger,
+    autoApply: boolean,
   },
 } satisfies Schema;
 

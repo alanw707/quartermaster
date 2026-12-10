@@ -203,7 +203,7 @@ test("the composer offers every skill as a command with its argument hint, built
   const { id } = (await created.json()) as any;
 
   const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "review", "deploy", "commit", "explain"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "retro", "review", "deploy", "commit", "explain"]);
   expect(commands.find((c: any) => c.name === "review")).toEqual({
     name: "review",
     description: "Review a change for bugs",
