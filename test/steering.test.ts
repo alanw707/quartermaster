@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { setCredential } from "../src/credentials.ts";
 import type { RunnerEvent } from "../src/events.ts";
 import { connect } from "../src/gateway.ts";
-import { readEvents } from "../src/record.ts";
+import { noExtensions } from "../src/extensions.ts";
+import { newSessionId, readEvents } from "../src/record.ts";
 import { Session } from "../src/runner.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 
@@ -44,6 +45,7 @@ async function session() {
   const s = new Session({
     connection: await connect("anthropic", "claude-sonnet-4-5"),
     cwd: root,
+    extensions: noExtensions(newSessionId()),
     onEvent: (event) => events.push(event),
     readAnswer: (signal) =>
       new Promise((resolve) => {

@@ -118,12 +118,14 @@ for (const [name, setUp] of Object.entries(WIRES)) {
     const events = box.records()[0]!;
     const types = events.map((e) => e.type);
     const resumed = types.indexOf("session_resumed");
+    // The extensions loaded for the continuation are recorded with it (none here).
+    expect((events[resumed] as any).extensions).toEqual([]);
     expect(resumed).toBeGreaterThan(0);
     // `session_resumed` follows the last `session_end`, and the continued session ends again.
     expect(types[resumed - 1]).toBe("session_end");
     expect(types.at(-1)).toBe("session_end");
     expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i));
-    expect(Object.keys(events[resumed]!).sort()).toEqual(["seq", "time", "type"]);
+    expect(Object.keys(events[resumed]!).sort()).toEqual(["extensions", "seq", "time", "type"]);
 
     // Every request on both sides of the break rebuilds and verifies.
     expectAllVerify(events);
