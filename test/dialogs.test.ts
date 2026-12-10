@@ -189,7 +189,7 @@ test("a dialog open when the session ends answers undefined, recorded before ses
 }, 30_000);
 
 test("a tool's dialog during a turn: qm run asks it, and the answer reaches the model in the tool result", async () => {
-  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "check", input: {} } }, { chunks: ["Done."] });
+  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "use_tool", input: { name: "check", arguments: {} } } }, { chunks: ["Done."] });
   const result = await box.run(RUN, "check\ny\n", env);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain("[ask] Carry on?");
@@ -205,7 +205,7 @@ test("a tool's dialog during a turn: qm run asks it, and the answer reaches the 
 }, 30_000);
 
 test("ending a session while a tool's dialog waits answers it undefined, and the turn ends", async () => {
-  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "check", input: {} } }, { chunks: ["Done."] });
+  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "use_tool", input: { name: "check", arguments: {} } } }, { chunks: ["Done."] });
   const id = await startSession();
   const events = await stream(id);
   await events.until((e) => e.type === "stream_opened");
@@ -240,7 +240,7 @@ test("the Exchange shows each recorded dialog: who asked, what, and the answer",
 });
 
 test("qm run with steering on: a line typed while a tool's dialog waits answers the dialog, not the steering queue", async () => {
-  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "check", input: {} } }, { chunks: ["Done."] });
+  fake.script({ chunks: [], toolUse: { id: "toolu_check_1", name: "use_tool", input: { name: "check", arguments: {} } } }, { chunks: ["Done."] });
   const child = box.spawn(RUN, { ...env, QM_TEST_STEERING: "1" });
   let out = "";
   let err = "";
