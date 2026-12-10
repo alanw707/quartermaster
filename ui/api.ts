@@ -12,6 +12,17 @@ export function takeToken(): boolean {
   return token.length > 0;
 }
 
+/** An error answer from the core: its message, status and whole JSON body (such as a 409's `reason`). */
+export class ApiProblem extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
 /** A request to the core with the token; an error response throws with the core's message (its `error`), else its status. */
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -19,7 +30,7 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error ?? `${response.status} ${response.statusText}`);
+    throw new ApiProblem(body.error ?? `${response.status} ${response.statusText}`, response.status, body);
   }
   return response;
 }

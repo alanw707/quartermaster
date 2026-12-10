@@ -54,6 +54,8 @@ export type Settings = {
   memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
   extensions: { off: string[] };
+  /** Self-update of an npm install. `check`: ask the npm registry for a newer version at launch and every few hours (QM_UPDATE_CHECK=0 turns it off too). */
+  updates: { check: boolean };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
+  updates: { check: true },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -124,6 +127,9 @@ const SCHEMA = {
   },
   extensions: {
     off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
+  },
+  updates: {
+    check: boolean,
   },
 } satisfies Schema;
 

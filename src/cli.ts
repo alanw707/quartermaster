@@ -34,6 +34,7 @@ import { CannotContinue, continueSession } from "./continue.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
+import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
 
 const USAGE = `qm, the Quartermaster command line
@@ -61,6 +62,8 @@ const USAGE = `qm, the Quartermaster command line
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
+  qm update                                update Quartermaster when it was installed with npm install -g (the app
+                                           must be closed); --check only says whether a newer version is out
   qm memory reindex                        rebuild the memory index (QM_HOME's index.db) from the memory files and
                                            session records, for the current folder's project
 `;
@@ -482,6 +485,8 @@ switch (command) {
     await serve({ port });
     break;
   }
+  case "update":
+    process.exit(await updateCommand(rest));
   case "version":
   case "--version":
     console.log(versionLine());

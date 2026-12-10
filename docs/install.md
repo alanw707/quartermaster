@@ -22,7 +22,7 @@ npm install -g @alanw707/quartermaster
 
 The exes come from npm as `@alanw707/quartermaster-win32-x64`, an optional dependency the launcher package names, so a company npm mirror works the same as the public registry. Nothing is fetched from github.com. Files npm writes carry no download mark, so SmartScreen does not prompt.
 
-To update, close the app first (Windows will not replace a running exe), then run `npm install -g @alanw707/quartermaster@latest`. `qm --version` shows the version you have. To uninstall, run `npm uninstall -g @alanw707/quartermaster` (see **Uninstall** for your data).
+An npm install updates itself (see **Update** below). `qm --version` shows the version you have. To uninstall, run `npm uninstall -g @alanw707/quartermaster` (see **Uninstall** for your data).
 
 If something goes wrong:
 
@@ -69,6 +69,21 @@ Open **Providers**, at the bottom of the sidebar, and log in. GitHub Copilot sho
 Credentials, sessions and settings go in `%USERPROFILE%\.quartermaster`; set `QM_HOME` to put them elsewhere. Nothing is shared with any other machine.
 
 If the network needs a proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`) in your user environment before starting the app. `~/.quartermaster/network.jsonl` lists every request Quartermaster made, which helps if a sign-in is being blocked.
+
+## Update
+
+**npm install (`npm install -g`).** The app checks for a newer version at launch and every six hours. When it finds one, a quiet banner at the foot of the sidebar says **Quartermaster X.Y.Z is ready**, with **What's new** (the release notes) and **Restart to update**.
+
+- **Restart to update** quits the app, runs `npm install -g @alanw707/quartermaster@X.Y.Z` into the same npm prefix, and reopens the app. Windows will not replace a running exe, so a small helper (`update.js` in the launcher package) does the install once the app has closed.
+- **A running session is never interrupted unasked.** If a turn is running or a session is waiting for you, Restart asks first. **Restart when they finish** waits until none is busy; **Restart now** goes ahead. Either way, sessions end as `app_closed`, as on any quit, and can be continued afterwards.
+- **If npm fails,** the helper reopens the version you had. The banner then says the update did not install. **Open log** shows npm's output, which is kept in `%USERPROFILE%\.quartermaster\update.log`.
+- **From the command line:** `qm update` installs the newest version, and `qm update --check` only says whether one is out. It refuses while the app or a `qm run` is open from the same install.
+
+The check asks the registry npm would install from, read from `npm_config_registry` and your `.npmrc` files. A registry set for the `@alanw707` scope wins, so a company mirror is used as it is for installing. The check is one request, written to the network log as `npm update check` like every other call the app makes. If it fails, nothing is shown. To turn it off, set `"updates": { "check": false }` in Settings or `config.json`, or set `QM_UPDATE_CHECK=0`.
+
+**npx.** `npx @alanw707/quartermaster@latest` fetches the newest version itself, so it never shows the banner.
+
+**The installer or the zip.** These do not update themselves. Download the new version from the [Releases page](https://github.com/alanw707/quartermaster/releases) and install it over the old one; your data in `%USERPROFILE%\.quartermaster` stays.
 
 ## Uninstall
 
