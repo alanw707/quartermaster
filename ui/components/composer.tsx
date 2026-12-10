@@ -191,6 +191,7 @@ export function Composer({ session }: { session: LiveSession }) {
           cols={80}
           value={draft}
           aria-autocomplete="list"
+          aria-describedby="composer-hints"
           aria-controls="completions"
           aria-activedescendant={menu ? option(menu.selected) : undefined}
           onInput={(event) => {
@@ -222,20 +223,31 @@ export function Composer({ session }: { session: LiveSession }) {
           ))}
         </ul>
       )}
-      <p>
-        <button type="submit" disabled={busy}>
-          Send
-        </button>{" "}
-        <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-          Interrupt
-        </button>{" "}
-        <button type="button" disabled={busy} onClick={() => void session.handOff()}>
-          Hand off
-        </button>{" "}
-        <button type="button" onClick={() => void session.end()}>
-          End session
-        </button>
-      </p>
+      {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
+      <div class="composer-row">
+        <span class="hints" id="composer-hints">
+          {busy ? (
+            <>
+              <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
+            </>
+          ) : (
+            <>
+              <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>@</kbd> file · <kbd>/</kbd> command
+            </>
+          )}
+        </span>
+        <span class="buttons">
+          <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
+            Interrupt
+          </button>
+          {busy && (
+            <button type="button" onClick={() => void session.submit(true)}>
+              Follow up
+            </button>
+          )}
+          <button type="submit">{busy ? "Steer" : "Send"}</button>
+        </span>
+      </div>
       <ProblemLine problem={session.problem} />
     </form>
   );

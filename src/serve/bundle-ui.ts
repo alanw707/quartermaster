@@ -19,6 +19,18 @@ export type BundledUi = { html: string; js: string; css: string; chunks: Record<
  * Bun.build cannot be called from inside a macro (the bundler would wait on
  * itself), so the bundler is run as `bun build` in a child process.
  */
+/**
+ * The stylesheet with each `url("fonts/<name>.woff2")` replaced by the font
+ * itself as a data URL, so the page's fonts (ui/fonts/) travel inside the
+ * one stylesheet: nothing more to serve, and nothing beside the executable.
+ */
+function inlineFonts(css: string, ui: string): string {
+  return css.replace(/url\("fonts\/([\w.-]+\.woff2)"\)/g, (_, name: string) => {
+    const font = readFileSync(join(ui, "fonts", name)).toString("base64");
+    return `url("data:font/woff2;base64,${font}")`;
+  });
+}
+
 export function bundleUi(): BundledUi {
   const ui = join(import.meta.dir, "..", "..", "ui");
   const out = mkdtempSync(join(tmpdir(), "qm-ui-"));
@@ -48,7 +60,7 @@ export function bundleUi(): BundledUi {
     return {
       html: readFileSync(join(ui, "index.html"), "utf8"),
       js: readFileSync(join(out, "app.js"), "utf8"),
-      css: readFileSync(join(ui, "style.css"), "utf8"),
+      css: inlineFonts(readFileSync(join(ui, "style.css"), "utf8"), ui),
       chunks,
     };
   } finally {

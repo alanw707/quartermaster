@@ -48,10 +48,30 @@ export function Live({ session }: { session: LiveSession }) {
   const dialog = session.dialogs.value[0];
   return (
     <>
-      <h2>{`Session ${s.id}`}</h2>
-      {/* The header's facts: the status is kept up to date as the session ends. */}
-      <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${ended === undefined ? s.status : `ended (${ended})`}`}</p>
-      <StartFacts start={session.start} />
+      <div class="session-head">
+        <div>
+          <h2>{`Session ${s.id}`}</h2>
+          {/* The header's facts: the status is kept up to date as the session ends. */}
+          <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${ended === undefined ? s.status : `ended (${ended})`}`}</p>
+          <StartFacts start={session.start} />
+        </div>
+        {/* What is done to the session as a whole, apart from the message being written. */}
+        {session.running && (
+          <div class="session-actions">
+            <button
+              type="button"
+              disabled={session.busy.value}
+              title={session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
+              onClick={() => void session.handOff()}
+            >
+              Hand off
+            </button>
+            <button type="button" class="danger" onClick={() => void session.end()}>
+              End session
+            </button>
+          </div>
+        )}
+      </div>
       <Log session={session} />
       {session.running && <Composer session={session} />}
       {!session.running && <ContinueOffer id={s.id} endReason={session.endReason} />}
