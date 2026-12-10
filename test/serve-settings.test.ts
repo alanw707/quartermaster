@@ -141,7 +141,7 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
   expect(preview.toolSources.write.layer).toBe("builtin");
   expect(preview.appendSystem.map((p: any) => p.layer)).toEqual(["user"]);
   expect(preview.instructions.at(-1)).toEqual({ path: join(box.work, "AGENTS.md"), layer: "folder" });
-  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls", "memory_search", "memory_get"]);
+  expect(preview.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "ls", "memory_search", "memory_get", "tasks"]);
   expect(preview.projectFiles).toEqual([".quartermaster/config.json", ".quartermaster/prompts/SYSTEM.md"]);
 
   // A session started in that folder, and its first request as the provider received it.

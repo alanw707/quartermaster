@@ -385,7 +385,8 @@ export class Session {
         projectFiles: this.projectFiles,
         // Where every text the model reads came from (ADR-0012): each prompt file's path or "builtin",
         // the APPEND_SYSTEM.md files added, and the instruction files, in prompt order.
-        prompts: this.prompts!.sources,
+        // The prompt files the extensions read (ticket 07) are listed beside the session's own.
+        prompts: { ...this.prompts!.sources, ...options.extensions.prompts },
         appendSystem: this.prompts!.appendSystem.map((prompt) => prompt.source),
         instructionFiles: this.prompts!.instructions.map((file) => file.path),
         // Every skill found, in clash order, with its file's hash (ticket 06); `{{skills}}` listed those not command-only.

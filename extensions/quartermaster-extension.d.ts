@@ -82,6 +82,12 @@ declare module "@quartermaster/extension" {
     useProjectFile(...parts: string[]): void;
     /** Add a slash command, listed and run by the app's composer and by `qm run`. */
     registerCommand(name: string, command: ExtensionCommand): void;
+    /**
+     * A prompt file's text: the project's `.quartermaster/prompts/<name>`, else the user's
+     * `~/.quartermaster/prompts/<name>`, else Quartermaster's built-in one (only built-in names resolve).
+     * Read it while the factory runs; the session records where it came from.
+     */
+    prompt(name: string): string;
     readonly session: ExtensionSession;
     readonly paths: { readonly home: string; readonly project: string };
     /** Read-only access to the session's record. */

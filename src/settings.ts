@@ -61,8 +61,8 @@ export const DEFAULT_SETTINGS: Settings = {
   model: null,
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
-  // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs).
-  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, core: [], lookup: [] },
+  // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,

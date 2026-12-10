@@ -8,6 +8,7 @@ import { qmHome, sessionsDir } from "./paths.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { Dialogs, type ExtensionUi } from "./dialogs.ts";
 import { ExtensionEvents, type ExtensionEventsApi } from "./extension-events.ts";
+import { resolvePrompt } from "./prompts.ts";
 import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings } from "./settings.ts";
 
 /**
@@ -113,6 +114,12 @@ export type ExtensionApi = {
   useProjectFile(...parts: string[]): void;
   /** Add a slash command, listed and run by the composer and by `qm run`. */
   registerCommand(name: string, command: ExtensionCommandSpec): void;
+  /**
+   * A prompt file's text (ADR-0012), as the project's `.quartermaster/prompts/<name>`, else the user's
+   * `~/.quartermaster/prompts/<name>`, else the built-in (ticket 07). Read while the factory runs: its source
+   * is recorded in `session_start.prompts`, and a project file is listed among the project files.
+   */
+  prompt(name: string): string;
   session: ExtensionSessionInfo;
   paths: { readonly home: string; readonly project: string };
   /** Read-only access to the session's record. */
@@ -139,6 +146,8 @@ export type SessionExtensions = {
   commands: ExtensionCommand[];
   /** The project's extension files, and the project files they read, as `session_start.projectFiles` lists them. */
   projectFiles: string[];
+  /** The prompt files the extensions read (`prompt`), by name: each one's path or "builtin", for `session_start.prompts` (ticket 07). */
+  prompts?: Record<string, string>;
   /** Ends registration: called once `session_start` is written. */
   close(): void;
   /** The dialogs the extensions ask (ticket 04); the session attaches itself once started. */
@@ -276,6 +285,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   const commands: ExtensionCommand[] = [];
   const cleanups: (() => void | Promise<void>)[] = [];
   const usedProjectFiles: string[] = [];
+  const prompts: Record<string, string> = {};
   const warnings = new ExtensionWarnings();
   let open = true;
   const session: ExtensionSessionInfo = Object.freeze({ id: sessionId, folder: cwd, model });
@@ -321,6 +331,19 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
         closed(`names the project file "${parts.join("/")}"`);
         const name = projectFileName(...parts);
         if (!usedProjectFiles.includes(name)) usedProjectFiles.push(name);
+      },
+      prompt(name) {
+        closed(`reads the prompt file "${name}"`);
+        let read;
+        try {
+          read = resolvePrompt(String(name), cwd);
+        } catch (error) {
+          throw refuse(`reads the prompt file "${name}": ${messageOf(error)}`);
+        }
+        prompts[read.name] = read.source;
+        const file = projectFileName("prompts", ...read.name.split("/"));
+        if (read.layer === "project" && !usedProjectFiles.includes(file)) usedProjectFiles.push(file);
+        return read.text;
       },
       registerCommand(name, command) {
         closed(`registers the command "/${name}"`);
@@ -369,6 +392,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       ...found.filter((f) => f.layer === "project").map((f) => projectFileName("extensions", ...relativeToExtensions(cwd, f.path))),
       ...usedProjectFiles,
     ],
+    prompts,
     close() {
       open = false;
       events.close();

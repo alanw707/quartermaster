@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
-import { ConfigError, loadSettings } from "./settings.ts";
+import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, toolPromptName, userPromptsDir, type PromptLayer } from "./prompts.ts";
+import { ConfigError, loadSettings, projectFileName } from "./settings.ts";
 import { SessionMemory } from "./memory/session.ts";
+import { Type } from "@mariozechner/pi-ai";
+import { TASKS_TOOL, tasksParameters } from "../extensions/tasks/index.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
 
 /**
@@ -75,6 +77,16 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
   const memoryText = memory.start(now).text;
   const prompts = sessionPrompts({ cwd, shell: shell.label, tools: available.map((tool) => tool.name), memory: memoryText, ...(now ? { now } : {}) });
   const tools = toolDefinitions(describeTools(available, (name) => prompts.toolDescriptions[name]!));
+  // The task list's tool (ticket 07), which the built-in extension sends in full after the built-ins when the
+  // config names it in `tools.core`. Built here from the extension's own schema and prompt file, without loading it.
+  const tasks = !settings.extensions.off.includes(TASKS_TOOL) && settings.tools.core.includes(TASKS_TOOL) ? resolvePrompt(toolPromptName(TASKS_TOOL), cwd) : undefined;
+  if (tasks) tools.push({ name: TASKS_TOOL, description: tasks.text, parameters: tasksParameters(Type) });
+  // The extension reads its three prompt files whether or not its tool is sent: a project's copies are project files.
+  const tasksProjectFiles = settings.extensions.off.includes(TASKS_TOOL)
+    ? []
+    : [toolPromptName(TASKS_TOOL), "TASKS-REMINDER.md", "TASKS-HANDOFF.md"]
+        .filter((name) => resolvePrompt(name, cwd).layer === "project")
+        .map((name) => projectFileName("prompts", ...name.split("/")));
   return {
     cwd,
     systemPrompt: prompts.systemPrompt,
@@ -84,9 +96,9 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
     instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
     skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly })),
     environment: { ...prompts.environment },
-    toolSources: Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])),
+    toolSources: Object.fromEntries([...Object.entries(prompts.tools), ...(tasks ? [[TASKS_TOOL, tasks] as const] : [])].map(([tool, prompt]) => [tool, sourceOf(prompt)])),
     files: promptFiles(cwd),
-    projectFiles: [...loaded.projectFiles, ...prompts.projectFiles],
+    projectFiles: [...loaded.projectFiles, ...prompts.projectFiles, ...tasksProjectFiles],
     notices: [...loaded.notices, ...prompts.notices, ...memory.notices],
   };
 }

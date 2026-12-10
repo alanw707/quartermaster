@@ -19,6 +19,10 @@ import builtinMemorySearch from "../prompts/tools/memory_search.md" with { type:
 import builtinMemoryGet from "../prompts/tools/memory_get.md" with { type: "text" };
 import builtinToolSearch from "../prompts/tools/tool_search.md" with { type: "text" };
 import builtinUseTool from "../prompts/tools/use_tool.md" with { type: "text" };
+// The task list's (ticket 07): the built-in extension reads them through `qm.prompt`.
+import builtinTasks from "../prompts/tools/tasks.md" with { type: "text" };
+import builtinTasksReminder from "../prompts/TASKS-REMINDER.md" with { type: "text" };
+import builtinTasksHandoff from "../prompts/TASKS-HANDOFF.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -52,6 +56,9 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/memory_get.md": builtinMemoryGet,
   "tools/tool_search.md": builtinToolSearch,
   "tools/use_tool.md": builtinUseTool,
+  "tools/tasks.md": builtinTasks,
+  "TASKS-REMINDER.md": builtinTasksReminder,
+  "TASKS-HANDOFF.md": builtinTasksHandoff,
 };
 
 /** The source recorded for a built-in text. */
