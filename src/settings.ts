@@ -48,6 +48,8 @@ export type Settings = {
   handoff: HandoffSettings;
   /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
   memory: { recall: boolean; recallCount: number };
+  /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
+  extensions: { off: string[] };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -60,6 +62,8 @@ export const DEFAULT_SETTINGS: Settings = {
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
   memory: { recall: true, recallCount: 3 },
+  // The built-in example extension is off until a config's list leaves it out.
+  extensions: { off: ["example"] },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -106,6 +110,9 @@ const SCHEMA = {
   memory: {
     recall: boolean,
     recallCount: positiveInteger,
+  },
+  extensions: {
+    off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
   },
 } satisfies Schema;
 

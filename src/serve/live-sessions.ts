@@ -15,6 +15,9 @@ import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
+import { loadExtensions, type SessionExtensions } from "../extensions.ts";
+import { newSessionId } from "../record.ts";
+import { loadSettings, type LoadedSettings } from "../settings.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -57,10 +60,24 @@ export type StreamEvent = RunnerEvent | HandoffEvent | { type: "session_ended"; 
 
 export type StreamListener = (event: StreamEvent) => void;
 
+/**
+ * Everything `LiveSessions.start` needs: the settings for `cwd` and its
+ * extensions, loaded (asynchronously) before the session is made. Throws a
+ * `ConfigError` (an `ExtensionError` is one) naming the file that stops the start.
+ */
+export async function startOptions(connection: Connection, cwd: string, permissionLevel: PermissionLevel): Promise<StartOptions> {
+  const settings = loadSettings(cwd);
+  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
+  return { connection, cwd, permissionLevel, settings, extensions };
+}
+
 export type StartOptions = {
   connection: Connection;
   cwd: string;
   permissionLevel: PermissionLevel;
+  /** The settings for `cwd`, read once, and the extensions loaded with them (`startOptions`). */
+  settings: LoadedSettings;
+  extensions: SessionExtensions;
 };
 
 /** What a start from a Handoff is given; each setting left out is the old session's. */
@@ -182,6 +199,11 @@ export class LiveSession {
   /** True while a turn runs, a drafting turn included. */
   get busy(): boolean {
     return this.running !== undefined;
+  }
+
+  /** The session's extensions, loaded at its start, with the commands they registered. */
+  get extensions(): SessionExtensions {
+    return this.session.extensions;
   }
 
   /** The permission prompt waiting for an answer, if any. */
@@ -444,10 +466,10 @@ export class LiveSessions {
   }
 
   start(options: StartOptions): LiveSession {
-    const { connection, cwd, permissionLevel } = options;
+    const { connection, cwd, permissionLevel, settings, extensions } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, ...hooks }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,

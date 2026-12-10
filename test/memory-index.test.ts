@@ -163,7 +163,6 @@ test("Handoffs are indexed from session records as their own kind, for sessions 
   // Recall searches memories only, so a Handoff is never recalled.
   const memory = new SessionMemory({ cwd: work, home, recall: true, recallCount: 3 });
   expect(memory.recall("port the quokka parser")).toBeUndefined();
-  memory.close();
 });
 
 // ------------------------------------------------------------ {{memory}}
@@ -219,5 +218,4 @@ test("a continued session has seen what its record shows: pinned at start, recal
   expect(memory.recall("windows shell paths")).toBeUndefined();
   expect(memory.recall("the fake provider in tests")).toBeUndefined();
   expect(memory.recall("how do I run the tests with bun")?.memories.map((m) => m.id)).toEqual(["prefers-bun-for-scripts-and-tests-3f1a2b"]);
-  memory.close();
 });

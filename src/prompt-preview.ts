@@ -71,7 +71,6 @@ export function previewPrompts(cwd: string, now?: Date): PromptPreview {
   // `{{memory}}` as a session starting now would have it.
   const memory = new SessionMemory({ cwd, ...settings.memory });
   const memoryText = memory.start(now).text;
-  memory.close();
   const prompts = sessionPrompts({ cwd, shell: shell.label, tools: available.map((tool) => tool.name), memory: memoryText, ...(now ? { now } : {}) });
   const tools = toolDefinitions(describeTools(available, (name) => prompts.toolDescriptions[name]!));
   return {

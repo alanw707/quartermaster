@@ -10,6 +10,8 @@ import { LineReader } from "./input.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
+import { commandLine, ExtensionCommandError, extensionsLine, loadExtensions, runExtensionCommand } from "./extensions.ts";
+import { newSessionId } from "./record.ts";
 import { existsSync } from "node:fs";
 import { Session, type AutoContinue } from "./runner.ts";
 import { describeAutoContinueStop, describeTrigger } from "./handoff-settings.ts";
@@ -128,6 +130,8 @@ async function run(args: string[]) {
     console.error(`Record: ${session.record.path}`);
     // Every folder is trusted, so a project's files apply without asking; this line says when any did.
     if (session.projectFiles.length > 0) console.error(`Project files: ${session.projectFiles.join(", ")}`);
+    const extensions = extensionsLine(session.extensions.sources);
+    if (extensions) console.error(extensions);
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
     for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
     for (const notice of session.memory.notices) console.error(`qm: ${notice}`);
@@ -239,7 +243,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       throw error;
     }
     try {
-      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+      const extensions = await loadExtensions({ cwd, settings: loaded, model: connection.model.id, sessionId: newSessionId() });
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded, extensions });
     } catch (error) {
       // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
       if (error instanceof ConfigError) fail(error.message);
@@ -309,8 +314,18 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     interrupts.lineEntered();
     const text = line.trim();
     if (text === "/exit") break;
+    const extensionCommand = commandLine(text, session.extensions.commands);
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
+    } else if (extensionCommand) {
+      // An extension's command (ticket 01): run, its text printed; nothing is sent to the model.
+      try {
+        const output = await runExtensionCommand(extensionCommand.command, extensionCommand.argument, session.extensions);
+        if (output !== undefined) console.log(output);
+      } catch (error) {
+        if (!(error instanceof ExtensionCommandError)) throw error;
+        console.error(`qm: ${error.message}`);
+      }
     } else if (text) {
       await session.turn(text);
     }

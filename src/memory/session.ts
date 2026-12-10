@@ -92,10 +92,13 @@ export type SessionMemoryOptions = {
 /**
  * One session's memory. Opens the index and brings it up to date when made
  * (session start); a failure to open it leaves memory out of the session,
- * with a notice, rather than stop it.
+ * with a notice, rather than stop it. The index is opened for each use and
+ * closed again, so no session holds `index.db` open between uses (Windows
+ * could then neither replace nor remove it).
  */
 export class SessionMemory {
-  private readonly index: MemoryIndex | undefined;
+  private readonly home: string;
+  private readonly usable: boolean;
   private readonly cwd: string;
   private readonly seen = new Set<string>();
   /** Warning lines (unreadable memory files, an index that could not be opened), for a client to show once. */
@@ -103,20 +106,34 @@ export class SessionMemory {
 
   constructor(private readonly options: SessionMemoryOptions) {
     this.cwd = options.cwd;
+    this.home = options.home ?? qmHome();
     try {
-      this.index = new MemoryIndex(options.home ?? qmHome());
-      this.notices.push(...this.index.refresh(this.cwd).notices);
+      this.notices.push(...this.withIndex((index) => index.refresh(this.cwd)).notices);
+      this.usable = true;
     } catch (error) {
-      this.index = undefined;
+      this.usable = false;
       this.notices.push(`warning: the memory index could not be used, so this session has no memory: ${(error as Error).message}`);
     }
     if (options.earlier) for (const id of seenIn(options.earlier)) this.seen.add(id);
   }
 
+  private withIndex<T>(use: (index: MemoryIndex) => T): T {
+    const index = new MemoryIndex(this.home);
+    try {
+      return use(index);
+    } finally {
+      index.close();
+    }
+  }
+
+  private available(): void {
+    if (!this.usable) throw new Error("Memory is not available in this session: its index could not be opened.");
+  }
+
   /** `{{memory}}` for a new session, and what `session_start.memory` records. Its pinned memories count as seen. */
   start(now?: Date): { text: string; recorded: StartMemory } {
-    if (!this.index) return memoryPromptText([]);
-    const prompt = memoryPromptText(this.index.listed(this.cwd, now));
+    if (!this.usable) return memoryPromptText([]);
+    const prompt = memoryPromptText(this.withIndex((index) => index.listed(this.cwd, now)));
     for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
     return prompt;
   }
@@ -126,9 +143,8 @@ export class SessionMemory {
    * or nothing unseen scores at or above the threshold. The memories it names count as seen.
    */
   recall(text: string, now?: Date): Recall | undefined {
-    if (!this.index || !this.options.recall || this.options.recallCount < 1) return undefined;
-    const matches = this.index
-      .search(text, { cwd: this.cwd, kind: "memory", limit: 50, ...(now ? { now } : {}) })
+    if (!this.usable || !this.options.recall || this.options.recallCount < 1) return undefined;
+    const matches = this.withIndex((index) => index.search(text, { cwd: this.cwd, kind: "memory", limit: 50, ...(now ? { now } : {}) }))
       // Eligibility is relevance alone; strength only orders what is eligible.
       .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
       .slice(0, this.options.recallCount);
@@ -139,21 +155,18 @@ export class SessionMemory {
 
   /** `memory_search`: the best matches, compact. */
   search(query: string, kind: MemoryKind = "memory"): Match[] {
-    if (!this.index) throw new Error("Memory is not available in this session: its index could not be opened.");
-    return this.index.search(query, { cwd: this.cwd, kind, limit: 10 });
+    this.available();
+    return this.withIndex((index) => index.search(query, { cwd: this.cwd, kind, limit: 10 }));
   }
 
   /** `memory_get`: a memory or Handoff whole. A memory read counts as seen. */
   get(id: string): ReturnType<MemoryIndex["get"]> {
-    if (!this.index) throw new Error("Memory is not available in this session: its index could not be opened.");
-    const found = this.index.get(id, this.cwd);
+    this.available();
+    const found = this.withIndex((index) => index.get(id, this.cwd));
     if (found && "doc" in found) this.seen.add(found.doc.id);
     return found;
   }
 
-  close(): void {
-    this.index?.close();
-  }
 }
 
 /** The memories a record shows its session has seen: pinned at start, recalled, or fetched. */

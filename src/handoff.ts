@@ -9,6 +9,9 @@ import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type StartedFrom } from "./runner.ts";
+import { loadExtensions } from "./extensions.ts";
+import { newSessionId } from "./record.ts";
+import { loadSettings } from "./settings.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 
@@ -363,6 +366,10 @@ export async function startFromHandoff(
   const text = options.text ?? handoff.text;
   const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
   const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;
+  // Loaded before the claim: `new Session` must write `started_from` synchronously under it.
+  const cwd = options.cwd ?? handoff.cwd;
+  const settings = loadSettings(cwd);
+  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
   // ...and checked again after it, under the claim (handoff-claim.ts): `new Session`
   // writes `started_from` synchronously, so no other start, in this process or
   // another, can come between this scan and that write.
@@ -370,7 +377,9 @@ export async function startFromHandoff(
     refuseSecondStart(handoff.sessionId);
     return new Session({
       connection,
-      cwd: options.cwd ?? handoff.cwd,
+      cwd,
+      settings,
+      extensions,
       permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
       onEvent: options.onEvent,
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
