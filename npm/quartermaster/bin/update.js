@@ -36,6 +36,24 @@ function alive(pid) {
   }
 }
 
+/**
+ * Whether the platform package beside the launcher is at `version` with both exes: npm puts it
+ * in the launcher's own node_modules, or hoists it beside the launcher.
+ */
+function installedWhole(launcher, version) {
+  const name = `@alanw707/quartermaster-${process.platform}-${process.arch}`;
+  const root = path.dirname(launcher);
+  for (const folder of [path.join(root, "node_modules", name), path.join(root, "..", "..", name)]) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+      if (manifest.version === version && ["qm.exe", "quartermaster.exe"].every((exe) => fs.existsSync(path.join(folder, exe)))) return true;
+    } catch {
+      // Not in this folder: try the next.
+    }
+  }
+  return false;
+}
+
 async function exited(pids) {
   const deadline = Date.now() + WAIT_MS;
   while (pids.some(alive)) {
@@ -94,6 +112,11 @@ async function main() {
   } else if (run.status !== 0) {
     say(`npm install exited with code ${run.status}`);
     done(false, `npm install exited with code ${run.status}`);
+  } else if (!installedWhole(launcher, version)) {
+    // npm skips an optional dependency it cannot fetch and still exits 0: the launcher is new, the exes are not.
+    const message = `npm installed ${version} without @alanw707/quartermaster-${process.platform}-${process.arch}, which holds the app; run npm install -g @alanw707/quartermaster@${version} again in a few minutes`;
+    say(message);
+    done(false, message);
   } else {
     say(`Updated to ${version}.`);
     done(true);

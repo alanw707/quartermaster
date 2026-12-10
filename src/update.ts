@@ -163,14 +163,49 @@ export function releaseNotes(version: string): string {
  * network log as `npm update check`.
  */
 export async function latestVersion(registry: string, timeoutMs = 15_000): Promise<string> {
-  const address = `${registry}${PACKAGE.replace("/", "%2f")}`;
-  const response = await networkFetch({ provider: "npm", feature: "update check" }, address, {
-    headers: { accept: "application/vnd.npm.install-v1+json" },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) throw new Error(`the registry answered ${response.status}`);
-  const document = (await response.json()) as { "dist-tags"?: { latest?: unknown } };
+  const document = await packageDocument(registry, PACKAGE, timeoutMs);
   const latest = document["dist-tags"]?.latest;
   if (typeof latest !== "string" || !isVersion(latest)) throw new Error("the registry named no latest version");
   return latest;
+}
+
+/** This platform's package, which holds the exes: `@alanw707/quartermaster-win32-x64`. */
+export function platformPackage(platform: string = process.platform, arch: string = process.arch): string {
+  return `${PACKAGE}-${platform}-${arch}`;
+}
+
+type PackageDocument = {
+  "dist-tags"?: { latest?: unknown };
+  versions?: Record<string, { dist?: { tarball?: unknown } }>;
+};
+
+/** A package's abbreviated document from the registry, through the network log. */
+async function packageDocument(registry: string, name: string, timeoutMs: number): Promise<PackageDocument> {
+  const response = await networkFetch({ provider: "npm", feature: "update check" }, `${registry}${name.replace("/", "%2f")}`, {
+    headers: { accept: "application/vnd.npm.install-v1+json" },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`the registry answered ${response.status} for ${name}`);
+  return (await response.json()) as PackageDocument;
+}
+
+/**
+ * Whether `npm install -g` of `version` would get the whole app now: the launcher's and
+ * this platform's package each list the version, and each tarball answers. Right after a
+ * publish the registry names a version minutes before its CDN serves the platform
+ * package's 60 MB tarball; npm then skips that optional dependency without failing, and
+ * leaves a launcher with no exes (0.2.0, 10 December). Each request is in the network log.
+ */
+export async function downloadable(registry: string, version: string, timeoutMs = 15_000): Promise<boolean> {
+  try {
+    for (const name of [PACKAGE, platformPackage()]) {
+      const tarball = (await packageDocument(registry, name, timeoutMs)).versions?.[version]?.dist?.tarball;
+      if (typeof tarball !== "string") return false;
+      const response = await networkFetch({ provider: "npm", feature: "update check" }, tarball, { method: "HEAD", signal: AbortSignal.timeout(timeoutMs) });
+      if (!response.ok) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
