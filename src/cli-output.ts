@@ -51,6 +51,12 @@ export function cliText(event: RunnerEvent): CliText {
       return err("qm: the turn was interrupted.\n");
     case "failure":
       return err(event.text + "\n");
+    case "dialog_asked":
+    case "dialog_answered":
+      // `qm run` asks on the terminal itself (dialog-cli.ts); a dialog the session's end answered says so.
+      return out(event.type === "dialog_answered" && event.ended ? "\n(no answer: the session ended)\n" : "");
+    case "notified":
+      return err(`[${event.by}] ${event.level === "info" ? "" : `${event.level}: `}${event.message}\n`);
     case "turn_ended":
       return out("");
   }

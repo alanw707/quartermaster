@@ -1,6 +1,7 @@
 /** One item of a session's exchange, as the record holds it. */
 import { count } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
+import { DialogLine } from "./dialog.tsx";
 import { FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 
 /**
@@ -80,6 +81,9 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
         </div>
       );
     }
+    case "dialog":
+      // An extension's dialog or notification (milestone five, ticket 04).
+      return <DialogLine item={item} />;
     case "session_end":
       return <div class="item meta">{`session ended (${item.reason})`}</div>;
     case "continued":

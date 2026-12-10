@@ -74,6 +74,24 @@ declare module "@quartermaster/extension" {
     readonly record: { events(): readonly SessionEvent[] };
     /** TypeBox's `Type`, for a tool's `parameters`. */
     readonly Type: any;
+    /**
+     * Dialogs, shown in the app as a modal and by `qm run` on the terminal; each answer is recorded.
+     * Usable once the session has started (from a command, a tool or an event), not while the factory runs.
+     * A dialog not answered (Cancel, input ending, or the session ending) gives undefined.
+     */
+    readonly ui: ExtensionUi;
+  };
+
+  /** `qm.ui`. */
+  export type ExtensionUi = {
+    /** Yes or no. */
+    confirm(title: string, message?: string): Promise<boolean | undefined>;
+    /** One of `options`. */
+    select(title: string, options: readonly string[]): Promise<string | undefined>;
+    /** A line of text. */
+    input(title: string, placeholder?: string): Promise<string | undefined>;
+    /** Tell the developer something: a toast in the app, a line on stderr in `qm run`. Recorded; nothing is asked. */
+    notify(message: string, level?: "info" | "warning" | "error"): void;
   };
 
   /** An extension's default export. */

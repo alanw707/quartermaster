@@ -7,6 +7,7 @@ import { setCredential } from "./credentials.ts";
 import { API_KEY_PROVIDERS, connect, GatewayError, isApiKeyProvider, isProvider, PROVIDERS } from "./gateway.ts";
 import { reprint, ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
+import { askOnTerminal } from "./dialog-cli.ts";
 import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
@@ -118,6 +119,13 @@ async function run(args: string[]) {
   const onEvent = (event: RunnerEvent) => {
     if (drafting && event.type === "text_delta") return;
     printEvent(event, (text) => process.stdout.write(text), say);
+    // An extension's dialog (ticket 04): asked on the terminal, the answer given back to the session.
+    // A dialog the session's end answered meanwhile is not answered again.
+    if (event.type === "dialog_asked") {
+      void askOnTerminal(event, input, (text) => process.stdout.write(text)).then((answer) => {
+        if (session.extensions.dialogs.pending.some((d) => d.dialogId === event.dialogId)) session.extensions.dialogs.answer(event.dialogId, answer);
+      });
+    }
   };
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
   let session!: Session;
