@@ -68,9 +68,16 @@ test("an npm install learns of a newer version at launch, asking the registry fo
     available: true,
     notes: "https://github.com/alanw707/quartermaster/releases/tag/v0.3.0",
   });
-  expect(registry.requests).toHaveLength(1);
   expect(registry.requests[0]!.path).toBe("/@alanw707%2fquartermaster");
   expect(registry.requests[0]!.accept).toBe("application/vnd.npm.install-v1+json");
+  // A newer version is offered only once both packages' tarballs answer: each package's document, then a HEAD.
+  const platform = `quartermaster-${process.platform}-${process.arch}`;
+  expect(registry.requests.slice(1).map((r) => `${r.method} ${decodeURIComponent(r.path)}`)).toEqual([
+    "GET /@alanw707/quartermaster",
+    "HEAD /@alanw707/quartermaster/-/quartermaster-0.3.0.tgz",
+    `GET /@alanw707/${platform}`,
+    `HEAD /@alanw707/${platform}/-/${platform}-0.3.0.tgz`,
+  ]);
 
   const network = await core.json("/api/network");
   expect(network.entries[0]).toMatchObject({ provider: "npm", feature: "update check", status: 200 });
@@ -101,6 +108,15 @@ test("the check goes to a registry named in the user's .npmrc", async () => {
   const env = npmEnv({ NPM_CONFIG_USERCONFIG: userconfig, npm_config_registry: "http://127.0.0.1:9/" });
   core = await serve(box, env);
   expect((await checked(core)).latest).toBe("0.3.0");
+});
+
+test("a version the registry names before npm can serve its exes is not offered yet, and is once it can", async () => {
+  registry.platformTarballMissing = true;
+  core = await serve(box, npmEnv());
+  expect(await checked(core)).toMatchObject({ latest: "0.3.0", available: false });
+  registry.platformTarballMissing = false;
+  const again = await (await core.api("/api/update/check", { method: "POST" })).json();
+  expect(again).toMatchObject({ latest: "0.3.0", available: true });
 });
 
 test("the same version is not an update, nor is an older one", async () => {
@@ -312,6 +328,16 @@ test("qm update --json says what the launcher's `qm update` needs: the versions,
   const { code, stdout } = await box.run(["update", "--json"], "", updatableEnv());
   expect(code).toBe(0);
   expect(JSON.parse(stdout)).toEqual({ install: "npm", current: "0.2.0", latest: "0.3.0", available: true, canUpdate: true, prefix });
+});
+
+test("qm update says a version npm cannot serve whole yet is being published, and offers nothing", async () => {
+  registry.platformTarballMissing = true;
+  const run = await box.run(["update"], "", updatableEnv());
+  expect(run.code).toBe(0);
+  expect(run.stdout).toContain("0.3.0 is being published");
+  expect(run.stdout).not.toContain("npm install -g");
+  const json = await box.run(["update", "--json"], "", updatableEnv());
+  expect(JSON.parse(json.stdout)).toMatchObject({ latest: "0.3.0", available: false });
 });
 
 test("qm update outside an npm install says how to update by hand; a registry that fails is an error", async () => {

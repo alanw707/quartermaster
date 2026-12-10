@@ -66,9 +66,10 @@ type Run = { result: any; log: string; npm: any; relaunched: boolean };
 /**
  * Run update.js for version 0.3.0 against a fake npm that writes down its
  * arguments, and whether the waited-for process was still alive, then exits
- * with `npmExit`. The relaunched "app" is a quartermaster.js that writes a marker.
+ * with `npmExit`. Like npm, it puts the platform package, with both exes, in the launcher's
+ * node_modules, unless `platform` is false (npm skipping an optional dependency it cannot fetch). The relaunched "app" is a quartermaster.js that writes a marker.
  */
-async function runHelper(options: { npmExit?: number; wait?: number[]; version?: string } = {}): Promise<Run> {
+async function runHelper(options: { npmExit?: number; wait?: number[]; version?: string; platform?: boolean } = {}): Promise<Run> {
   const prefix = join(root, "global");
   const bin = launcherAt(prefix);
   writeFileSync(join(bin, "quartermaster.js"), `require("node:fs").writeFileSync(${JSON.stringify(join(root, "relaunched"))}, "yes");\n`);
@@ -78,6 +79,12 @@ async function runHelper(options: { npmExit?: number; wait?: number[]; version?:
     `const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
      const waited = (process.env.FAKE_WAIT || "").split(",").filter(Boolean).map(Number);
      require("node:fs").writeFileSync(${JSON.stringify(join(root, "npm.json"))}, JSON.stringify({ argv: process.argv.slice(2), alive: waited.some(alive) }));
+     const platformDir = ${JSON.stringify(join(bin, "..", "node_modules", "@alanw707", `quartermaster-${process.platform}-${process.arch}`))};
+     if (${options.platform ?? true}) {
+       require("node:fs").mkdirSync(platformDir, { recursive: true });
+       require("node:fs").writeFileSync(require("node:path").join(platformDir, "package.json"), JSON.stringify({ version: ${JSON.stringify(options.version ?? "0.3.0")} }));
+       for (const exe of ["qm.exe", "quartermaster.exe"]) require("node:fs").writeFileSync(require("node:path").join(platformDir, exe), "");
+     }
      console.log("npm says hello");
      process.exit(${options.npmExit ?? 0});\n`,
   );
@@ -114,6 +121,13 @@ test.skipIf(!NODE)("when npm fails, update.js says so in the result and reopens 
   const run = await runHelper({ npmExit: 1 });
   expect(run.result).toMatchObject({ version: "0.3.0", ok: false, message: "npm install exited with code 1" });
   expect(run.log).toContain("npm says hello");
+  expect(run.relaunched).toBe(true);
+});
+
+test.skipIf(!NODE)("when npm exits 0 but skips the platform package, update.js reports a failure, not an update", async () => {
+  const run = await runHelper({ platform: false });
+  expect(run.result).toMatchObject({ version: "0.3.0", ok: false });
+  expect(run.result.message).toContain(`@alanw707/quartermaster-${process.platform}-${process.arch}`);
   expect(run.relaunched).toBe(true);
 });
 

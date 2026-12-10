@@ -6,7 +6,7 @@ import { qmHome } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
 import { openInBrowser } from "../browser.ts";
 import { openCommand } from "./settings-api.ts";
-import { compareVersions, installOf, latestVersion, npmRegistry, releaseNotes, type Install, type InstallKind } from "../update.ts";
+import { compareVersions, downloadable, installOf, latestVersion, npmRegistry, releaseNotes, type Install, type InstallKind } from "../update.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
@@ -45,6 +45,8 @@ import { ApiError, json, type Router } from "./router.ts";
  */
 
 export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/** How soon to ask again when the newest version is named but its tarballs are not served yet. */
+export const RETRY_UNREADY_MS = 10 * 60 * 1000;
 
 export type UpdateState = {
   install: InstallKind;
@@ -120,6 +122,7 @@ export class Updates {
   private state: UpdateState;
   private readonly listeners = new Set<UpdateListener>();
   private timer: ReturnType<typeof setInterval> | undefined;
+  private retry: ReturnType<typeof setTimeout> | undefined;
   /** Each running session's status, followed from `LiveSessions.watch`. */
   private readonly running = new Map<string, LiveStatus>();
   private stopWatching = () => {};
@@ -164,7 +167,18 @@ export class Updates {
     this.timer.unref?.();
   }
 
+  /** One more check in a few minutes, for a version the registry names but cannot serve whole yet. */
+  private retrySoon(): void {
+    if (this.retry) return;
+    this.retry = setTimeout(() => {
+      this.retry = undefined;
+      void this.check();
+    }, RETRY_UNREADY_MS);
+    this.retry.unref?.();
+  }
+
   stop(): void {
+    clearTimeout(this.retry);
     clearInterval(this.timer);
     this.stopWatching();
   }
@@ -188,10 +202,15 @@ export class Updates {
   async check(): Promise<UpdateState> {
     if (this.install.kind !== "npm" || !checksOn(this.env)) return this.get();
     try {
-      const latest = await latestVersion(npmRegistry({ env: this.env, prefix: this.install.prefix }));
+      const registry = npmRegistry({ env: this.env, prefix: this.install.prefix });
+      const latest = await latestVersion(registry);
+      const newer = compareVersions(latest, this.state.current) > 0;
+      // Offered only once npm can install all of it; until then, asked again soon rather than in six hours.
+      const ready = newer && (await downloadable(registry, latest));
+      if (newer && !ready) this.retrySoon();
       this.set({
         latest,
-        available: compareVersions(latest, this.state.current) > 0,
+        available: ready,
         notes: releaseNotes(latest),
         checkedAt: new Date().toISOString(),
       });
