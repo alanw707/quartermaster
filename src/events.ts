@@ -1,6 +1,7 @@
 import type { SessionTotal, TurnUsage } from "./cost.ts";
 import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
+import type { PreviousContent } from "./tools/previous.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -11,10 +12,13 @@ import type { Warning } from "./warnings.ts";
 export type RunnerEvent =
   /** A piece of the reply as it streams. */
   | { type: "text_delta"; text: string }
-  /** The model called a tool. Sent after the call is recorded and before it is checked or run. */
-  | { type: "tool_call"; toolCallId: string; name: string; arguments: unknown }
-  /** The developer is being asked about a call. `description` is the whole of what will be written or run. The answer comes through the client's `readAnswer`. */
-  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string }
+  /**
+   * The model called a tool. Sent after the call is recorded and before it is checked or run.
+   * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
+   */
+  | { type: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  /** The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`. The answer comes through the client's `readAnswer`. */
+  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string; previous?: PreviousContent }
   /** How a call that needed permission was decided, as written to the record. */
   | ({ type: "permission_decided"; toolCallId: string; name: string } & PermissionDecision)
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */

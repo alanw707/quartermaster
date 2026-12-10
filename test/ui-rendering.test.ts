@@ -1,0 +1,289 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * Ticket 09: how the conversation renders. Replies as markdown with
+ * highlighted code (and never as HTML), tool calls as cards with diffs, the
+ * shell's command and exit code, and permission prompts as diffs. Driven in
+ * the installed Edge through Playwright against the real `qm serve`, as
+ * ui.test.ts is.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+const SONNET = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+/** The page's on-demand chunks it fetched, by path. */
+let chunks: string[];
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+  chunks = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/chunks/")) chunks.push(path);
+  });
+});
+
+afterEach(async () => {
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+/** Run a past session over `qm run` and return its id. */
+async function session(input: string, extra: string[] = []): Promise<string> {
+  const before = new Set(box.recordFiles());
+  const result = await box.run([...SONNET, ...extra], input, { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(result.code).toBe(0);
+  return basename(box.recordFiles().find((f) => !before.has(f))!, ".jsonl");
+}
+
+/** Open a past session's view. */
+async function openPast(id: string): Promise<void> {
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+  await page.locator("#exchange").waitFor();
+}
+
+/** Start a session from the new-session form at `permissions` and send it one message. */
+async function liveSession(message: string, permissions: "ask" | "allow-edits"): Promise<void> {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  await page.getByRole("link", { name: "New session" }).click();
+  await page.getByLabel("Provider").selectOption("anthropic");
+  await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
+  await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Permissions").selectOption(permissions);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByLabel("Message").fill(message);
+  await page.getByRole("button", { name: "Send" }).click();
+}
+
+const MARKDOWN = [
+  "## Plan",
+  "",
+  "Rename **the widget** in `src/widget.ts`:",
+  "",
+  "- find it",
+  "- rename it",
+  "",
+  "```ts",
+  "const widget: number = 1; // the old name",
+  "```",
+  "",
+  "And never this: <script>window.pwned = 'script'</script>",
+  "",
+  '<img src="x" onerror="window.pwned = \'img\'">',
+  "",
+  "[a bad link](javascript:window.pwned='link') and ![an image](http://127.0.0.1:9/x.png)",
+].join("\n");
+
+test("a reply renders as markdown with its code highlighted, loading only its language, and never as HTML", async () => {
+  fake.script({ chunks: [MARKDOWN] }, { chunks: ["Plain text, no code."] });
+  const id = await session("plan it\nand again\n");
+  await openPast(id);
+
+  const reply = page.locator("#exchange .reply .markdown").first();
+  await reply.locator("h2", { hasText: "Plan" }).waitFor();
+  expect(await reply.locator("strong").textContent()).toBe("the widget");
+  expect(await reply.locator("li").allTextContents()).toEqual(["find it", "rename it"]);
+  expect(await reply.locator("p code").first().textContent()).toBe("src/widget.ts");
+  // The code block is highlighted once its language has arrived.
+  const code = reply.locator("pre code");
+  await code.locator(".hljs-keyword", { hasText: "const" }).waitFor();
+  expect(await code.locator(".hljs-comment").textContent()).toBe("// the old name");
+
+  // The HTML is text: no element made, nothing run, the tags shown as written.
+  expect(await page.locator("#exchange script, #exchange img").count()).toBe(0);
+  expect(await page.evaluate("window.pwned")).toBeUndefined();
+  expect(await reply.textContent()).toContain("<script>window.pwned = 'script'</script>");
+  expect(await reply.textContent()).toContain('<img src="x" onerror="window.pwned = \'img\'">');
+  // A javascript: link is not made a link. An image is not fetched: it shows as a link to it, opening outside the page.
+  expect(await reply.textContent()).toContain("[a bad link](javascript:window.pwned='link')");
+  const links = reply.locator("a");
+  expect(await links.count()).toBe(1);
+  expect(await links.getAttribute("href")).toBe("http://127.0.0.1:9/x.png");
+  expect(await links.getAttribute("target")).toBe("_blank");
+  expect(await links.textContent()).toBe("an image");
+
+  // Only the one language used was fetched, once; the second reply has no code and fetched nothing.
+  expect(chunks).toHaveLength(1);
+  expect(chunks[0]).toMatch(/^\/chunks\/typescript-[^/]+\.js$/);
+  expect(await page.locator("#exchange .reply .markdown").nth(1).textContent()).toBe("Plain text, no code.\n");
+}, 30_000);
+
+test("a streamed reply in a live session renders as markdown too", async () => {
+  fake.script({ chunks: ["Here is **bold** and ", "a list:\n\n- one\n- two\n"] });
+  await liveSession("say it", "ask");
+  const reply = page.locator("#live .reply .markdown").last();
+  await reply.locator("li", { hasText: "two" }).waitFor();
+  expect(await reply.locator("strong").textContent()).toBe("bold");
+  // No code, no language fetched.
+  expect(chunks).toEqual([]);
+}, 30_000);
+
+test("edit and write cards show the file and a line diff, with the full output a click away", async () => {
+  writeFileSync(join(box.work, "widget.ts"), "export const widget = 1;\nexport const other = 2;\n");
+  writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
+  fake.script(
+    {
+      chunks: [],
+      toolUse: {
+        id: "toolu_e1",
+        name: "edit",
+        input: { path: "widget.ts", oldText: "export const widget = 1;\n", newText: "export const gadget = 1;\nexport const extra = 3;\n" },
+      },
+    },
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "notes.txt", content: "alpha\nBETA\ngamma\n" } } },
+    { chunks: [], toolUse: { id: "toolu_w2", name: "write", input: { path: "fresh.txt", content: "one\ntwo\n" } } },
+    { chunks: ["Done."] },
+  );
+  const id = await session("change them\n", ["--permissions", "allow-edits"]);
+  await openPast(id);
+
+  const edit = page.locator("#exchange .card[data-tool='edit']");
+  expect(await edit.locator("summary").first().textContent()).toContain("widget.ts");
+  expect(await edit.locator(".status").textContent()).toBe("+2 -1");
+  expect(await edit.locator("tr.del").allTextContents()).toEqual(["-export const widget = 1;"]);
+  expect(await edit.locator("tr.add").allTextContents()).toEqual(["+export const gadget = 1;", "+export const extra = 3;"]);
+
+  // A write over an existing file: diffed against what it held before, line numbers on both sides.
+  const over = page.locator("#exchange .card[data-tool='write']", { hasText: "notes.txt" });
+  expect(await over.locator(".status").textContent()).toBe("+1 -1");
+  expect(await over.locator("tr.del td.code").allTextContents()).toEqual(["beta"]);
+  expect(await over.locator("tr.add td.code").allTextContents()).toEqual(["BETA"]);
+  expect(await over.locator("tr.same td.code").allTextContents()).toEqual(["alpha", "gamma"]);
+  expect(await over.locator("tr.add td.ln").allTextContents()).toEqual(["", "2"]);
+
+  // A new file: every line added.
+  const fresh = page.locator("#exchange .card[data-tool='write']", { hasText: "fresh.txt" });
+  expect(await fresh.locator("tr.add td.code").allTextContents()).toEqual(["one", "two"]);
+  expect(await fresh.locator("tr.del, tr.same").count()).toBe(0);
+
+  // The full output: folded, then shown with a click.
+  const output = edit.locator(".result pre");
+  expect(await output.isVisible()).toBe(false);
+  await edit.locator(".result summary").click();
+  expect(await output.isVisible()).toBe(true);
+  expect(await output.textContent()).toBe("Edited widget.ts: replaced 25 characters with 49.");
+
+  // A card folds away.
+  await edit.locator("summary").first().click();
+  expect(await edit.locator("table.diff").isVisible()).toBe(false);
+}, 30_000);
+
+test("a shell card shows the command, its exit code and its output; read and unknown tools get their own cards", async () => {
+  writeFileSync(join(box.work, "notes.txt"), "first\nsecond\n");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_s1", name: "shell", input: { command: "Write-Output 'hello from the shell'; exit 3" } } },
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } },
+    { chunks: [], toolUse: { id: "toolu_g1", name: "grep", input: { pattern: "sec.nd", glob: "*.txt" } } },
+    { chunks: [], toolUse: { id: "toolu_x1", name: "frobnicate", input: { level: 3, targets: ["a", "b"] } } },
+    { chunks: ["Ran it."] },
+  );
+  await liveSession("run it", "allow-edits");
+
+  const live = page.locator("#live");
+  // Commands are asked about even with edits allowed: the prompt shows the whole command.
+  await live.getByText("Permission needed to run a command:").waitFor();
+  expect(await live.locator(".prompt").textContent()).toContain("Write-Output 'hello from the shell'; exit 3");
+  await page.getByRole("button", { name: "Allow" }).click();
+
+  const shell = live.locator(".card[data-tool='shell']");
+  await shell.locator(".status", { hasText: "exit 3" }).waitFor();
+  expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
+  expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
+  expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
+  // A non-zero exit marks the card.
+  expect(await shell.getAttribute("class")).toContain("failed");
+  expect(await shell.locator(".result pre").textContent()).toStartWith("Exit code: 3\n");
+
+  await live.getByText("Ran it.").waitFor();
+  const read = live.locator(".card[data-tool='read']");
+  expect(await read.locator(".subject").textContent()).toBe("notes.txt");
+  expect(await read.locator(".status").textContent()).toBe("2 lines");
+  // grep is not a tool on this branch (ticket 03), so its call fails; its card still says what it looked for.
+  expect(await live.locator(".card[data-tool='grep'] .subject").textContent()).toBe("/sec.nd/ in *.txt");
+  // A tool Quartermaster does not know: its arguments as formatted JSON.
+  const unknown = live.locator(".card[data-tool='frobnicate']");
+  expect(JSON.parse((await unknown.locator("pre.arguments").textContent())!)).toEqual({ level: 3, targets: ["a", "b"] });
+  expect(await unknown.locator("pre.arguments").textContent()).toContain('\n  "level": 3');
+}, 60_000);
+
+test("a continued session's exchange marks the break where it was continued", async () => {
+  fake.script({ chunks: ["Before the break."] }, { chunks: ["After the break."] });
+  const id = await session("first\n");
+  const continued = await box.run(["run", "--continue", id], "second\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(continued.code).toBe(0);
+  await openPast(id);
+
+  const marker = page.locator("#exchange").getByRole("separator", { name: "continued" });
+  await marker.waitFor();
+  const items = await page.locator("#exchange > .item").allTextContents();
+  const at = items.indexOf("continued");
+  expect(items[at - 1]).toContain("session ended");
+  expect(items.slice(at).join("\n")).toContain("After the break.");
+  expect(items.slice(0, at).join("\n")).not.toContain("After the break.");
+}, 30_000);
+
+test("a permission prompt shows a write's and an edit's diff, still shown when the session is opened again", async () => {
+  writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "notes.txt", content: "alpha\nBETA\ngamma\n" } } },
+    { chunks: [], toolUse: { id: "toolu_e1", name: "edit", input: { path: "notes.txt", oldText: "gamma\n", newText: "delta\n" } } },
+    { chunks: ["Both done."] },
+  );
+  await liveSession("change the notes", "ask");
+
+  const live = page.locator("#live");
+  const prompt = live.locator(".prompt[data-tool='write']");
+  await prompt.getByText("Permission needed to write notes.txt (17 characters):").waitFor();
+  // The change, not the whole text: the line removed and the line added.
+  expect(await prompt.locator("tr.del td.code").allTextContents()).toEqual(["beta"]);
+  expect(await prompt.locator("tr.add td.code").allTextContents()).toEqual(["BETA"]);
+  expect(await prompt.textContent()).not.toContain("| alpha");
+
+  // Opened again while it waits: the prompt comes back from the stream's opening, diff and all.
+  await page.locator("#home").click();
+  await page.locator("#sessions tbody tr", { hasText: "running" }).getByRole("link").first().click();
+  const again = page.locator("#live .prompt[data-tool='write']");
+  await again.locator("tr.add td.code", { hasText: "BETA" }).waitFor();
+  await page.getByRole("button", { name: "Allow" }).click();
+
+  const edit = page.locator("#live .prompt[data-tool='edit']");
+  await edit.getByText("Permission needed to edit notes.txt, replacing:").waitFor();
+  expect(await edit.locator("tr.del td.code").allTextContents()).toEqual(["gamma"]);
+  expect(await edit.locator("tr.add td.code").allTextContents()).toEqual(["delta"]);
+  await page.getByRole("button", { name: "Allow" }).click();
+
+  await page.locator("#live").getByText("Both done.").waitFor();
+  expect(readFileSync(join(box.work, "notes.txt"), "utf8")).toBe("alpha\nBETA\ndelta\n");
+  // Answered, the prompts keep their diffs and lose their buttons.
+  expect(await page.getByRole("button", { name: "Allow" }).count()).toBe(0);
+  expect(await page.locator("#live .prompt table.diff").count()).toBe(2);
+  // "Always allow" lands with ticket 04's route; until then the prompt offers allow and deny only.
+}, 60_000);

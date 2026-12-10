@@ -68,13 +68,15 @@ test("a tool call that needs permission reports the call, the question with its 
 
   const shown = events.filter((e) => e.type !== "text_delta" && e.type !== "turn_usage" && e.type !== "turn_ended");
   expect(shown).toEqual([
-    { type: "tool_call", toolCallId: "call_1", name: "write", arguments: { path: "a.txt", content: "hi" } },
+    // a.txt did not exist: `previous` is null, everything written is new.
+    { type: "tool_call", toolCallId: "call_1", name: "write", arguments: { path: "a.txt", content: "hi" }, previous: null },
     {
       type: "permission_asked",
       toolCallId: "call_1",
       name: "write",
       arguments: { path: "a.txt", content: "hi" },
       description: "Permission needed to write a.txt (2 characters):\n  | hi",
+      previous: null,
     },
     { type: "permission_decided", toolCallId: "call_1", name: "write", decision: "allowed", by: "user" },
     { type: "tool_result", toolCallId: "call_1", name: "write", text: "Created a.txt (2 characters).", isError: false },

@@ -14,6 +14,8 @@ import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
+import type { Prompt } from "../components/permission-prompt.tsx";
+import type { PreviousContent } from "../components/tool-card.tsx";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -21,11 +23,12 @@ export type LiveEntry =
   | { kind: "exchange"; item: any }
   /** A reply streaming: its text grows as pieces arrive. */
   | { kind: "reply"; text: Signal<string> }
-  | { kind: "tool"; name: string; arguments: unknown }
+  /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
+  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
   | { kind: "line"; cls: string; text: string }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
-  | { kind: "prompt"; toolCallId: string; description: string; waiting: Signal<boolean> }
+  | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
 
@@ -102,11 +105,12 @@ export class LiveSession {
     this.add({ kind: "reply", text: this.reply });
   }
 
-  private ask(prompt: { toolCallId: string; description: string }): void {
+  private ask(prompt: Prompt): void {
     if (this.waiting.has(prompt.toolCallId)) return;
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
-    this.add({ kind: "prompt", toolCallId: prompt.toolCallId, description: prompt.description, waiting });
+    const { toolCallId, name, description, arguments: args, previous } = prompt;
+    this.add({ kind: "prompt", prompt: { toolCallId, name, description, arguments: args, previous }, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {
@@ -144,7 +148,7 @@ export class LiveSession {
         this.reply!.value += event.text;
         return;
       case "tool_call":
-        return this.add({ kind: "tool", name: event.name, arguments: event.arguments });
+        return this.add({ kind: "tool", toolCallId: event.toolCallId, name: event.name, arguments: event.arguments, previous: event.previous });
       case "permission_asked":
         return this.ask(event);
       case "tool_result":

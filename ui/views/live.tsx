@@ -7,7 +7,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { fail, go } from "../state/route.ts";
 import { closeSession, openSession, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { Field, ProblemLine } from "../components/common.tsx";
-import { ExchangeItem } from "../components/exchange.tsx";
+import { ExchangeItem, resultsInCards } from "../components/exchange.tsx";
+import { Markdown } from "../components/markdown.tsx";
+import { PermissionPrompt } from "../components/permission-prompt.tsx";
+import { ToolCard, type ToolResult } from "../components/tool-card.tsx";
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 
 /**
@@ -78,33 +81,30 @@ function Log({ session }: { session: LiveSession }) {
     if (entries.length > shown.current) log.current?.lastElementChild?.scrollIntoView({ block: "end" });
     shown.current = entries.length;
   }, [entries]);
+  // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
+  const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
   return (
     <div id="live" ref={log}>
       {entries.map((entry) => (
-        <Entry key={keyOf(entry)} session={session} entry={entry} />
+        <Entry key={keyOf(entry)} session={session} entry={entry} results={results} />
       ))}
     </div>
   );
 }
 
-function Entry({ session, entry }: { session: LiveSession; entry: LiveEntry }) {
+function Entry({ session, entry, results }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult> }) {
   switch (entry.kind) {
     case "exchange":
-      return <ExchangeItem item={entry.item} />;
+      return <ExchangeItem item={entry.item} results={results} />;
     case "reply":
       return (
         <div class="item reply">
           <div class="who">model</div>
-          <pre>{entry.text.value}</pre>
+          <Markdown text={entry.text.value} />
         </div>
       );
     case "tool":
-      return (
-        <div class="item tool">
-          <div class="who">{`[${entry.name}]`}</div>
-          <pre>{JSON.stringify(entry.arguments)}</pre>
-        </div>
-      );
+      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} />;
     case "line":
       return (
         <div class={`item ${entry.cls}`}>
@@ -112,21 +112,7 @@ function Entry({ session, entry }: { session: LiveSession; entry: LiveEntry }) {
         </div>
       );
     case "prompt":
-      return (
-        <div class="item meta prompt">
-          <pre>{entry.description}</pre>
-          {entry.waiting.value && (
-            <p class="answer">
-              <button type="button" onClick={() => void session.answer(entry.toolCallId, "allow")}>
-                Allow
-              </button>{" "}
-              <button type="button" onClick={() => void session.answer(entry.toolCallId, "deny")}>
-                Deny
-              </button>
-            </p>
-          )}
-        </div>
-      );
+      return <PermissionPrompt prompt={entry.prompt} waiting={entry.waiting.value} answer={(answer) => void session.answer(entry.prompt.toolCallId, answer)} />;
     case "choices":
       return <DraftingChoices session={session} reason={entry.reason} error={entry.error} />;
   }

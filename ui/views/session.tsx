@@ -8,7 +8,7 @@ import { count, when } from "../format.ts";
 import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
 import { go } from "../state/route.ts";
 import { Link, Notes, SessionLink, Table, useLoad } from "../components/common.tsx";
-import { ExchangeItem } from "../components/exchange.tsx";
+import { ExchangeList } from "../components/exchange.tsx";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { RequestsSection, requestsPath } from "./inspector.tsx";
 
@@ -64,9 +64,7 @@ export function SessionView({ id }: { id: string }) {
       <RequestsSection id={s.id} requests={requests} />
       <h3>Exchange</h3>
       <div id="exchange">
-        {body.exchange.map((item: any) => (
-          <ExchangeItem item={item} />
-        ))}
+        <ExchangeList items={body.exchange} />
       </div>
     </>
   );
