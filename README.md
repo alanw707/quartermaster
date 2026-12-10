@@ -2,6 +2,10 @@
 
 A coding-agent harness for the command line: `qm`.
 
+## Install
+
+On Windows x64 with Node 18 or later, `npx @alanw707/quartermaster` opens the desktop app, and `npm install -g @alanw707/quartermaster` installs `quartermaster` (the app) and `qm` (the command line). The installer and a portable zip are on the Releases page. [docs/install.md](docs/install.md) has every route; none needs Rust, Bun or build tools.
+
 ## Build and install
 
 Building needs [Bun](https://bun.sh) 1.4 or later and git. Running the result needs neither.

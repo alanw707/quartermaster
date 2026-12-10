@@ -1,7 +1,8 @@
 # Builds qm.exe, the desktop app and its installer on GitHub's Windows
 # runners, which already carry the Rust toolchain and the MSVC build tools,
 # so no developer machine needs them (ADR-0009). A `v*` tag publishes the
-# installer and qm.exe as a GitHub release; any run keeps them as artifacts.
+# installer and qm.exe as a GitHub release and the app as the npm package
+# @alanw707/quartermaster (docs/install.md); any run keeps them as artifacts.
 name: App
 
 on:
@@ -12,6 +13,7 @@ on:
     paths:
       - "app/**"
       - "scripts/**"
+      - "npm/**"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/app.yml"
@@ -21,6 +23,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write # npm provenance: the package links to this run
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +64,14 @@ jobs:
           Get-ChildItem out | Format-Table Name, Length
           Get-Content out/SHA256SUMS.txt
 
+      # Every run stages and packs the npm packages, so a pull request catches a
+      # broken package; only a tag publishes them.
+      - name: Stage the npm packages
+        shell: pwsh
+        run: |
+          bun run npm:stage
+          npm pack ./dist/npm/win32-x64 ./dist/npm/quartermaster --dry-run
+
       - uses: actions/upload-artifact@v4
         with:
           name: quartermaster-windows
@@ -74,4 +85,26 @@ jobs:
           files: out/*
           fail_on_unmatched_files: true
           generate_release_notes: true
-          body: "Install: see docs/install.md. Download the setup exe (or the portable zip if installers are blocked); no Rust, Bun or build tools needed."
+          body: "Install with `npx @alanw707/quartermaster` or `npm install -g @alanw707/quartermaster`, or download the setup exe (or the portable zip if installers are blocked). No Rust, Bun or build tools needed: see docs/install.md."
+
+      # npm: the platform package holds the two exes, the launcher names it as an
+      # optionalDependency at the same version, so it goes up first. A version with
+      # a pre-release part (0.2.0-rc.1) is published under the `next` dist-tag.
+      - uses: actions/setup-node@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = if ($version.Contains("-")) { "next" } else { "latest" }
+          foreach ($pkg in "win32-x64", "quartermaster") {
+            npm publish "dist/npm/$pkg" --access public --provenance --tag $tag
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
