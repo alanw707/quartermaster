@@ -1,5 +1,11 @@
 import { formatTurnUsage } from "./cost.ts";
 import type { RunnerEvent } from "./events.ts";
+import type { RuleUse } from "./permissions.ts";
+
+/** A rule as the command line names it: `shell commands starting with "bun test"`, or `every write call`. */
+export function describeRule(rule: Pick<RuleUse, "tool" | "prefix">): string {
+  return rule.prefix !== undefined ? `${rule.tool} commands starting with "${rule.prefix}"` : `every ${rule.tool} call`;
+}
 
 type Write = (text: string) => void;
 
@@ -22,10 +28,14 @@ export function cliText(event: RunnerEvent): CliText {
     case "tool_call":
       return out(`\n[${event.name}] ${JSON.stringify(event.arguments)}\n`);
     case "permission_asked":
-      return out(`${event.description}\nAllow? [y/n] `);
+      return out(`${event.description}\nAllow? [y]es · [n]o · [a]lways `);
+    case "permission_prefix_asked":
+      return out(`${event.problem ? `That prefix ${event.problem}.\n` : ""}Always allow commands starting with (Enter for "${event.proposal}"): `);
     case "permission_decided":
       if (event.by === "interrupt") return out("\n(interrupted: denied)\n");
       if (event.by === "end_of_input") return out("\n(no answer: denied)\n");
+      if (event.saved) return out(`(always allowed from now on: ${describeRule(event.saved)}, saved in ${event.saved.file})\n`);
+      if (event.notSaved) return out(`(allowed, but the rule was not saved: ${event.notSaved})\n`);
       return out("");
     case "tool_result":
       // The command line shows the call, not its result.

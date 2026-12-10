@@ -248,8 +248,8 @@ test("a read never asks, and a write outside the session's folder is refused", a
   expect(outcome.isError).toBe(true);
   expect(outcome.text).toContain("outside the session's folder");
   expect(existsSync(join(box.home, "escaped.txt"))).toBe(false);
-  // Only the write went through the permission check.
-  expect(permissions().map((p) => p.name)).toEqual(["write"]);
+  // The read was allowed as read-only, unasked; the write was allowed by the level, and then refused by the tool.
+  expect(permissions().map((p) => [p.name, p.how])).toEqual([["read", "read_only"], ["write", "level"]]);
 });
 
 test("an unknown permission level is rejected before the session starts", async () => {

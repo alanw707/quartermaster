@@ -6,6 +6,7 @@ import { readEvents } from "../record.ts";
 import type { EndReason } from "../events.ts";
 import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
+import { ruleProblem } from "../permission-rules.ts";
 import {
   PromptAlreadyDecided,
   SessionEnded,
@@ -44,8 +45,13 @@ import { CannotContinue } from "../continue.ts";
  *
  * Permission prompts and interrupts (ticket 05):
  *
- *   POST /api/sessions/:id/permissions/:toolCallId   answer the waiting prompt: { answer: "allow" | "deny" } → 200 { toolCallId, answer };
- *                                                    404 for a prompt never asked, 409 for one already decided
+ *   POST /api/sessions/:id/permissions/:toolCallId   answer the waiting prompt: { answer: "allow" | "deny" | "always", prefix? } → 200 { toolCallId, answer, prefix? };
+ *                                                    404 for a prompt never asked, 409 for one already decided.
+ *                                                    "always" allows the call and saves a rule in the project's
+ *                                                    .quartermaster/permissions.json (ticket 04): for a shell call, for
+ *                                                    commands starting with `prefix` (default: the first word or two);
+ *                                                    400 for a prefix with anything else or one that chains commands.
+ *                                                    The rule saved is in `permission_decided.saved`.
  *   POST /api/sessions/:id/interrupt                 stop the running turn, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
  *
  * A prompt waiting when a stream opens is in `stream_opened.session.permission`.
@@ -225,16 +231,25 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/permissions/:toolCallId", async ({ request, params }) => {
     const live = running(params.id!);
-    const { answer } = await body(request);
-    if (answer !== "allow" && answer !== "deny") throw new ApiError(400, 'answer "allow" or "deny"');
+    const { answer, prefix } = await body(request);
+    if (answer !== "allow" && answer !== "deny" && answer !== "always") throw new ApiError(400, 'answer "allow", "deny" or "always"');
+    if (prefix !== undefined) {
+      if (answer !== "always") throw new ApiError(400, 'a prefix goes with "always" only');
+      const pending = live.pendingPrompt;
+      if (pending && pending.toolCallId === params.toolCallId && pending.name !== "shell") {
+        throw new ApiError(400, "a prefix is for a shell command's rule only");
+      }
+      const problem = ruleProblem({ tool: "shell", prefix });
+      if (problem) throw new ApiError(400, `the rule ${problem}`);
+    }
     try {
-      live.answer(params.toolCallId!, answer === "allow");
+      live.answer(params.toolCallId!, answer, prefix === undefined ? undefined : String(prefix).trim());
     } catch (error) {
       if (error instanceof PromptAlreadyDecided) throw new ApiError(409, error.message);
       if (error instanceof UnknownPrompt) throw new ApiError(404, error.message);
       throw error;
     }
-    return json({ toolCallId: params.toolCallId, answer });
+    return json({ toolCallId: params.toolCallId, answer, ...(prefix !== undefined ? { prefix: String(prefix).trim() } : {}) });
   });
 
   router.post("/api/sessions/:id/interrupt", ({ params }) => {

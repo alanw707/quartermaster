@@ -73,7 +73,7 @@ test("the tool call and its result are in the session record before the next req
   expect(await child.exited).toBe(0);
 
   expect(during.map((e) => e.type)).toEqual([
-    "session_start", "user_message", "block", "block", "block", "request", "assistant_message", "tool_call", "tool_result",
+    "session_start", "user_message", "block", "block", "block", "request", "assistant_message", "tool_call", "permission", "tool_result",
     "block", "block", "request",
   ]);
   const call = during.find((e) => e.type === "tool_call") as any;
@@ -87,8 +87,10 @@ test("the tool call and its result are in the session record before the next req
   expect(outcome.message.content[0].text).toBe("recorded content");
 
   expect(box.records()[0]!.map((e) => e.type).filter((t) => t !== "block" && t !== "request")).toEqual([
-    "session_start", "user_message", "assistant_message", "tool_call", "tool_result", "assistant_message", "turn_usage", "session_end",
+    "session_start", "user_message", "assistant_message", "tool_call", "permission", "tool_result", "assistant_message", "turn_usage", "session_end",
   ]);
+  // A read is recorded as decided too: allowed, as a tool that changes nothing.
+  expect(box.records()[0]!.find((e) => e.type === "permission")).toMatchObject({ name: "read", decision: "allowed", by: "read_only", how: "read_only" });
 });
 
 test("every request carries the same fixed tool set, before and after a tool is used", async () => {

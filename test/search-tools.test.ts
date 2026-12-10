@@ -298,7 +298,13 @@ test("the search tools never ask permission, even at the ask level", async () =>
   expect(result.stdout).not.toContain("Allow?");
   expect(result.stdout).toContain("Looked around.");
   const events = box.records()[0]!;
-  expect(events.filter((e) => e.type === "permission")).toEqual([]);
+  // Each call is recorded as allowed because it only reads (ticket 04), and none was asked about.
+  const decisions = events.filter((e) => e.type === "permission") as any[];
+  expect(decisions.map((e) => [e.name, e.decision, e.how])).toEqual([
+    ["grep", "allowed", "read_only"],
+    ["find", "allowed", "read_only"],
+    ["ls", "allowed", "read_only"],
+  ]);
   const results = events.filter((e) => e.type === "tool_result") as any[];
   expect(results.map((e) => e.message.toolName)).toEqual(["grep", "find", "ls"]);
   expect(results.every((e) => e.message.isError === false)).toBe(true);
