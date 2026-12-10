@@ -26,6 +26,8 @@ export function cliText(event: RunnerEvent): CliText {
     case "text_delta":
       return out(event.text);
     case "tool_call":
+      // A `use_tool` call shows as the tool it calls, with that tool's arguments (ticket 02).
+      if (event.inner) return out(`\n[${event.inner} via use_tool] ${JSON.stringify((event.arguments as { arguments?: unknown } | undefined)?.arguments)}\n`);
       return out(`\n[${event.name}] ${JSON.stringify(event.arguments)}\n`);
     case "permission_asked":
       return out(`${event.description}\nAllow? [y]es · [n]o · [a]lways `);

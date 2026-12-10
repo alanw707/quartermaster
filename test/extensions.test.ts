@@ -70,17 +70,17 @@ test("extensions load from the user's folder then the project's; a project's rep
   // The header lists them.
   expect(result.stderr).toContain("Extensions: folder (user), greet (user), later (user), shared (project)");
 
-  // Their tools come after the built-ins, the async factory's included, with their own descriptions.
+  // Their tools, the async factory's included, sit behind the lookup (ticket 02), which names each extension.
   const tools = fake.requests[0]!.json.tools.map((t: any) => t.name);
-  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "greet", "later_tool"]);
-  expect(fake.requests[0]!.json.tools.find((t: any) => t.name === "greet").description).toBe("Greet someone by name.");
+  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tool_search", "use_tool"]);
+  expect(fake.requests[0]!.json.tools.find((t: any) => t.name === "tool_search").description).toContain("greet (1 tool): greet\nlater (1 tool): later_tool");
   expect(recorded.tools.map((t: any) => t.name)).toEqual(tools);
 }, 30_000);
 
 test("an extension tool is called by the model, runs without asking when read-only, and its result is recorded and sent", async () => {
   install();
   fake.script(
-    { chunks: [], toolUse: { id: "toolu_greet_1", name: "greet", input: { name: "Ada" } } },
+    { chunks: [], toolUse: { id: "toolu_greet_1", name: "use_tool", input: { name: "greet", arguments: { name: "Ada" } } } },
     { chunks: ["Greeted."] },
   );
 
@@ -90,7 +90,7 @@ test("an extension tool is called by the model, runs without asking when read-on
 
   const events = box.records()[0]!;
   const permission = events.find((e) => e.type === "permission") as any;
-  expect(permission).toMatchObject({ name: "greet", decision: "allowed", how: "read_only" });
+  expect(permission).toMatchObject({ name: "use_tool", inner: "greet", decision: "allowed", how: "read_only" });
   const toolResult = events.find((e) => e.type === "tool_result") as any;
   expect(toolResult.message.content).toEqual([{ type: "text", text: "Hello, Ada! (greet v1)" }]);
   const sent = JSON.stringify(fake.requests[1]!.json.messages);

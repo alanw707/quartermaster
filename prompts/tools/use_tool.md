@@ -1,0 +1,1 @@
+Call a tool that tool_search found. `name` is the tool's name as tool_search gave it, and `arguments` an object that matches the schema it showed. Search first: a name tool_search did not give, or arguments that do not match the schema, are refused and nothing runs. The call is asked about and allowed like any other call of that tool.

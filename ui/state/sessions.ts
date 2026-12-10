@@ -13,7 +13,7 @@
  */
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
-import { messageOf } from "../format.ts";
+import { messageOf, shownCall } from "../format.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
@@ -138,7 +138,9 @@ export class LiveSession {
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
     const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
-    this.add({ kind: "prompt", prompt: { toolCallId, name, description, arguments: args, previous, proposal }, waiting });
+    // A `use_tool` call is asked about as the tool it calls (ticket 02): its arguments are already that tool's.
+    const asked = prompt.inner ?? name;
+    this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal }, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {
@@ -175,17 +177,20 @@ export class LiveSession {
         if (!this.reply) this.streamReply("");
         this.reply!.value += event.text;
         return;
-      case "tool_call":
-        return this.add({ kind: "tool", toolCallId: event.toolCallId, name: event.name, arguments: event.arguments, previous: event.previous });
+      case "tool_call": {
+        // A `use_tool` call's card shows the tool it calls (ticket 02).
+        const { name, args } = shownCall(event);
+        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, previous: event.previous });
+      }
       case "permission_asked":
         return this.ask(event);
       case "tool_result":
-        return this.add({ kind: "exchange", item: { ...event, kind: "tool_result" } });
+        return this.add({ kind: "exchange", item: { ...event, kind: "tool_result", ...(event.inner ? { name: event.inner } : {}) } });
       case "permission_decided":
         // A read-only tool's decision (ticket 04) says nothing the card does not.
         if (event.how === "read_only") return;
         // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-        return this.line("meta", cliLine(event) || `${event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
+        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
       case "retry":
         return this.line("meta", cliLine(event));
       case "turn_usage":

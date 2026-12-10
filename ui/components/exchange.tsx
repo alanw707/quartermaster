@@ -1,5 +1,5 @@
 /** One item of a session's exchange, as the record holds it. */
-import { count } from "../format.ts";
+import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
 import { FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 
@@ -12,7 +12,7 @@ export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
   const calls = new Set(items.filter((item) => item?.kind === "tool_call").map((item) => item.toolCallId));
   const results = new Map<string, ToolResult>();
   for (const item of items) {
-    if (item?.kind === "tool_result" && calls.has(item.toolCallId)) results.set(item.toolCallId, item);
+    if (item?.kind === "tool_result" && calls.has(item.toolCallId)) results.set(item.toolCallId, item.inner ? { ...item, name: item.inner } : item);
   }
   return results;
 }
@@ -49,13 +49,13 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
         </div>
       );
     case "tool_call":
-      return <ToolCard name={item.name} args={item.arguments} previous={item.previous} result={results?.get(item.toolCallId)} />;
+      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} />;
     case "permission":
       // A read-only tool's decision (ticket 04) says nothing its card does not.
       if (item.how === "read_only") return null;
       return (
         <div class="item meta">
-          {`${item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
+          {`${item.inner ?? item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}

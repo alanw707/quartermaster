@@ -15,22 +15,24 @@ export type RunnerEvent =
   /**
    * The model called a tool. Sent after the call is recorded and before it is checked or run.
    * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
+   * For a `use_tool` call, `inner` is the tool it calls (lookup.ts), as the record has it; `arguments` are `use_tool`'s own.
    */
-  | { type: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  | { type: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
   /**
    * The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`.
    * For a shell call, `proposal` is the prefix an "always" answer saves unless another is given (`proposePrefix`). The answer comes through the client's `readAnswer`.
+   * For a `use_tool` call, the inner tool is what is asked about: `inner` names it, and `arguments` are its arguments.
    */
-  | { type: "permission_asked"; toolCallId: string; name: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string }
+  | { type: "permission_asked"; toolCallId: string; name: string; inner?: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string }
   /**
    * After "always" on a shell call: the prefix of the rule to save is asked for. `proposal` is taken
    * when the answer is empty; `problem` says why a prefix typed before will not do.
    */
-  | { type: "permission_prefix_asked"; toolCallId: string; name: string; proposal: string; problem?: string }
-  /** How a call was decided, as written to the record: every call, a read-only one included. */
-  | ({ type: "permission_decided"; toolCallId: string; name: string } & PermissionDecision)
+  | { type: "permission_prefix_asked"; toolCallId: string; name: string; inner?: string; proposal: string; problem?: string }
+  /** How a call was decided, as written to the record: every call, a read-only one included. `inner` as on `tool_call`. */
+  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & PermissionDecision)
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
-  | { type: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }
+  | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
   /** A failed request is being sent again. `text` is the line the command line prints. */
   | { type: "retry"; text: string }
   /** The turn's tokens and cost (the record's `turn_usage`), and the session's total so far. */

@@ -19,11 +19,11 @@ export type ExchangeItem = { time: string } & (
   | { kind: "user"; text: string; requestedBy?: "quartermaster"; label?: string }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
-  /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. */
-  | { kind: "tool_call"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. `inner`: for `use_tool`, the tool it calls (ticket 02). */
+  | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
   /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
-  | { kind: "permission"; toolCallId: string; name: string; decision: string; by: string; how?: string; rules?: unknown; saved?: unknown }
-  | { kind: "tool_result"; toolCallId: string; name: string; text: string; isError: boolean }
+  | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; rules?: unknown; saved?: unknown }
+  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
   | { kind: "warning"; warning?: string; turn?: number; text: string }
@@ -79,6 +79,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           kind: "tool_call",
           toolCallId: String(event.toolCallId),
           name: String(event.name),
+          ...(str(event.inner) ? { inner: str(event.inner) } : {}),
           arguments: event.arguments,
           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
         });
@@ -89,6 +90,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           kind: "permission",
           toolCallId: String(event.toolCallId),
           name: String(event.name),
+          ...(str(event.inner) ? { inner: str(event.inner) } : {}),
           decision: String(event.decision),
           by: String(event.by),
           ...(str(event.how) ? { how: str(event.how) } : {}),
@@ -96,16 +98,21 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(event.saved !== undefined ? { saved: event.saved } : {}),
         });
         break;
-      case "tool_result":
+      case "tool_result": {
+        // A `use_tool` result names the tool its call called, as the call's own item does.
+        const call = items.find((item) => item.kind === "tool_call" && item.toolCallId === String(message.toolCallId));
+        const inner = call?.kind === "tool_call" ? call.inner : undefined;
         items.push({
           time,
           kind: "tool_result",
           toolCallId: String(message.toolCallId),
           name: String(message.toolName),
+          ...(inner ? { inner } : {}),
           text: textOf(message.content),
           isError: Boolean(message.isError),
         });
         break;
+      }
       case "interrupt":
         items.push({
           time,

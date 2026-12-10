@@ -14,6 +14,8 @@ import builtinShell from "../prompts/tools/shell.md" with { type: "text" };
 import builtinGrep from "../prompts/tools/grep.md" with { type: "text" };
 import builtinFind from "../prompts/tools/find.md" with { type: "text" };
 import builtinLs from "../prompts/tools/ls.md" with { type: "text" };
+import builtinToolSearch from "../prompts/tools/tool_search.md" with { type: "text" };
+import builtinUseTool from "../prompts/tools/use_tool.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -42,6 +44,8 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/grep.md": builtinGrep,
   "tools/find.md": builtinFind,
   "tools/ls.md": builtinLs,
+  "tools/tool_search.md": builtinToolSearch,
+  "tools/use_tool.md": builtinUseTool,
 };
 
 /** The source recorded for a built-in text. */
@@ -223,8 +227,12 @@ export function environmentOf(cwd: string, shell: string, now = new Date()): Env
 
 /** The placeholders `SYSTEM.md` and `APPEND_SYSTEM.md` may use. */
 export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions"] as const;
-/** The placeholders a tool description (`tools/<name>.md`) may use: the environment facts, without the instructions. */
-export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch"] as const;
+/**
+ * The placeholders a tool description (`tools/<name>.md`) may use: the
+ * environment facts, without the instructions, and `{{catalogue}}`, what is
+ * behind the lookup (lookup.ts `catalogueText`; `tools/tool_search.md` uses it).
+ */
+export const TOOL_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "catalogue"] as const;
 /** The placeholders `HANDOFF-RULES.md` may use. */
 export const HANDOFF_RULES_PLACEHOLDERS = ["goal", "doneSoFar", "files"] as const;
 
@@ -311,6 +319,8 @@ export type SessionPromptOptions = {
   shell: string;
   /** The session's tool names, in order: each needs `tools/<name>.md`. */
   tools: readonly string[];
+  /** What `{{catalogue}}` stands for: the lookup's catalogue lines (lookup.ts `catalogueText`); empty without a lookup. */
+  catalogue?: string;
   now?: Date;
 };
 
@@ -333,7 +343,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
   const systemPrompt = filled.join("\n\n");
   const toolDescriptions = Object.fromEntries(
-    Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, environment).trimEnd()]),
+    Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
 
   const used = [system, handoff, handoffRules, ...Object.values(tools)];
