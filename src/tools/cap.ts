@@ -36,3 +36,44 @@ export function capResult(result: AgentToolResult<unknown>, cap: number): AgentT
   const details = typeof result.details === "object" && result.details !== null ? result.details : {};
   return { ...result, content, details: { ...details, cut } };
 }
+
+/**
+ * Collects a search tool's output lines up to the tool output cap, keeping
+ * room for the line that says the output was cut. A search stops as soon as
+ * `add` returns false, instead of gathering what the cap would throw away.
+ */
+export class CappedLines {
+  readonly lines: string[] = [];
+  private used = 0;
+  /** Set once a line did not fit. */
+  cut = false;
+  private readonly budget: number;
+
+  /** Room kept for the closing notice. */
+  static readonly NOTICE_ROOM = 200;
+
+  constructor(cap: number) {
+    this.budget = Math.max(0, cap - CappedLines.NOTICE_ROOM);
+  }
+
+  /** Add a line; false (and nothing added) when it would pass the cap. */
+  add(line: string): boolean {
+    if (this.cut) return false;
+    const cost = line.length + (this.lines.length > 0 ? 1 : 0);
+    if (this.used + cost > this.budget) {
+      this.cut = true;
+      return false;
+    }
+    this.lines.push(line);
+    this.used += cost;
+    return true;
+  }
+
+  /** The lines, and when cut, a last line saying so and how to see the rest. */
+  text(what: string, narrow: string): string {
+    const body = this.lines.join("\n");
+    if (!this.cut) return body;
+    const notice = `[Output cut at the tool output cap: these are the first ${this.lines.length} ${what}; there are more. ${narrow}]`;
+    return body === "" ? notice : `${body}\n\n${notice}`;
+  }
+}

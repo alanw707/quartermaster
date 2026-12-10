@@ -6,7 +6,7 @@ import type { Connection } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, type PermissionLevel } from "./permissions.ts";
-import { shellProgram } from "./tools/index.ts";
+import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
@@ -14,7 +14,7 @@ import type { EndReason, RunnerEvent, RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
-import { loadSettings, type LoadedSettings } from "./settings.ts";
+import { ConfigError, loadSettings, type LoadedSettings } from "./settings.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
@@ -81,6 +81,8 @@ export class Session {
    * they always apply, and are listed instead of asked about.
    */
   readonly projectFiles: string[];
+  /** The shell the shell tool runs commands in, from the `shell` setting; `shell.label` is what the system prompt's `{{shell}}` names. */
+  readonly shell: ShellChoice;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
@@ -114,8 +116,22 @@ export class Session {
     this.settings = options.settings ?? loadSettings(options.cwd);
     this.projectFiles = [...this.settings.projectFiles];
     this.model = connection.model;
-    this.tools = createTools({ cwd: options.cwd });
+    const { settings } = this.settings;
+    // Then the shell: a `bash` setting without Git Bash stops the session here too, naming
+    // the file that set it. Not when the shell tool is off, as nothing would run in it.
+    let shell = chooseShell(settings.shell);
+    if (!shell && !settings.tools.shell) shell = { name: settings.shell, program: "bash", recorded: "bash", label: "Git Bash" };
+    if (!shell) {
+      const source = this.settings.sources.shell;
+      throw new ConfigError((source === "project" && this.settings.files.project) || this.settings.files.user, `has a "shell" that ${GIT_BASH_NOT_FOUND}`);
+    }
+    this.shell = shell;
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
+    // The tool set: the tools the settings leave on, fixed for the session (ADR-0006).
+    this.tools = createTools(
+      { cwd: options.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore },
+      { on: settings.tools, shell },
+    );
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
@@ -140,7 +156,7 @@ export class Session {
       tools: toolDefinitions(this.tools),
       toolOutputCap: this.toolOutputCap,
       permissionLevel: this.permissionLevel,
-      shell: shellProgram(),
+      shell: this.shell.recorded,
       projectFiles: this.projectFiles,
     });
     if (options.startedFrom) {

@@ -28,7 +28,7 @@ export type ShellName = "powershell" | "bash";
 export const SHELLS: readonly ShellName[] = ["powershell", "bash"];
 
 /** The built-in tools a setting can turn off. */
-export const TOOL_NAMES = ["read", "write", "edit", "shell"] as const;
+export const TOOL_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export type Settings = {
@@ -42,6 +42,8 @@ export type Settings = {
   shell: ShellName;
   /** Each built-in tool, on (true) or off (false). */
   tools: Record<ToolName, boolean>;
+  /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
+  search: { gitignore: boolean };
   warnings: WarningSettings;
   handoff: HandoffSettings;
 };
@@ -51,7 +53,8 @@ export const DEFAULT_SETTINGS: Settings = {
   model: null,
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
-  tools: { read: true, write: true, edit: true, shell: true },
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true },
+  search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
 };
@@ -78,7 +81,8 @@ const SCHEMA = {
   model: nameOrNull("a model id"),
   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
-  tools: Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])),
+  tools: Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>,
+  search: { gitignore: boolean },
   warnings: {
     // A map of amounts by unit, replaced whole: `{}` turns the cost warning off.
     turnCost: (v) => {

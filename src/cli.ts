@@ -208,7 +208,13 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       if (error instanceof GatewayError) fail(error.message);
       throw error;
     }
-    session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+    try {
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, settings: loaded });
+    } catch (error) {
+      // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
+      if (error instanceof ConfigError) fail(error.message);
+      throw error;
+    }
     interrupts = handleInterrupts(session, say);
     announce(provider, model, cwd);
   }
