@@ -1,10 +1,9 @@
 import type { TurnUsage } from "./cost.ts";
-import { readConfigSection } from "./warnings.ts";
 
 /**
- * The Handoff settings, from `config.json` under `handoff`, and the automatic
- * trigger they drive (spec: Trigger). Read and checked as `warnings` is, and
- * apart from it: `warnings.contextShare` warns, `handoff.contextShare` hands off.
+ * The Handoff settings, `handoff` in the layered settings (settings.ts), and
+ * the automatic trigger they drive (spec: Trigger). Apart from `warnings`:
+ * `warnings.contextShare` warns, `handoff.contextShare` hands off.
  */
 
 export type HandoffSettings = {
@@ -29,35 +28,6 @@ export type HandoffSettings = {
 };
 
 export const DEFAULT_HANDOFF_SETTINGS: HandoffSettings = { contextShare: 0.8, autoContinue: false, autoContinueLimit: 3 };
-
-/**
- * The Handoff settings: the defaults, with any set under `handoff` in the
- * config file replacing them. Throws, naming the file, when the file cannot be used.
- */
-export function loadHandoffSettings(): HandoffSettings {
-  const settings: HandoffSettings = { ...DEFAULT_HANDOFF_SETTINGS };
-  const { section: handoff, bad } = readConfigSection("handoff");
-  if (handoff === undefined) return settings;
-  if (typeof handoff !== "object" || handoff === null || Array.isArray(handoff)) throw bad(`has a "handoff" that is not an object`);
-  const { contextShare, autoContinue, autoContinueLimit } = handoff as Record<string, unknown>;
-  if (contextShare !== undefined) {
-    if (contextShare !== null && (typeof contextShare !== "number" || !(contextShare > 0 && contextShare <= 1))) {
-      throw bad(`has a "handoff.contextShare" that is not a share above 0 and at most 1, such as 0.8 for 80%, or null for off`);
-    }
-    settings.contextShare = contextShare;
-  }
-  if (autoContinue !== undefined) {
-    if (typeof autoContinue !== "boolean") throw bad(`has a "handoff.autoContinue" that is not true or false`);
-    settings.autoContinue = autoContinue;
-  }
-  if (autoContinueLimit !== undefined) {
-    if (typeof autoContinueLimit !== "number" || !Number.isInteger(autoContinueLimit) || autoContinueLimit < 1) {
-      throw bad(`has a "handoff.autoContinueLimit" that is not a whole number above zero, such as 3`);
-    }
-    settings.autoContinueLimit = autoContinueLimit;
-  }
-  return settings;
-}
 
 /** Why the runner asks for a Handoff on its own: the turn that reached the share, and the figures. */
 export type HandoffTrigger = {

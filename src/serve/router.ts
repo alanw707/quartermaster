@@ -1,3 +1,5 @@
+import { ConfigError } from "../settings.ts";
+
 /**
  * A small router for `qm serve`'s API. Routes are a method and a path pattern
  * whose `:name` segments become `params`:
@@ -64,6 +66,8 @@ export class Router {
         return await route.handler({ request, url, params });
       } catch (error) {
         if (error instanceof ApiError) return json({ error: error.message, ...error.details }, error.status);
+        // A config file that cannot be used (settings.ts): the developer fixes the file, so 400, naming it.
+        if (error instanceof ConfigError) return json({ error: error.message, file: error.file }, 400);
         throw error;
       }
     }
