@@ -34,6 +34,8 @@ export function cliText(event: RunnerEvent): CliText {
     case "permission_prefix_asked":
       return out(`${event.problem ? `That prefix ${event.problem}.\n` : ""}Always allow commands starting with (Enter for "${event.proposal}"): `);
     case "permission_decided":
+      // Blocked by an extension's `tool_call` handler (ticket 03): the model is told why, and so is the developer.
+      if (event.how === "extension") return err(`[${event.by}] blocked ${event.inner ?? event.name}: ${event.reason}\n`);
       if (event.by === "interrupt") return out("\n(interrupted: denied)\n");
       if (event.by === "end_of_input") return out("\n(no answer: denied)\n");
       if (event.saved) return out(`(always allowed from now on: ${describeRule(event.saved)}, saved in ${event.saved.file})\n`);
@@ -55,7 +57,15 @@ export function cliText(event: RunnerEvent): CliText {
       // The app shows the queue; the command line says only what it did with a line.
       return out("");
     case "message_delivered":
+      // An extension's message is labelled with its name (ticket 03); the developer's own queued line is said back.
+      // One for the next turn was said when it was sent (`message_waiting`).
+      if (event.delivery === "nextTurn") return out("");
+      if (event.by !== undefined) return err(`[${event.by}] message (${event.delivery === "steer" ? "steer" : "follow-up"}): ${event.text}\n`);
       return err(`qm: ${event.delivery === "steer" ? "steering" : "follow-up"}: ${event.text}\n`);
+    case "message_waiting":
+      return err(`[${event.by}] message for the next turn: ${event.text}\n`);
+    case "input_handled":
+      return err(`[${event.by}] handled the message; nothing was sent.\n`);
     case "failure":
       return err(event.text + "\n");
     case "dialog_asked":

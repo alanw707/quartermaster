@@ -87,6 +87,10 @@ _Avoid_: Auto-compact, summarisation
 The view of one request of a session: the request split into its parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash.
 _Avoid_: Debugger, request viewer
 
+**Rebuild Check**:
+The check that a request's messages, rebuilt from the **Session Record**'s message events alone, equal the messages sent, one by one (ADR-0013). It runs beside the hash check in `qm request` and the **Inspector**, and on every record a test makes. The hash check proves the bytes are in the record; the rebuild check proves the record explains them.
+_Avoid_: Message verification, replay check
+
 **Context Usage Report**:
 How a session's context window was filled, by category (system prompt, tool definitions, user messages, model replies, tool results), at each turn and as it grew across the session, with the largest parts listed by size.
 _Avoid_: Context meter, token breakdown

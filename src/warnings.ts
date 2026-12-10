@@ -65,7 +65,9 @@ export function prefixChange(before: Json, after: Json): string | null {
 export type Warning =
   | { kind: "turn_cost"; turn: number; text: string; cost: Cost; threshold: number }
   | { kind: "context_share"; turn: number; text: string; context: TurnUsage["context"]; threshold: number }
-  | { kind: "no_cache"; turn: number; text: string; prefixChange: string | null };
+  | { kind: "no_cache"; turn: number; text: string; prefixChange: string | null }
+  /** An extension's event handler failed (ticket 03): `by` names the extension, `event` the event; the session went on. */
+  | { kind: "extension"; by: string; event: string; text: string };
 
 const count = (n: number) => n.toLocaleString("en-US");
 

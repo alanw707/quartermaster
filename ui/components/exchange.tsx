@@ -31,7 +31,7 @@ export function ExchangeList({ items }: { items: readonly any[] }) {
 }
 
 /** How a queued message the loop took is named (milestone five, ticket 05). */
-export const DELIVERY = { steer: "steer", followUp: "follow-up" } as const;
+export const DELIVERY = { steer: "steer", followUp: "follow-up", nextTurn: "next turn" } as const;
 
 /** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
 export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyMap<string, ToolResult> }) {
@@ -41,6 +41,8 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
       return (
         <div class={`item user${item.requestedBy ? " quartermaster" : ""}`}>
           <div class="who">{item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")}</div>
+          {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
+          {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
           <pre>{item.text}</pre>
         </div>
       );
@@ -58,15 +60,19 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
       // A read-only tool's decision (ticket 04) says nothing its card does not.
       if (item.how === "read_only") return null;
       return (
-        <div class="item meta">
-          {`${item.inner ?? item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
+        <div class={`item meta${item.how === "extension" ? " blocked" : ""}`}>
+          {/* Blocked by an extension's `tool_call` handler (ticket 03), with the reason the model was given. */}
+          {item.how === "extension"
+            ? `${item.inner ?? item.name}: blocked by the extension ${item.by}: ${item.reason ?? "no reason given"}`
+            : `${item.inner ?? item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}
         </div>
       );
     case "tool_result":
-      if (results?.has(item.toolCallId)) return null;
+      // A result an extension changed (ticket 03) says so beside its card, which shows what was sent.
+      if (results?.has(item.toolCallId)) return item.changedBy ? <div class="item meta changed">{`${item.inner ?? item.name} result changed by ${item.changedBy.join(", ")}`}</div> : null;
       return (
         <div class="item">
           <FullOutput result={item} />

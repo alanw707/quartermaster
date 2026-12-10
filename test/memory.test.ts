@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type SessionEvent } from "../src/record.ts";
-import { rebuildRequest, requestEvents, sha256 } from "../src/requests.ts";
+import { requestEvents, sha256 } from "../src/requests.ts";
+import { checkRecord } from "../src/rebuild-check.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 import { MemoryIndex } from "../src/memory/index.ts";
@@ -60,30 +61,14 @@ const ref = (layer: "user" | "project", id: string) => {
 };
 
 /**
- * Both checks every record must pass: each request rebuilt from the record
- * matches the hash of the bytes sent, and each request's messages are the
- * record's message events before it, one for one, in order (a tool result
- * run sent as one user message, as the Anthropic wire does).
+ * Both checks every record must pass (ADR-0003, ADR-0013): each request
+ * rebuilt from the record matches the hash of the bytes sent, and the
+ * per-message rebuild check: each request's messages follow from the record's
+ * message events, one by one. (The sandbox runs them again at cleanup.)
  */
 function expectRecordPassesBothChecks(events: SessionEvent[]) {
-  const requests = requestEvents(events);
-  expect(requests.length).toBeGreaterThan(0);
-  for (const request of requests) {
-    const rebuilt = rebuildRequest(events, request.index as number);
-    if (!rebuilt.ok) throw new Error(`request ${request.index} does not verify: ${rebuilt.reason}`);
-    const sent = JSON.parse(new TextDecoder().decode(rebuilt.bytes)).messages as any[];
-    const expected: { role: string; text?: string }[] = [];
-    for (const event of events) {
-      if (event.seq >= request.seq) break;
-      if (event.type === "user_message") expected.push({ role: "user", text: textOf((event.message as any).content) });
-      else if (event.type === "assistant_message") expected.push({ role: "assistant" });
-      else if (event.type === "tool_result" && expected.at(-1)?.text !== "(tool results)") expected.push({ role: "user", text: "(tool results)" });
-    }
-    expect(sent.map((m) => m.role)).toEqual(expected.map((m) => m.role));
-    for (const [i, message] of expected.entries()) {
-      if (message.text && message.text !== "(tool results)") expect(textOf(sent[i].content)).toBe(message.text);
-    }
-  }
+  expect(requestEvents(events).length).toBeGreaterThan(0);
+  expect(checkRecord(events)).toEqual([]);
 }
 
 // ------------------------------------------------------------ at start

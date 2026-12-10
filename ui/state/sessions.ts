@@ -221,7 +221,14 @@ export class LiveSession {
         this.queue.value = event.items;
         return;
       case "message_delivered":
-        return this.add({ kind: "exchange", item: { kind: "user", text: event.text, delivery: event.delivery } });
+        // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
+        return this.add({
+          kind: "exchange",
+          item: { kind: "user", text: event.text, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
+        });
+      case "message_waiting":
+      case "input_handled":
+        return this.line("meta", cliLine(event));
       case "failure":
         return this.line("failure", cliLine(event));
       case "turn_ended":

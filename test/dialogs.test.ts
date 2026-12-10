@@ -3,6 +3,7 @@ import { cpSync } from "node:fs";
 import { join } from "node:path";
 import { exchange } from "../src/exchange.ts";
 import { rebuildRequest, requestEvents } from "../src/requests.ts";
+import { checkRecord } from "../src/rebuild-check.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -196,12 +197,14 @@ test("a tool's dialog during a turn: qm run asks it, and the answer reaches the 
   const toolResult = box.records()[0]!.find((e) => e.type === "tool_result") as any;
   expect(toolResult.message.content).toEqual([{ type: "text", text: "confirmed: true" }]);
   expect(dialogsIn(box.records()[0]!)).toEqual([{ type: "dialog", by: "ask", kind: "confirm", title: "Carry on?", answer: true }]);
-  // The dialog sits between the call and its result; every request still rebuilds from the record and verifies (ADR-0003).
+  // The dialog sits between the call and its result; every request still rebuilds from the record and verifies (ADR-0003),
+  // and its messages follow from the record's message events, one by one (the rebuild check, ADR-0013).
   const all = box.records()[0]!;
   const requests = requestEvents(all);
   expect(requests).toHaveLength(2);
   for (const request of requests) expect(rebuildRequest(all, request.index as number).ok).toBe(true);
   expect(new TextDecoder().decode((rebuildRequest(all, 2) as any).bytes)).toContain("confirmed: true");
+  expect(checkRecord(all)).toEqual([]);
 }, 30_000);
 
 test("ending a session while a tool's dialog waits answers it undefined, and the turn ends", async () => {

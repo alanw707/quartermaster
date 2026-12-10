@@ -4,7 +4,7 @@ import { withContinueClaim } from "./handoff-claim.ts";
 import { startedFromHandoffOf } from "./handoff.ts";
 import { DamagedRecordError, lastEnd, readRecord, type SessionEvent } from "./record.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
-import { Session, UnusableRecord } from "./runner.ts";
+import { Session, UnusableRecord, type SessionOptions } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { loadSettings } from "./settings.ts";
 
@@ -52,6 +52,8 @@ export type ContinueOptions = {
   /** Hears the continued session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
+  startTurn?: SessionOptions["startTurn"];
   /** Whether the client is running this session itself (`qm serve`'s live sessions), so it is refused as running. */
   isRunning?: (sessionId: string) => boolean;
 };
@@ -137,6 +139,7 @@ export async function continueSession(session: string, options: ContinueOptions)
         cwd: String(start.cwd),
         onEvent: options.onEvent,
         ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+        ...(options.startTurn ? { startTurn: options.startTurn } : {}),
         continuing: current,
         settings,
         extensions,

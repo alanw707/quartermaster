@@ -91,6 +91,7 @@ test("a record that no longer matches the hash is reported loudly and nothing is
   const session = await severalTurns();
   const file = box.recordFiles()[0]!;
   writeFileSync(file, readFileSync(file, "utf8").replaceAll("third question", "third questiom"));
+  box.skipRebuildCheck("the record is tampered with on purpose");
 
   const tampered = await box.run(["request", session, "4"]);
   expect(tampered.code).not.toBe(0);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setCredential } from "../src/credentials.ts";
@@ -9,6 +9,7 @@ import { noExtensions } from "../src/extensions.ts";
 import { newSessionId, readEvents } from "../src/record.ts";
 import { Session } from "../src/runner.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { checkRecords } from "./harness.ts";
 
 // Steering and follow-ups (milestone five, ticket 05), on the runner in-process.
 
@@ -31,7 +32,12 @@ afterEach(async () => {
   process.env.QM_ANTHROPIC_BASE_URL = saved.base;
   if (saved.home === undefined) delete process.env.QM_HOME;
   if (saved.base === undefined) delete process.env.QM_ANTHROPIC_BASE_URL;
-  rmSync(root, { recursive: true, force: true });
+  try {
+    // Every record the test made passes the hash check and the rebuild check (ADR-0013).
+    checkRecords(existsSync(join(root, "home", "sessions")) ? readdirSync(join(root, "home", "sessions")).map((f) => join(root, "home", "sessions", f)) : []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 /**
