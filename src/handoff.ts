@@ -11,8 +11,8 @@ import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type SessionOptions, type StartedFrom } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
-import { loadSettings } from "./settings.ts";
-import { modelInEffect } from "./model-switch.ts";
+import { loadSettings, type ThinkingSetting } from "./settings.ts";
+import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 
@@ -365,6 +365,10 @@ export type StartFromHandoff = {
   model?: string;
   cwd?: string;
   permissionLevel?: PermissionLevel;
+  /** A thinking level for the new session, in place of its settings'; one the model offers (`withStartChoice`). */
+  thinking?: ThinkingSetting;
+  /** A context window in tokens, in place of the model's default; one the model offers. */
+  contextWindow?: number;
   toolOutputCap?: number;
   /**
    * Set only by auto-continue (ticket 06): the automatic Handoffs in a row,
@@ -390,7 +394,9 @@ export async function startFromHandoff(
   // Refused before connecting, so a refusal costs nothing...
   refuseSecondStart(handoff.sessionId);
   const text = options.text ?? handoff.text;
-  const connection = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
+  const reached = await connect(options.provider ?? handoff.provider, options.model ?? handoff.model);
+  // Refused (`ChoiceRefused`) before the claim, so a level or window the model lacks starts nothing.
+  const connection = withStartChoice(reached, { thinking: options.thinking, contextWindow: options.contextWindow });
   const toolOutputCap = options.toolOutputCap ?? handoff.toolOutputCap;
   // Loaded before the claim: `new Session` must write `started_from` synchronously under it.
   const cwd = options.cwd ?? handoff.cwd;
@@ -411,6 +417,7 @@ export async function startFromHandoff(
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
       ...(options.startTurn ? { startTurn: options.startTurn } : {}),
       ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
+      ...(options.thinking ? { thinking: options.thinking } : {}),
       startedFrom: {
         sessionId: handoff.sessionId,
         text,

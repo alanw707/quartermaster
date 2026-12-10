@@ -154,10 +154,11 @@ test("the start defaults are the settings' provider, model and permission level,
     provider: null,
     model: null,
     permissionLevel: "ask",
-    sources: { provider: "default", model: "default", permissionLevel: "default" },
+    thinking: "medium",
+    sources: { provider: "default", model: "default", permissionLevel: "default", thinking: "default" },
   });
 
-  writeFileSync(join(box.home, "config.json"), JSON.stringify({ provider: "anthropic", model: "claude-haiku-4-5", permissionLevel: "allow-edits" }));
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ provider: "anthropic", model: "claude-haiku-4-5", permissionLevel: "allow-edits", thinking: "high" }));
   mkdirSync(join(box.work, ".quartermaster"));
   writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ model: "claude-3-haiku-20240307" }));
 
@@ -166,7 +167,8 @@ test("the start defaults are the settings' provider, model and permission level,
     provider: "anthropic",
     model: "claude-3-haiku-20240307",
     permissionLevel: "allow-edits",
-    sources: { provider: "user", model: "project", permissionLevel: "user" },
+    thinking: "high",
+    sources: { provider: "user", model: "project", permissionLevel: "user", thinking: "user" },
   });
 
   writeFileSync(join(box.home, "config.json"), "{ not json");

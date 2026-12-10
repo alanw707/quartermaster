@@ -27,6 +27,7 @@ A session may switch its provider, model, thinking level or context window from 
 - **Repricing the switched turn at the old model's rates:** each turn's usage keeps its own provider and model.
 
 **Consequences:**
-- A session's cost total across providers is "price unknown". `addCosts` refuses to mix providers, as ADR-0008 foresaw. Per-turn costs stay exact.
+- A session's cost total across providers is not one figure: `addCosts` refuses to mix providers, as ADR-0008 foresaw. The total lists each provider's part side by side (`SessionTotal.costs`), and names a provider whose price is unknown rather than calling the whole total unknown. Per-turn costs stay exact.
+- The new-session form and the Handoff panel offer the same choice at the start: the picked model's thinking levels and context windows, checked by the core as at a switch (`withStartChoice`).
 - The first request after a switch pays full input price for the whole history at the new rates.
 - `POST /api/sessions/:id/model` is the only way to change a running session's model. A message carrying a model is refused, with a pointer to it.

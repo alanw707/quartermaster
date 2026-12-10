@@ -82,3 +82,26 @@ export function switchedText(change: { provider?: string; model?: string; thinki
   const context = change.contextLimit ? `, ${shortTokens(change.contextLimit.tokens)} context` : "";
   return `Switched to ${change.model ?? "?"}${provider}${thinking}${context}`;
 }
+
+/** A thinking level or context window the model does not offer, chosen as a session starts. */
+export class ChoiceRefused extends Error {}
+
+/**
+ * The connection a session starts on when the developer chose a thinking
+ * level or a context window for it (the new-session form, the Handoff panel):
+ * the same connection with that window as its limit. Each must be one the
+ * model offers, as at a switch; left out, the settings' level and the model's
+ * default window apply. Throws `ChoiceRefused`.
+ */
+export function withStartChoice<C extends { model: { id: string }; thinkingLevels: string[]; contextWindows: ContextLimit[]; contextLimit?: ContextLimit }>(
+  reached: C,
+  choice: { thinking?: ThinkingSetting; contextWindow?: number },
+): C {
+  if (choice.thinking !== undefined && !reached.thinkingLevels.includes(choice.thinking)) {
+    throw new ChoiceRefused(`${reached.model.id} takes thinking ${reached.thinkingLevels.join(", ")}, not ${choice.thinking}`);
+  }
+  if (choice.contextWindow === undefined) return reached;
+  const window = reached.contextWindows.find((each) => each.tokens === choice.contextWindow);
+  if (!window) throw new ChoiceRefused(`${reached.model.id} has no context window of ${choice.contextWindow} tokens`);
+  return { ...reached, contextLimit: window };
+}

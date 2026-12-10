@@ -3,17 +3,28 @@
  * permission level), as the new-session form and the Handoff panel hold them.
  * The model list is the provider's, each with its context limit.
  */
-import { signal, type Signal } from "@preact/signals";
+import { computed, signal, type Signal } from "@preact/signals";
 import { api } from "../api.ts";
 import { count, messageOf } from "../format.ts";
 
 /** The settings a session starts with, as a client gives them. */
-export type StartSettings = { provider: string; model: string; cwd: string; permissionLevel: string };
+export type StartSettings = { provider: string; model: string; cwd: string; permissionLevel: string; thinking?: string; contextWindow?: number };
 
 /** A line for problems: undefined when there is none. */
 export type Problem = Signal<string | undefined>;
 
-export type ModelOption = { id: string; label: string };
+/** A model as the form lists it, with the thinking levels it takes and the context windows it offers (ADR-0018). */
+export type ModelOption = { id: string; label: string; thinkingLevels: string[]; contextWindows: number[]; defaultWindow?: number };
+
+/** The thinking levels, least to most. */
+export const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh"];
+
+/** The level nearest `wanted` that the model takes: the highest one not above it, else its lowest. */
+export function nearestLevel(wanted: string, levels: readonly string[]): string | undefined {
+  const rank = (level: string) => THINKING_ORDER.indexOf(level);
+  const sorted = [...levels].sort((a, b) => rank(a) - rank(b));
+  return sorted.findLast((level) => rank(level) <= rank(wanted)) ?? sorted[0];
+}
 
 /**
  * The permission levels the settings may preselect. The form also offers
@@ -28,6 +39,25 @@ export class StartForm {
   readonly model = signal("");
   readonly cwd = signal("");
   readonly permissionLevel = signal("ask");
+  /**
+   * The thinking level asked for: the settings', or the one picked by hand. Kept apart from the level in
+   * effect, so a model that cannot think that hard does not lose it for the next model picked.
+   */
+  readonly wantedThinking = signal("medium");
+  /** A context window picked by hand, in tokens; undefined for the model's default. */
+  readonly wantedWindow = signal<number | undefined>(undefined);
+  /** The model picked, as listed; undefined for one the listing leaves out. */
+  readonly option = computed(() => this.models.value.find((m) => m.id === this.model.value));
+  /** The levels the model takes; one or none for a model that does not think. */
+  readonly thinkingLevels = computed(() => this.option.value?.thinkingLevels ?? []);
+  /** The level the session would start with: the one asked for, as near as the model allows. */
+  readonly thinking = computed(() => nearestLevel(this.wantedThinking.value, this.thinkingLevels.value));
+  readonly contextWindows = computed(() => this.option.value?.contextWindows ?? []);
+  /** The window the session would start with: the one picked when the model offers it, else its default. */
+  readonly contextWindow = computed(() => {
+    const picked = this.wantedWindow.value;
+    return picked !== undefined && this.contextWindows.value.includes(picked) ? picked : this.option.value?.defaultWindow;
+  });
   /** The folders sessions were last started in, most recent first (`GET /api/folders/recent`). */
   readonly recentFolders = signal<string[]>([]);
   /**
@@ -36,8 +66,8 @@ export class StartForm {
    * session's) does not. A field the developer has changed is theirs.
    */
   followsSettings = false;
-  /** The provider or model, or the permission level, was changed by hand: settings no longer move it. */
-  touched = { model: false, permissionLevel: false };
+  /** The provider or model, the permission level or the thinking level was changed by hand: settings no longer move it. */
+  touched = { model: false, permissionLevel: false, thinking: false };
 
   constructor(
     readonly providers: string[],
@@ -51,7 +81,7 @@ export class StartForm {
    * the problem line.
    */
   async applyDefaults(cwd?: string): Promise<void> {
-    let defaults: { provider: string | null; model: string | null; permissionLevel: string };
+    let defaults: { provider: string | null; model: string | null; permissionLevel: string; thinking?: string };
     try {
       defaults = await api(`/api/start-defaults${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
     } catch (error) {
@@ -59,6 +89,7 @@ export class StartForm {
       return;
     }
     if (!this.touched.permissionLevel && PERMISSION_LEVELS.includes(defaults.permissionLevel)) this.permissionLevel.value = defaults.permissionLevel;
+    if (!this.touched.thinking && defaults.thinking && THINKING_ORDER.includes(defaults.thinking)) this.wantedThinking.value = defaults.thinking;
     if (this.touched.model || !defaults.provider || !this.providers.includes(defaults.provider)) return;
     if (defaults.provider === this.provider.value && (!defaults.model || defaults.model === this.model.value)) return;
     await this.chooseProvider(defaults.provider, defaults.model ?? undefined);
@@ -83,6 +114,9 @@ export class StartForm {
       models = listed.models.map((m: any) => ({
         id: m.id,
         label: m.contextLimit ? `${m.id} (${count(m.contextLimit.tokens)} tokens)` : `${m.id} (limit unknown)`,
+        thinkingLevels: m.thinkingLevels ?? [],
+        contextWindows: (m.contextWindows ?? []).map((window: any) => window.tokens as number),
+        ...(m.contextLimit ? { defaultWindow: m.contextLimit.tokens as number } : {}),
       }));
     } catch (error) {
       // A missing login names the command that logs in.
@@ -90,14 +124,28 @@ export class StartForm {
     }
     // Another provider was picked meanwhile: its listing wins.
     if (this.provider.value !== name) return;
-    if (chosen && !models.some((m) => m.id === chosen)) models.push({ id: chosen, label: chosen });
+    if (chosen && !models.some((m) => m.id === chosen)) models.push({ id: chosen, label: chosen, thinkingLevels: [], contextWindows: [] });
     this.models.value = models;
     // As a select does: the first model unless one was chosen.
     this.model.value = chosen ?? models[0]?.id ?? "";
   }
 
+  /**
+   * What the start is sent. The thinking level only for a model with levels to choose from, and the
+   * context window only when the model offers a choice: left out, the core applies the settings' level
+   * and the model's default window, which is also right for a model the listing left out.
+   */
   values(): StartSettings {
-    return { provider: this.provider.value, model: this.model.value, cwd: this.cwd.value.trim(), permissionLevel: this.permissionLevel.value };
+    const thinking = this.thinkingLevels.value.length > 1 ? this.thinking.value : undefined;
+    const contextWindow = this.contextWindows.value.length > 1 ? this.contextWindow.value : undefined;
+    return {
+      provider: this.provider.value,
+      model: this.model.value,
+      cwd: this.cwd.value.trim(),
+      permissionLevel: this.permissionLevel.value,
+      ...(thinking !== undefined ? { thinking } : {}),
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+    };
   }
 }
 
@@ -123,6 +171,9 @@ export async function startForm(problem: Problem, defaults?: StartSettings): Pro
   if (defaults) {
     form.cwd.value = defaults.cwd;
     form.permissionLevel.value = defaults.permissionLevel;
+    // The thinking level is the folder's settings': a Handoff carries none of its own.
+    const settings = await api(`/api/start-defaults?cwd=${encodeURIComponent(defaults.cwd)}`).catch(() => undefined);
+    if (settings?.thinking && THINKING_ORDER.includes(settings.thinking)) form.wantedThinking.value = settings.thinking;
     await form.chooseProvider(defaults.provider, defaults.model);
   } else {
     form.followsSettings = true;

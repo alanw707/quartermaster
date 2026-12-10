@@ -22,6 +22,7 @@ import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
 import { SwitchRefused } from "../runner.ts";
+import { ChoiceRefused, withStartChoice } from "../model-switch.ts";
 import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
 
 /**
@@ -132,6 +133,19 @@ export function checkSettings(fields: Record<string, unknown>, required: boolean
   };
 }
 
+/** A start choice the model does not offer is the client's mistake: 400 with the reason. `choose` may be async. */
+export function refusedAs400<T>(choose: () => T): T {
+  const refuse = (error: unknown): never => {
+    throw error instanceof ChoiceRefused ? new ApiError(400, error.message) : error;
+  };
+  try {
+    const chosen = choose();
+    return chosen instanceof Promise ? (chosen.catch(refuse) as T) : chosen;
+  } catch (error) {
+    return refuse(error);
+  }
+}
+
 /**
  * A thinking level and context window as a client gives them, at start or at a switch (ADR-0018):
  * each optional; 400 for one that is not a level or not a whole number of tokens. Whether the
@@ -205,12 +219,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const { thinking, contextWindow } = checkChoice(rest);
     const reached = await reachProvider(() => connect(settings.provider!, settings.model!));
     // A thinking level and context window chosen at start (ADR-0018), as a switch would choose them.
-    if (thinking !== undefined && !reached.thinkingLevels.includes(thinking)) {
-      throw new ApiError(400, `${reached.model.id} takes thinking ${reached.thinkingLevels.join(", ")}, not ${thinking}`);
-    }
-    const window = contextWindow === undefined ? undefined : reached.contextWindows.find((each) => each.tokens === contextWindow);
-    if (contextWindow !== undefined && !window) throw new ApiError(400, `${reached.model.id} has no context window of ${contextWindow} tokens`);
-    const connection = window ? { ...reached, contextLimit: window } : reached;
+    const connection = refusedAs400(() => withStartChoice(reached, { thinking, contextWindow }));
     const live = sessions.start(await startOptions(connection, settings.cwd!, settings.permissionLevel!, thinking));
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });

@@ -181,6 +181,8 @@ test("starting from a Handoff with edited text and another model opens a live se
     model: "claude-haiku-4-5",
     cwd: folder,
     permissionLevel: "allow-edits",
+    thinking: "low",
+    contextWindow: 200_000,
   });
   expect(started.status).toBe(201);
   const body: any = await started.json();
@@ -194,6 +196,8 @@ test("starting from a Handoff with edited text and another model opens a live se
   expect(userText(first)).toEqual([edited]);
   const record = recordOf(body.id);
   expect(record[0]).toMatchObject({ type: "session_start", model: "claude-haiku-4-5", cwd: folder, permissionLevel: "allow-edits" });
+  // The thinking level and context window chosen for the new session are its own, as from the new-session form.
+  expect(record[0]).toMatchObject({ settings: { thinking: "low" }, contextLimit: { tokens: 200_000 } });
   expect(record[1]).toMatchObject({ type: "started_from", sessionId: id, text: edited });
   // The old record is untouched by the start; its Handoff now names the session it started.
   expect((await core!.json(`/api/sessions/${id}/handoff`)).handoff.startedSessionId).toBe(body.id);
@@ -271,6 +275,10 @@ test("a start with bad settings is refused and starts nothing", async () => {
     { provider: "copilot" },
     { model: "" },
     { permissionLevel: "everything" },
+    { thinking: "hardest" },
+    // A level and a window the model does not offer.
+    { model: "claude-3-5-haiku-20241022", thinking: "high" },
+    { contextWindow: 123 },
     { cwd: "relative/folder" },
     { cwd: join(box.work, "missing") },
   ]) {
