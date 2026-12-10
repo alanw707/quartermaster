@@ -16,6 +16,11 @@ function sourceCommit(): string {
   }
 }
 
+/** The commit this was built from (`f82abfa`, `-dirty` when built from uncommitted changes), or git's HEAD when running from source. */
+export function buildCommit(): string {
+  return typeof QM_BUILD_COMMIT === "string" ? QM_BUILD_COMMIT : sourceCommit();
+}
+
 /** The version and the commit it was built from, as `qm --version` prints it. */
 export function versionLine(): string {
   if (typeof QM_BUILD_COMMIT === "string") return `qm ${pkg.version} (commit ${QM_BUILD_COMMIT})`;

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { qmHome } from "../paths.ts";
+import { buildCommit } from "../version.ts";
 import { loadSettings } from "../settings.ts";
 import { openInBrowser } from "../browser.ts";
 import { openCommand } from "./settings-api.ts";
@@ -50,7 +51,10 @@ export const RETRY_UNREADY_MS = 10 * 60 * 1000;
 
 export type UpdateState = {
   install: InstallKind;
+  /** The version running, shown at the foot of the sidebar. */
   current: string;
+  /** The commit it was built from (`qm --version`'s). */
+  commit: string;
   /** The registry's `latest`, once a check has answered. */
   latest: string | null;
   available: boolean;
@@ -138,6 +142,7 @@ export class Updates {
     this.state = {
       install: this.install.kind,
       current: this.install.version,
+      commit: buildCommit(),
       latest: null,
       available: false,
       notes: null,

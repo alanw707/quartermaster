@@ -7,6 +7,7 @@
 import { byFolder, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
 import { UpdateBanner } from "./update-banner.tsx";
+import { update, type UpdateState } from "../state/update.ts";
 
 /** "2026-12-09 14:03", from an ISO time. */
 const shortTime = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "?");
@@ -78,8 +79,28 @@ export function Sidebar() {
         <Place view="suggestions" id="suggestions-link" label="Suggestions" />
         <Place view="providers" label="Providers" />
         <Place view="settings" label="Settings" />
+        <Version />
       </footer>
     </nav>
+  );
+}
+
+/** How this copy was installed, for the version's tooltip. */
+const INSTALLED: Record<UpdateState["install"], string> = {
+  npm: "installed with npm, updates itself",
+  npx: "run through npx",
+  "npm-local": "a project's npm copy",
+  other: "installed from a release file, or built from source",
+};
+
+/** The version running, at the foot of the sidebar; its commit and install in the tooltip. */
+function Version() {
+  const state = update.value;
+  if (!state) return null;
+  return (
+    <p id="app-version" class="sidebar-version" title={`commit ${state.commit}, ${INSTALLED[state.install]}`}>
+      Quartermaster {state.current}
+    </p>
   );
 }
 
