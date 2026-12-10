@@ -26,9 +26,53 @@ every view at 1440×900). Rerun with:
 | 16 | Providers | `*-16-providers.png` |
 | 17 | Suggestions | `*-17-suggestions.png` |
 
-The file has two parts:
-- **Pass 2, the critique**, comes first. It is the full impeccable critique the user asked for, covering fonts, spacing, the colour theme and where the controls sit. Nothing in it has been built yet.
-- **Pass 1, safe polish**, follows. Those styling fixes are already committed in `270fc37`.
+The file has three parts:
+- **Pass 3, what was built from the critique**, comes first. Its shots are in `after-2/`.
+- **Pass 2, the critique**, follows. It is the full impeccable critique the user asked for, covering fonts, spacing, the colour theme and where the controls sit.
+- **Pass 1, safe polish**, is last. Those styling fixes were committed in `270fc37`.
+
+---
+
+# Pass 3: built (type, spacing, palette; control placement)
+
+The user chose "Type, spacing, palette" and "Control placement", with the fonts "Segoe + Cascadia". The permission prompt rework and session titles were not chosen.
+
+**Type, spacing, palette**, all in `ui/style.css`:
+- **Fonts.** The UI font is Segoe UI Variable, falling back to Segoe UI and then system-ui. Code uses **Cascadia Mono**, self-hosted at `ui/fonts/CascadiaMono.woff2`: variable, v2407.24, OFL, licence alongside it. `src/serve/bundle-ui.ts` inlines it as a data URL, so the server and the compiled exe need no change.
+- **Type and spacing scales** as tokens: a five-step type scale (`--text-xs` to `--text-xl`) and spacing `--s-1` to `--s-8`. Live status lines use the UI font; code, diffs and paths stay mono.
+- **Palette.** Every token is a `light-dark()` pair with a cool neutral base and an indigo accent (`--accent`, `-soft`). Status colours have one meaning each:
+  - running is green;
+  - waiting is amber;
+  - tool is violet;
+  - bad is red.
+  Syntax colours are per scheme, One Dark-like in dark. Dialogs sit on a raised surface with a scheme-aware backdrop.
+- **Status dots** replace the coloured side bars on session rows and tabs. They are busy (pulsing, still under reduced-motion), waiting, idle, or ended (a ring).
+
+**Control placement**, in markup:
+- **Header bar removed.** The wordmark and a full-width **New session** button head the sidebar (`ui/components/sidebar.tsx`). This replaces both "New session" and "+ New".
+- **Sidebar footer** is a vertical nav of links: Suggestions (moved from the header), Providers, Settings. The current view's link has `aria-current="page"`.
+- **Tab bar.** Each tab has a status dot. "Drawer" is renamed **Details**.
+- **Session header** (`ui/views/live.tsx`). **Hand off** and **End session** moved out of the composer to the right of the session's title. End session is styled as danger.
+- **Composer** (`ui/components/composer.tsx`):
+  - It is docked to the bottom of the view.
+  - Its visible "Message" label is visually hidden.
+  - Key hints sit left, buttons right: **Send** when idle; **Interrupt**, **Follow up** and **Steer** while a turn runs.
+  - The hints are linked to the textarea with `aria-describedby`.
+  - The Follow up and Steer buttons only call the existing `session.submit(true)` and `submit()` paths. `ui/state/sessions.ts` is untouched.
+
+**Test selectors changed on purpose:**
+- `ui-layout.test.ts`: button "Drawer" is now "Details".
+- `ui-settings.test.ts` and `ui-providers.test.ts`: the sidebar footer's Settings and Providers are now links, not buttons.
+- `ui-composer.test.ts`: while a turn runs, the test now expects a **Steer** button and no **Send**. Before, it expected a disabled Send.
+
+**Left for later** (findings in the table below):
+- Session titles in place of the model name (F4).
+- The permission prompt rework: one diff, keys, collapse once answered (F3, F13, F31).
+- An End-session confirm or undo (F5). It is now a red header button, but it still acts at once.
+- Native `<dialog>` with `showModal()` (F28).
+- Keyboard shortcuts such as Ctrl+N and Ctrl+J (F40).
+- The status line above the composer.
+- The Settings restructure, after ticket 11's tabs.
 
 ---
 

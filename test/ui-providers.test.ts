@@ -63,7 +63,7 @@ const credentials = () => JSON.parse(readFileSync(join(box.home, "credentials.js
 
 async function openProviders() {
   await page.goto(core!.open);
-  await page.locator("#sidebar .sidebar-footer").getByRole("button", { name: "Providers" }).click();
+  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Providers" }).click();
   await page.locator("h2", { hasText: "Providers" }).waitFor();
 }
 

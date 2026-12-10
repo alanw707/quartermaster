@@ -82,7 +82,7 @@ async function shoot(scheme: "light" | "dark") {
   await page.locator("#drawer-toggle").click();
 
   // New session, live session idle, permission prompt.
-  await page.getByRole("button", { name: "+ New" }).click();
+  await page.getByRole("link", { name: "New session" }).click();
   await snap("07-new-session");
   const r = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
   const id = ((await r.json()) as any).id;
@@ -133,9 +133,9 @@ async function shoot(scheme: "light" | "dark") {
   await snap("14-live-after-dialogs");
 
   // Settings, Providers, Suggestions.
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await snap("15-settings");
-  await page.getByRole("button", { name: "Providers" }).click();
+  await page.getByRole("link", { name: "Providers" }).click();
   await snap("16-providers");
   await page.locator("#suggestions-link").click();
   await snap("17-suggestions");

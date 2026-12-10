@@ -60,7 +60,7 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
   core = await serve(box, env);
   page = await browser.newPage();
   await page.goto(core.open);
-  await page.locator("#sidebar .sidebar-footer").getByRole("button", { name: "Settings" }).click();
+  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }).click();
   await page.locator("h2", { hasText: "Settings" }).waitFor();
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
@@ -101,7 +101,7 @@ test("changing a setting writes its file and shows its new source", async () => 
 
   // A hand edit shows when the screen is next loaded.
   write(userConfig(), JSON.stringify({ shell: "powershell" }));
-  await page.locator("#sidebar .sidebar-footer").getByRole("button", { name: "Settings" }).click();
+  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }).click();
   await row("shell").locator(".source", { hasText: "user" }).waitFor();
 }, 30_000);
 

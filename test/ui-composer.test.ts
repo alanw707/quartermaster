@@ -115,7 +115,9 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   // queues it as a steer (milestone five, ticket 05, where ui-queue.test.ts covers it).
   expect(await composer().isEditable()).toBe(true);
   await page.keyboard.type("next");
-  expect(await page.getByRole("button", { name: "Send" }).isDisabled()).toBe(true);
+  // While a turn runs the submit button steers it (the UI polish pass); there is no Send.
+  await page.getByRole("button", { name: "Steer", exact: true }).waitFor();
+  expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
   await page.keyboard.press("Enter");
   await page.locator("#queue .chip-text", { hasText: "next" }).waitFor();
   expect(await composer().inputValue()).toBe("");

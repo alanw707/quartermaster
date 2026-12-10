@@ -228,7 +228,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await page.goto(core.open);
 
   // With no session shown, the drawer says what it is for.
-  await page.getByRole("button", { name: "Drawer" }).click();
+  await page.getByRole("button", { name: "Details" }).click();
   const drawer = page.locator("#drawer");
   await drawer.getByText("Open a session").waitFor();
 
@@ -253,7 +253,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await drawer.getByText("No Handoff in this session yet.").waitFor();
 
   // Toggled away, and the middle pane is untouched.
-  await page.getByRole("button", { name: "Drawer" }).click();
+  await page.getByRole("button", { name: "Details" }).click();
   expect(await page.locator("#drawer").count()).toBe(0);
   expect(await page.locator("#exchange").textContent()).toContain("Read it.");
 }, 30_000);
