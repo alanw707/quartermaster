@@ -1,0 +1,230 @@
+/**
+ * The composer (ticket 10): a message of several lines, Enter to send and
+ * Shift+Enter for a new line; `@` completes a path in the session's folder
+ * and `/` a slash command, from menus worked by keyboard alone (↑/↓, Tab or
+ * Enter to pick, Esc to close); ↑ in an empty composer walks back through
+ * the session's earlier messages. While a turn runs it stays editable, but
+ * what is written waits until the turn ends.
+ *
+ * What survives switching tabs is on the session (`draft`, `history`,
+ * `historyAt`); an open menu does not, as Esc would close it.
+ */
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { TargetedKeyboardEvent } from "preact";
+import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
+import type { LiveSession } from "../state/sessions.ts";
+import { Field, ProblemLine } from "./common.tsx";
+
+type Menu = { completing: Completing; choices: Choice[]; selected: number };
+
+/** The id of a menu's nth choice. */
+const option = (n: number) => `completion-${n}`;
+
+/** The caret is on the text's first line (↑ would leave it) or its last (↓ would). */
+const onFirstLine = (text: string, caret: number) => !text.slice(0, caret).includes("\n");
+const onLastLine = (text: string, caret: number) => !text.slice(caret).includes("\n");
+
+export function Composer({ session }: { session: LiveSession }) {
+  const busy = session.busy.value;
+  const draft = session.draft.value;
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [menu, setMenu] = useState<Menu | undefined>(undefined);
+  /** Each lookup's number: an answer to an older one is dropped. */
+  const asked = useRef(0);
+  const lookup = useRef<AbortController | undefined>(undefined);
+  /** Where to put the caret once the draft set by a pick or ↑/↓ is rendered. */
+  const caretTo = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    void session.loadCommands();
+    return () => lookup.current?.abort();
+  }, [session]);
+
+  useLayoutEffect(() => {
+    const at = caretTo.current;
+    if (at === undefined || !area.current) return;
+    caretTo.current = undefined;
+    area.current.setSelectionRange(at, at);
+  });
+
+  // The choice picked by ↑/↓ stays in view in a long menu.
+  useEffect(() => {
+    if (menu) document.getElementById(option(menu.selected))?.scrollIntoView({ block: "nearest" });
+  }, [menu]);
+
+  const close = () => {
+    asked.current++;
+    lookup.current?.abort();
+    setMenu(undefined);
+  };
+
+  /** Look again at what the caret completes, and open, refill or close the menu. */
+  const complete = async (text: string, caret: number) => {
+    const completing = completingAt(text, caret);
+    if (!completing) return close();
+    const mine = ++asked.current;
+    lookup.current?.abort();
+    let choices: Choice[];
+    try {
+      if (completing.kind === "command") {
+        await session.loadCommands();
+        choices = commandChoices(session.commands.value, completing.query);
+      } else {
+        lookup.current = new AbortController();
+        choices = fileChoices(await session.files(completing.query, lookup.current.signal));
+      }
+    } catch {
+      // A lookup aborted or refused: no menu. The composer still works without one.
+      choices = [];
+    }
+    if (mine !== asked.current) return;
+    setMenu(choices.length > 0 ? { completing, choices, selected: 0 } : undefined);
+  };
+
+  const setDraft = (text: string, caret: number) => {
+    session.draft.value = text;
+    caretTo.current = caret;
+  };
+
+  /** Put a choice in place of what is being completed. False when that changes nothing. */
+  const pick = (choice: Choice): boolean => {
+    const { from } = menu!.completing;
+    const caret = area.current?.selectionStart ?? draft.length;
+    if (draft.slice(from, caret) === choice.insert && !choice.more) return false;
+    const text = draft.slice(0, from) + choice.insert + draft.slice(caret);
+    const at = from + choice.insert.length;
+    setDraft(text, at);
+    if (choice.more) void complete(text, at);
+    else close();
+    return true;
+  };
+
+  /** ↑ or ↓ through the session's earlier messages; true when it moved. */
+  const walk = (back: boolean, caret: number): boolean => {
+    const history = session.history.value;
+    const at = session.historyAt.value;
+    const walking = at !== undefined && draft === history[at];
+    if (back) {
+      if (!(draft === "" || walking) || !onFirstLine(draft, caret)) return false;
+      const next = walking ? at - 1 : history.length - 1;
+      if (next < 0) return walking;
+      session.historyAt.value = next;
+      setDraft(history[next]!, history[next]!.length);
+      return true;
+    }
+    if (!walking || !onLastLine(draft, caret)) return false;
+    const next = at + 1;
+    session.historyAt.value = next < history.length ? next : undefined;
+    const text = history[next] ?? "";
+    setDraft(text, text.length);
+    return true;
+  };
+
+  const onKeyDown = (event: TargetedKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.isComposing) return;
+    const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    const caret = event.currentTarget.selectionStart;
+    if (menu && plain) {
+      const count = menu.choices.length;
+      switch (event.key) {
+        case "ArrowDown":
+        case "ArrowUp":
+          event.preventDefault();
+          setMenu({ ...menu, selected: (menu.selected + (event.key === "ArrowDown" ? 1 : count - 1)) % count });
+          return;
+        case "Tab":
+          event.preventDefault();
+          pick(menu.choices[menu.selected]!);
+          return;
+        case "Enter":
+          event.preventDefault();
+          // Picking what is already written (`/end` typed whole) sends it instead.
+          if (pick(menu.choices[menu.selected]!)) return;
+          close();
+          void session.submit();
+          return;
+        case "Escape":
+          event.preventDefault();
+          close();
+          return;
+      }
+    }
+    if (event.key === "Enter" && plain) {
+      event.preventDefault();
+      void session.submit();
+      return;
+    }
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain && caret === event.currentTarget.selectionEnd) {
+      if (walk(event.key === "ArrowUp", caret)) {
+        event.preventDefault();
+        close();
+      }
+    }
+  };
+
+
+  return (
+    <form
+      id="composer"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void session.submit();
+      }}
+    >
+      <Field label="Message">
+        <textarea
+          ref={area}
+          name="text"
+          rows={3}
+          cols={80}
+          value={draft}
+          aria-autocomplete="list"
+          aria-controls="completions"
+          aria-activedescendant={menu ? option(menu.selected) : undefined}
+          onInput={(event) => {
+            const target = event.currentTarget;
+            session.draft.value = target.value;
+            void complete(target.value, target.selectionStart);
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={close}
+        />
+      </Field>
+      {menu && (
+        <ul id="completions" role="listbox" aria-label={menu.completing.kind === "file" ? "Files" : "Commands"}>
+          {menu.choices.map((choice, n) => (
+            <li
+              id={option(n)}
+              key={choice.label}
+              role="option"
+              aria-selected={n === menu.selected}
+              // Picked on mouse down, so the composer keeps its focus.
+              onMouseDown={(event) => {
+                event.preventDefault();
+                pick(choice);
+              }}
+            >
+              <span class="choice">{choice.label}</span>
+              {choice.detail && <span class="detail">{` ${choice.detail}`}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p>
+        <button type="submit" disabled={busy}>
+          Send
+        </button>{" "}
+        <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
+          Interrupt
+        </button>{" "}
+        <button type="button" disabled={busy} onClick={() => void session.handOff()}>
+          Hand off
+        </button>{" "}
+        <button type="button" onClick={() => void session.end()}>
+          End session
+        </button>
+      </p>
+      <ProblemLine problem={session.problem} />
+    </form>
+  );
+}

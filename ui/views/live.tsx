@@ -7,6 +7,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { fail, go } from "../state/route.ts";
 import { openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
+import { Composer } from "../components/composer.tsx";
 import { Field, ProblemLine } from "../components/common.tsx";
 import { ExchangeItem, resultsInCards } from "../components/exchange.tsx";
 import { Markdown } from "../components/markdown.tsx";
@@ -111,36 +112,4 @@ function Entry({ session, entry, results }: { session: LiveSession; entry: LiveE
     case "choices":
       return <DraftingChoices session={session} reason={entry.reason} error={entry.error} />;
   }
-}
-
-function Composer({ session }: { session: LiveSession }) {
-  const busy = session.busy.value;
-  return (
-    <form
-      id="composer"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void session.send();
-      }}
-    >
-      <Field label="Message">
-        <textarea name="text" rows={3} cols={80} value={session.draft.value} onInput={(event) => (session.draft.value = event.currentTarget.value)} />
-      </Field>
-      <p>
-        <button type="submit" disabled={busy}>
-          Send
-        </button>{" "}
-        <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-          Interrupt
-        </button>{" "}
-        <button type="button" disabled={busy} onClick={() => void session.handOff()}>
-          Hand off
-        </button>{" "}
-        <button type="button" onClick={() => void session.end()}>
-          End session
-        </button>
-      </p>
-      <ProblemLine problem={session.problem} />
-    </form>
-  );
 }
