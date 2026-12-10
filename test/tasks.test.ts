@@ -121,6 +121,15 @@ test("a turn ending with open tasks and no tool calls gets one reminder, recorde
   expect(userTexts(4).filter((text) => text === reminder())).toHaveLength(1);
 });
 
+test("a turn that worked after its last tasks call and ended with tasks open gets a reminder", async () => {
+  // The record that found it: the model planned, read and searched, then stopped with every task still open.
+  writeFileSync(join(box.work, "widget.ts"), "export const widget = 1;\n");
+  fake.script(tasksCall("toolu_t1", PLAN), { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "widget.ts" } } }, { chunks: ["Read it."] }, { chunks: ["Ok."] });
+  const result = await box.run(RUN, "rename the widget\nwhat next?\n", env);
+  expect(result.code).toBe(0);
+  expect(users(box.records()[0]!)).toEqual([{ text: "rename the widget" }, { text: reminder(), by: "tasks", delivery: "nextTurn" }, { text: "what next?" }]);
+});
+
 test("no reminder when every task is done, or when a turn made tool calls", async () => {
   fake.script(tasksCall("toolu_t1", ALL_DONE), { chunks: ["All done."] }, { chunks: ["Nothing left."] }, { chunks: ["Bye."] });
   const result = await box.run(RUN, "rename the widget\nanything?\nbye\n", env);
