@@ -180,7 +180,10 @@ test("the built-in example extension is off by default and listed as builtin whe
   writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ extensions: { off: [] } }));
   const result = await box.run(RUN, "/example\n", env);
   expect(result.code).toBe(0);
-  const [example] = start(box.records()[1]!).extensions;
+  // Two sessions started in the same second sort by a random suffix: find the second by what it loaded.
+  const starts = box.records().map(start);
+  expect(starts.map((s: any) => s.extensions.length).sort()).toEqual([0, 1]);
+  const [example] = starts.find((s: any) => s.extensions.length === 1).extensions;
   expect(example).toMatchObject({ name: "example", path: "builtin:example", layer: "builtin" });
   expect(example.sha256).toMatch(/^sha256:[0-9a-f]{64}$/);
   expect(result.stdout).toContain("runs claude-sonnet-4-5");

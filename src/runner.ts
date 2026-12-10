@@ -244,9 +244,10 @@ export class Session {
       this.meter.carryOn(recorded.turns);
       this.turns = recorded.turns.length;
       this.autoContinueCount = recorded.autoContinueCount;
-      // Bare, as ticket 06 has it. The Handoff texts resolved for this continuation are not listed
-      // here: a drafting turn records its instruction's source and hash, and a rule-built Handoff its template's.
-      this.record.append("session_resumed");
+      // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
+      // its instruction's source and hash, and a rule-built Handoff its template's. The extensions are:
+      // they are loaded afresh for the continuation, so their code may differ from `session_start`'s (ADR-0013).
+      this.record.append("session_resumed", { extensions: options.extensions.sources });
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
       this.record.append("session_start", {

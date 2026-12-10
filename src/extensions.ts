@@ -35,6 +35,7 @@ import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSe
  * first and hands them to the constructor, which closes them.
  */
 
+/** Where an extension was found: bundled into `qm.exe`, the user's folder, or the project's. */
 export type ExtensionLayer = "builtin" | "user" | "project";
 
 /** One extension, as `session_start.extensions` records it. */
@@ -77,6 +78,7 @@ export type ExtensionCommand = ExtensionCommandSpec & { name: string; by: string
 /** A registered tool, with the extension that registered it. */
 export type RegisteredTool = ExtensionTool & { by: string; core: boolean };
 
+/** The session an extension is loaded for, as its factory and commands see it. Read-only. */
 export type ExtensionSessionInfo = {
   readonly id: string;
   /** The session's folder. */
@@ -181,6 +183,7 @@ export function findExtensions(cwd: string, off: readonly string[], builtins: re
   return [...byName.values()].filter((found) => !off.includes(found.name));
 }
 
+/** What `loadExtensions` needs: the session's folder, its settings (for `extensions.off`), model and id. */
 export type LoadOptions = {
   cwd: string;
   settings: LoadedSettings;
@@ -210,7 +213,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   for (const extension of found) {
     const refuse = (what: string) => new ExtensionError(extension.path, what);
     const closed = (what: string) => {
-      if (!open) throw refuse(`${what} after the session started: registration is open only while its factory runs`);
+      if (!open) throw refuse(`${what} after the session started: registration closes once session_start is written`);
     };
     const api: ExtensionApi = {
       registerTool(tool, options) {
@@ -248,7 +251,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
     try {
       module = await extension.load();
     } catch (error) {
-      throw refuse(`cannot be imported: ${(error as Error)?.message ?? String(error)}`);
+      throw refuse(`cannot be imported: ${messageOf(error)}`);
     }
     const factory = (module as { default?: unknown } | undefined)?.default;
     if (typeof factory !== "function") throw refuse("has no default export to call: it must export a function, `export default function (qm) { ... }`");
@@ -256,7 +259,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       await factory(api);
     } catch (error) {
       if (error instanceof ExtensionError) throw error;
-      throw refuse(`threw while it was being loaded: ${(error as Error)?.message ?? String(error)}`);
+      throw refuse(`threw while it was being loaded: ${messageOf(error)}`);
     }
   }
 
@@ -271,6 +274,11 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
       open = false;
     },
   };
+}
+
+/** An error's message, for a thrown value that may not be an `Error`. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** A project extension's path under `.quartermaster/extensions/`, in parts. */
@@ -288,7 +296,7 @@ export async function runExtensionCommand(command: ExtensionCommand, argument: s
   try {
     output = await command.run(argument, { session: extensions.session });
   } catch (error) {
-    throw new ExtensionCommandError(`/${command.name} (from the extension "${command.by}") failed: ${(error as Error)?.message ?? String(error)}`);
+    throw new ExtensionCommandError(`/${command.name} (from the extension "${command.by}") failed: ${messageOf(error)}`);
   }
   return typeof output === "string" ? output : undefined;
 }

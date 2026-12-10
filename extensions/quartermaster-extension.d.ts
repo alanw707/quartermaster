@@ -16,12 +16,15 @@
  * `test/extensions.test.ts` checks that Quartermaster's API satisfies these types.
  */
 declare module "@quartermaster/extension" {
+  /** Text in a tool result. */
   export type TextContent = { type: "text"; text: string };
+  /** An image in a tool result, base64. */
   export type ImageContent = { type: "image"; data: string; mimeType: string };
 
   /** What a tool's `execute` returns: the content the model is sent, and details it is not. */
   export type ToolResult = { content: (TextContent | ImageContent)[]; details: unknown };
 
+  /** A tool for `registerTool`. */
   export type ExtensionTool<Params = any> = {
     /** Letters, digits, `_` and `-`, at most 64; not a built-in tool's name. */
     name: string;
@@ -36,6 +39,7 @@ declare module "@quartermaster/extension" {
     execute(toolCallId: string, params: Params, signal?: AbortSignal, onUpdate?: (partial: ToolResult) => void): Promise<ToolResult>;
   };
 
+  /** The session an extension is loaded for. */
   export type ExtensionSession = {
     readonly id: string;
     /** The session's folder. */
@@ -43,6 +47,7 @@ declare module "@quartermaster/extension" {
     readonly model: string;
   };
 
+  /** A command for `registerCommand`. */
   export type ExtensionCommand = {
     /** One line for the composer's menu. */
     description: string;
@@ -57,6 +62,7 @@ declare module "@quartermaster/extension" {
   /** One event of the session's record, as written to `~/.quartermaster/sessions/<id>.jsonl`. */
   export type SessionEvent = { seq: number; time: string; type: string; [field: string]: unknown };
 
+  /** What an extension's default export is called with. */
   export type ExtensionApi = {
     /** Add a tool to the session's tool set. `core` asks for it to be sent in full; config decides. */
     registerTool<Params = any>(tool: ExtensionTool<Params>, options?: { core?: boolean }): void;
@@ -70,5 +76,6 @@ declare module "@quartermaster/extension" {
     readonly Type: any;
   };
 
+  /** An extension's default export. */
   export type ExtensionFactory = (qm: ExtensionApi) => void | Promise<void>;
 }
