@@ -20,6 +20,7 @@ export type Route =
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }
   | { view: "suggestions" }
+  | { view: "settings" }
   | { view: "error"; message: string }
   | { view: "none" };
 

@@ -1,0 +1,499 @@
+/**
+ * The Settings screen (milestone four, ticket 12): the settings in effect and
+ * where each came from, the prompt preview, the "always allow" rules and the
+ * network log. It edits the files the engine reads (`config.json`, the prompt
+ * files, `permissions.json`) through the core and keeps nothing itself: each
+ * section reads afresh whenever it is shown. Everything that comes from the
+ * project is marked as such.
+ */
+import { useEffect, useState } from "preact/hooks";
+import { api, post } from "../api.ts";
+import { messageOf } from "../format.ts";
+import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
+
+const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
+
+/** A JSON value as one line, `none` for null. */
+const shown = (value: unknown) => (value === null ? "none" : typeof value === "string" ? value : JSON.stringify(value));
+
+/** Where a value, prompt or rule came from. The project's is marked. */
+function Source({ layer }: { layer: string }) {
+  return (
+    <span class={`source ${layer}`} title={layer === "project" ? "from the project's .quartermaster folder" : undefined}>
+      {layer}
+    </span>
+  );
+}
+
+/** A section's data, read each time it is shown or `reload` is called; `error` when the core refused. */
+function useFresh<T>(path: string | undefined): { data?: T; error?: string; reload: () => void; set: (data: T) => void } {
+  const [state, setState] = useState<{ data?: T; error?: string }>({});
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (path === undefined) return;
+    let current = true;
+    setState({});
+    api(path).then(
+      (data) => current && setState({ data }),
+      (error) => current && setState({ error: messageOf(error) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [path, round]);
+  return { ...state, reload: () => setRound((n) => n + 1), set: (data) => setState({ data }) };
+}
+
+/** A file's path with what can be done with it: open it in the system's app for it, copy the path. */
+function FilePath({ path, exists = true }: { path: string; exists?: boolean }) {
+  const [said, setSaid] = useState<string>();
+  const cwd = settingsFolder.value;
+  return (
+    <span class="file-path">
+      <code>{path}</code>
+      {!exists && <span class="muted"> (not there yet)</span>}{" "}
+      {exists && (
+        <button
+          type="button"
+          class="small"
+          onClick={() => post("/api/files/open", { path, ...(cwd ? { cwd } : {}) }).then(() => setSaid("opened"), (e) => setSaid(messageOf(e)))}
+        >
+          Open
+        </button>
+      )}{" "}
+      <button
+        type="button"
+        class="small"
+        onClick={() => navigator.clipboard.writeText(path).then(() => setSaid("path copied"), (e) => setSaid(messageOf(e)))}
+      >
+        Copy path
+      </button>
+      {said && <span class="muted"> {said}</span>}
+    </span>
+  );
+}
+
+export function SettingsView() {
+  const [typed, setTyped] = useState(settingsFolder.value);
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    api("/api/folders/recent").then(
+      (body) => {
+        setRecent(body.folders);
+        // The most recent folder, until one is chosen.
+        if (!settingsFolder.value && body.folders[0]) {
+          settingsFolder.value = body.folders[0];
+          setTyped(body.folders[0]);
+        }
+      },
+      () => setRecent([]),
+    );
+  }, []);
+  const section = settingsSection.value;
+  const cwd = settingsFolder.value;
+  return (
+    <div id="settings">
+      <h2>Settings</h2>
+      <form
+        class="settings-folder"
+        onSubmit={(event) => {
+          event.preventDefault();
+          settingsFolder.value = typed.trim();
+        }}
+      >
+        <label for="settings-folder">Project folder</label>{" "}
+        <input id="settings-folder" list="settings-recent-folders" size={60} value={typed} onInput={(event) => setTyped(event.currentTarget.value)} />
+        <datalist id="settings-recent-folders">
+          {recent.map((folder) => (
+            <option value={folder} />
+          ))}
+        </datalist>{" "}
+        <button type="submit">Load</button>
+        <span class="muted"> {cwd ? "Its .quartermaster folder applies over yours." : "None: your own settings only."}</span>
+      </form>
+      <p class="facts">
+        Anything from the project is marked <Source layer="project" />. Changes are written to the files Quartermaster reads and apply to sessions started afterwards.
+      </p>
+      <div class="settings-sections" role="group" aria-label="Settings sections">
+        {SETTINGS_SECTIONS.map(({ id, label }) => (
+          <button type="button" aria-pressed={id === section ? "true" : "false"} onClick={() => (settingsSection.value = id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {section === "general" && <General key={cwd} cwd={cwd} />}
+      {section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
+      {section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
+      {section === "network" && <Network />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- General
+
+type SettingRow = {
+  key: string;
+  value: unknown;
+  source: "default" | "user" | "project";
+  layers: { default: unknown; user?: unknown; project?: unknown };
+  input: { kind: "choice"; choices: unknown[] } | { kind: "text" } | { kind: "json" };
+};
+
+function General({ cwd }: { cwd: string }) {
+  const config = useFresh<any>(`/api/config${query(cwd)}`);
+  if (config.error) return <ErrorLine message={config.error} />;
+  if (!config.data) return <p class="muted">Loading…</p>;
+  const view = config.data;
+  return (
+    <section id="settings-general" aria-label="General">
+      <p>
+        Your file: <FilePath path={view.files.user} exists={view.exists.user} />
+      </p>
+      {view.files.project && (
+        <p>
+          The project's file: <FilePath path={view.files.project} exists={view.exists.project} />
+        </p>
+      )}
+      {view.notices.map((notice: string) => (
+        <p class="notice">{notice}</p>
+      ))}
+      <table id="settings-table">
+        <thead>
+          <tr>
+            <th>Setting</th>
+            <th>In effect</th>
+            <th>From</th>
+            <th>Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          {view.settings.map((row: SettingRow) => (
+            <Row row={row} cwd={cwd} onSaved={config.set} />
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function Row({ row, cwd, onSaved }: { row: SettingRow; cwd: string; onSaved: (view: any) => void }) {
+  const initial = row.input.kind === "choice" ? JSON.stringify(row.value) : row.input.kind === "text" ? (row.value === null ? "" : String(row.value)) : JSON.stringify(row.value);
+  const [draft, setDraft] = useState(initial);
+  const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
+  const [problem, setProblem] = useState<string>();
+  const send = (body: Record<string, unknown>) =>
+    post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}), ...body }).then(
+      (view) => {
+        setProblem(undefined);
+        onSaved(view);
+      },
+      (error) => setProblem(messageOf(error)),
+    );
+  const set = () => {
+    let value: unknown;
+    if (row.input.kind === "text") value = draft.trim() === "" ? null : draft.trim();
+    else {
+      try {
+        value = JSON.parse(draft);
+      } catch {
+        setProblem(`${draft} is not a JSON value, such as 0.8, true, "text" or {"USD": 1}`);
+        return;
+      }
+    }
+    void send({ value });
+  };
+  const clear = (from: "user" | "project") =>
+    post("/api/config", { key: row.key, layer: from, ...(cwd ? { cwd } : {}), clear: true }).then(
+      (view) => {
+        setProblem(undefined);
+        onSaved(view);
+      },
+      (error) => setProblem(messageOf(error)),
+    );
+  const label = `Value for ${row.key}`;
+  return (
+    <tr data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
+      <td>
+        <code>{row.key}</code>
+      </td>
+      <td class="value">{shown(row.value)}</td>
+      <td>
+        <Source layer={row.source} />
+      </td>
+      <td class="change">
+        {row.input.kind === "choice" ? (
+          <select aria-label={label} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}>
+            {row.input.choices.map((choice) => (
+              <option value={JSON.stringify(choice)}>{shown(choice)}</option>
+            ))}
+          </select>
+        ) : (
+          <input aria-label={label} value={draft} size={row.input.kind === "json" ? 24 : 20} onInput={(event) => setDraft(event.currentTarget.value)} />
+        )}{" "}
+        <select aria-label={`Layer for ${row.key}`} value={layer} onChange={(event) => setLayer(event.currentTarget.value as "user" | "project")}>
+          <option value="user">in your file</option>
+          {cwd && <option value="project">in the project's file</option>}
+        </select>{" "}
+        <button type="button" onClick={set}>
+          Set
+        </button>
+        {row.layers.user !== undefined && (
+          <>
+            {" "}
+            <button type="button" onClick={() => clear("user")} title={`Yours: ${shown(row.layers.user)}`}>
+              Clear yours
+            </button>
+          </>
+        )}
+        {row.layers.project !== undefined && (
+          <>
+            {" "}
+            <button type="button" onClick={() => clear("project")} title={`The project's: ${shown(row.layers.project)}`}>
+              Clear the project's
+            </button>
+          </>
+        )}
+        {problem && (
+          <p class="error" role="alert">
+            {problem}
+          </p>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function ErrorLine({ message }: { message: string }) {
+  return (
+    <p class="error" role="alert">
+      {message}
+    </p>
+  );
+}
+
+// ---------------------------------------------------------------- Prompts
+
+function Prompts({ cwd }: { cwd: string }) {
+  const preview = useFresh<any>(cwd ? `/api/prompts/preview${query(cwd)}` : undefined);
+  const [problem, setProblem] = useState<string>();
+  if (!cwd) return <p>Choose a project folder above to see what a new session there would be sent.</p>;
+  if (preview.error) return <ErrorLine message={preview.error} />;
+  if (!preview.data) return <p class="muted">Loading…</p>;
+  const p = preview.data;
+  const copy = (name: string, layer: "user" | "project") =>
+    post("/api/prompts/copy", { name, layer, cwd }).then(
+      () => {
+        setProblem(undefined);
+        preview.reload();
+      },
+      (error) => setProblem(messageOf(error)),
+    );
+  return (
+    <section id="settings-prompts" aria-label="Prompts">
+      <p class="facts">
+        What a new session in <code>{p.cwd}</code> would be sent, exactly, as of now.
+      </p>
+      {p.notices.map((notice: string) => (
+        <p class="notice">{notice}</p>
+      ))}
+      <h3>System prompt</h3>
+      <ul class="prompt-parts">
+        <li>
+          <code>{p.system.name}</code> <PromptSource source={p.system} />
+        </li>
+        {p.appendSystem.map((part: any) => (
+          <li>
+            <code>{part.name}</code> <PromptSource source={part} />
+          </li>
+        ))}
+        {p.instructions.map((file: any) => (
+          <li class={file.layer === "folder" ? "from-project" : undefined}>
+            instructions <Source layer={file.layer === "folder" ? "project" : "user"} /> <FilePath path={file.path} />
+          </li>
+        ))}
+        <li>
+          environment facts:{" "}
+          {Object.entries(p.environment)
+            .map(([name, value]) => `${name} ${value || "(none)"}`)
+            .join(", ")}
+        </li>
+      </ul>
+      <pre id="preview-system">{p.systemPrompt}</pre>
+      <h3>Tool definitions</h3>
+      {p.tools.map((tool: any) => (
+        <div class="tool-preview" data-tool={tool.name}>
+          <h4>
+            {tool.name} <PromptSource source={p.toolSources[tool.name]} />
+          </h4>
+          <pre class="tool-definition">{JSON.stringify(tool, null, 2)}</pre>
+        </div>
+      ))}
+      <h3>Prompt files</h3>
+      <p class="facts">A built-in file is changed by copying it to your prompts folder or the project's and editing the copy.</p>
+      {problem && <ErrorLine message={problem} />}
+      <table id="prompt-files">
+        <thead>
+          <tr>
+            <th>File</th>
+            <th>From</th>
+            <th>Copy the built-in</th>
+          </tr>
+        </thead>
+        <tbody>
+          {p.files.map((file: any) => (
+            <tr data-prompt={file.name} class={file.layer === "project" ? "from-project" : undefined}>
+              <td>
+                <code>{file.name}</code>
+              </td>
+              <td>
+                <PromptSource source={file} />
+              </td>
+              <td>
+                <button type="button" disabled={file.user.exists} title={file.user.path} onClick={() => copy(file.name, "user")}>
+                  To yours
+                </button>{" "}
+                <button type="button" disabled={file.project.exists} title={file.project.path} onClick={() => copy(file.name, "project")}>
+                  To the project's
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function PromptSource({ source }: { source: { source: string; layer: string } }) {
+  return (
+    <span class="prompt-source">
+      <Source layer={source.layer} /> {source.layer === "builtin" ? <span class="muted">built into qm</span> : <FilePath path={source.source} />}
+    </span>
+  );
+}
+
+// ------------------------------------------------------------ Permissions
+
+function Permissions({ cwd }: { cwd: string }) {
+  const rules = useFresh<any>(`/api/permission-rules${query(cwd)}`);
+  const [problem, setProblem] = useState<string>();
+  if (rules.error) return <ErrorLine message={rules.error} />;
+  if (!rules.data) return <p class="muted">Loading…</p>;
+  const view = rules.data;
+  const remove = (rule: any) =>
+    api("/api/permission-rules", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tool: rule.tool, ...(rule.prefix !== undefined ? { prefix: rule.prefix } : {}), source: rule.source, ...(cwd ? { cwd } : {}) }),
+    }).then(
+      (next) => {
+        setProblem(undefined);
+        rules.set(next);
+      },
+      (error) => setProblem(messageOf(error)),
+    );
+  return (
+    <section id="settings-permissions" aria-label="Permissions">
+      <p class="facts">Calls these rules allow run without asking. A rule is added by answering "always" to a permission prompt.</p>
+      <p>
+        Your rules: <FilePath path={view.files.user} />
+      </p>
+      {view.files.project && (
+        <p>
+          The project's rules: <FilePath path={view.files.project} />
+        </p>
+      )}
+      {problem && <ErrorLine message={problem} />}
+      {view.rules.length === 0 ? (
+        <p role="status">No "always allow" rules.</p>
+      ) : (
+        <table id="permission-rules">
+          <thead>
+            <tr>
+              <th>Tool</th>
+              <th>Commands starting with</th>
+              <th>From</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {view.rules.map((rule: any) => (
+              <tr class={rule.source === "project" ? "from-project" : undefined} data-tool={rule.tool}>
+                <td>{rule.tool}</td>
+                <td>{rule.prefix === undefined ? <span class="muted">any</span> : <code>{rule.prefix}</code>}</td>
+                <td>
+                  <Source layer={rule.source} />
+                </td>
+                <td>
+                  <button type="button" onClick={() => remove(rule)} aria-label={`Remove ${rule.source} rule ${rule.tool}${rule.prefix !== undefined ? ` ${rule.prefix}` : ""}`}>
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Network
+
+function Network() {
+  const first = useFresh<any>("/api/network");
+  const [older, setOlder] = useState<{ entries: any[]; next: number | null }>();
+  const [problem, setProblem] = useState<string>();
+  if (first.error) return <ErrorLine message={first.error} />;
+  if (!first.data) return <p class="muted">Loading…</p>;
+  const entries = [...first.data.entries, ...(older?.entries ?? [])];
+  const next = older ? older.next : first.data.next;
+  const more = () =>
+    api(`/api/network?before=${next}`).then(
+      (page) => setOlder({ entries: [...(older?.entries ?? []), ...page.entries], next: page.next }),
+      (error) => setProblem(messageOf(error)),
+    );
+  return (
+    <section id="settings-network" aria-label="Network">
+      <p class="facts">Every call Quartermaster makes to a provider that is not a model request (logins, token renewals, model listings), newest first. Model requests are in the session records.</p>
+      {problem && <ErrorLine message={problem} />}
+      {entries.length === 0 ? (
+        <p role="status">No calls logged yet.</p>
+      ) : (
+        <table id="network-log">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Provider</th>
+              <th>For</th>
+              <th>Call</th>
+              <th>Answer</th>
+              <th class="num">Time</th>
+              <th class="num">Bytes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((entry) => (
+              <tr data-id={entry.id} class={entry.error ? "failed" : undefined}>
+                <td>{entry.time.slice(0, 19).replace("T", " ")}</td>
+                <td>{entry.provider}</td>
+                <td>{entry.feature}</td>
+                <td class="call">
+                  {entry.method} {entry.url}
+                </td>
+                <td>{entry.error ? `${entry.status ?? ""} ${entry.error}`.trim() : entry.status}</td>
+                <td class="num">{entry.durationMs} ms</td>
+                <td class="num">{entry.bytes ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {next !== null && (
+        <button type="button" onClick={more}>
+          Older calls
+        </button>
+      )}
+    </section>
+  );
+}

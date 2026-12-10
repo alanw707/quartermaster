@@ -142,3 +142,23 @@ table.diff tr.fold td { color: var(--muted); font-style: italic; }
 
 .item.continued { border: none; display: flex; align-items: center; gap: 0.6rem; color: var(--muted); font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.05em; }
 .item.continued::before, .item.continued::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+/* Settings (ticket 12): the sidebar's footer entry, and every value, prompt and rule from the project marked. */
+#sidebar { display: flex; flex-direction: column; }
+.sidebar-footer { margin: auto 0 0; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+.sidebar-footer button[aria-current="page"] { font-weight: 600; }
+.settings-folder { margin: 0.5rem 0; }
+.settings-sections { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--line); margin: 0.75rem 0; }
+.settings-sections button { background: none; border: 0; padding: 0.3rem 0.8rem; font: inherit; color: inherit; cursor: pointer; }
+.settings-sections button[aria-pressed="true"] { border-bottom: 2px solid #3b82f6; font-weight: 600; }
+.source { display: inline-block; padding: 0 0.4em; border-radius: 0.3em; font-size: 0.85em; border: 1px solid var(--line); color: var(--muted); }
+.source.user { color: #3b82f6; border-color: #3b82f6; }
+.source.project { color: var(--warn); border-color: var(--warn); font-weight: 600; }
+tr.from-project td:first-child, li.from-project { box-shadow: inset 3px 0 0 var(--warn); padding-left: 0.6rem; }
+#settings-table td.change { white-space: normal; }
+#settings-table td.value { white-space: normal; max-width: 16rem; word-break: break-word; }
+.file-path code { word-break: break-all; }
+button.small { font-size: 0.85em; }
+.prompt-parts { padding-left: 1.2em; }
+#preview-system, .tool-definition { border: 1px solid var(--line); padding: 0.5rem; max-height: 30rem; overflow: auto; }
+#network-log td.call { white-space: normal; word-break: break-all; max-width: 30rem; }
+#network-log tr.failed td { color: var(--bad); }

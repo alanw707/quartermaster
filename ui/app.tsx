@@ -11,6 +11,7 @@ import { NewSessionView } from "./views/new-session.tsx";
 import { RepriceView } from "./views/reprice.tsx";
 import { SessionView } from "./views/session.tsx";
 import { SessionsView } from "./views/sessions.tsx";
+import { SettingsView } from "./views/settings.tsx";
 import { SuggestionsView } from "./views/suggestions.tsx";
 
 function View({ route }: { route: Route }) {
@@ -31,6 +32,8 @@ function View({ route }: { route: Route }) {
       return <InspectorScreen id={route.id} n={route.n} />;
     case "suggestions":
       return <SuggestionsView />;
+    case "settings":
+      return <SettingsView />;
     case "error":
       return (
         <p class="error" role="alert">
