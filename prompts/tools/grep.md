@@ -1,1 +1,1 @@
-Search the contents of files in the session's folder for a regular expression. Returns matching lines as `path:line: text`, sorted by path; context lines, when asked for, as `path-line- text`. Skips files ignored by .gitignore, the .git folder and binary files.
+Search file contents for a JavaScript regular expression. Returns `path:line: text`, sorted by path; context lines as `path-line- text`. Skips .gitignore'd files, .git and binary files.

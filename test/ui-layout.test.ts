@@ -145,7 +145,8 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
   const live = page.locator("#live");
   await live.getByText("Alpha is done.").waitFor();
   // A line only the stream carries (the record's usage item reads differently): the stream heard it while hidden.
-  await live.getByText("turn 1 cost: $0.000450 (anthropic, USD)").waitFor();
+  // Attached: a finished turn folds its usage line under "Worked for" (ADR-0017).
+  await live.getByText("turn 1 cost: $0.000450 (anthropic, USD)").waitFor({ state: "attached" });
   expect(await live.textContent()).toContain("go alpha");
 
   // Each tab's stream was opened once; switching opened nothing.
@@ -187,6 +188,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
   // Ended again in its tab, it offers Continue there, and continues in the same tab.
   await page.getByRole("button", { name: "End session" }).click();
   // The live line, not the first ending's, which the history shows above it.
+  // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.locator(".item.meta pre", { hasText: "session ended (user_exit)" }).waitFor();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Message").waitFor();
@@ -353,6 +355,7 @@ test("a session's header shows its project files and its permission level; yolo 
 
   // The past view of the ended session says the same; an "ask" session says its level plainly, and a folder with no project files lists none.
   await page.getByRole("button", { name: "End session", exact: true }).click();
+  // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.getByText("session ended").first().waitFor();
   const yolo = basename(box.recordFiles().at(-1)!, ".jsonl");
   const asked = await startByApiIn(join(box.work, "plain"));

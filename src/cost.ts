@@ -342,9 +342,9 @@ export type MeterOptions = {
  */
 export class UsageMeter {
   readonly turns: TurnUsage[] = [];
-  private readonly price: AppliedPrice | undefined;
-  /** The model's context limit in tokens; null when unknown. */
-  readonly contextLimit: number | null;
+  private price: AppliedPrice | undefined;
+  /** The model's context limit in tokens; null when unknown. Changes with the model (`switchTo`). */
+  contextLimit: number | null;
   /** Characters sent with every request: the system prompt and tool definitions. */
   private readonly fixedCharacters: number;
   /** Characters of every message that the next request would carry. */
@@ -352,11 +352,24 @@ export class UsageMeter {
   private context = { tokens: 0, countedLocally: false };
   private current: { tokens: Tokens; requests: number; countedLocally: boolean; cacheUnreported: boolean } | undefined;
 
-  constructor(private readonly options: MeterOptions) {
+  constructor(private options: MeterOptions) {
     const table = loadPriceTable(options.provider);
     this.price = priceFor(table, options.model);
     this.contextLimit = options.contextLimit ?? table.models[options.model]?.contextLimit ?? null;
     this.fixedCharacters = options.systemPrompt.length + (options.tools.length > 0 ? JSON.stringify(options.tools).length : 0);
+  }
+
+  /**
+   * The session switched model (ADR-0018): its next turns are priced at the
+   * new model's table and measured against `contextLimit` (else the table's).
+   * Turns already metered keep the provider, model and price they had. Loads
+   * the table first, so a broken one changes nothing.
+   */
+  switchTo(to: { provider: string; model: string; contextLimit?: number }): void {
+    const table = loadPriceTable(to.provider);
+    this.price = priceFor(table, to.model);
+    this.contextLimit = to.contextLimit ?? table.models[to.model]?.contextLimit ?? null;
+    this.options = { ...this.options, provider: to.provider, model: to.model, ...(to.contextLimit !== undefined ? { contextLimit: to.contextLimit } : {}) };
   }
 
   /**

@@ -37,8 +37,9 @@ export function UpdateBanner() {
     );
   }
 
-  if (!state.available || !state.canUpdate || !state.latest || laterFor.value === state.latest) return null;
   const applying = state.applying;
+  // Once waiting or restarting, shown whatever a later check says, so Cancel stays in reach.
+  if (!applying && (!state.available || !state.canUpdate || !state.latest || laterFor.value === state.latest)) return null;
   const asking = runningAsk.value;
   return (
     <section class="update-banner" aria-label="Update" aria-live="polite">

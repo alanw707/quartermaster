@@ -486,6 +486,12 @@ export class MemoryIndex {
       .sort((x, y) => projectFirst(x, y) || y.strength - x.strength || x.id.localeCompare(y.id));
   }
 
+  /** Whether a session in `cwd` has any Handoff to find: one of an earlier session in the same folder. */
+  hasHandoffs(cwd: string): boolean {
+    const [scope] = this.scopes(cwd, "handoff");
+    return this.db.query(`SELECT 1 FROM docs WHERE kind = 'handoff' AND scope = ? AND problem IS NULL LIMIT 1`).get(scope) != null;
+  }
+
   /**
    * A memory or Handoff by id, as a session in `cwd` may read it: the
    * project's memory first, then the user's, then a Handoff. A superseded or

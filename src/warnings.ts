@@ -89,12 +89,24 @@ export class TurnWarnings {
   private last: Json | undefined;
   /** The first change to the prefix seen in the current turn's requests. */
   private change: string | null = null;
+  /** The model changed before the turn now running (ADR-0018): its cache starts over, so its first turn is not warned about. */
+  private switched = false;
 
   /** `settings` is the session's `warnings` setting (settings.ts). */
   constructor(readonly settings: WarningSettings) {}
 
   startTurn(): void {
     this.change = null;
+  }
+
+  /**
+   * The session switched model, thinking level or context window (ADR-0018).
+   * The next request is compared with nothing, and the next turn's empty
+   * cache is expected rather than warned about.
+   */
+  modelChanged(): void {
+    this.last = undefined;
+    this.switched = true;
   }
 
   /** Show it a request as it is sent. */
@@ -156,7 +168,9 @@ export class TurnWarnings {
     // The first turn has nothing cached to read, a turn counted locally has no
     // figures to judge, and a turn whose responses gave no cached-token count
     // says nothing about the cache: its zero is "not reported", not "no hits".
-    if (turn > 1 && usage.requests > 0 && !usage.countedLocally && usage.cacheReported !== false && usage.tokens.cacheRead === 0) {
+    const switched = this.switched;
+    this.switched = false;
+    if (turn > 1 && !switched && usage.requests > 0 && !usage.countedLocally && usage.cacheReported !== false && usage.tokens.cacheRead === 0) {
       const why = this.change
         ? `The request prefix changed at ${this.change}, which discards the cache from there on.`
         : "The request prefix was unchanged, so the cache may have expired or the prefix may be shorter than the model will cache.";

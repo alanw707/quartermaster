@@ -14,7 +14,7 @@ export function NewSessionView() {
   return (
     <>
       <h2>New session</h2>
-      <p class="facts">The model is fixed for the whole session.</p>
+      <p class="facts">The model, thinking level and context window can be switched later, from the composer.</p>
       <form
         id="new-session-form"
         onSubmit={async (event) => {

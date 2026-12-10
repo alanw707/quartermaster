@@ -36,6 +36,11 @@ export type Settings = {
   provider: ProviderName | null;
   /** The model `qm run` uses when `--model` is left out; null for none. */
   model: string | null;
+  /**
+   * How hard a model that can reason thinks before it replies, and asks for a readable summary of it
+   * (ADR-0017); `off` asks for none. A model that cannot reason is sent nothing either way.
+   */
+  thinking: ThinkingSetting;
   /** The permission level a session starts with when none is chosen. */
   permissionLevel: PermissionLevel;
   /** The shell the shell tool runs commands in. */
@@ -68,11 +73,17 @@ export type Settings = {
   retro: RetroSettings;
 };
 
-export type RetroSettings = { auto: "end" | "off"; minTurns: number; autoApply: boolean };
+/** The thinking levels, as Pi names them, and `off`. */
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
+export type ThinkingSetting = (typeof THINKING_LEVELS)[number];
+export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v === "string" && (THINKING_LEVELS as readonly string[]).includes(v);
+
+export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: null,
   model: null,
+  thinking: "medium",
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
@@ -112,6 +123,7 @@ const nameOrNull = (what: string): Check => (v) =>
 const SCHEMA = {
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
+  thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
   tools: {

@@ -7,6 +7,7 @@ import { findRecord, ReprintError } from "./reprint.ts";
 import { Session, UnusableRecord, type SessionOptions } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { loadSettings } from "./settings.ts";
+import { modelInEffect } from "./model-switch.ts";
 
 /**
  * Continuing an ended session (milestone four, ticket 06): the core operation
@@ -17,8 +18,9 @@ import { loadSettings } from "./settings.ts";
  * is reopened: the conversation is rebuilt from the record, `session_resumed`
  * is appended, and the session runs on with the model, system prompt, tool
  * definitions, tool output cap, folder and permission level it recorded. The
- * provider connection is made fresh. Nothing in the record is rewritten
- * (ADR-0003), and the model never changes (ADR-0008).
+ * provider connection is made fresh, to the model in effect when it ended:
+ * the last `model_changed`'s, else `session_start`'s (ADR-0018). Nothing in
+ * the record is rewritten (ADR-0003).
  *
  * Readers treat a session as running again from `session_resumed` until its
  * next `session_end` (`lastEnd`).
@@ -122,13 +124,16 @@ export async function continueSession(session: string, options: ContinueOptions)
   const events = continuable(path, options.isRunning);
   const start = events.find((event) => event.type === "session_start")!;
   const id = String(start.sessionId);
-  const provider = String(start.provider);
+  const inEffect = modelInEffect(events);
+  const provider = String(inEffect.provider);
   if (!isProvider(provider)) throw new CannotContinue("damaged", `the record of session ${id} names an unknown provider "${provider}"`);
-  // A fresh connection, to the model the session recorded (ADR-0008).
-  const connection = await connect(provider, String(start.model));
+  // A fresh connection, to the model in effect when the session ended (ADR-0018), measured against the
+  // context limit it recorded with it.
+  const reached = await connect(provider, String(inEffect.model));
+  const connection = inEffect.contextLimit ? { ...reached, contextLimit: inEffect.contextLimit } : reached;
   // Its extensions, as they are now: a tool the record names must still be registered.
   const settings = loadSettings(String(start.cwd));
-  const extensions = await loadExtensions({ cwd: String(start.cwd), settings, model: String(start.model), sessionId: id });
+  const extensions = await loadExtensions({ cwd: String(start.cwd), settings, model: String(inEffect.model), sessionId: id });
   // ...and checked again under the claim, read afresh: `new Session` writes
   // `session_resumed` synchronously, so no other continue comes between.
   return withContinueClaim(id, () => {

@@ -5,11 +5,12 @@
  * - **The tool.** `tasks { items: { content, status }[] }` replaces the whole
  *   list each time. It is read-only, so it is never asked about, and asks to
  *   be sent in full (`core`); the built-in config's `tools.core` agrees.
- * - **The reminder.** At `turn_end`, when the turn made no tool calls and
- *   tasks are still open, it sends `TASKS-REMINDER.md` as a follow-up. The
+ * - **The reminder.** At `turn_end`, when tasks are still open and the turn
+ *   made no tool calls, or worked on after its last `tasks` call (the model
+ *   did things and never marked them), it sends `TASKS-REMINDER.md` as a follow-up. The
  *   turn is over by then, so the message waits for the next turn and is sent
  *   before the developer's message (ticket 03's rule). Once per turn, and never
- *   twice in a row: the next reminder waits for a turn that made tool calls.
+ *   twice in a row: the next reminder waits for a turn that called `tasks`.
  * - **Across a Handoff.** At `session_start` of a session started from a
  *   Handoff, it reads the earlier session's record for its last `tasks` call
  *   and, when tasks were open, sends them (`TASKS-HANDOFF.md`) for the first turn.
@@ -44,11 +45,11 @@ export function tasksParameters(Type: ExtensionApi["Type"]) {
   return Type.Object({
     items: Type.Array(
       Type.Object({
-        content: Type.String({ description: "The task, in a few words." }),
+        content: Type.String({ description: "A few words." }),
         // A plain string enum, which every provider's schema dialect takes (a union of literals is not).
-        status: Type.String({ enum: ["pending", "in_progress", "done"], description: 'One of "pending", "in_progress" or "done".' }),
+        status: Type.String({ enum: ["pending", "in_progress", "done"] }),
       }),
-      { description: "The whole list, in order: it replaces the list before it." },
+      { description: "The whole list, in order." },
     ),
   });
 }
@@ -95,8 +96,9 @@ export default function tasks(qm: ExtensionApi): void {
 
   /** The list as the model last set it. */
   let list: Task[] = [];
-  /** Tool calls the running turn has made. */
+  /** Tool calls the running turn has made, and the name of its last. */
   let calls = 0;
+  let lastCall: string | undefined;
   /** The last turn without tool calls got a reminder: the next one waits for a turn that made some. */
   let reminded = false;
 
@@ -136,15 +138,16 @@ export default function tasks(qm: ExtensionApi): void {
 
   qm.on("turn_start", () => {
     calls = 0;
+    lastCall = undefined;
   });
-  qm.on("tool_call", () => {
+  qm.on("tool_call", ({ name }) => {
     calls++;
+    lastCall = name;
+    if (name === TASKS_TOOL) reminded = false;
   });
   qm.on("turn_end", ({ ok, interrupted }) => {
-    if (calls > 0) {
-      reminded = false;
-      return;
-    }
+    // The list was the last thing the model touched: it is up to date.
+    if (lastCall === TASKS_TOOL) return;
     // A turn that failed or was stopped is the developer's to pick up, not the model's.
     if (!ok || interrupted || reminded || !list.some(isOpen)) return;
     reminded = true;

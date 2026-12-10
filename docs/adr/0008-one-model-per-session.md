@@ -11,3 +11,7 @@ Switching model mid-session discards the prompt cache: the next request pays ful
 ## Consequences
 
 Model routing (a chief sending jobs to workers on other models) stays the way to mix models within one piece of work: each worker is its own session, with its own model and cost.
+
+## Superseded (2026-12-10)
+
+Superseded by ADR-0018: a session may switch model between turns, recorded as `model_changed`. The cost concern stands: a session total across providers is reported as price unknown.

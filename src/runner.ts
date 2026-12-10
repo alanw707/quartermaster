@@ -1,16 +1,17 @@
 import { dirname } from "node:path";
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
-import type { Message } from "@mariozechner/pi-ai";
+import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
 import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
-import type { Connection } from "./gateway.ts";
+import type { Connection, ContextLimit } from "./gateway.ts";
+import { modelInEffect } from "./model-switch.ts";
 import { SessionRecord, type SessionEvent } from "./record.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
-import { TOOL_NAMES, type ToolName } from "./settings.ts";
+import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
@@ -80,6 +81,8 @@ export type SessionOptions = {
    * busy, `qm run` holds the next line until it is over. Without it the turn simply runs.
    */
   startTurn?: (run: () => Promise<boolean>) => void;
+  /** A new session's thinking level, chosen at start in place of the settings' (ADR-0018); recorded as its `settings.thinking`. */
+  thinking?: ThinkingSetting;
 };
 
 /** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
@@ -99,7 +102,13 @@ type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string 
 export class Session {
   readonly record: SessionRecord;
   private readonly messages: AgentMessage[] = [];
-  private readonly model;
+  /** The provider and model the next request goes to: the connection's at start, another after `switchModel` (ADR-0018). */
+  private connection: Connection;
+  private model: Model<Api>;
+  /** The context limit the meter measures against: the connection's, or the one chosen at a switch. */
+  private contextLimit: ContextLimit | undefined;
+  /** How hard the model thinks (ADR-0017): the settings' level for a new session, the recorded one for a continued session. */
+  private thinking: ThinkingSetting;
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
@@ -164,7 +173,9 @@ export class Session {
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
   private autoContinueCount: number;
   private readonly attempts: AttemptLog;
-  private readonly responses: { settled(): Promise<void>; within<T>(work: () => T): T };
+  /** The connection's request capture, retries and response scan; made afresh for each connection (`watchConnection`). */
+  private responses: { settled(): Promise<void>; within<T>(work: () => T): T };
+  private readonly watchConnection: (connection: Connection) => { settled(): Promise<void>; within<T>(work: () => T): T };
   private turns = 0;
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
@@ -208,7 +219,68 @@ export class Session {
 
   /** What the session runs on: for a continued session, what its record holds. */
   get runsOn(): { provider: Connection["provider"]; model: string; cwd: string; permissionLevel: PermissionLevel } {
-    return { provider: this.options.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
+    return { provider: this.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
+  }
+
+  /**
+   * What the next request is sent with (ADR-0018): provider, model, wire, thinking level, the context limit
+   * the meter measures against (null when unknown), and what the model offers to switch to.
+   */
+  get modelChoice(): ModelChoice {
+    return {
+      provider: this.connection.provider,
+      model: this.model.id,
+      wire: this.model.api,
+      thinking: this.thinking,
+      contextLimit: this.contextLimit ?? (this.meter.contextLimit ? { tokens: this.meter.contextLimit, source: "price table" } : null),
+      thinkingLevels: this.connection.thinkingLevels,
+      contextWindows: this.connection.contextWindows,
+    };
+  }
+
+  /**
+   * Switch the provider, model, thinking level or context window from the next request on (ADR-0018),
+   * recorded first as `model_changed`. `connection` is the gateway's for the new model (it may be the
+   * same model); `thinking` must be one of its `thinkingLevels`, left out the current level as near as
+   * the model allows; `contextLimit` one of its `contextWindows`, left out its default. The tool set,
+   * system prompt and conversation stay as they are (ADR-0006). Refused while a turn runs
+   * (`TurnRunningError`) and once the session has ended.
+   */
+  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number } = {}): ModelChoice {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current) throw new TurnRunningError("a turn is running; switch the model once it has ended");
+    const levels = connection.thinkingLevels;
+    if (choice.thinking !== undefined && !levels.includes(choice.thinking)) {
+      throw new SwitchRefused(`${connection.model.id} takes thinking ${levels.join(", ")}, not ${choice.thinking}`);
+    }
+    let contextLimit = connection.contextLimit;
+    if (choice.contextTokens !== undefined) {
+      contextLimit = connection.contextWindows.find((window) => window.tokens === choice.contextTokens);
+      if (!contextLimit) {
+        const offered = connection.contextWindows.map((window) => window.tokens).join(", ");
+        throw new SwitchRefused(`${connection.model.id} has no context window of ${choice.contextTokens} tokens${offered ? ` (it has ${offered})` : ""}`);
+      }
+    }
+    const thinking = choice.thinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
+    // The new price table first: one that cannot be read changes nothing.
+    this.meter.switchTo({ provider: connection.provider, model: connection.model.id, ...(contextLimit ? { contextLimit: contextLimit.tokens } : {}) });
+    const fields = {
+      provider: connection.provider,
+      model: connection.model.id,
+      wire: connection.model.api,
+      thinking,
+      ...(contextLimit ? { contextLimit } : {}),
+    };
+    // Recorded before any request goes to the new model (ADR-0003).
+    this.record.append("model_changed", fields);
+    this.connection = connection;
+    this.model = connection.model;
+    this.thinking = thinking;
+    this.contextLimit = contextLimit;
+    this.responses = this.watchConnection(connection);
+    this.warnings.modelChanged();
+    this.emit({ type: "model_changed", ...fields, thinkingLevels: connection.thinkingLevels, contextWindows: connection.contextWindows });
+    return this.modelChoice;
   }
 
   constructor(private readonly options: SessionOptions) {
@@ -221,7 +293,10 @@ export class Session {
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
     this.projectFiles.push(...loadRules(recorded?.cwd ?? options.cwd).projectFiles);
     this.rules = ruleBook(recorded?.cwd ?? options.cwd);
+    this.connection = connection;
     this.model = connection.model;
+    this.contextLimit = connection.contextLimit;
+    this.thinking = recorded ? recorded.thinking : (options.thinking ?? this.settings.settings.thinking);
     this.cwd = recorded?.cwd ?? options.cwd;
     this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
     const { settings } = this.settings;
@@ -254,9 +329,12 @@ export class Session {
     this.skills = commands.skills;
     // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
     this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
+    // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
+    // one may have recorded them, and only its recorded definitions are sent.
+    const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
     const available = undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
-      { on: recorded ? allOn : settings.tools, shell, memory: this.memory },
+      { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
@@ -395,8 +473,8 @@ export class Session {
         instructionFiles: this.prompts!.instructions.map((file) => file.path),
         // Every skill found, in clash order, with its file's hash (ticket 06); `{{skills}}` listed those not command-only.
         skills: this.prompts!.skills.map(recordedSkill),
-        // The settings in effect, fixed for the session (story 10).
-        settings: this.settings.settings,
+        // The settings in effect, fixed for the session (story 10), with a thinking level chosen at start (ADR-0018).
+        settings: { ...this.settings.settings, thinking: this.thinking },
         // The memories `{{memory}}` listed and those whose bodies it pinned, by path and hash (ADR-0015).
         memory: memoryStart!.recorded,
         // Which code ran (ADR-0013): each extension's name, file, layer and hash.
@@ -422,21 +500,25 @@ export class Session {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
     }
-    // The last request before the break, so the first one after it is judged against it for the cache warning.
+    // The last request before the break, so the first one after it is judged against it for the cache warning;
+    // unless the model changed after it, when the cache starts over anyway (ADR-0018).
     const last = earlier ? lastRequest(earlier) : undefined;
     if (last) this.warnings.observeRequest(last);
+    if (earlier && (modelInEffect(earlier).changedAt ?? -1) > (earlier.findLast((event) => event.type === "request")?.seq ?? -1)) this.warnings.modelChanged();
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record, earlier);
     // Failed attempts and retries are recorded too, each retry as a request of its own.
     this.attempts = new AttemptLog(this.record, () => requests.lastIndex, (text) => this.emit({ type: "retry", text }));
-    this.responses = connection.watch(
-      (request) => {
-        requests.write(request);
-        this.warnings.observeRequest(request);
-      },
-      this.attempts,
-      (scan) => this.meter.noteResponse(scan),
-    );
+    this.watchConnection = (watched) =>
+      watched.watch(
+        (request) => {
+          requests.write(request);
+          this.warnings.observeRequest(request);
+        },
+        this.attempts,
+        (scan) => this.meter.noteResponse(scan),
+      );
+    this.responses = this.watchConnection(connection);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
   }
@@ -575,10 +657,26 @@ export class Session {
     // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
     if (!marker) this.queue.openForTurn();
 
+    // How long the reply being streamed thought: kept beside its `assistant_message`, never sent (ADR-0017).
+    let thinkingSince: number | undefined;
+    let thinkingMs = 0;
     const emit = (event: AgentEvent) => {
-      if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-        this.streaming += event.assistantMessageEvent.delta;
-        this.emit({ type: "text_delta", text: event.assistantMessageEvent.delta });
+      if (event.type === "message_update") {
+        const piece = event.assistantMessageEvent;
+        if (piece.type === "text_delta") {
+          this.streaming += piece.delta;
+          this.emit({ type: "text_delta", text: piece.delta });
+        } else if (piece.type === "thinking_start") {
+          thinkingSince = Date.now();
+          this.emit({ type: "thinking_start" });
+        } else if (piece.type === "thinking_delta") {
+          this.emit({ type: "thinking_delta", text: piece.delta });
+        } else if (piece.type === "thinking_end" && thinkingSince !== undefined) {
+          const ms = Date.now() - thinkingSince;
+          thinkingSince = undefined;
+          thinkingMs += ms;
+          this.emit({ type: "thinking_end", ms });
+        }
       }
       if (event.type === "tool_execution_start") {
         // Recorded before the tool runs: the loop awaits this before executing.
@@ -623,7 +721,8 @@ export class Session {
           this.emit({ type: "message_delivered", text: textOf(message.content), delivery: "nextTurn", by: fields.by });
         }
       } else if (message.role === "assistant") {
-        this.record.append("assistant_message", { message });
+        this.record.append("assistant_message", { message, ...(thinkingMs > 0 ? { thinkingMs } : {}) });
+        thinkingMs = 0;
         this.streaming = "";
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
       } else if (message.role === "toolResult") {
@@ -648,6 +747,8 @@ export class Session {
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
     const newMessages = await this.responses.within(() => runAgentLoop(messages, context, {
       model: this.model,
+      // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
+      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
       convertToLlm: (messages) => messages as Message[],
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
@@ -675,7 +776,7 @@ export class Session {
         if (taken.length === 0) this.queue.close();
         return taken;
       },
-    }, emit, controller.signal, this.options.connection.stream));
+    }, emit, controller.signal, this.connection.stream));
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
@@ -924,8 +1025,12 @@ export class Session {
     void this.extensions.cleanup();
   }
 
-  /** The recall note for a developer message; none when the index fails, which must not stop the turn. */
+  /**
+   * The recall note for a developer message; none when the index fails, which must not stop the turn,
+   * and none in a session sent without memory_get (ADR-0016): the note tells the model to call it.
+   */
   private recall(text: string) {
+    if (!this.tools.some((tool) => tool.name === "memory_get")) return undefined;
     try {
       return this.memory.recall(text);
     } catch {
@@ -942,6 +1047,8 @@ type Recorded = {
   tools: { name: string; description: string; parameters: any }[];
   toolOutputCap?: number;
   permissionLevel: PermissionLevel;
+  /** Its thinking level: `settings.thinking` at start; `off` for a record made before there was one, whose requests sent none. */
+  thinking: ThinkingSetting;
   /** The shell its `shell` tool ran in, as `session_start` recorded it (`bash`, `pwsh` or `powershell`). */
   shell?: string;
   /** The tools behind its lookup, by name, as `session_start.lookup` recorded them; empty without a lookup. */
@@ -982,6 +1089,8 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
     tools: start.tools as Recorded["tools"],
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
     permissionLevel,
+    // The level in effect at the end: `session_start`'s, or the last `model_changed`'s (ADR-0018).
+    thinking: modelInEffect(events).thinking ?? "off",
     ...(typeof start.shell === "string" ? { shell: start.shell } : {}),
     skillFolders: (Array.isArray(start.skills) ? start.skills : [])
       .map((skill: { path?: unknown }) => skill?.path)
@@ -1014,3 +1123,20 @@ function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
 
 /** A record to continue that lacks what its requests need, or names a tool this version does not have. Nothing has been written. */
 export class UnusableRecord extends Error {}
+
+/** A model switch asked for while a turn runs (ADR-0018): it waits for the turn to end. */
+export class TurnRunningError extends Error {}
+
+/** A model switch the model does not allow: a thinking level or context window it does not offer. Nothing is recorded. */
+export class SwitchRefused extends Error {}
+
+/** What a session's next request is sent with, and what its model offers (`Session.modelChoice`; ADR-0018). */
+export type ModelChoice = {
+  provider: Connection["provider"];
+  model: string;
+  wire: string;
+  thinking: ThinkingSetting;
+  contextLimit: ContextLimit | null;
+  thinkingLevels: string[];
+  contextWindows: ContextLimit[];
+};

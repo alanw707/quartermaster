@@ -82,6 +82,9 @@ const isFile = (path: string) => {
 const memoryLayer = (path: string): "user" | "project" =>
   resolve(dirname(path)).toLowerCase() === resolve(userMemoryDir()).toLowerCase() ? "user" : "project";
 
+/** The preview's notice when a new session would get no memory tools (ADR-0016). */
+export const NO_MEMORY_NOTICE = "memory_search and memory_get are not sent: there is no memory or Handoff for this folder yet. A session that starts once there is gets them.";
+
 /**
  * The prompt preview for a new session in `cwd`, now. Throws a `ConfigError`
  * for a config file that cannot be used, and an `ExtensionError` for an
@@ -98,9 +101,13 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
   }
   const extensions = await loadExtensions({ cwd, settings: loaded, model: "preview", sessionId: "prompt-preview" });
   try {
-    const available = undescribedTools({ cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore }, { on: settings.tools, shell });
-    // `{{memory}}` as a session starting now would have it.
+    // `{{memory}}` as a session starting now would have it, and the memory tools only when there is memory (ADR-0016).
     const memory = new SessionMemory({ cwd, ...settings.memory });
+    const hasMemory = memory.exists(now);
+    const available = undescribedTools(
+      { cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore },
+      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}) },
+    );
     const memoryStart = memory.start(now);
     const found = discoverSkills(cwd, settings.skills.off);
     // The tool set as the Session constructor makes it: extension tools after the built-ins, behind the
@@ -157,7 +164,7 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
       toolSources: { ...Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])), ...extensionToolSources },
       files: promptFiles(cwd),
       projectFiles: [...loaded.projectFiles, ...prompts.projectFiles, ...extensions.projectFiles],
-      notices: [...loaded.notices, ...prompts.notices, ...memory.notices],
+      notices: [...loaded.notices, ...prompts.notices, ...memory.notices, ...(hasMemory ? [] : [NO_MEMORY_NOTICE])],
     };
   } finally {
     extensions.close();

@@ -4,8 +4,8 @@ import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from
 import { globMatcher, walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
-  pattern: Type.String({ description: "The glob to match, such as *.ts, src/**/*.test.ts or {README,LICENSE}*. A glob without / matches names at any depth; one with / matches the path from the session's folder." }),
-  path: Type.Optional(Type.String({ description: "The folder to search in, relative to the session's folder. Defaults to the whole folder." })),
+  pattern: Type.String({ description: "Such as *.ts or src/**/*.test.ts." }),
+  path: Type.Optional(Type.String({ description: "Default: the session's folder." })),
 });
 
 export function findTool(context: ToolContext): UndescribedTool<typeof parameters> {

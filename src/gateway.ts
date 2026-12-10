@@ -1,5 +1,5 @@
 import type { StreamFn } from "@mariozechner/pi-agent-core";
-import { createAssistantMessageEventStream, getModels, streamSimple, type Api, type AssistantMessage, type Model } from "@mariozechner/pi-ai";
+import { createAssistantMessageEventStream, getModels, getSupportedThinkingLevels, streamSimple, type Api, type AssistantMessage, type Model } from "@mariozechner/pi-ai";
 import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels, type CopilotModel } from "./copilot.ts";
 import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexModels, type CodexModel } from "./codex.ts";
 import { getCredential } from "./credentials.ts";
@@ -52,12 +52,63 @@ export function listedContextLimit(
   return listed.contextWindow ? { tokens: listed.contextWindow, source: "Codex model listing: context_window" } : undefined;
 }
 
+/**
+ * The context windows a session on a model may measure itself against
+ * (ADR-0018), from the model's own data only: each distinct figure of
+ * `candidates` no larger than `cap` (the limit past which the provider
+ * refuses), smallest first. A figure given twice keeps its first source.
+ */
+export function contextWindows(cap: number | undefined, ...candidates: (ContextLimit | undefined)[]): ContextLimit[] {
+  const windows: ContextLimit[] = [];
+  for (const candidate of candidates) {
+    if (!candidate || !(candidate.tokens > 0) || (cap !== undefined && candidate.tokens > cap)) continue;
+    if (!windows.some((window) => window.tokens === candidate.tokens)) windows.push(candidate);
+  }
+  return windows.sort((a, b) => a.tokens - b.tokens);
+}
+
+/** The thinking levels Pi will send to a model (`off` alone for one that cannot reason), as `THINKING_LEVELS` names them. */
+export function thinkingLevelsOf(model: Pick<Model<Api>, "reasoning" | "thinkingLevelMap">): string[] {
+  return getSupportedThinkingLevels(model as Model<Api>);
+}
+
+/** The context windows of an Anthropic API model: Pi's table, the only data there is (ADR-0018). */
+export function anthropicWindows(modelId: string): ContextLimit[] {
+  const known = getModels("anthropic").find((m) => m.id === modelId);
+  return contextWindows(undefined, known ? { tokens: known.contextWindow, source: "Pi's anthropic model table" } : undefined);
+}
+
+/** A Copilot model's context windows: none past its prompt limit, which Copilot enforces (ADR-0004). */
+export function copilotWindows(listed: { maxPromptTokens?: number; contextWindow?: number | null }): ContextLimit[] {
+  const limit = listedContextLimit(COPILOT, listed);
+  return contextWindows(limit?.tokens, limit);
+}
+
+/**
+ * A Codex model's context windows: the listed `context_window` and the
+ * `max_context_window` the backend enforces (ADR-0011); Pi's table when the
+ * listing has no entry for it.
+ */
+export function codexWindows(modelId: string, listed: { contextWindow?: number | null; maxContextWindow?: number | null } | undefined): ContextLimit[] {
+  const known = getModels("openai-codex").find((m) => m.id === modelId);
+  return contextWindows(
+    listed?.maxContextWindow ?? undefined,
+    listed && listedContextLimit(CODEX, listed),
+    listed?.maxContextWindow ? { tokens: listed.maxContextWindow, source: "Codex model listing: max_context_window" } : undefined,
+    !listed && known ? { tokens: known.contextWindow, source: "Pi's Codex model table" } : undefined,
+  );
+}
+
 /** What a session holds of its provider. */
 export type Connection = {
   provider: ProviderName;
   model: Model<Api>;
-  /** From the provider at runtime; when absent the price table's limit applies. */
+  /** From the provider at runtime; when absent the price table's limit applies. A model switch may choose another of `contextWindows`. */
   contextLimit?: ContextLimit;
+  /** The context windows this model may be measured against (ADR-0018), smallest first; may be empty. */
+  contextWindows: ContextLimit[];
+  /** The thinking levels Pi sends this model (`thinkingLevelsOf`). */
+  thinkingLevels: string[];
   /**
    * For Pi's agent loop: gets current credentials before every request, then
    * streams. The loop's `sessionId` option (the qm session id) is passed on
@@ -85,7 +136,7 @@ export function apiKeyFor(provider: string): string | undefined {
   return credential?.kind === "api-key" ? credential.key : undefined;
 }
 
-function anthropicModel(modelId: string): Model<Api> {
+export function anthropicModel(modelId: string): Model<Api> {
   const known = getModels("anthropic").find((m) => m.id === modelId) as Model<Api> | undefined;
   // Pi's list lags behind new releases, so an unknown id is passed through
   // with conservative limits and no price, not rejected.
@@ -140,7 +191,7 @@ const WIRE_COMPAT: Partial<Record<Api, Model<Api>["compat"]>> = {
  * Pi's choice (Claude by messages, GPT-5 by responses, the rest by
  * completions).
  */
-function copilotModel(modelId: string, baseUrl: string, listed: CopilotModel): Model<Api> {
+export function copilotModel(modelId: string, baseUrl: string, listed: CopilotModel): Model<Api> {
   const known = getModels("github-copilot").find((m) => m.id === modelId) as Model<Api> | undefined;
   // The listing says which endpoints serve the model; Pi's table only guesses
   // from the name, and lags behind (ticket 13). The table decides only when
@@ -172,7 +223,7 @@ function copilotModel(modelId: string, baseUrl: string, listed: CopilotModel): M
  * listing to check against, so an id Pi does not know is passed through with
  * Pi's usual Codex limits, as for the Anthropic API.
  */
-function codexModel(modelId: string): Model<Api> {
+export function codexModel(modelId: string): Model<Api> {
   const known = getModels("openai-codex").find((m) => m.id === modelId) as Model<Api> | undefined;
   const model: Model<Api> = known
     ? { ...known }
@@ -238,6 +289,7 @@ async function connectCodex(modelId: string): Promise<Connection> {
       providerRetries: PI_CODEX_RETRIES,
     },
     contextLimit,
+    codexWindows(modelId, listed),
   );
 }
 
@@ -272,12 +324,14 @@ type Access = {
   providerRetries?: ProviderRetries;
 };
 
-function connection(provider: ProviderName, model: Model<Api>, access: Access, contextLimit?: ContextLimit): Connection {
+function connection(provider: ProviderName, model: Model<Api>, access: Access, contextLimit: ContextLimit | undefined, windows: ContextLimit[]): Connection {
   let attemptLog: { refused?(reason: string): void } | undefined;
   return {
     provider,
     model,
     contextLimit,
+    contextWindows: windows,
+    thinkingLevels: thinkingLevelsOf(model),
     stream: async (m, context, options) => {
       let key: string;
       try {
@@ -314,7 +368,7 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
     return connection(provider, anthropicModel(modelId), {
       key: async () => key,
       secrets: () => [key],
-    });
+    }, undefined, anthropicWindows(modelId));
   }
 
   if (provider === CODEX) return connectCodex(modelId);
@@ -340,6 +394,7 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
         renew: async (signal) => ({ authorization: `Bearer ${(await copilotAccess({ forceRenew: true, signal })).token}` }),
       },
       contextLimit,
+      copilotWindows(listed),
     );
   } catch (error) {
     if (error instanceof CopilotError) throw new GatewayError(error.message);

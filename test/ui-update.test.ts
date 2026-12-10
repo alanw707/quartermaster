@@ -127,3 +127,18 @@ test("a failed update is reported at the next launch until dismissed; an install
   await Bun.sleep(500);
   expect(await banner().count()).toBe(0);
 }, 30_000);
+
+test("the sidebar's foot names the version running, with its commit and how it was installed on hover, for every install", async () => {
+  await open();
+  const version = page.locator("#sidebar .sidebar-footer #app-version");
+  await version.getByText("Quartermaster 0.2.0").waitFor();
+  expect(await version.getAttribute("title")).toMatch(/^commit [0-9a-f]{7,}(-dirty)?, installed with npm, updates itself$/);
+  await page.close();
+  await core!.stop();
+
+  // A copy that does not update itself still says which version it is.
+  page = await browser.newPage();
+  await open({ QM_INSTALL: "", QM_INSTALL_VERSION: "" });
+  await page.locator("#sidebar #app-version").getByText(/^Quartermaster \d+\.\d+\.\d+/).waitFor();
+  expect(await page.locator("#sidebar #app-version").getAttribute("title")).toContain("installed from a release file, or built from source");
+}, 30_000);

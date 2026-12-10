@@ -25,9 +25,6 @@ const OLD_SYSTEM_PROMPT = "You are Quartermaster, a coding agent working in the 
 /** The planning paragraph the built-in SYSTEM.md gained in milestone five (ticket 07). */
 const PLANNING =
   "Plan before you act: for work of more than one step, break it into tasks with the task list (the tasks tool) before you touch anything. Keep the list current as you go, and mark each task done as soon as it is.";
-/** The line on the memory tools the built-in SYSTEM.md ends with since milestone five (ADR-0015), when there are no memories. */
-const MEMORY_LINE =
-  "Memory holds lasting facts from earlier sessions. Look things up with memory_search and read a memory whole with memory_get; notes before a message list memories that may bear on it.";
 /**
  * Hashes taken before the texts moved to `prompts/`, from the first request of
  * a session saying "hello" to claude-sonnet-4-5: the whole body, and its tool definitions.
@@ -102,6 +99,9 @@ function expectEveryRequestVerifies(events: SessionEvent[]) {
 // ------------------------------------------------------------ the built-ins
 
 test("with no prompt files, the first request is as before apart from the environment facts", async () => {
+  // Thinking off, as every request was before ADR-0017 made medium the default.
+  mkdirSync(box.home, { recursive: true });
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "off" }));
   fake.script({ chunks: ["Hi."] });
 
   const result = await box.run(RUN, "hello\n", env);
@@ -112,14 +112,14 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [OLD_SYSTEM_PROMPT, PLANNING, environmentBlock(box.work), ...(instructions ? [instructions] : []), MEMORY_LINE].join("\n\n");
+  const expected = [OLD_SYSTEM_PROMPT, PLANNING, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
-  // and ls after them, and milestone five the memory tools, so the provider's cache marker, then
+  // and ls after them, so the provider's cache marker, then
   // on shell, is now on the last tool (the task list's, ticket 07): put it back.
   const tools = request!.json.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get", "tasks"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks"]);
   const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
   oldTools[3].cache_control = { type: "ephemeral" };
   expect(sha256(JSON.stringify(oldTools))).toBe(OLD_TOOLS_HASH);
@@ -182,8 +182,6 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
     "tools/grep.md": "builtin",
     "tools/find.md": "builtin",
     "tools/ls.md": "builtin",
-    "tools/memory_search.md": "builtin",
-    "tools/memory_get.md": "builtin",
     // The task list's (ticket 07), read by its built-in extension.
     "tools/tasks.md": "builtin",
     "TASKS-REMINDER.md": "builtin",
@@ -298,7 +296,6 @@ test("AGENTS.md files go into the prompt in order, user first then root-most fol
       `# Instructions from ${ours[2]}\n\nWork instructions.\nSecond line.`,
       `# Instructions from ${ours[3]}\n\nA instructions.`,
       `# Instructions from ${ours[4]}\n\nDeepest instructions, with a {{cwd}} left alone.`,
-      MEMORY_LINE,
     ].join("\n\n"),
   );
   expect(system).toContain(`# Instructions from ${ours[0]}\n\nUser instructions.`);

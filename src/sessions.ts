@@ -4,6 +4,7 @@ import { addCosts, formatCost, respondedTo, sessionTotal, type Cost, type Sessio
 import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
+import { modelInEffect } from "./model-switch.ts";
 
 /**
  * Views over past session records: the session list (`qm sessions`) and the
@@ -64,13 +65,15 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
   const turns = events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[];
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const from = text(events.find((e) => e.type === "started_from")?.sessionId);
+  // The model the session runs on now, or ended on: the last switch's (ADR-0018).
+  const inEffect = modelInEffect(events);
   return {
     id: text(start?.sessionId) ?? basename(path, ".jsonl"),
     path,
     started: text(start?.time),
     cwd: text(start?.cwd),
-    provider: text(start?.provider) ?? turns[0]?.provider,
-    model: text(start?.model) ?? turns[0]?.model,
+    provider: inEffect.provider ?? turns.at(-1)?.provider,
+    model: inEffect.model ?? turns.at(-1)?.model,
     turns,
     total: sessionTotal(turns),
     endReason: end ? String(end.reason ?? "ended") : undefined,

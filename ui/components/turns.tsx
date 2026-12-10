@@ -1,0 +1,134 @@
+/**
+ * A session's log, a turn at a time (ADR-0017): a finished turn shows the
+ * developer's message, one "Worked for 41s" line, and the model's last reply.
+ * Opening that line shows the rest: thinking, tool calls and their results,
+ * the replies between them, permission decisions and the turn's usage. The
+ * running turn shows everything as it comes, with a timer.
+ *
+ * The views say what each entry is (`Row.role`); this file only groups them.
+ */
+import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { Markdown } from "./markdown.tsx";
+
+/**
+ * What an entry is to its turn:
+ * - `developer`: a message the developer sent, which starts a turn;
+ * - `reply`: a reply of the model's; the turn's last one stays shown;
+ * - `work`: shown when the turn is opened: thinking, tools, notes, usage;
+ * - `keep`: always shown: a warning, a failure, a dialog, a waiting prompt;
+ * - `apart`: between turns, never grouped: the session's end, a continuation.
+ * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, counted on the line.
+ */
+export type Role = "developer" | "reply" | "work" | "keep" | "apart";
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; time?: number; node: ComponentChildren };
+
+type Turn = { rows: Row[]; apart?: boolean };
+
+/** The rows in turns: each from a developer message to the next; rows before the first are a turn of their own. */
+export function groupTurns(rows: readonly Row[]): Turn[] {
+  const turns: Turn[] = [];
+  let current: Turn | undefined;
+  for (const row of rows) {
+    if (row.role === "apart") {
+      turns.push({ rows: [row], apart: true });
+      current = undefined;
+      continue;
+    }
+    // A developer message starts a turn, unless the turn has only developer messages so far (a queued pair).
+    if (row.role === "developer" && !(current && current.rows.every((r) => r.role === "developer"))) current = undefined;
+    if (!current) turns.push((current = { rows: [] }));
+    current.rows.push(row);
+  }
+  return turns;
+}
+
+/** "41s", "3m 12s". */
+export function elapsed(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** The log: finished turns folded, the last one open while `running`. */
+export function Turns({ rows, running }: { rows: readonly Row[]; running: boolean }) {
+  const turns = groupTurns(rows);
+  return (
+    <>
+      {turns.map((turn, n) => {
+        if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
+        const last = n === turns.length - 1;
+        const finished = !last || !running || turn.rows.some((row) => row.ends);
+        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
+      })}
+    </>
+  );
+}
+
+function FinishedTurn({ rows }: { rows: Row[] }) {
+  const finalReply = rows.findLast((row) => row.role === "reply");
+  const shown = (row: Row) => row.role === "developer" || row.role === "keep" || row === finalReply;
+  const folded = rows.filter((row) => !shown(row));
+  const start = rows.find((row) => row.time !== undefined)?.time;
+  const end = (rows.find((row) => row.ends) ?? rows.findLast((row) => row.time !== undefined))?.time;
+  const tools = folded.filter((row) => row.tool).length;
+  const took = start !== undefined && end !== undefined && end > start ? `Worked for ${elapsed(end - start)}` : "Worked";
+  return (
+    <section class="turn">
+      {rows.filter((row) => row.role === "developer").map((row) => row.node)}
+      {folded.length > 0 && (
+        <details class="worked">
+          <summary>
+            {took}
+            {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
+          </summary>
+          <div class="worked-items">{folded.map((row) => row.node)}</div>
+        </details>
+      )}
+      {rows.filter((row) => row.role === "keep").map((row) => row.node)}
+      {finalReply?.node}
+    </section>
+  );
+}
+
+function RunningTurn({ rows }: { rows: Row[] }) {
+  const start = rows.find((row) => row.time !== undefined)?.time;
+  return (
+    <section class="turn running">
+      {rows.map((row) => row.node)}
+      {start !== undefined && <Ticker since={start} label="Working" />}
+    </section>
+  );
+}
+
+/** "Working 12s", counting up each second. */
+function Ticker({ since, label }: { since: number; label: string }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <div class="item meta ticker" aria-live="off">{`${label} ${elapsed(now - since)}`}</div>;
+}
+
+/**
+ * The model's thinking: "Thought for 12s", opened to read its summary. A provider that sends it
+ * encrypted gives no summary, so there is nothing to open. `since`: thinking now, timed as it goes.
+ */
+export function Thinking({ text, ms, since }: { text: string; ms?: number; since?: number }) {
+  if (ms === undefined && since !== undefined) {
+    return (
+      <div class="item thinking">
+        <Ticker since={since} label="Thinking" />
+        {text && <Markdown text={text} />}
+      </div>
+    );
+  }
+  const label = ms !== undefined ? `Thought for ${elapsed(ms)}` : "Thought";
+  if (!text) return <div class="item thinking meta">{label}</div>;
+  return (
+    <details class="item thinking">
+      <summary>{label}</summary>
+      <Markdown text={text} />
+    </details>
+  );
+}

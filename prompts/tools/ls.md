@@ -1,1 +1,1 @@
-List one folder in the session's folder: each entry on a line, folders ending in /, files with their size in bytes, links to folders marked (link). Skips what .gitignore ignores and the .git folder, and says how many were skipped.
+List one folder: an entry per line, folders ending in /, files with their size in bytes, links to folders marked (link). Skips .gitignore'd entries and .git.

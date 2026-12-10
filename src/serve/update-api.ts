@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { qmHome } from "../paths.ts";
+import { buildCommit } from "../version.ts";
 import { loadSettings } from "../settings.ts";
 import { openInBrowser } from "../browser.ts";
 import { openCommand } from "./settings-api.ts";
@@ -47,10 +48,15 @@ import { ApiError, json, type Router } from "./router.ts";
 export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 /** How soon to ask again when the newest version is named but its tarballs are not served yet. */
 export const RETRY_UNREADY_MS = 10 * 60 * 1000;
+/** How many times one such version is asked about again (about an hour), before waiting for the six-hour check or a newer version. */
+export const MAX_UNREADY_RETRIES = 6;
 
 export type UpdateState = {
   install: InstallKind;
+  /** The version running, shown at the foot of the sidebar. */
   current: string;
+  /** The commit it was built from (`qm --version`'s). */
+  commit: string;
   /** The registry's `latest`, once a check has answered. */
   latest: string | null;
   available: boolean;
@@ -123,6 +129,8 @@ export class Updates {
   private readonly listeners = new Set<UpdateListener>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  /** The version named but not yet served whole, and how many retries it has had. */
+  private unready: { version: string; retries: number } | undefined;
   /** Each running session's status, followed from `LiveSessions.watch`. */
   private readonly running = new Map<string, LiveStatus>();
   private stopWatching = () => {};
@@ -132,12 +140,15 @@ export class Updates {
     private readonly env: Record<string, string | undefined> = process.env,
     /** Tells the app to quit (the line on stdout). */
     private readonly quit: () => void = () => process.stdout.write(JSON.stringify({ exit: "update" }) + "\n"),
+    /** How soon an unready version is asked about again; tests shorten it. */
+    private readonly retryMs: number = RETRY_UNREADY_MS,
   ) {
     this.install = installOf(env);
     const canUpdate = this.install.kind === "npm" && !!this.install.prefix && !!this.install.launcher && !!this.install.node;
     this.state = {
       install: this.install.kind,
       current: this.install.version,
+      commit: buildCommit(),
       latest: null,
       available: false,
       notes: null,
@@ -167,13 +178,26 @@ export class Updates {
     this.timer.unref?.();
   }
 
-  /** One more check in a few minutes, for a version the registry names but cannot serve whole yet. */
-  private retrySoon(): void {
+  /**
+   * One more check in a few minutes, for a version the registry names but
+   * cannot serve whole yet; at most MAX_UNREADY_RETRIES times for one version,
+   * so a release whose tarball never comes is not asked about all day.
+   */
+  private retrySoon(version: string): void {
     if (this.retry) return;
+    if (this.unready?.version !== version) this.unready = { version, retries: 0 };
+    if (this.unready.retries >= MAX_UNREADY_RETRIES) {
+      if (this.unready.retries === MAX_UNREADY_RETRIES) {
+        console.error(`qm serve: ${version} is still not downloadable after ${MAX_UNREADY_RETRIES} retries; asking only at the six-hour checks until a newer version is named`);
+        this.unready.retries++;
+      }
+      return;
+    }
+    this.unready.retries++;
     this.retry = setTimeout(() => {
       this.retry = undefined;
       void this.check();
-    }, RETRY_UNREADY_MS);
+    }, this.retryMs);
     this.retry.unref?.();
   }
 
@@ -207,7 +231,7 @@ export class Updates {
       const newer = compareVersions(latest, this.state.current) > 0;
       // Offered only once npm can install all of it; until then, asked again soon rather than in six hours.
       const ready = newer && (await downloadable(registry, latest));
-      if (newer && !ready) this.retrySoon();
+      if (newer && !ready) this.retrySoon(latest);
       this.set({
         latest,
         available: ready,
@@ -259,22 +283,37 @@ export class Updates {
     else if (running !== this.state.applying.running) this.set({ applying: { state: "waiting", running } });
   }
 
-  /** Start the helper, then tell the app to quit. */
+  /**
+   * Start the helper, and tell the app to quit once it has started. A helper
+   * that cannot start (the recorded node gone, say) leaves the app open, with
+   * the update reported failed: quitting then would close it for good.
+   */
   private restart(): void {
+    const version = this.state.latest!;
     const waitFor = [process.pid];
     const app = Number(this.env.QM_APP_PID);
     if (Number.isInteger(app) && app > 0) waitFor.push(app);
-    const helper = spawn(this.install.node!, helperArgs(this.install, this.state.latest!, waitFor), {
-      cwd: tmpdir(),
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-      env: this.env as NodeJS.ProcessEnv,
-    });
-    helper.on("error", (error) => console.error(`qm serve: the update helper did not start: ${error.message}`));
-    helper.unref();
     this.set({ applying: { state: "restarting" } });
-    this.quit();
+    const failed = (message: string) => {
+      console.error(`qm serve: the update helper did not start: ${message}`);
+      this.set({ applying: null, failure: { version, message: `the update helper did not start (${message})`, log: logFile() } });
+    };
+    let helper: ReturnType<typeof spawn>;
+    try {
+      helper = spawn(this.install.node!, helperArgs(this.install, version, waitFor), {
+        cwd: tmpdir(),
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: this.env as NodeJS.ProcessEnv,
+      });
+    } catch (error) {
+      failed(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    helper.once("spawn", () => this.quit());
+    helper.once("error", (error) => failed(error.message));
+    helper.unref();
   }
 }
 

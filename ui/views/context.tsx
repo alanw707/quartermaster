@@ -26,7 +26,7 @@ export function ContextView({ id, embedded = false }: { id: string; embedded?: b
   const limitText =
     limit === null
       ? "no context limit known"
-      : `context limit ${count(limit)} tokens (from the ${report.limit.source === "session_start" ? "provider, at session start" : "price table"})`;
+      : `context limit ${count(limit)} tokens (from the ${report.limit.source === "session_start" ? "provider, at session start" : report.limit.source === "model_changed" ? "model switch" : "price table"})`;
 
   const rows = report.turns.map((t: any) =>
     t.request === null

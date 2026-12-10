@@ -51,6 +51,10 @@ _Avoid_: Plugin, hook, add-on
 The two tools, `tool_search` and `use_tool`, through which a session reaches every tool not sent in full, such as extension and MCP tools. A looked-up tool's schema reaches the model as a tool result.
 _Avoid_: Tool registry, deferred tools
 
+**Resident Tool**:
+A tool whose definition is sent in full in every request of a session, as opposed to one reached through the **Lookup**. The built-in tools are resident unless a config moves them behind the Lookup; an extension's tool is resident only when the config names it (the `tools.core` setting).
+_Avoid_: Core tool (the **Core** is the `qm` process), always-loaded tool
+
 **MCP Catalogue**:
 What an MCP server offered when it last started (each tool's name, description, input schema and annotations), cached per server under `~/.quartermaster/mcp-catalogue/` with a hash of the server's config. The **Lookup** answers from it, so a server starts only when a tool of it is called, or when it has no catalogue for its config yet (ADR-0014).
 _Avoid_: Tool cache, manifest
@@ -78,6 +82,10 @@ _Avoid_: Review, reflection, post-mortem
 **Handoff**:
 A document that holds what a fresh session needs to continue the same work. The session's own model drafts it in a last turn (when drafting fails, it is built from the record by fixed rules and marked rule-built), the user may edit it, and drafting it ends the session. A new session is started from it, on the same or another model.
 _Avoid_: Summary, compaction, checkpoint
+
+**Model Switch**:
+A change of a live session's provider, model, thinking level or context window between turns, recorded as `model_changed` and applied from the next request (ADR-0018). The session, its record and its tools stay the same; a **Handoff** starts a new session instead.
+_Avoid_: Model change, re-model, rerouting
 
 **Session Chain**:
 Sessions linked by **Handoffs**, each started from the one before. Cost is reported per session and per chain. Not a **Session Tree**, which is a chief and its workers.

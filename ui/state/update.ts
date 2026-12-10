@@ -10,6 +10,7 @@ import { ApiProblem, post } from "../api.ts";
 export type UpdateState = {
   install: "npm" | "npx" | "npm-local" | "other";
   current: string;
+  commit: string;
   latest: string | null;
   available: boolean;
   notes: string | null;

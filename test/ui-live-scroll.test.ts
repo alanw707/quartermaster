@@ -1,0 +1,97 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * A running session's log follows its end only while the view is at the
+ * bottom: a long reply streaming in is followed, and a developer who scrolled
+ * up to read is left where they are. Driven in the installed Edge through
+ * Playwright against the real `qm serve` and the fake provider.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+  await page.setViewportSize({ width: 1200, height: 600 });
+});
+
+afterEach(async () => {
+  fake.release();
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+const post = (path: string, body: unknown = {}) =>
+  core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+/** Many short paragraphs, `name 0.` to `name n-1.`, so a reply is taller than the view. */
+const lines = (name: string, n = 60) => Array.from({ length: n }, (_, i) => `${name} ${i}.`).join("\n\n") + "\n\n";
+
+/** How far the view is from its bottom, in pixels. */
+const fromBottom = () => page.locator("#view").evaluate((view: any) => view.scrollHeight - view.scrollTop - view.clientHeight);
+/** Scroll the view to `top` ("end" for its bottom). */
+const scrollTo = (top: number | "end") => page.locator("#view").evaluate((view: any, top) => void (view.scrollTop = top === "end" ? view.scrollHeight : top), top);
+
+async function untilAtBottom(): Promise<void> {
+  for (let i = 0; i < 100 && (await fromBottom()) > 80; i++) await Bun.sleep(50);
+}
+
+test("a long reply streaming in is followed at the bottom; scrolled up to read, the view stays put as more arrives", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  const live = page.locator("#live");
+
+  // At the bottom, the reply is followed as it streams, its last piece held back.
+  fake.script({ chunks: [lines("First"), lines("More")], holdLast: true }, { chunks: [lines("Second")] });
+  expect((await post(`/api/sessions/${id}/messages`, { text: "go" })).status).toBe(202);
+  await live.getByText("First 59.").waitFor();
+  await untilAtBottom();
+  expect(await fromBottom()).toBeLessThanOrEqual(80);
+  fake.release();
+  await live.getByText("More 59.").waitFor();
+  await Bun.sleep(300);
+  expect(await fromBottom()).toBeLessThanOrEqual(80);
+
+  // Scrolled up to read: the next turn's message and reply do not pull the view down.
+  await scrollTo(0);
+  await Bun.sleep(200);
+  expect((await post(`/api/sessions/${id}/messages`, { text: "again" })).status).toBe(202);
+  await live.getByText("Second 59.").waitFor();
+  await Bun.sleep(300);
+  expect(await page.locator("#view").evaluate((view: any) => view.scrollTop)).toBe(0);
+
+  // Back at the bottom, it follows again.
+  await scrollTo("end");
+  await Bun.sleep(200);
+  fake.script({ chunks: [lines("Third")] });
+  expect((await post(`/api/sessions/${id}/messages`, { text: "once more" })).status).toBe(202);
+  await live.getByText("Third 59.").waitFor();
+  await Bun.sleep(300);
+  expect(await fromBottom()).toBeLessThanOrEqual(80);
+}, 30_000);

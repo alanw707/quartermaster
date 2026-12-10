@@ -5,8 +5,8 @@ This refines ADR-0006.
 **Sent in full in every request:**
 - the built-in tools: `read`, `write`, `edit`, `shell`, `grep`, `find`, `ls`;
 - the task list;
-- `tool_search` and `use_tool`;
-- `memory_search` and `memory_get`.
+- `tool_search` and `use_tool`, when anything is behind the lookup;
+- `memory_search` and `memory_get`, when the folder has memory at session start (ADR-0016).
 
 **Behind the lookup:** every other tool, whether from an extension or an MCP server.
 

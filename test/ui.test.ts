@@ -203,7 +203,8 @@ test("a session started from the form streams its reply and shows the turn's usa
 
   const live = page.locator("#live");
   await live.getByText("Hello from the app.").waitFor();
-  await live.getByText("turn 1 cost: $0.006000 (anthropic, USD)").waitFor();
+  // Attached: a finished turn folds its usage line under "Worked for" (ADR-0017).
+  await live.getByText("turn 1 cost: $0.006000 (anthropic, USD)").waitFor({ state: "attached" });
   expect(await live.textContent()).toContain("say hello");
   expect(await live.textContent()).toContain("context: 1,200 of 200,000 tokens (0.6%)");
 
@@ -217,6 +218,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
   await page.getByRole("button", { name: "End session" }).click();
+  // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await page.locator("#live").getByText("session ended (user_exit)").waitFor();
   // The header says so too: it was written while the session ran.
   expect(await page.locator(".facts").textContent()).toEndWith(", ended (user_exit)");
@@ -382,6 +384,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   const text = page.getByLabel("Handoff text");
   await text.waitFor();
   expect(await text.inputValue()).toBe(HANDOFF);
+  // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.getByText("session ended (handoff)").waitFor();
   expect(await page.locator(".facts").first().textContent()).toEndWith(", ended (handoff)");
   // The defaults are the old session's; another model is offered with its context limit.

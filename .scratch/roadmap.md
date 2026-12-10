@@ -91,7 +91,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Later
 
-Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory. (Chief and workers became milestone six. Self-update for npm installs ships with milestone five's release, 0.2.0.)
+Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Chief and workers became milestone six. Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
 ## How it is built
 

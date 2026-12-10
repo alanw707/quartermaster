@@ -36,6 +36,16 @@ export function DialogModal({ dialog, answer }: { dialog: AskedDialog; answer: (
   useEffect(() => {
     box.current?.querySelector<HTMLElement>("input, button")?.focus();
   }, [dialog.dialogId]);
+  // Escape cancels wherever the focus is: it may not have reached the dialog yet, or left it.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      void send(undefined);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [dialog.dialogId]);
   const titleId = `dialog-title-${dialog.dialogId}`;
   return (
     <div class="dialog-backdrop">
@@ -46,9 +56,6 @@ export function DialogModal({ dialog, answer }: { dialog: AskedDialog; answer: (
         aria-modal="true"
         aria-labelledby={titleId}
         data-dialog={dialog.kind}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") void send(undefined);
-        }}
       >
         <div class="who">{dialog.by}</div>
         <h3 id={titleId}>{dialog.title}</h3>

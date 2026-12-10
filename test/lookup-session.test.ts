@@ -18,7 +18,7 @@ const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
 const FIXTURES = join(import.meta.dir, "fixtures", "extensions");
 // The built-ins sent in full: ticket 09 added the two memory tools.
-const BUILTINS = ["read", "write", "edit", "shell", "grep", "find", "ls", "memory_search", "memory_get"];
+const BUILTINS = ["read", "write", "edit", "shell", "grep", "find", "ls"];
 
 let fake: FakeProvider;
 let box: Sandbox;
@@ -163,7 +163,7 @@ test("tools.core sends an extension tool in full; tools.lookup puts a built-in b
   expect(result.code).toBe(0);
 
   const tools = sentTools(0);
-  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "memory_search", "memory_get", "greet", "tool_search", "use_tool"]);
+  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "greet", "tool_search", "use_tool"]);
   const search = tools.find((t) => t.name === "tool_search")!.description;
   expect(search).toContain("stamps (1 tool): stamp\nbuilt-in (1 tool): ls");
   expect(search).not.toContain("greet (1 tool)");

@@ -118,7 +118,9 @@ for (const [name, setUp] of Object.entries(WIRES)) {
     expect(body).toEqual({
       id,
       record: join(box.home, "sessions", `${id}.jsonl`),
-      session: { id, record: join(box.home, "sessions", `${id}.jsonl`), provider: wire.provider, model: wire.model, cwd: box.work, permissionLevel: "allow-edits", busy: false, queue: [] },
+      session: { id, record: join(box.home, "sessions", `${id}.jsonl`), provider: wire.provider, model: wire.model, cwd: box.work, permissionLevel: "allow-edits", busy: false, queue: [],
+        // What the composer's model menu starts from (ADR-0018): the recorded model, as it is in effect.
+        modelChoice: expect.objectContaining({ provider: wire.provider, model: wire.model }) },
     });
     // Running again, until its next session_end.
     expect((await core.json(`/api/sessions/${id}`)).session).toMatchObject({ status: "running", continued: 1 });

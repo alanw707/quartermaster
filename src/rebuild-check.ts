@@ -1,5 +1,6 @@
 import type { SessionEvent } from "./record.ts";
 import { rebuildRequest, requestEvents } from "./requests.ts";
+import { modelInEffect } from "./model-switch.ts";
 
 /**
  * The per-message rebuild check (milestone five, ticket 03; ADR-0013).
@@ -20,6 +21,11 @@ import { rebuildRequest, requestEvents } from "./requests.ts";
  * before sending (its `transformMessages`): a reply that ended in an error or
  * was aborted is never sent again, and a tool call left without a result is
  * answered "No result provided".
+ *
+ * A session may switch model (ADR-0018), so each request is read with the
+ * model and wire in effect when it was sent (`modelInEffect`), as Pi reads it:
+ * a reply's thinking from another model goes as plain text, and chat
+ * completions sends a reply's text parts joined into one string.
  *
  * Left out of the comparison: the system prompt and tool definitions (fixed
  * at `session_start` and checked by the hash), images, and the model's
@@ -88,8 +94,14 @@ function textOf(content: Json): string {
     .join("\n");
 }
 
-/** The record's message events before `seq`, as the pieces Pi sends for them. */
-function recordPieces(events: readonly SessionEvent[], before: number): RecordPiece[] {
+/** Pi's provider name for each of Quartermaster's, as an assistant message records it. */
+const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "github-copilot", codex: "openai-codex" };
+
+/** The model a request was sent to, as Pi compares it with a reply's own (its transform-messages). */
+type Target = { provider: string; api: string; model: string } | undefined;
+
+/** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
+function recordPieces(events: readonly SessionEvent[], before: number, target: Target): RecordPiece[] {
   const pieces: RecordPiece[] = [];
   // Pi's second pass: a tool call with no result by the next reply or user message is answered for it.
   let pending: { id: string; seq: number }[] = [];
@@ -116,13 +128,25 @@ function recordPieces(events: readonly SessionEvent[], before: number): RecordPi
       settle();
       // A reply that failed or was cut off is never sent again.
       if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+      // Sent to the model that wrote it, its thinking goes as thinking; to another, as plain text.
+      const sameModel = !target || (message.provider === target.provider && message.api === target.api && message.model === target.model);
+      const own: RecordPiece[] = [];
       for (const part of Array.isArray(message.content) ? message.content : []) {
-        if (part?.type === "text" && !blank(part.text)) pieces.push({ kind: "reply", text: part.text, ...at });
-        else if (part?.type === "thinking" && typeof part.thinking === "string" && !blank(part.thinking)) pieces.push({ kind: "thinking", text: part.thinking, ...at });
-        else if (part?.type === "toolCall") {
-          pieces.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at });
+        if (part?.type === "text" && !blank(part.text)) own.push({ kind: "reply", text: part.text, ...at });
+        else if (part?.type === "thinking" && typeof part.thinking === "string" && !blank(part.thinking)) {
+          own.push({ kind: sameModel ? "thinking" : "reply", text: part.thinking, ...at });
+        } else if (part?.type === "toolCall") {
+          own.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at });
           pending.push({ id: String(part.id), seq: event.seq });
         }
+      }
+      if (target?.api === "openai-completions") {
+        // Chat completions sends the text parts as one string, joined with nothing between, before the calls.
+        const replies = own.filter((piece) => piece.kind === "reply");
+        const joined: RecordPiece[] = replies.length > 0 ? [{ kind: "reply", text: replies.map((piece) => (piece as { text: string }).text).join(""), ...at }] : [];
+        pieces.push(...own.filter((piece) => piece.kind === "thinking"), ...joined, ...own.filter((piece) => piece.kind === "call"));
+      } else {
+        pieces.push(...own);
       }
     } else if (event.type === "tool_result") {
       answered.add(String(message.toolCallId));
@@ -203,7 +227,10 @@ export function checkMessages(events: readonly SessionEvent[], index: number): M
     return { ok: false, reason: "the request body is not JSON, so its messages cannot be checked" };
   }
 
-  const recorded = recordPieces(events, request.seq);
+  // The model in effect when the request was sent (ADR-0018).
+  const inEffect = modelInEffect(events, request.seq);
+  const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
+  const recorded = recordPieces(events, request.seq, target);
   const messages = sentMessages(body);
   const sent: SentPiece[] = messages.flatMap(({ item }, message) => piecesOfItem(item).map((piece) => ({ ...piece, message })));
   const explained = messages.map(({ position }) => ({ position, events: [] as number[] }));

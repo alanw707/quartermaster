@@ -5,11 +5,12 @@
  */
 import { useEffect, useRef } from "preact/hooks";
 import { fail, go } from "../state/route.ts";
-import { openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
+import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { Field, ProblemLine, StartFacts } from "../components/common.tsx";
-import { ExchangeItem, resultsInCards } from "../components/exchange.tsx";
+import { ExchangeItem, itemRow, resultsInCards } from "../components/exchange.tsx";
+import { Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { ToolCard, type ToolResult } from "../components/tool-card.tsx";
@@ -94,24 +95,69 @@ const keyOf = (entry: LiveEntry) => {
   return key;
 };
 
+/** How close to the bottom (px) the view must be for the log to keep following it. */
+const FOLLOW_WITHIN = 80;
+
 function Log({ session }: { session: LiveSession }) {
   const entries = session.entries.value;
   const log = useRef<HTMLDivElement>(null);
-  const shown = useRef(entries.length);
-  // Each entry added scrolls into view, as the log grows.
+  // The log follows its end as it grows (a new entry, or a reply streaming in), but only
+  // while the view is at or near the bottom: scrolled up to read, it stays put.
   useEffect(() => {
-    if (entries.length > shown.current) log.current?.lastElementChild?.scrollIntoView({ block: "end" });
-    shown.current = entries.length;
-  }, [entries]);
+    const element = log.current;
+    const view = element?.closest<HTMLElement>("#view");
+    if (!element || !view) return;
+    const near = () => view.scrollHeight - view.scrollTop - view.clientHeight <= FOLLOW_WITHIN;
+    let following = near();
+    const onScroll = () => (following = near());
+    const onGrow = () => {
+      if (following) view.scrollTop = view.scrollHeight;
+    };
+    view.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(onGrow);
+    observer.observe(element);
+    return () => {
+      view.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  }, []);
   // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
   const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
+  const rows = entries.map((entry) => rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} />));
   return (
     <div id="live" ref={log}>
-      {entries.map((entry) => (
-        <Entry key={keyOf(entry)} session={session} entry={entry} results={results} />
-      ))}
+      <Turns rows={rows} running={session.busy.value} />
     </div>
   );
+}
+
+/** What a live entry is to its turn (turns.tsx): a recorded item as the record says, the rest by kind; timed as it arrived. */
+function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
+  const key = keyOf(entry);
+  const arrived = addedAt.get(entry);
+  if (entry.kind === "exchange") {
+    const row = itemRow(entry.item, key, node);
+    return row.time === undefined && arrived !== undefined ? { ...row, time: arrived } : row;
+  }
+  const time = arrived !== undefined ? { time: arrived } : {};
+  switch (entry.kind) {
+    case "reply":
+      return { key, role: "reply", node, ...time };
+    case "tool":
+      return { key, role: "work", tool: true, node, ...time };
+    case "line":
+      // The session's end stands between turns, as the record's does; the turn's usage line closes it; a warning or failure stays shown.
+      if (entry.cls.includes("ended")) return { key, role: "apart", node, ...time };
+      if (entry.cls.includes("usage")) return { key, role: "work", ends: true, node, ...time };
+      return { key, role: /warning|failure/.test(entry.cls) ? "keep" : "work", node, ...time };
+    case "prompt":
+      // A prompt still waiting for its answer is never folded away.
+      return { key, role: entry.waiting.value ? "keep" : "work", node, ...time };
+    case "choices":
+      return { key, role: "keep", node, ...time };
+    default:
+      return { key, role: "work", node, ...time };
+  }
 }
 
 function Entry({ session, entry, results }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult> }) {
@@ -125,6 +171,8 @@ function Entry({ session, entry, results }: { session: LiveSession; entry: LiveE
           <Markdown text={entry.text.value} />
         </div>
       );
+    case "thinking":
+      return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
       return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} />;
     case "line":

@@ -1,6 +1,7 @@
 import { formatTurnUsage } from "./cost.ts";
 import type { RunnerEvent } from "./events.ts";
 import type { RuleUse } from "./permissions.ts";
+import { switchedText } from "./model-switch.ts";
 
 /** A rule as the command line names it: `shell commands starting with "bun test"`, or `every write call`. */
 export function describeRule(rule: Pick<RuleUse, "tool" | "prefix">): string {
@@ -25,6 +26,12 @@ export function cliText(event: RunnerEvent): CliText {
   switch (event.type) {
     case "text_delta":
       return out(event.text);
+    // Thinking stays off stdout, which carries the exchange: only how long it took, on stderr (ADR-0017).
+    case "thinking_start":
+    case "thinking_delta":
+      return out("");
+    case "thinking_end":
+      return err(`(thought for ${Math.max(1, Math.round(event.ms / 1000))}s)\n`);
     case "tool_call":
       // A `use_tool` call shows as the tool it calls, with that tool's arguments (ticket 02).
       if (event.inner) return out(`\n[${event.inner} via use_tool] ${JSON.stringify((event.arguments as { arguments?: unknown } | undefined)?.arguments)}\n`);
@@ -78,6 +85,10 @@ export function cliText(event: RunnerEvent): CliText {
       return err(`[${event.by}] ${event.level === "info" ? "" : `${event.level}: `}${event.message}\n`);
     case "turn_ended":
       return event.returned ? err(returnedText(event.returned)) : out("");
+    case "model_changed":
+      // ADR-0018: said on stderr, as the record's other notes are; the next request goes to the new model.
+      return err(`qm: ${switchedText(event)}.
+`);
   }
 }
 

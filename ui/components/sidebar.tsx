@@ -7,9 +7,15 @@
 import { byFolder, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
 import { UpdateBanner } from "./update-banner.tsx";
+import { update, type UpdateState } from "../state/update.ts";
 
-/** "2026-12-09 14:03", from an ISO time. */
-const shortTime = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "?");
+/** "2026-12-09 14:03" in local time, from an ISO time (the record's UTC is in the tooltip). */
+function shortTime(iso?: string): string {
+  const date = iso ? new Date(iso) : undefined;
+  if (!date || Number.isNaN(date.getTime())) return iso?.slice(0, 16).replace("T", " ") ?? "?";
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
 
 /** The last folder of a path, for a group's heading; the whole path is its title. */
 const lastFolder = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -61,25 +67,51 @@ export function Sidebar() {
           New session
         </a>
       </p>
-      {!listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
-      {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
-      {groups.map(({ folder, sessions }) => (
-        <details open class="folder">
-          <summary title={folder}>{lastFolder(folder)}</summary>
-          <ul>
-            {sessions.map((entry) => (
-              <Item entry={entry} current={entry.id === current} />
-            ))}
-          </ul>
-        </details>
-      ))}
+      {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
+      <div class="sidebar-sessions">
+        {!listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
+        {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
+        {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
+        {groups.map(({ folder, sessions }) => (
+          <details open class="folder" key={folder.toLowerCase()}>
+            <summary title={folder}>{lastFolder(folder)}</summary>
+            <ul>
+              {sessions.map((entry) => (
+                <Item key={entry.id} entry={entry} current={entry.id === current} />
+              ))}
+            </ul>
+          </details>
+        ))}
+      </div>
       <UpdateBanner />
       <footer class="sidebar-footer">
         <Place view="suggestions" id="suggestions-link" label="Suggestions" />
         <Place view="providers" label="Providers" />
         <Place view="settings" label="Settings" />
+        <Version />
       </footer>
     </nav>
+  );
+}
+
+/** How this copy was installed, for the version's tooltip. */
+const INSTALLED: Record<UpdateState["install"], string> = {
+  npm: "installed with npm",
+  npx: "run through npx",
+  "npm-local": "a project's npm copy",
+  other: "installed from a release file, or built from source",
+};
+
+/** The version running, at the foot of the sidebar; its commit and install in the tooltip. */
+function Version() {
+  const state = update.value;
+  if (!state) return null;
+  // "updates itself" only when it can: an npm install missing its launcher's details cannot.
+  const how = `${INSTALLED[state.install]}${state.canUpdate ? ", updates itself" : ""}`;
+  return (
+    <p id="app-version" class="sidebar-version" title={`commit ${state.commit}, ${how}`}>
+      Quartermaster {state.current}
+    </p>
   );
 }
 
@@ -97,7 +129,9 @@ function Item({ entry, current }: { entry: ListEntry; current: boolean }) {
         }}
       >
         <span class="model">{entry.model ?? "?"}</span>
-        <span class="when">{shortTime(entry.started)}</span>
+        <span class="when" title={entry.started ? `started ${entry.started.slice(0, 16).replace("T", " ")} UTC` : undefined}>
+          {shortTime(entry.started)}
+        </span>
       </a>
       <span class="status">{words}</span>
     </li>

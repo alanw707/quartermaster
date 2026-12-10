@@ -13,7 +13,8 @@ import {
 import type { PermissionLevel } from "../permissions.ts";
 import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
-import { Session, type AutoContinue as AutoContinueDecision } from "../runner.ts";
+import { Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
+import type { ThinkingSetting } from "../settings.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
@@ -68,10 +69,10 @@ export type StreamListener = (event: StreamEvent) => void;
  * extensions, loaded (asynchronously) before the session is made. Throws a
  * `ConfigError` (an `ExtensionError` is one) naming the file that stops the start.
  */
-export async function startOptions(connection: Connection, cwd: string, permissionLevel: PermissionLevel): Promise<StartOptions> {
+export async function startOptions(connection: Connection, cwd: string, permissionLevel: PermissionLevel, thinking?: ThinkingSetting): Promise<StartOptions> {
   const settings = loadSettings(cwd);
   const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
-  return { connection, cwd, permissionLevel, settings, extensions };
+  return { connection, cwd, permissionLevel, settings, extensions, ...(thinking ? { thinking } : {}) };
 }
 
 export type StartOptions = {
@@ -81,6 +82,8 @@ export type StartOptions = {
   /** The settings for `cwd`, read once, and the extensions loaded with them (`startOptions`). */
   settings: LoadedSettings;
   extensions: SessionExtensions;
+  /** A thinking level chosen at start, in place of the settings' (ADR-0018). */
+  thinking?: ThinkingSetting;
 };
 
 /** What a start from a Handoff is given; each setting left out is the old session's. */
@@ -144,6 +147,8 @@ export function liveStatus(live: LiveSession): LiveStatus {
 export type LiveChange =
   | { type: "started"; live: LiveSession }
   | ({ type: "status"; live: LiveSession } & LiveStatus)
+  /** The session switched model, thinking level or context window (ADR-0018): its list entry changes. */
+  | { type: "model"; live: LiveSession }
   | { type: "ended"; live: LiveSession; reason: EndReason };
 
 export type LiveChangeListener = (change: LiveChange) => void;
@@ -162,8 +167,6 @@ type Made = { session: Session; provider: ProviderName; model: string; cwd: stri
 export class LiveSession {
   readonly id: string;
   readonly record: string;
-  readonly provider: ProviderName;
-  readonly model: string;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   private readonly session: Session;
@@ -179,7 +182,35 @@ export class LiveSession {
   private readonly asked = new Set<string>();
   private handoff: PendingHandoff | undefined;
 
-  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed">) {
+  /** The provider the next request goes to: the one it started on, or switched to (ADR-0018). */
+  get provider(): ProviderName {
+    return this.session.runsOn.provider;
+  }
+
+  /** The model the next request goes to. */
+  get model(): string {
+    return this.session.runsOn.model;
+  }
+
+  /** The model, thinking level and context limit in effect, and what the model offers to switch to (ADR-0018). */
+  get modelChoice(): ModelChoice {
+    return this.session.modelChoice;
+  }
+
+  /**
+   * Switch the model, thinking level or context window from the next message on (ADR-0018):
+   * recorded as `model_changed`, told on the stream, and the session list told. Refused with
+   * `TurnRunning` while a turn runs and `SessionEnded` once it has ended; the runner's
+   * `SwitchRefused` for a thinking level or context window the model does not offer.
+   */
+  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number }): ModelChoice {
+    this.refuseUnlessIdle();
+    const chosen = this.session.switchModel(connection, choice);
+    this.owner.modelChanged(this);
+    return chosen;
+  }
+
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged">) {
     const made = make({
       onEvent: (event) => {
         if (event.type === "permission_asked") {
@@ -203,8 +234,6 @@ export class LiveSession {
       startTurn: (run) => queueMicrotask(() => this.extensionTurn(run)),
     });
     this.session = made.session;
-    this.provider = made.provider;
-    this.model = made.model;
     this.cwd = made.cwd;
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
@@ -553,11 +582,17 @@ export class LiveSessions {
     this.tell({ type: "status", live, ...status });
   }
 
+  /** Called by a live session when it switched model (ADR-0018). */
+  modelChanged(live: LiveSession): void {
+    if (this.sessions.get(live.id) !== live) return;
+    this.tell({ type: "model", live });
+  }
+
   start(options: StartOptions): LiveSession {
-    const { connection, cwd, permissionLevel, settings, extensions } = options;
+    const { connection, cwd, permissionLevel, settings, extensions, thinking } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}) }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,

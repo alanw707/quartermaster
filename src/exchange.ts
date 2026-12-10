@@ -6,6 +6,7 @@ import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import { isQueueKind, type QueueKind } from "./queue.ts";
 import type { DialogKind, NotifyLevel } from "./dialogs.ts";
+import { switchedText } from "./model-switch.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -32,6 +33,11 @@ export type ExchangeItem = { time: string } & (
       /** Whose words these are (ticket 11), for every user message: see `MessageSource`. */
       source: MessageSource;
     }
+  /**
+   * A reply's thinking (ADR-0017), before its `reply`: the readable summary, empty when the provider sent it
+   * encrypted; `ms`, how long it took, when the record has it.
+   */
+  | { kind: "thinking"; text: string; ms?: number }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. `inner`: for `use_tool`, the tool it calls (ticket 02). */
@@ -66,6 +72,8 @@ export type ExchangeItem = { time: string } & (
   | { kind: "continued"; label: string }
   /** A tool source's tools joined the lookup when a search listed them (`lookup_added`, ticket 08): an MCP server's, by name. */
   | { kind: "lookup_added"; source: string; tools: string[] }
+  /** The session switched model, thinking level or context window (`model_changed`, ADR-0018), from the next request on; `text` says to what. */
+  | { kind: "model_changed"; text: string; provider: string; model: string; thinking?: string; contextLimit?: { tokens: number; source: string } }
 );
 
 /**
@@ -162,6 +170,8 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         });
         break;
       case "assistant_message": {
+        const thought = thinkingOf(message.content);
+        if (thought !== undefined) items.push({ time, kind: "thinking", text: thought, ...(typeof event.thinkingMs === "number" ? { ms: event.thinkingMs } : {}) });
         const text = textOf(message.content);
         const stopReason = str(message.stopReason);
         const failed = stopReason === "error" || stopReason === "aborted";
@@ -262,6 +272,16 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         });
         break;
       }
+      case "model_changed": {
+        const change = {
+          provider: String(event.provider),
+          model: String(event.model),
+          ...(str(event.thinking) !== undefined ? { thinking: str(event.thinking)! } : {}),
+          ...(typeof (event.contextLimit as { tokens?: unknown } | undefined)?.tokens === "number" ? { contextLimit: event.contextLimit as { tokens: number; source: string } } : {}),
+        };
+        items.push({ time, kind: "model_changed", text: switchedText(change), ...change });
+        break;
+      }
       case "session_resumed":
         items.push({ time, kind: "continued", label: CONTINUED });
         break;
@@ -271,4 +291,15 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
     }
   }
   return items;
+}
+
+/** A reply's thinking parts joined, blank ones (sent encrypted) as nothing; undefined when it has none. */
+function thinkingOf(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const parts = content.filter((part) => part && typeof part === "object" && part.type === "thinking");
+  if (parts.length === 0) return undefined;
+  return parts
+    .map((part) => (typeof part.thinking === "string" ? part.thinking.trim() : ""))
+    .filter((text) => text.length > 0)
+    .join("\n\n");
 }
