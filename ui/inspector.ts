@@ -54,6 +54,30 @@ function cacheLine(cache: any, parts: any[]): string {
   return `cached prefix: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${partly}${broke}`;
 }
 
+/**
+ * Where a part's text came from (ADR-0012): for the system prompt, its
+ * prompt file, the APPEND_SYSTEM.md files and each instruction file; for the
+ * tool definitions, each tool's description file. Nothing for other parts,
+ * or for a session recorded before prompt files.
+ */
+function sourcesOf(category: string, sources: any): HTMLElement[] {
+  if (!sources) return [];
+  const toolFiles = Object.entries(sources.prompts as Record<string, string>).filter(([name]) => name.startsWith("tools/"));
+  let items: string[];
+  if (category === "system_prompt") {
+    items = [
+      `SYSTEM.md: ${sources.prompts["SYSTEM.md"] ?? "?"}`,
+      ...sources.appendSystem.map((path: string) => `APPEND_SYSTEM.md: ${path}`),
+      ...sources.instructionFiles.map((path: string) => `instructions: ${path}`),
+    ];
+  } else if (category === "tool_definitions") {
+    items = toolFiles.map(([name, source]) => `${name}: ${source}`);
+  } else {
+    return [];
+  }
+  return [el("p", {}, "Sources:"), el("ul", { id: "sources" }, ...items.map((item) => el("li", {}, item)))];
+}
+
 /** One request taken apart. */
 export async function showInspector(id: string, n: number, nav: Nav): Promise<void> {
   const r = await api(path(id, n));
@@ -81,7 +105,9 @@ export async function showInspector(id: string, n: number, nav: Nav): Promise<vo
   const raw = el("div", {});
   const rows = r.parts.map((p: any) => [
     String(p.position),
-    link(p.category, () => part.replaceChildren(el("h3", {}, `Part ${p.position}: ${p.category}`), el("pre", {}, p.text))),
+    link(p.category, () =>
+      part.replaceChildren(el("h3", {}, `Part ${p.position}: ${p.category}`), ...sourcesOf(p.category, r.promptSources), el("pre", {}, p.text)),
+    ),
     count(p.characters),
     count(p.estimatedTokens),
     total > 0 ? `${((p.estimatedTokens / total) * 100).toFixed(1)}%` : "-",

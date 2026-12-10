@@ -82,3 +82,11 @@ _Avoid_: Insight, tip, recommendation
 **Repricing**:
 Running a session's recorded token counts through another model's price table to show what the same usage would have cost there. It cannot say whether the other model would have done the work as well, and says so.
 _Avoid_: What-if cost, simulated cost
+
+**Prompt File**:
+A file holding one text the model reads: the system prompt, the Handoff drafting instruction, the rule-built Handoff template or a tool's description. Each has a built-in version, which the user or a project may replace with a file of the same name. A session's prompt files are read once, when it starts.
+_Avoid_: Template, prompt override
+
+**Instruction File**:
+An `AGENTS.md` (or, where a folder has none, `CLAUDE.md`) that a session puts into its system prompt, headed by its path: the user's, then each folder's from the filesystem root down to the session's folder.
+_Avoid_: Rules file, memory, context file

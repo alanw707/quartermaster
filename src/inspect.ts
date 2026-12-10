@@ -284,6 +284,8 @@ export type Inspection = RequestSummary &
         /** Null when nothing answered the request. */
         response: ResponseUsage | null;
         cache: CachedPrefix;
+        /** Where the system prompt and tool descriptions came from; null in records older than prompt files. */
+        promptSources: PromptSources | null;
       }
     | { verified: false; reason: string; expected?: string; actual?: string }
   );
@@ -425,7 +427,26 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   }
   const { hash, wire, split, response } = analysis;
   const verification = verifiedStatement(index, all.length, sessionIdOf(events), hash, Number(place.event.byteLength));
-  return { ...summary, verified: true, hash, verification, wire, parts, split, response, cache };
+  return { ...summary, verified: true, hash, verification, wire, parts, split, response, cache, promptSources: promptSourcesOf(events) };
+}
+
+/**
+ * Where a session's texts came from, as its `session_start` records them
+ * (ADR-0012): each prompt file by name (its path, or `builtin`), the
+ * `APPEND_SYSTEM.md` files added, and the instruction files in prompt order.
+ */
+export type PromptSources = { prompts: Record<string, string>; appendSystem: string[]; instructionFiles: string[] };
+
+export function promptSourcesOf(events: SessionEvent[]): PromptSources | null {
+  const start = events.find((e) => e.type === "session_start");
+  const prompts = start?.prompts;
+  if (typeof prompts !== "object" || prompts === null) return null;
+  const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+  return {
+    prompts: Object.fromEntries(Object.entries(prompts).map(([name, source]) => [name, String(source)])),
+    appendSystem: strings(start!.appendSystem),
+    instructionFiles: strings(start!.instructionFiles),
+  };
 }
 
 const sessionIdOf = (events: SessionEvent[]) => String(events.find((e) => e.type === "session_start")?.sessionId ?? "?");

@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { basename, join } from "node:path";
 import { contextOverflow, failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { HANDOFF_INSTRUCTION, HANDOFF_INSTRUCTION_VERSION } from "../src/handoff.ts";
+import { BUILTIN_HANDOFF_INSTRUCTION, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { createHash } from "node:crypto";
 
 /**
  * Handoffs through `qm serve` (ticket 07): requesting one in a running
@@ -129,7 +129,9 @@ test("a Handoff requested in a running session is drafted as its last turn, labe
   await events.until((e) => e.type === "session_ended");
   // The drafting turn is announced with the message Quartermaster wrote, then streams as any turn does.
   const drafting = events.events.find((e) => e.type === "handoff_drafting");
-  expect(drafting).toEqual({ type: "handoff_drafting", label: "Handoff requested by Quartermaster", text: HANDOFF_INSTRUCTION });
+  expect(drafting).toEqual({ type: "handoff_drafting", label: "Handoff requested by Quartermaster", text: expect.any(String) });
+  // The built-in instruction, unchanged: its hash is the constant instruction's.
+  expect("sha256:" + createHash("sha256").update(drafting.text).digest("hex")).toBe(BUILTIN_HANDOFF_INSTRUCTION.hash);
   const after = events.events.slice(events.events.indexOf(drafting));
   // (Warnings, such as no cache, may come after the usage.)
   expect(after.map((e) => e.type).filter((t) => t !== "text_delta" && t !== "warning")).toEqual(["handoff_drafting", "turn_usage", "turn_ended", "handoff_ready", "session_ended"]);
@@ -137,7 +139,7 @@ test("a Handoff requested in a running session is drafted as its last turn, labe
     sessionId: id,
     text: HANDOFF,
     drafted: "model",
-    instructionVersion: HANDOFF_INSTRUCTION_VERSION,
+    instruction: BUILTIN_HANDOFF_INSTRUCTION,
     provider: "anthropic",
     model: "claude-sonnet-4-5",
     cwd: box.work,

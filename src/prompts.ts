@@ -1,0 +1,344 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { release, version } from "node:os";
+import { dirname, join, parse, resolve, sep } from "node:path";
+import { qmHome } from "./paths.ts";
+import { PROJECT_FOLDER, projectFileName } from "./settings.ts";
+// The built-in texts, embedded in the executable as text (as prices/ is), so `qm.exe` needs no file beside it.
+import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
+import builtinHandoff from "../prompts/HANDOFF.md" with { type: "text" };
+import builtinHandoffRules from "../prompts/HANDOFF-RULES.md" with { type: "text" };
+import builtinRead from "../prompts/tools/read.md" with { type: "text" };
+import builtinWrite from "../prompts/tools/write.md" with { type: "text" };
+import builtinEdit from "../prompts/tools/edit.md" with { type: "text" };
+import builtinShell from "../prompts/tools/shell.md" with { type: "text" };
+
+/**
+ * Prompt files (ADR-0012): every text the model reads comes from a file.
+ *
+ * The built-in texts live in `prompts/` in the repository and are bundled.
+ * A file of the same name in `~/.quartermaster/prompts/` replaces one for the
+ * user, and one in the session folder's `.quartermaster/prompts/` replaces it
+ * for that project. `APPEND_SYSTEM.md` in `~/.quartermaster/` and then in
+ * `.quartermaster/` is added to the end of the system prompt.
+ *
+ * `SYSTEM.md` (and each `APPEND_SYSTEM.md`) may use placeholders for facts
+ * about the session; `{{instructions}}` is the `AGENTS.md` files. A session's
+ * texts are resolved once, when it starts (`sessionPrompts`), and their
+ * sources written into its `session_start`.
+ */
+
+/** Every built-in prompt file, by name. A tool's description is `tools/<tool name>.md`. */
+export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
+  "SYSTEM.md": builtinSystem,
+  "HANDOFF.md": builtinHandoff,
+  "HANDOFF-RULES.md": builtinHandoffRules,
+  "tools/read.md": builtinRead,
+  "tools/write.md": builtinWrite,
+  "tools/edit.md": builtinEdit,
+  "tools/shell.md": builtinShell,
+};
+
+/** The source recorded for a built-in text. */
+export const BUILTIN = "builtin";
+
+/** Which layer a text came from. */
+export type PromptLayer = "builtin" | "user" | "project";
+
+/** A resolved prompt file. */
+export type PromptText = {
+  /** The prompt's name, such as `SYSTEM.md` or `tools/read.md`. */
+  name: string;
+  /** Its text, with line endings as `\n` and trailing line breaks removed. */
+  text: string;
+  /** The file's absolute path, or `builtin`. */
+  source: string;
+  layer: PromptLayer;
+};
+
+/** The name of a tool's description file. */
+export const toolPromptName = (tool: string) => `tools/${tool}.md`;
+
+export function userPromptsDir(): string {
+  return join(qmHome(), "prompts");
+}
+
+export function projectPromptsDir(cwd: string): string {
+  return join(cwd, PROJECT_FOLDER, "prompts");
+}
+
+const samePath = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
+/**
+ * A prompt file's text as the model gets it: a byte-order mark dropped, line
+ * endings made `\n` (Windows editors write `\r\n`), trailing line breaks removed.
+ */
+export function normalizeText(text: string): string {
+  return text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const readText = (path: string) => normalizeText(readFileSync(path, "utf8"));
+
+/**
+ * Resolve a prompt name to its text and source: the project's file
+ * (`.quartermaster/prompts/<name>` in `cwd`), else the user's
+ * (`~/.quartermaster/prompts/<name>`), else the built-in. Without `cwd` the
+ * project layer is skipped. Reads the files afresh on every call. Throws for
+ * a name with no built-in text.
+ */
+export function resolvePrompt(name: string, cwd?: string): PromptText {
+  const builtin = BUILTIN_PROMPTS[name];
+  if (builtin === undefined) throw new Error(`there is no built-in prompt file named ${name}`);
+  const user = join(userPromptsDir(), name);
+  if (cwd !== undefined) {
+    const project = join(projectPromptsDir(cwd), name);
+    // A session in the folder that holds the Quartermaster home reads the user's folder once, as the user's.
+    if (!samePath(project, user) && isFile(project)) return { name, text: readText(project), source: project, layer: "project" };
+  }
+  if (isFile(user)) return { name, text: readText(user), source: user, layer: "user" };
+  return { name, text: normalizeText(builtin), source: BUILTIN, layer: "builtin" };
+}
+
+/** The `APPEND_SYSTEM.md` files that exist, user then project, each read. */
+export function appendSystemFiles(cwd: string): PromptText[] {
+  const name = "APPEND_SYSTEM.md";
+  const user = join(qmHome(), name);
+  const project = join(cwd, PROJECT_FOLDER, name);
+  const found: PromptText[] = [];
+  if (isFile(user)) found.push({ name, text: readText(user), source: user, layer: "user" });
+  if (!samePath(project, user) && isFile(project)) found.push({ name, text: readText(project), source: project, layer: "project" });
+  return found;
+}
+
+// ------------------------------------------------------------ instructions
+
+/** An instruction file put into the system prompt by `{{instructions}}`. */
+export type InstructionFile = {
+  /** Its absolute path. */
+  path: string;
+  text: string;
+  /** `user` for the one in `~/.quartermaster/`, `folder` for the session's folder and those above it. */
+  layer: "user" | "folder";
+};
+
+/** A folder's instruction file: `AGENTS.md`, else `CLAUDE.md`, else none. */
+function instructionFileIn(folder: string): string | undefined {
+  for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+    const path = join(folder, name);
+    if (isFile(path)) return path;
+  }
+  return undefined;
+}
+
+/**
+ * The instruction files for a session in `cwd`, in the order they go into
+ * the prompt: the user's (`~/.quartermaster/`), then each folder from the
+ * filesystem root down to `cwd`. In each folder `AGENTS.md` is used, or
+ * `CLAUDE.md` when it has none. Empty files are left out.
+ */
+export function findInstructionFiles(cwd: string): InstructionFile[] {
+  const files: InstructionFile[] = [];
+  const add = (path: string | undefined, layer: InstructionFile["layer"]) => {
+    if (!path || files.some((file) => samePath(file.path, path))) return;
+    const text = readText(path).trim();
+    if (text) files.push({ path, text, layer });
+  };
+  add(instructionFileIn(qmHome()), "user");
+  const full = resolve(cwd);
+  const { root } = parse(full);
+  const folders = [root];
+  for (const part of full.slice(root.length).split(sep).filter(Boolean)) folders.push(join(folders.at(-1)!, part));
+  for (const folder of folders) add(instructionFileIn(folder), "folder");
+  return files;
+}
+
+/** The text `{{instructions}}` stands for: each file headed by its path. */
+export function instructionsText(files: InstructionFile[]): string {
+  return files.map((file) => `# Instructions from ${file.path}\n\n${file.text}`).join("\n\n");
+}
+
+// ------------------------------------------------------------- environment
+
+/** The facts about a session that `SYSTEM.md`'s placeholders stand for. */
+export type Environment = {
+  os: string;
+  shell: string;
+  cwd: string;
+  /** The local date, `YYYY-MM-DD`. */
+  date: string;
+  /** The checked-out branch; empty outside a repository. */
+  gitBranch: string;
+};
+
+/** How the shell tool's program is named in the prompt. */
+export function describeShell(program: string): string {
+  if (program === "pwsh") return "PowerShell 7 (pwsh)";
+  if (program === "powershell") return "Windows PowerShell 5.1 (powershell)";
+  return program;
+}
+
+/**
+ * The git branch checked out in the repository holding `cwd`, read from
+ * `.git/HEAD` (or the worktree's own HEAD when `.git` is a file), without
+ * running git. Detached: `detached at <short hash>`. Empty outside a repository.
+ */
+export function gitBranchOf(cwd: string): string {
+  try {
+    for (let folder = resolve(cwd); ; folder = dirname(folder)) {
+      const dotGit = join(folder, ".git");
+      if (existsSync(dotGit)) {
+        let gitDir = dotGit;
+        if (isFile(dotGit)) {
+          const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+          if (!pointer) return "";
+          gitDir = resolve(folder, pointer[1]!.trim());
+        }
+        const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+        const ref = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
+        if (ref) return ref[1]!;
+        return /^[0-9a-f]{7,}$/i.test(head) ? `detached at ${head.slice(0, 7)}` : "";
+      }
+      if (dirname(folder) === folder) return "";
+    }
+  } catch {
+    return "";
+  }
+}
+
+const localDate = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+export function environmentOf(cwd: string, shell: string, now = new Date()): Environment {
+  return { os: `${version()} (${release()})`, shell: describeShell(shell), cwd, date: localDate(now), gitBranch: gitBranchOf(cwd) };
+}
+
+// ------------------------------------------------------------ placeholders
+
+/** The placeholders `SYSTEM.md` and `APPEND_SYSTEM.md` may use. */
+export const SYSTEM_PLACEHOLDERS = ["os", "shell", "cwd", "date", "gitBranch", "instructions"] as const;
+/** The placeholders `HANDOFF-RULES.md` may use. */
+export const HANDOFF_RULES_PLACEHOLDERS = ["goal", "doneSoFar", "files"] as const;
+
+const PLACEHOLDER = /\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g;
+
+/**
+ * Fill `{{name}}` placeholders in one pass: a value is never searched for
+ * placeholders itself. An unknown placeholder is left as written and passed
+ * to `unknown`. A line that had placeholders, all known and all empty, is
+ * left out, so `- Git branch: {{gitBranch}}` disappears outside a repository.
+ */
+export function fillPlaceholders(template: string, values: Readonly<Record<string, string>>, unknown?: (placeholder: string) => void): string {
+  const lines: string[] = [];
+  for (const line of template.split("\n")) {
+    let known = 0;
+    let empty = 0;
+    let strangers = 0;
+    const filled = line.replace(PLACEHOLDER, (whole, name: string) => {
+      if (!Object.hasOwn(values, name)) {
+        strangers++;
+        unknown?.(whole);
+        return whole;
+      }
+      known++;
+      if (values[name] === "") empty++;
+      return values[name]!;
+    });
+    if (known > 0 && empty === known && strangers === 0) continue;
+    lines.push(filled);
+  }
+  return lines.join("\n");
+}
+
+/** The placeholders in `text` that are not in `names`, each once. */
+export function unknownPlaceholders(text: string, names: readonly string[]): string[] {
+  const found = new Set<string>();
+  fillPlaceholders(text, Object.fromEntries(names.map((name) => [name, "x"])), (placeholder) => found.add(placeholder));
+  return [...found];
+}
+
+const describeSource = (prompt: PromptText) => (prompt.layer === "builtin" ? `the built-in ${prompt.name}` : `the prompt file ${prompt.source}`);
+
+function placeholderNotice(prompt: PromptText, names: readonly string[]): string | undefined {
+  const strangers = unknownPlaceholders(prompt.text, names);
+  if (strangers.length === 0) return undefined;
+  return (
+    `warning: ${describeSource(prompt)} has ${strangers.length === 1 ? "a placeholder" : "placeholders"} Quartermaster does not know, ` +
+    `left as written: ${strangers.join(", ")}`
+  );
+}
+
+// ---------------------------------------------------------------- session
+
+/** Everything a session reads from prompt files, resolved once at its start. */
+export type SessionPrompts = {
+  /** The system prompt as sent: `SYSTEM.md` filled, then each `APPEND_SYSTEM.md`. */
+  systemPrompt: string;
+  /** `SYSTEM.md` as resolved, before its placeholders were filled. */
+  system: PromptText;
+  /** The `APPEND_SYSTEM.md` files added, user then project. */
+  appendSystem: PromptText[];
+  /** The instruction files `{{instructions}}` stood for, in order. */
+  instructions: InstructionFile[];
+  environment: Environment;
+  /** Each tool's description, by tool name. */
+  tools: Record<string, PromptText>;
+  /** The Handoff drafting instruction. */
+  handoff: PromptText;
+  /** The rule-built Handoff template. */
+  handoffRules: PromptText;
+  /** Each prompt name used and its source (a path or `builtin`), as `session_start.prompts` records it. */
+  sources: Record<string, string>;
+  /** The project files used, as `session_start.projectFiles` lists them (`.quartermaster/prompts/SYSTEM.md`). */
+  projectFiles: string[];
+  /** Warning lines about the files (unknown placeholders), for a client to show once. */
+  notices: string[];
+};
+
+export type SessionPromptOptions = {
+  cwd: string;
+  /** The shell tool's program, as recorded in `session_start.shell`. */
+  shell: string;
+  /** The session's tool names, in order: each needs `tools/<name>.md`. */
+  tools: readonly string[];
+  now?: Date;
+};
+
+/**
+ * Resolve every text a session in `cwd` would read, as it stands now. The
+ * runner calls this once, in the Session constructor; a preview (ticket 12)
+ * can call it for any folder. Reads the files afresh on every call.
+ */
+export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
+  const { cwd } = options;
+  const system = resolvePrompt("SYSTEM.md", cwd);
+  const handoff = resolvePrompt("HANDOFF.md", cwd);
+  const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
+  const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool), cwd)]));
+  const appendSystem = appendSystemFiles(cwd);
+  const instructions = findInstructionFiles(cwd);
+  const environment = environmentOf(cwd, options.shell, options.now);
+
+  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions) };
+  const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
+  const systemPrompt = filled.join("\n\n");
+
+  const used = [system, handoff, handoffRules, ...Object.values(tools)];
+  const sources = Object.fromEntries(used.map((prompt) => [prompt.name, prompt.source]));
+  const projectFiles = [
+    ...used.filter((prompt) => prompt.layer === "project").map((prompt) => projectFileName("prompts", ...prompt.name.split("/"))),
+    ...appendSystem.filter((prompt) => prompt.layer === "project").map(() => projectFileName("APPEND_SYSTEM.md")),
+  ];
+  const notices = [
+    ...[system, ...appendSystem].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
+    placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
+  ].filter((notice): notice is string => notice !== undefined);
+
+  return { systemPrompt, system, appendSystem, instructions, environment, tools, handoff, handoffRules, sources, projectFiles, notices };
+}

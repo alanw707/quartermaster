@@ -1,7 +1,7 @@
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage } from "@mariozechner/pi-agent-core";
 import type { Message } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
-import { capResult, createTools, DEFAULT_TOOL_OUTPUT_CAP, toolDefinitions } from "./tools/index.ts";
+import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools } from "./tools/index.ts";
 import type { Connection } from "./gateway.ts";
 import { newSessionId, SessionRecord } from "./record.ts";
 import { RequestLog } from "./requests.ts";
@@ -15,12 +15,10 @@ import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { loadSettings, type LoadedSettings } from "./settings.ts";
+import { sessionPrompts, type SessionPrompts } from "./prompts.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
-
-export const SYSTEM_PROMPT =
-  "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
 
 export type SessionOptions = {
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
@@ -81,6 +79,12 @@ export class Session {
    * they always apply, and are listed instead of asked about.
    */
   readonly projectFiles: string[];
+  /**
+   * Every text this session's model reads (system prompt, tool descriptions,
+   * Handoff instruction and template), resolved from the prompt files once,
+   * here, and never read again: editing a file changes only later sessions (ADR-0012).
+   */
+  readonly prompts: SessionPrompts;
   /** Set when the last turn ended at or past `handoff.contextShare`; see `handoffDue`. */
   private due: HandoffTrigger | undefined;
   /** Automatic Handoffs in a row that ended in auto-continue, up to this session; 0 once the developer types a message. */
@@ -112,15 +116,18 @@ export class Session {
     const { connection } = options;
     // First: a config file that cannot be used stops the session before anything is made.
     this.settings = options.settings ?? loadSettings(options.cwd);
-    this.projectFiles = [...this.settings.projectFiles];
     this.model = connection.model;
-    this.tools = createTools({ cwd: options.cwd });
+    const shell = shellProgram();
+    const tools = undescribedTools({ cwd: options.cwd });
+    this.prompts = sessionPrompts({ cwd: options.cwd, shell, tools: tools.map((tool) => tool.name) });
+    this.tools = describeTools(tools, (name) => this.prompts.tools[name]!.text);
+    this.projectFiles = [...this.settings.projectFiles, ...this.prompts.projectFiles];
     this.toolOutputCap = options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
       model: connection.model.id,
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: this.prompts.systemPrompt,
       tools: toolDefinitions(this.tools),
       contextLimit: connection.contextLimit?.tokens,
     });
@@ -136,12 +143,19 @@ export class Session {
       // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
       wire: connection.model.api,
       ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: this.prompts.systemPrompt,
       tools: toolDefinitions(this.tools),
       toolOutputCap: this.toolOutputCap,
       permissionLevel: this.permissionLevel,
-      shell: shellProgram(),
+      shell,
       projectFiles: this.projectFiles,
+      // Where every text the model reads came from (ADR-0012): each prompt file's path or "builtin",
+      // the APPEND_SYSTEM.md files added, and the instruction files, in prompt order.
+      prompts: this.prompts.sources,
+      appendSystem: this.prompts.appendSystem.map((prompt) => prompt.source),
+      instructionFiles: this.prompts.instructions.map((file) => file.path),
+      // The settings in effect, fixed for the session (story 10).
+      settings: this.settings.settings,
     });
     if (options.startedFrom) {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
@@ -208,7 +222,7 @@ export class Session {
     // Sent as a text part, not a bare string, so its bytes stay the same once
     // the provider's cache marker moves on from it to a newer message.
     const prompt: AgentMessage = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
-    const context: AgentContext = { systemPrompt: SYSTEM_PROMPT, messages: this.messages, tools: this.tools };
+    const context: AgentContext = { systemPrompt: this.prompts.systemPrompt, messages: this.messages, tools: this.tools };
     let ok = true;
     let promptRecorded = false;
     this.meter.startTurn(this.messages);

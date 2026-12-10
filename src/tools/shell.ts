@@ -1,6 +1,5 @@
-import type { AgentTool } from "@mariozechner/pi-agent-core";
 import { Type } from "@mariozechner/pi-ai";
-import type { ToolContext } from "./context.ts";
+import type { ToolContext, UndescribedTool } from "./context.ts";
 
 const parameters = Type.Object({
   command: Type.String({ description: "The PowerShell command to run." }),
@@ -32,11 +31,10 @@ export function killProcessTree(pid: number): void {
   }
 }
 
-export function shellTool(context: ToolContext, program = shellProgram()): AgentTool<typeof parameters> {
+export function shellTool(context: ToolContext, program = shellProgram()): UndescribedTool<typeof parameters> {
   return {
     name: "shell",
     label: "Shell",
-    description: "Run a command in PowerShell in the session's folder and return its output and exit code.",
     parameters,
     async execute(_id, { command }, signal) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
