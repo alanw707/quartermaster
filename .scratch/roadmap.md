@@ -62,7 +62,17 @@ Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10), merged into ma
 - Typing while the agent works: Enter steers (delivered after the current tool call), Ctrl+Enter queues a follow-up. `pi-agent-core` already has both queues.
 - Two proof extensions: plan mode, and an MCP bridge.
 
-## Milestone six: The week
+## Milestone six: Chief and workers
+
+Added 2026-12-10. To be grilled into a spec once milestone five is merged.
+
+- A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
+- Model routing: each worker can run on a different model and provider than its chief. That is the way to mix models within one piece of work, since a session keeps one model (ADR-0008).
+- A worker's brief reuses the Handoff mechanism (ADR-0002).
+- Cost is reported per session and per **Session Tree** (a chief and every worker under it). The app shows the tree and lets you open any worker's session and Inspector.
+- Every worker request is recorded and verifiable like any other (ADR-0003).
+
+## Milestone seven: The week
 
 A week of real work in the app, with each friction noted and fixed as it comes up. Done when the week passes without falling back to another harness.
 
@@ -74,7 +84,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Later
 
-Images in messages, macOS and Linux, code signing and an auto-updater, the SQLite index and search, memory and improvement proposals, chief and workers.
+Images in messages, macOS and Linux, code signing and an auto-updater, the SQLite index and search. (Memory and improvement proposals moved into milestone five's spec; chief and workers became milestone six.)
 
 ## How it is built
 
