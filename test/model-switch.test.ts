@@ -99,9 +99,9 @@ test("a switch to another provider's model sends the next request there, on its 
     ["anthropic", "claude-sonnet-4-5"],
     ["copilot", "gpt-4.1"],
   ]);
-  // The session total keeps Anthropic's known cost beside Copilot's unknown one (gpt-4.1 has no price), never a made-up sum.
   const anthropicCost = formatCost(usage[0]!.usage.cost!);
-  expect(cliText(usage[1]!).err).toContain(`session cost: ${anthropicCost} + price unknown (copilot) over 2 turns\n`);
+  // Copilot's gpt-4.1 is its included model, priced at nothing: kept apart from the Anthropic cost, never added to it.
+  expect(cliText(usage[1]!).err).toContain(`session cost: ${anthropicCost} + [0.000000 (copilot, credits) = $0.000000 (copilot, USD)] over 2 turns\n`);
   // The cache starts over on a switch: no warning about it.
   expect(events.some((e) => e.type === "warning" && e.warning.kind === "no_cache")).toBe(false);
 
@@ -116,7 +116,7 @@ test("a switch to another provider's model sends the next request there, on its 
   expect(exchange(record).find((item) => item.kind === "model_changed")).toMatchObject({ text: "Switched to gpt-4.1 (Copilot), thinking off, 64k context" });
   expect(modelInEffect(record)).toMatchObject({ provider: "copilot", model: "gpt-4.1", wire: "openai-completions" });
   // The session list names the model it runs on now.
-  expect(sessionList().sessions[0]).toMatchObject({ provider: "copilot", model: "gpt-4.1", costText: `${anthropicCost} + price unknown (copilot)` });
+  expect(sessionList().sessions[0]).toMatchObject({ provider: "copilot", model: "gpt-4.1", costText: `${anthropicCost} + [0.000000 (copilot, credits) = $0.000000 (copilot, USD)]` });
 
   // Continued, it runs on the model it ended on.
   const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });

@@ -4,7 +4,7 @@
  * "price unknown" is kept for a turn whose price really is unknown.
  */
 import { expect, test } from "bun:test";
-import { formatTurnUsage, sessionTotal, type Cost, type TurnUsage } from "../src/cost.ts";
+import { formatTurnUsage, loadPriceTable, priceFor, sessionTotal, type Cost, type TurnUsage } from "../src/cost.ts";
 import { costReport, costTotals, listEntry, summarise } from "../src/sessions.ts";
 import type { SessionEvent } from "../src/record.ts";
 
@@ -82,4 +82,19 @@ test("totals across sessions take each part of a switched session into its own p
     "total: 3.000000 (copilot, credits) = $0.030000 (copilot, USD) over 1 session",
   ]);
   expect(unpriced.map((u) => u.text)).toEqual(["price unknown (copilot) for 1 session, not in any total"]);
+});
+
+test("a turn with no price names the provider and model it has no price for, so a view can say why", () => {
+  const summary = summarise("/sessions/s1.jsonl", events([turn(1, "anthropic", "claude-sonnet-4-5", ANTHROPIC), turn(2, "codex", "gpt-6.2-sol", null)]), 0);
+  const report = costReport(summary);
+  expect(report.turns[0]!.priceUnknown).toBeUndefined();
+  expect(report.turns[1]!.priceUnknown).toEqual({ provider: "codex", model: "gpt-6.2-sol" });
+  // A turn that got no response has no cost for another reason, and is not unpriced.
+  const silent = costReport(summarise("/sessions/s2.jsonl", events([turn(1, "codex", "gpt-6.2-sol", null, { requests: 0 })]), 0));
+  expect(silent.turns[0]!.priceUnknown).toBeUndefined();
+});
+
+test("Copilot's included gpt-4.1 is priced at nothing, not unknown", () => {
+  const table = loadPriceTable("copilot");
+  expect(priceFor(table, "gpt-4.1")).toMatchObject({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 });

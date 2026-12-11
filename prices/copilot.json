@@ -8,9 +8,11 @@
     "Prices are credits per million tokens: GitHub's published USD price per million tokens times 100. Source: docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing, read 2026-12-08.",
     "Keys are Copilot's model ids as its model listing gives them (qm models). The mapping from GitHub's display names to ids is assumed and must be checked against the real listing.",
     "A cache write the price page marks N/A is priced at 0 here.",
+    "gpt-4.1 is Copilot's included model on paid plans: it uses no AI credits, so it is priced at 0 (as Pi 0.73.1's github-copilot table has it).",
     "Not modelled: the higher tier some models charge above a prompt-size threshold, and the monthly credits a plan includes. A model missing here prints 'price unknown'; add a row (or put one in <QM_HOME>/prices/copilot.json) to price it."
   ],
   "models": {
+    "gpt-4.1": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "contextLimit": 128000 },
     "claude-haiku-4.5": { "input": 100, "output": 500, "cacheRead": 10, "cacheWrite": 125 },
     "claude-sonnet-4": { "input": 300, "output": 1500, "cacheRead": 30, "cacheWrite": 375 },
     "claude-sonnet-4.6": { "input": 300, "output": 1500, "cacheRead": 30, "cacheWrite": 375 },

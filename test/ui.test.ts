@@ -299,10 +299,13 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await turn.locator(".context").getAttribute("title")).toContain("2,000 tokens sent by request 2");
   expect(await turn.textContent()).toContain("read the notes");
   expect(await page.locator(".legend").textContent()).toContain("tool results");
-  expect(await page.locator(".context-bar").count()).toBe(1);
+  // The latest context large, and one bar per turn.
+  expect(await page.locator("#context-now .context-bar.big").count()).toBe(1);
+  expect(await page.locator("#context-now").textContent()).toContain("Context now: 2k of 200k (1.0%)");
+  expect(await page.locator("#context-turns .context-bar").count()).toBe(1);
   expect(await page.locator("#largest-parts tbody tr").count()).toBe(5);
   expect(await page.locator("#largest-parts").textContent()).toContain("first line");
-  expect(await page.locator(".key").textContent()).toContain("estimated");
+  expect(await page.locator(".key").first().textContent()).toContain("estimated");
 }, 30_000);
 
 test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {

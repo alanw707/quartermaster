@@ -27,9 +27,63 @@ async function load(id: string) {
   return { cost, context, heads: requests.turns as { turn: number; message: string | null }[] };
 }
 
-/** A cost cell: the amount at a glance, the core's full cost text on hover; or the core's words when there is no amount. */
-function CostCell({ cost, text }: { cost: any; text: string }) {
-  return <span title={text}>{cost ? money(cost) : text}</span>;
+type Unpriced = { provider: string; model: string };
+
+/** Codex runs under the ChatGPT plan (ADR-0007): with no price, that is what it costs. */
+const unpricedLabel = (u: Unpriced) => (u.provider === "codex" ? "ChatGPT plan" : "no price");
+
+/** A cost cell: the amount at a glance, the core's full cost text on hover; or, with no price, why not. */
+function CostCell({ cost, text, unpriced }: { cost: any; text: string; unpriced?: Unpriced }) {
+  if (cost) return <span title={text}>{money(cost)}</span>;
+  if (unpriced) return <span class="muted" title={`No price for ${unpriced.model} (${unpriced.provider})`}>{unpricedLabel(unpriced)}</span>;
+  return <span title={text}>{text}</span>;
+}
+
+/** Why some turns have no cost, and how to give them one: one line per provider and model. */
+function UnpricedHint({ unpriced }: { unpriced: Unpriced[] }) {
+  if (unpriced.length === 0) return null;
+  return (
+    <p class="key muted" id="unpriced">
+      {unpriced.map((u) =>
+        u.provider === "codex"
+          ? `Codex runs on your ChatGPT plan, so it is not billed per token. No API price is known for ${u.model}; to see what it would cost, add a row for it to ~/.quartermaster/prices/codex.json. `
+          : `No price is known for ${u.model} (${u.provider}); add a row for it to ~/.quartermaster/prices/${u.provider}.json to see its cost. `,
+      )}
+    </p>
+  );
+}
+
+/** The latest context, large: each kind with its tokens, and the whole against the limit. */
+function ContextNow({ turn, limit }: { turn: any; limit: number | null }) {
+  const total: number = turn.total;
+  return (
+    <section id="context-now">
+      <p class="context-now-head">
+        <strong>{`Context now: ${tokens(total)}`}</strong>
+        <span class="muted">{limit ? ` of ${tokens(limit)} (${percent(total / limit)})` : " (no limit known)"}</span>
+      </p>
+      {limit !== null && <Meter share={total / limit} />}
+      <Bar turn={turn} scale={total} big />
+      <ul class="legend">
+        {CATEGORIES.map(([key, label]) => (
+          <li>
+            <span class={`swatch ${key}`} />
+            {` ${label} `}
+            <span class="muted">{`${tokens(turn.categories[key])}`}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The context against the limit, as a thin bar. */
+function Meter({ share }: { share: number }) {
+  return (
+    <div class={`limit-meter${share > 0.8 ? " full" : ""}`} title={`${percent(share)} of the context limit`}>
+      <span style={`width:${Math.min(100, share * 100)}%`} />
+    </div>
+  );
 }
 
 /** The usage of session `id`; `embedded` (in the drawer) leaves out the heading and the way back to the session. */
@@ -38,7 +92,16 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
   if (!loaded) return null;
   const { cost, context, heads } = loaded;
   const limit: number | null = context.limit.tokens;
-  const scale = limit ?? Math.max(0, ...context.turns.map((t: any) => t.total ?? 0));
+  // The per-turn bars compare the turns with each other: the largest fills its cell. The limit is said beside each.
+  const scale = Math.max(0, ...context.turns.map((t: any) => t.total ?? 0));
+  const latest = [...context.turns].reverse().find((t: any) => t.request !== null);
+  const unpriced: Unpriced[] = [];
+  for (const turn of cost.turns) {
+    const u = turn.priceUnknown;
+    if (u && !unpriced.some((x) => x.provider === u.provider && x.model === u.model)) unpriced.push(u);
+  }
+  const responded = cost.turns.filter((t: any) => t.cost || t.priceUnknown);
+  const allUnpriced = responded.length > 0 && responded.every((t: any) => t.priceUnknown);
   const newOf = (t: any) => t.input + t.cacheWrite;
 
   const rows = cost.turns.map((turn: any) => {
@@ -68,7 +131,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
           {tokens(turn.tokens.output)}
         </td>
         <td class="num">
-          <CostCell cost={turn.cost} text={turn.costText} />
+          <CostCell cost={turn.cost} text={turn.costText} unpriced={turn.priceUnknown} />
         </td>
       </tr>
     );
@@ -85,10 +148,10 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
           {context.notice}
         </p>
       )}
+      {latest && <ContextNow turn={latest} limit={limit} />}
       <p class="key muted">
-        {`context: what the turn's last request sent, ${limit ? `against the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"})` : "no limit known"}; its colours are estimated by kind. new, cached and out add up the turn's requests: sent fresh, read from cache, and written by the model.`}
+        {`By turn. context: what the turn's last request sent, the bars compared with each other${limit ? `, the share of the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"}) beside it` : ""}; the kinds are estimated. new, cached and out add up the turn's requests: sent fresh, read from cache, and written by the model.`}
       </p>
-      <Legend />
       <table id="context-turns">
         <thead>
           <tr>
@@ -117,11 +180,12 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
               {tokens(all.output)}
             </td>
             <td class="num">
-              <CostCell cost={cost.total.cost} text={cost.total.costText} />
+              <CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} />
             </td>
           </tr>
         </tbody>
       </table>
+      <UnpricedHint unpriced={unpriced} />
       <details class="largest">
         <summary>{context.lastRequest === null ? "Largest parts" : `Largest parts of request ${context.lastRequest}`}</summary>
         {context.largestParts.length === 0 ? (
@@ -158,27 +222,14 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
 }
 
 /** A stacked bar of the turn's categories, its full width being `scale` tokens. */
-function Bar({ turn, scale }: { turn: any; scale: number }) {
+function Bar({ turn, scale, big = false }: { turn: any; scale: number; big?: boolean }) {
   return (
-    <div class="context-bar">
+    <div class={`context-bar${big ? " big" : ""}`}>
       {CATEGORIES.map(([key, label]) => {
         const n: number = turn.categories[key];
         const width = scale > 0 ? (100 * n) / scale : 0;
         return <span class={`seg ${key}`} style={`width:${width}%`} title={`${label}: ≈ ${count(n)} tokens`} />;
       })}
     </div>
-  );
-}
-
-function Legend() {
-  return (
-    <p class="legend">
-      {CATEGORIES.map(([key, label]) => (
-        <>
-          <span class={`swatch ${key}`} />
-          {` ${label} `}
-        </>
-      ))}
-    </p>
   );
 }
