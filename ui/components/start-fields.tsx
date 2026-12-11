@@ -7,7 +7,7 @@
  * saying what the model has when there is nothing to choose.
  */
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
-import { shortTokens } from "../state/model-menu.ts";
+import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { Field } from "./common.tsx";
 
@@ -87,7 +87,7 @@ const THINKING_HINT: Record<string, string> = {
 };
 
 /** A level's name on its button: "Extra high" for xhigh. */
-const levelName = (level: string) => (level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1));
+
 
 /** A row of choices, one picked: radio buttons drawn as a segmented control, so the arrow keys move along it. */
 function ChoiceRow({ label, name, options, value, hint, onPick }: { label: string; name: string; options: { value: string; label: string }[]; value: string | undefined; hint?: string; onPick: (value: string) => void }) {
