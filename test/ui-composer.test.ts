@@ -81,6 +81,11 @@ async function openLive(): Promise<string> {
 }
 
 const composer = () => page.getByLabel("Message");
+/**
+ * Wait until the composer is empty: it is cleared when the send's request returns,
+ * which can come after the session's stream has already shown what was sent.
+ */
+const cleared = () => page.waitForFunction('document.querySelector("#composer textarea")?.value === ""', undefined, { timeout: 5_000 });
 
 /** Wait until a menu's options read `texts`: each key typed asks again, and only the last answer stays. */
 async function shows(options: Locator, texts: string[]): Promise<void> {
@@ -108,7 +113,7 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   expect(await composer().inputValue()).toBe("line one\nline two");
   await page.keyboard.press("Enter");
   await page.locator("#live").getByText("First").waitFor();
-  expect(await composer().inputValue()).toBe("");
+  await cleared();
   expect(lastUserText()).toBe("line one\nline two");
 
   // The reply is held: a turn runs. The composer takes text; Send waits, and Enter
@@ -120,7 +125,7 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
   await page.keyboard.press("Enter");
   await page.locator("#queue .chip-text", { hasText: "next" }).waitFor();
-  expect(await composer().inputValue()).toBe("");
+  await cleared();
   expect(fake.requests).toHaveLength(1);
 
   fake.release();
