@@ -129,9 +129,9 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
   }
 }
 
-/** What the heading says of the outcome: the exit code, the lines changed, an error, or that it has not run yet. */
-function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined): string | undefined {
-  if (!result) return "not run yet";
+/** What the heading says of the outcome: the exit code, the lines changed, an error, that it is running, or that it has not run yet. */
+function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean): string | undefined {
+  if (!result) return running ? "running" : "not run yet";
   if (result.isError) return "error";
   if (name === "shell") {
     const { exitCode } = shellOutput(result.text);
@@ -154,10 +154,11 @@ export function FullOutput({ result }: { result: ToolResult }) {
   );
 }
 
-export function ToolCard({ name, args, previous, result }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult }) {
+/** `running`: the call was let through and has no result yet (a live session's running turn). */
+export function ToolCard({ name, args, previous, result, running = false }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean }) {
   const a = argsOf(args);
   const about = subject(name, a);
-  const state = status(name, a, previous, result);
+  const state = status(name, a, previous, result, running);
   const failed = result?.isError || (name === "shell" && result && (shellOutput(result.text).exitCode ?? 0) !== 0);
   return (
     <details class={`item tool card${failed ? " failed" : ""}`} data-tool={name} open>

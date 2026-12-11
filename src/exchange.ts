@@ -118,6 +118,8 @@ export function messageSource(event: SessionEvent, handoff: HandoffMessage | und
 
 /** The label of the marker at a continued session's break. */
 export const CONTINUED = "continued";
+/** The break's label when the session was recovered: qm had stopped without ending it. */
+export const RECOVERED = "recovered: qm had stopped without ending the session";
 
 
 /** The label of a Handoff's drafting message, which Quartermaster wrote, not the developer. */
@@ -283,7 +285,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         break;
       }
       case "session_resumed":
-        items.push({ time, kind: "continued", label: CONTINUED });
+        items.push({ time, kind: "continued", label: event.recovered ? RECOVERED : CONTINUED });
         break;
       case "lookup_added":
         items.push({ time, kind: "lookup_added", source: String(event.source), tools: Array.isArray(event.tools) ? event.tools.map(String) : [] });

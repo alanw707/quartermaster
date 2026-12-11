@@ -2,11 +2,13 @@
  * The session list the sidebar shows, kept up to date from the core's
  * `GET /api/sessions/events` stream: a snapshot first, then each session
  * started, each change in where a running one stands (running, waiting for
- * permission, busy), and each end. Nothing is polled. A lost stream is
+ * permission, busy), each end, and each session deleted. Nothing is polled. A lost stream is
  * reconnected after a moment, and its snapshot replaces the list.
  */
 import { batch, signal } from "@preact/signals";
-import { serverEvents } from "../api.ts";
+import { api, serverEvents } from "../api.ts";
+import { currentSessionId, go } from "./route.ts";
+import { closeTab, openSessions } from "./sessions.ts";
 import { update, type UpdateState } from "./update.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
@@ -17,6 +19,8 @@ export type ListEntry = {
   model?: string;
   cwd?: string;
   turns: number;
+  /** Interrupted and held by no process: Continue recovers it (the core's `SessionListEntry.recoverable`). */
+  recoverable?: true;
   status: "ended" | "interrupted" | "running";
   statusText: string;
   endReason?: string;
@@ -65,6 +69,8 @@ export function applyListEvent(event: any): void {
       case "changed":
       case "ended":
         return put(event.session);
+      case "deleted":
+        return dropSession(event.id);
       case "update":
         // Self-update (state/update.ts) rides on this stream.
         update.value = event.update as UpdateState;
@@ -76,6 +82,27 @@ export function applyListEvent(event: any): void {
       }
     }
   });
+}
+
+/**
+ * A session deleted (its record moved to the trash): gone from the list, its
+ * tab closed if one is open, and the sessions home shown if it was the one
+ * in the main pane. Told by the list's stream to every open page, and done
+ * at once by the page that deleted it; doing it twice changes nothing.
+ */
+export function dropSession(id: string): void {
+  batch(() => {
+    listed.value = listed.value.filter((e) => e.id !== id);
+    const shown = currentSessionId.value === id;
+    if (openSessions.value.has(id)) closeTab(id);
+    if (shown) go({ view: "sessions" });
+  });
+}
+
+/** Delete a session that is not running (`DELETE /api/sessions/:id`). Throws with the core's refusal. */
+export async function deleteSession(id: string): Promise<void> {
+  await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  dropSession(id);
 }
 
 let following = false;
@@ -110,7 +137,8 @@ export function waitingWords(waitingFor: { kind: string; by?: string } | undefin
 export function statusWords(entry: ListEntry): string {
   if (entry.live) return entry.live.status === "waiting" ? waitingWords(entry.live.waitingFor) : entry.live.busy ? "running" : "idle";
   if (entry.status === "ended") return `ended (${entry.endReason ?? "?"})${entry.handoffNotStarted ? ", Handoff not started" : ""}`;
-  return entry.status;
+  // No end in the record: held by another qm, or left by one that stopped (a crash), which Continue recovers.
+  return entry.status === "interrupted" && entry.recoverable ? "interrupted, can be continued" : entry.status;
 }
 
 /** The sessions grouped by folder: groups ordered by their newest session, sessions newest first. */

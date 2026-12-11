@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { startFakeRegistry, type FakeRegistry } from "./fake-registry.ts";
-import { MAX_UNREADY_RETRIES, Updates } from "../src/serve/update-api.ts";
+import { MAX_UNREADY_RETRIES, STALE_AFTER_MS, Updates } from "../src/serve/update-api.ts";
 import type { LiveSessions } from "../src/serve/live-sessions.ts";
 
 /**
@@ -257,4 +257,63 @@ test("Cancel while the registry is asked again, on the way from waiting to resta
   } finally {
     updates.stop();
   }
+});
+
+// ------------------------------------------------- coming back to the window
+
+/** An updater whose clock the test moves; nothing is checked until the test says so. */
+function clocked(env: Record<string, string>) {
+  process.env.QM_HOME = box.home;
+  let now = 1_000_000_000_000;
+  const sessions = { watch: () => () => {} } as unknown as LiveSessions;
+  const updates = new Updates(sessions, env, () => {}, 20, () => now);
+  return { updates, later: (ms: number) => (now += ms) };
+}
+
+test("coming back within the hour of the last check does not ask the registry", async () => {
+  const { updates, later } = clocked(npmEnv());
+  try {
+    await updates.check();
+    const before = registry.requests.length;
+    expect(before).toBeGreaterThan(0);
+    later(STALE_AFTER_MS - 1);
+    await updates.checkIfStale();
+    expect(registry.requests.length).toBe(before);
+  } finally {
+    updates.stop();
+  }
+});
+
+test("coming back more than an hour after the last check asks once, and a newer version shows", async () => {
+  const { updates, later } = clocked(npmEnv());
+  try {
+    // The launch check: how many requests one check makes.
+    await updates.check();
+    const oneCheck = registry.requests.length;
+    registry.latest = "0.4.0";
+    later(STALE_AFTER_MS + 1);
+    // Two at once, as focus and visibility come together: one check.
+    const [state] = await Promise.all([updates.checkIfStale(), updates.checkIfStale()]);
+    expect(registry.requests.length).toBe(2 * oneCheck);
+    expect(state).toMatchObject({ latest: "0.4.0", available: true });
+    // Just checked: the next return asks nothing.
+    await updates.checkIfStale();
+    expect(registry.requests.length).toBe(2 * oneCheck);
+  } finally {
+    updates.stop();
+  }
+});
+
+test("coming back does not check when checks are off or the install is not npm", async () => {
+  for (const env of [npmEnv({ QM_UPDATE_CHECK: "0" }), npmEnv({ QM_INSTALL: "other" })]) {
+    const { updates, later } = clocked(env);
+    try {
+      later(STALE_AFTER_MS * 10);
+      const state = await updates.checkIfStale();
+      expect(state.latest).toBeNull();
+    } finally {
+      updates.stop();
+    }
+  }
+  expect(registry.requests.length).toBe(0);
 });

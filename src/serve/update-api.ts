@@ -17,6 +17,9 @@ import { ApiError, json, type Router } from "./router.ts";
  *
  *   GET  /api/update             the `UpdateState`
  *   POST /api/update/check       check the registry now → the `UpdateState`
+ *   POST /api/update/check-if-stale  check the registry only when the last check started over an hour ago
+ *                                (STALE_AFTER_MS) and none is running → the `UpdateState`. The page calls it
+ *                                when its window gets focus or is shown again.
  *   POST /api/update/apply       { when?: "idle" | "now" } quit, update and reopen the app →
  *                                202 { outcome: "restarting" | "waiting" }. Refused with 409 and a `reason`:
  *                                "not-npm" (not a global npm install), "none" (no newer version),
@@ -34,8 +37,10 @@ import { ApiError, json, type Router } from "./router.ts";
  * The state also goes to the session list's stream (`GET /api/sessions/events`)
  * as `{ type: "update", update }`, after its snapshot and on every change.
  *
- * The check runs at launch and every six hours, unless `updates.check` is
- * false or QM_UPDATE_CHECK is 0. A failed check changes nothing on the page:
+ * The check runs at launch and every six hours. It also runs when the
+ * developer comes back to the window an hour or more after the last one, so
+ * an app left open, or a laptop that slept, learns of a release soon. None
+ * runs when `updates.check` is false or QM_UPDATE_CHECK is 0. A failed check changes nothing on the page:
  * its only trace is its line in the network log.
  *
  * Before the app quits, whether from Restart or when the last running session
@@ -57,6 +62,8 @@ import { ApiError, json, type Router } from "./router.ts";
  */
 
 export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/** How old the last check must be before coming back to the window checks again. */
+export const STALE_AFTER_MS = 60 * 60 * 1000;
 /** How soon to ask again when the newest version is named but its tarballs are not served yet. */
 export const RETRY_UNREADY_MS = 10 * 60 * 1000;
 /** How many times one such version is asked about again (about an hour), before waiting for the six-hour check or a newer version. */
@@ -151,6 +158,10 @@ export class Updates {
   private pending: Promise<string | null> | undefined;
   /** Set by cancel while `pending` asks the registry. */
   private cancelled = false;
+  /** When the registry was last asked (by `now()`), whether it answered or not. */
+  private lastAsked: number | undefined;
+  /** The check in flight, so a second one waits for it rather than asking again. */
+  private checking: Promise<UpdateState> | undefined;
 
   constructor(
     private readonly sessions: LiveSessions,
@@ -159,6 +170,8 @@ export class Updates {
     private readonly quit: () => void = () => process.stdout.write(JSON.stringify({ exit: "update" }) + "\n"),
     /** How soon an unready version is asked about again; tests shorten it. */
     private readonly retryMs: number = RETRY_UNREADY_MS,
+    /** The clock for how old the last check is; tests move it. */
+    private readonly now: () => number = Date.now,
   ) {
     this.install = installOf(env);
     const canUpdate = this.install.kind === "npm" && !!this.install.prefix && !!this.install.launcher && !!this.install.node;
@@ -241,7 +254,13 @@ export class Updates {
   }
 
   /** Ask the registry. A failure changes nothing; the network log has its line. */
-  async check(): Promise<UpdateState> {
+  check(): Promise<UpdateState> {
+    // One at a time: a check asked for while one runs answers as that one does.
+    if (!this.checking) this.checking = this.checkNow().finally(() => (this.checking = undefined));
+    return this.checking;
+  }
+
+  private async checkNow(): Promise<UpdateState> {
     if (this.install.kind !== "npm" || !checksOn(this.env)) return this.get();
     try {
       this.record(await this.ask());
@@ -251,8 +270,15 @@ export class Updates {
     return this.get();
   }
 
+  /** Check, when the developer comes back to the window, only if the last check started more than STALE_AFTER_MS ago. */
+  checkIfStale(): Promise<UpdateState> {
+    if (!this.checking && this.lastAsked !== undefined && this.now() - this.lastAsked <= STALE_AFTER_MS) return Promise.resolve(this.get());
+    return this.check();
+  }
+
   /** The registry's `latest` now, and whether npm can install all of it. Throws when the registry cannot be asked. */
   private async ask(): Promise<{ latest: string; ready: boolean }> {
+    this.lastAsked = this.now();
     const registry = npmRegistry({ env: this.env, prefix: this.install.prefix });
     const latest = await latestVersion(registry);
     const newer = compareVersions(latest, this.state.current) > 0;
@@ -404,6 +430,7 @@ export class Updates {
 export function addUpdateRoutes(router: Router, updates: Updates): void {
   router.get("/api/update", () => json(updates.get()));
   router.post("/api/update/check", async () => json(await updates.check()));
+  router.post("/api/update/check-if-stale", async () => json(await updates.checkIfStale()));
   router.post("/api/update/apply", async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as { when?: unknown };
     const when = body?.when;

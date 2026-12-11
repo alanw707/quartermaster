@@ -14,6 +14,7 @@ import type { UpdateState, Updates } from "./update-api.ts";
  *     { type: "status", id, status, busy }  where a running session stands: "running" | "waiting" (for permission); `busy` while a turn runs
  *     { type: "changed", session }          a running session switched model (ADR-0018): its list entry, read from its record
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
+ *     { type: "deleted", id }               a session deleted through this core (DELETE /api/sessions/:id): drop it from the list
  *     { type: "update", update }          self-update (update-api.ts): after the snapshot, and on every change; only when an `Updates` is given
  *
  * The snapshot and the subscription are taken in the same step, so no change
@@ -28,6 +29,7 @@ export type SessionListEvent =
   | ({ type: "status"; id: string } & LiveStatus)
   | { type: "changed"; session: ServedListEntry }
   | { type: "ended"; id: string; reason: EndReason; session: ServedListEntry }
+  | { type: "deleted"; id: string }
   | { type: "update"; update: UpdateState };
 
 /** A live change as the stream tells it. */
@@ -81,8 +83,16 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           }
         });
         const stopSessions = stop;
+        const stopDeletions = sessions.watchDeletions((id) => {
+          try {
+            send({ type: "deleted", id });
+          } catch {
+            stop();
+          }
+        });
         stop = () => {
           stopSessions();
+          stopDeletions();
           stopUpdates();
         };
       },

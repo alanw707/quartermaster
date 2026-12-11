@@ -31,6 +31,7 @@ import { chooseSettings, chooseStart, editText, showHandoff } from "./handoff-cl
 import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { CannotContinue, continueSession } from "./continue.ts";
+import { CannotDelete, deleteSession } from "./delete.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
@@ -59,6 +60,8 @@ const USAGE = `qm, the Quartermaster command line
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
   qm sessions                              list past sessions, newest first, with their cost
+  qm sessions delete <session>             move a session's record to QM_HOME's trash/sessions (not a running
+                                           session); empty that folder to remove records for good
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
@@ -499,7 +502,18 @@ switch (command) {
       throw error;
     }
   case "sessions":
-    process.stdout.write(listSessions());
+    if (rest.length === 0) {
+      process.stdout.write(listSessions());
+      break;
+    }
+    if (rest[0] !== "delete" || rest.length !== 2 || rest[1]!.startsWith("-")) fail("usage: qm sessions delete <session>");
+    try {
+      const { id, trashedTo } = deleteSession(rest[1]!);
+      console.log(`Moved session ${id} to ${trashedTo}.`);
+    } catch (error) {
+      if (error instanceof CannotDelete) fail(error.message);
+      throw error;
+    }
     break;
   case "memory": {
     if (rest.length !== 1 || rest[0] !== "reindex") fail("usage: qm memory reindex");

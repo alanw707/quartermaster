@@ -2,9 +2,12 @@
  * The sessions sidebar: every session, grouped by folder, each with where it
  * stands (running, idle, waiting for permission, ended, interrupted), kept
  * live from the session list's stream (state/session-list.ts). A session
- * this core runs opens in its tab; any other opens its past-session view.
+ * this core runs opens in its tab; any other opens its past-session view,
+ * and can be deleted from its item (its record goes to the trash).
  */
-import { byFolder, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { messageOf } from "../format.ts";
+import { byFolder, deleteSession, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
 import { UpdateBanner } from "./update-banner.tsx";
 import { update, type UpdateState } from "../state/update.ts";
@@ -118,6 +121,8 @@ function Version() {
 function Item({ entry, current }: { entry: ListEntry; current: boolean }) {
   const words = statusWords(entry);
   const state = entry.live ? (entry.live.status === "waiting" ? "waiting" : entry.live.busy ? "busy" : "idle") : entry.status;
+  /** Why the last delete was refused, shown in the item until the next try. */
+  const [problem, setProblem] = useState<string | undefined>(undefined);
   return (
     <li data-session={entry.id} class={`session-item ${state}${current ? " current" : ""}`} aria-current={current ? "true" : undefined}>
       <a
@@ -133,7 +138,77 @@ function Item({ entry, current }: { entry: ListEntry; current: boolean }) {
           {shortTime(entry.started)}
         </span>
       </a>
-      <span class="status">{words}</span>
+      <div class="item-foot">
+        <span class="status">{words}</span>
+        {entry.status !== "running" && !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
+      </div>
+      {problem && (
+        <p class="error delete-problem" role="alert">
+          {problem}
+        </p>
+      )}
     </li>
+  );
+}
+
+/**
+ * A session's Delete, shown on hover and on keyboard focus of its item (a
+ * session that is not running). The first press asks in place, "Delete?"
+ * with Yes and No (no browser confirm: the app runs in a webview); Yes moves
+ * its record to the trash and the list drops it. A refusal goes to `onProblem`.
+ */
+function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: string | undefined) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const yes = useRef<HTMLButtonElement>(null);
+  /** Whether the developer has pressed it yet: focus moves with the control only then, never on first showing. */
+  const pressed = useRef(false);
+  // Focus follows the control as it changes, so the keyboard stays on it.
+  useEffect(() => {
+    if (!pressed.current) return;
+    (asking ? yes : button).current?.focus();
+  }, [asking]);
+  if (!asking) {
+    return (
+      <button
+        ref={button}
+        type="button"
+        class="delete-session"
+        aria-label={`Delete session ${id}`}
+        onClick={() => {
+          pressed.current = true;
+          onProblem(undefined);
+          setAsking(true);
+        }}
+      >
+        Delete
+      </button>
+    );
+  }
+  return (
+    <span class="delete-confirm" role="group" aria-label={`Delete session ${id}?`}>
+      Delete?
+      <button
+        ref={yes}
+        type="button"
+        disabled={deleting}
+        onClick={async () => {
+          setDeleting(true);
+          try {
+            await deleteSession(id);
+          } catch (error) {
+            onProblem(messageOf(error));
+            setDeleting(false);
+            setAsking(false);
+          }
+        }}
+      >
+        Yes
+      </button>
+      <button type="button" disabled={deleting} onClick={() => setAsking(false)}>
+        No
+      </button>
+    </span>
   );
 }

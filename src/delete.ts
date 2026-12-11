@@ -1,0 +1,77 @@
+import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
+import { sessionsDir, sessionsTrashDir } from "./paths.ts";
+import { findRecord, ReprintError } from "./reprint.ts";
+import { runningIn } from "./running-mark.ts";
+
+/**
+ * Deleting a session: the core operation both clients call,
+ * `qm sessions delete <session>` and `qm serve`'s `DELETE /api/sessions/:id`.
+ *
+ * Delete moves, it does not destroy: the record goes to the trash,
+ * `<home>/trash/sessions/<id>.jsonl` (one already there of that name is
+ * replaced), and the files kept beside it for that session (its running
+ * mark, a start or continue claim) are removed. Emptying the trash folder
+ * removes records for good. Nothing in a record is rewritten (ADR-0003).
+ *
+ * A running session is refused: one the client runs itself (`isRunning`)
+ * and one another process holds by its running mark (running-mark.ts). A
+ * record with no `session_end` and nothing holding it (interrupted) can be
+ * deleted. A member of a Session Chain can be deleted; the chain is then cut
+ * where its record was, as for any missing record (chain.ts).
+ */
+
+/** Why a session cannot be deleted. */
+export type CannotDeleteReason =
+  /** No session has that id (or the prefix fits none, or several). */
+  | "unknown"
+  /** It is running, in this client or in another process. */
+  | "running";
+
+/** A delete refused. `message` says why. */
+export class CannotDelete extends Error {
+  constructor(
+    readonly reason: CannotDeleteReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type DeleteOptions = {
+  /** Whether the client is running this session itself (`qm serve`'s live sessions), so it is refused as running. */
+  isRunning?: (sessionId: string) => boolean;
+};
+
+/** Move a session's record to the trash. Throws `CannotDelete` before anything is moved. */
+export function deleteSession(session: string, options: DeleteOptions = {}): { id: string; trashedTo: string } {
+  // A session id is letters, digits and dashes; anything else (a path) is no session, and moves nothing.
+  if (!/^[A-Za-z0-9_-]+$/.test(session)) throw new CannotDelete("unknown", `no session "${session}"`);
+  let path: string;
+  try {
+    path = findRecord(session);
+  } catch (error) {
+    if (error instanceof ReprintError) throw new CannotDelete("unknown", error.message);
+    throw error;
+  }
+  const id = basename(path, ".jsonl");
+  if (options.isRunning?.(id)) throw new CannotDelete("running", `session ${id} is running; end it before deleting it`);
+  const pid = runningIn(id);
+  if (pid !== undefined) throw new CannotDelete("running", `session ${id} is running in another process (${pid}); end it before deleting it`);
+
+  const trash = sessionsTrashDir();
+  mkdirSync(trash, { recursive: true });
+  const trashedTo = join(trash, `${id}.jsonl`);
+  try {
+    renameSync(path, trashedTo);
+  } catch (error) {
+    // The trash on another drive than the records (a QM_HOME spread over links): copy, then remove.
+    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+    copyFileSync(path, trashedTo);
+    rmSync(path);
+  }
+  for (const name of readdirSync(sessionsDir())) {
+    if (name.startsWith(`${id}.`) && name !== `${id}.jsonl`) rmSync(join(sessionsDir(), name), { force: true });
+  }
+  return { id, trashedTo };
+}

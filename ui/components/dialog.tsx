@@ -7,7 +7,7 @@
  * Cancel (or Escape) answers none, which the extension gets as undefined.
  * The answer recorded comes back on the stream as `dialog_answered`.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 /** A dialog as `dialog_asked` carries it. */
 export type AskedDialog = {
@@ -37,7 +37,8 @@ export function DialogModal({ dialog, answer }: { dialog: AskedDialog; answer: (
     box.current?.querySelector<HTMLElement>("input, button")?.focus();
   }, [dialog.dialogId]);
   // Escape cancels wherever the focus is: it may not have reached the dialog yet, or left it.
-  useEffect(() => {
+  // Listened for before the dialog is painted: a key pressed the moment it shows is not lost.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();

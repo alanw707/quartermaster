@@ -17,6 +17,7 @@ Nothing else is needed: no Rust, Bun or build tools. Then sign in from the app's
 
 - **Update:** a global npm install updates itself. When a new version is out, the app shows **Restart to update**, which never interrupts a running session unasked. From a terminal, run `qm update`. See [Update](docs/install.md#update).
 - **Uninstall:** `npm uninstall -g @alanw707/quartermaster`. Your sessions and logins stay in `%USERPROFILE%\.quartermaster`; delete that folder to remove them too.
+- **Delete a session:** in the app, point at it in the sidebar and choose **Delete**, or run `qm sessions delete <session>`. Its record moves to `%USERPROFILE%\.quartermaster\trash\sessions`; empty that folder to remove it for good. A running session cannot be deleted.
 - **Without npm:** the installer and a portable zip are on the [Releases page](https://github.com/alanw707/quartermaster/releases).
 
 [docs/install.md](docs/install.md) covers every route, proxies and what to check when something fails.
