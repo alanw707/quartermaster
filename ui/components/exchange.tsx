@@ -50,7 +50,7 @@ export function itemRole(item: any): Role {
 /** A recorded item as a row of its turn: timed by the record. */
 export function itemRow(item: any, key: string | number, node: preact.ComponentChildren): Row {
   const time = typeof item?.time === "string" ? Date.parse(item.time) : undefined;
-  return { key, role: itemRole(item), node, ...(item?.kind === "turn_usage" ? { ends: true } : {}), ...(item?.kind === "tool_call" ? { tool: true } : {}), ...(time !== undefined && !Number.isNaN(time) ? { time } : {}) };
+  return { key, role: itemRole(item), node, ...(item?.kind === "turn_usage" ? { ends: true } : {}), ...(item?.kind === "tool_call" ? { tool: true } : {}), ...(item?.kind === "thinking" ? { thought: true } : {}), ...(time !== undefined && !Number.isNaN(time) ? { time } : {}) };
 }
 
 /** How a queued message the loop took is named (milestone five, ticket 05). */
