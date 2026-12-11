@@ -1,6 +1,5 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { patiently, replaceFile, withFileLock } from "./file-update.ts";
 import { credentialsPath } from "./paths.ts";
 
 /**
@@ -42,67 +41,21 @@ export type Credential =
 
 type Store = Record<string, Credential>;
 
-/** Windows refuses a rename over, or a read of, a file another process has open for a moment. */
-const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
-
-/** Run `work`, trying again for a short while while Windows says the file is busy. */
-function patiently<T>(work: () => T): T {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return work();
-    } catch (error) {
-      if (attempt >= 50 || !BUSY.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      Bun.sleepSync(10);
-    }
-  }
-}
-
 function load(): Store {
   const path = credentialsPath();
   if (!existsSync(path)) return {};
   return JSON.parse(patiently(() => readFileSync(path, "utf8"))) as Store;
 }
 
-/** A lock older than this was left by a process that died holding it. */
-const STALE_LOCK_MS = 10_000;
-const LOCK_WAIT_MS = 10_000;
-
-/** Change the store under its lock: `change` edits the store as read inside the lock; true writes it back. */
+/** Change the store under its lock, re-reading before each update. */
 function update(change: (store: Store) => boolean): boolean {
   const path = credentialsPath();
-  mkdirSync(dirname(path), { recursive: true });
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      closeSync(openSync(lock, "wx"));
-      break;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (code !== "EEXIST" && !BUSY.has(code)) throw error;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) rmSync(lock, { force: true });
-      } catch {
-        // Gone already: try again.
-      }
-      if (Date.now() > deadline) throw new Error(`could not lock ${path}: ${lock} is held. If no qm is running, remove it.`);
-      Bun.sleepSync(5 + Math.floor(Math.random() * 10));
-    }
-  }
-  try {
+  return withFileLock(path, () => {
     const store = load();
     if (!change(store)) return false;
-    const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-    try {
-      writeFileSync(temporary, JSON.stringify(store, null, 2) + "\n", { mode: 0o600 });
-      patiently(() => renameSync(temporary, path));
-    } finally {
-      rmSync(temporary, { force: true });
-    }
+    replaceFile(path, JSON.stringify(store, null, 2) + "\n");
     return true;
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  });
 }
 
 export function getCredential(provider: string): Credential | undefined {

@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { patiently, replaceFile, withFileLock } from "./file-update.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import type { RuleBook } from "./permissions.ts";
@@ -119,7 +120,7 @@ type Json = Record<string, unknown>;
 
 function readJson(file: string): Json | undefined {
   if (!existsSync(file)) return undefined;
-  const text = readFileSync(file, "utf8").replace(/^﻿/, "");
+  const text = patiently(() => readFileSync(file, "utf8")).replace(/^﻿/, "");
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -150,8 +151,7 @@ export function readRuleFile(file: string): PermissionRule[] {
 }
 
 function writeRules(file: string, json: Json, rules: PermissionRule[]): void {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ ...json, rules }, null, 2) + "\n");
+  replaceFile(file, JSON.stringify({ ...json, rules }, null, 2) + "\n");
 }
 
 /**
@@ -163,23 +163,27 @@ function writeRules(file: string, json: Json, rules: PermissionRule[]): void {
 export function addRule(file: string, rule: PermissionRule): PermissionRule {
   const problem = ruleProblem(rule);
   if (problem) throw new Error(`the rule ${JSON.stringify(rule)} ${problem}`);
-  const json = readJson(file) ?? {};
-  const rules = readRuleFile(file);
-  const saved = normalize(rule);
-  if (!rules.some((have) => sameRule(have, saved))) writeRules(file, json, [...rules, saved]);
-  return saved;
+  return withFileLock(file, () => {
+    const json = readJson(file) ?? {};
+    const rules = ((json.rules ?? []) as PermissionRule[]).map(normalize);
+    const saved = normalize(rule);
+    if (!rules.some((have) => sameRule(have, saved))) writeRules(file, json, [...rules, saved]);
+    return saved;
+  });
 }
 
 /** Remove a rule (every copy of it) from a file. Returns whether the file had it. */
 export function removeRule(file: string, rule: PermissionRule): boolean {
-  const json = readJson(file);
-  if (!json) return false;
-  const target = normalize(rule);
-  const rules = readRuleFile(file);
-  const kept = rules.filter((have) => !sameRule(have, target));
-  if (kept.length === rules.length) return false;
-  writeRules(file, json, kept);
-  return true;
+  return withFileLock(file, () => {
+    const json = readJson(file);
+    if (!json) return false;
+    const target = normalize(rule);
+    const rules = ((json.rules ?? []) as PermissionRule[]).map(normalize);
+    const kept = rules.filter((have) => !sameRule(have, target));
+    if (kept.length === rules.length) return false;
+    writeRules(file, json, kept);
+    return true;
+  });
 }
 
 export type LoadedRules = {

@@ -17,20 +17,20 @@ import { openRecord } from "./sessions-api.ts";
  *                                           prints them. 422 when verification fails.
  */
 export function addInspectorRoutes(router: Router): void {
-  router.get("/api/sessions/:id/requests", ({ params }) => {
-    const record = openRecord(params.id!);
+  router.get("/api/sessions/:id/requests", async ({ params }) => {
+    const record = await openRecord(params.id!);
     return json({ requests: listRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });
   });
 
-  router.get("/api/sessions/:id/requests/:n", ({ params }) => {
-    const record = openRecord(params.id!);
+  router.get("/api/sessions/:id/requests/:n", async ({ params }) => {
+    const record = await openRecord(params.id!);
     const inspection = inspectRequest(record.events, requestNumber(params.n!));
     if (!inspection) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);
     return json(inspection);
   });
 
-  router.get("/api/sessions/:id/requests/:n/raw", ({ params }) => {
-    const record = openRecord(params.id!);
+  router.get("/api/sessions/:id/requests/:n/raw", async ({ params }) => {
+    const record = await openRecord(params.id!);
     const raw = rawRequest(record.events, requestNumber(params.n!));
     if (!raw) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);
     if (!raw.ok) {

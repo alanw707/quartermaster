@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, createReadStream, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sessionsDir } from "./paths.ts";
 
@@ -73,21 +73,46 @@ export class DamagedRecordError extends Error {
 
 /** `readEvents` with the notice about an incomplete last line sent to `notice`. */
 export function readRecord(path: string, notice: (text: string) => void): SessionEvent[] {
-  const lines = readFileSync(path, "utf8").split("\n");
-  const events: SessionEvent[] = [];
-  for (const [i, line] of lines.entries()) {
-    if (line.length === 0) continue;
-    try {
-      events.push(JSON.parse(line) as SessionEvent);
-    } catch (error) {
-      const last = lines.slice(i + 1).every((rest) => rest.length === 0);
-      if (!last) throw new DamagedRecordError(path, i + 1, (error as Error).message);
-      notice(
-        `qm: the last line of ${path} is incomplete (${line.length} characters), most likely because qm stopped while writing it; it was ignored.`,
-      );
-    }
+  const parser = recordParser(path, notice);
+  for (const line of readFileSync(path, "utf8").split("\n")) parser.line(line);
+  return parser.finish();
+}
+
+/** Read a historical record in chunks without blocking the server on disk I/O. */
+export async function readRecordAsync(path: string, notice: (text: string) => void): Promise<SessionEvent[]> {
+  const parser = recordParser(path, notice);
+  let tail = "";
+  for await (const chunk of createReadStream(path, { encoding: "utf8" })) {
+    const lines = (tail + chunk).split("\n");
+    tail = lines.pop()!;
+    for (const line of lines) parser.line(line);
   }
-  return events;
+  parser.line(tail);
+  return parser.finish();
+}
+
+function recordParser(path: string, notice: (text: string) => void) {
+  const events: SessionEvent[] = [];
+  let number = 0;
+  let damaged: { number: number; length: number; message: string } | undefined;
+  return {
+    line(line: string) {
+      number++;
+      if (line.length === 0) return;
+      if (damaged) throw new DamagedRecordError(path, damaged.number, damaged.message);
+      try {
+        events.push(JSON.parse(line) as SessionEvent);
+      } catch (error) {
+        damaged = { number, length: line.length, message: (error as Error).message };
+      }
+    },
+    finish() {
+      if (damaged) notice(
+        `qm: the last line of ${path} is incomplete (${damaged.length} characters), most likely because qm stopped while writing it; it was ignored.`,
+      );
+      return events;
+    },
+  };
 }
 
 /**

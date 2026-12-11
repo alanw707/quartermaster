@@ -35,8 +35,8 @@ function view(handoff: Handoff): HandoffView {
 }
 
 /** A session's id and Handoff from its record, opened as the other per-session views open it. `handoff` is undefined when it has none. */
-function handoffOfSession(id: string, live: LiveSessions): { sessionId: string; handoff: Handoff | undefined } {
-  const record = openRecord(id, live);
+async function handoffOfSession(id: string, live: LiveSessions): Promise<{ sessionId: string; handoff: Handoff | undefined }> {
+  const record = await openRecord(id, live);
   try {
     return { sessionId: record.session.id, handoff: handoffOf(record.events) };
   } catch (error) {
@@ -47,8 +47,8 @@ function handoffOfSession(id: string, live: LiveSessions): { sessionId: string; 
 
 /** The Handoff routes above, over the sessions this core runs. */
 export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
-  router.get("/api/sessions/:id/handoff", ({ params }) => {
-    const { sessionId, handoff } = handoffOfSession(params.id!, sessions);
+  router.get("/api/sessions/:id/handoff", async ({ params }) => {
+    const { sessionId, handoff } = await handoffOfSession(params.id!, sessions);
     const pending = sessions.get(sessionId)?.pendingHandoff;
     return json({ handoff: handoff ? view(handoff) : null, ...(pending ? { pending } : {}) });
   });
@@ -75,7 +75,7 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
   });
 
   router.post("/api/sessions/:id/handoff/start", async ({ request, params }) => {
-    const { handoff } = handoffOfSession(params.id!, sessions);
+    const { handoff } = await handoffOfSession(params.id!, sessions);
     if (!handoff) throw new ApiError(404, `session ${params.id} has no Handoff to start from`);
     const fields = await body(request);
     const choices: HandoffChoices = { ...checkSettings(fields, false), ...checkChoice(fields) };

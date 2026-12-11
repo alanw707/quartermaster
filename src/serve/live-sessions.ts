@@ -174,6 +174,7 @@ export class LiveSession {
   /** The running turn (and any Handoff drafted after it); undefined between turns. */
   private running: Promise<void> | undefined;
   private ended: EndReason | undefined;
+  private ending: Promise<void> | undefined;
   /** Whether `session_ended` has been sent and the streams closed. */
   private closed = false;
   /** The prompt waiting for an answer, and how to give it once the runner reads it. */
@@ -345,7 +346,15 @@ export class LiveSession {
   }
 
   private broadcast(event: StreamEvent): void {
-    for (const listener of this.listeners) listener(event);
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        // A broken subscriber must not prevent delivery to the others or cleanup.
+        this.listeners.delete(listener);
+        console.error(`qm serve: session ${this.id} listener failed: ${(error as Error).stack ?? error}`);
+      }
+    }
   }
 
   /** Refused while a turn runs or once the session has ended. */
@@ -512,22 +521,29 @@ export class LiveSession {
    * stream hears `session_ended` and is closed. A session a Handoff ended while
    * waiting keeps reason `handoff`.
    */
-  async end(reason: EndReason): Promise<void> {
-    if (this.ended) return;
+  end(reason: EndReason): Promise<void> {
+    if (this.ending) return this.ending;
+    if (this.ended) return Promise.resolve();
     this.ended = reason;
-    // A dialog waiting answers undefined first (ticket 04): a turn whose tool waits on one could not end otherwise.
-    this.session.extensions.dialogs.end();
-    if (this.running) {
-      this.session.interrupt();
-      await this.running;
-    }
-    // Ended by the developer: an extension's `session_ending` handler may run one more turn first (ticket 03).
-    if (reason === "user_exit" && this.session.extensions.events.handles("session_ending")) {
-      this.track(this.session.ending(reason));
-      await this.running;
-    }
-    this.session.end(reason);
-    this.close(reason);
+    this.ending = Promise.resolve().then(async () => {
+      try {
+        // A dialog waiting answers undefined first (ticket 04): a turn whose tool waits on one could not end otherwise.
+        this.session.extensions.dialogs.end();
+        if (this.running) {
+          this.session.interrupt();
+          await this.running;
+        }
+        // Ended by the developer: an extension's `session_ending` handler may run one more turn first (ticket 03).
+        if (reason === "user_exit" && this.session.extensions.events.handles("session_ending")) {
+          this.track(this.session.ending(reason));
+          await this.running;
+        }
+        this.session.end(reason);
+      } finally {
+        this.close(reason);
+      }
+    });
+    return this.ending;
   }
 
   /** Tell every stream the session has ended, close them, and leave the registry. Once only. */
@@ -715,6 +731,8 @@ export class LiveSessions {
 
   /** End every running session with `reason`, as when the app closes. */
   async endAll(reason: EndReason): Promise<void> {
-    await Promise.all(this.list().map((live) => live.end(reason)));
+    const results = await Promise.allSettled(this.list().map((live) => live.end(reason)));
+    const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+    if (failures.length) throw new AggregateError(failures, "could not end all sessions");
   }
 }
