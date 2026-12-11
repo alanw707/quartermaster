@@ -51,6 +51,8 @@ export function cliText(event: RunnerEvent): CliText {
     case "tool_result":
       // The command line shows the call, not its result.
       return out("");
+    case "turn_started":
+      return out("");
     case "retry":
       return err(event.text + "\n");
     case "turn_usage":

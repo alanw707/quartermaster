@@ -455,7 +455,9 @@ export class Session {
       // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
       // its instruction's source and hash, and a rule-built Handoff its template's. The extensions are:
       // they are loaded afresh for the continuation, so their code may differ from `session_start`'s (ADR-0013).
-      const recovered = options.recovering ? { recovered: { unanswered: this.answerCutOffCalls() } } : {};
+      const unanswered = options.recovering ? this.answerCutOffCalls() : 0;
+      if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
+      const recovered = options.recovering ? { recovered: { unanswered } } : {};
       this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
       markRunning(recorded.sessionId);
     } else {
@@ -663,6 +665,8 @@ export class Session {
     this.warnings.startTurn();
     this.attempts.startStep();
     this.turns++;
+    // Before anything else of the turn: every page watching the session learns a turn runs, whoever started it.
+    this.emit({ type: "turn_started", turn: this.turns });
     const controller = new AbortController();
     this.current = controller;
     this.phase = { during: "reply" };
@@ -1046,6 +1050,24 @@ export class Session {
       this.messages.push(message);
     }
     return calls.length;
+  }
+
+  /**
+   * A recovered session's cut-off turn gets the `turn_usage` it never wrote, marked `recovered`, so the
+   * session's totals count its requests. The figures come from the turn's recorded messages, metered as
+   * a running turn's are. A request whose reply was never recorded is not in them.
+   */
+  private meterCutOffTurn(earlier: readonly SessionEvent[], unanswered: number): void {
+    const isMessage = (event: SessionEvent) => event.type === "user_message" || event.type === "assistant_message" || event.type === "tool_result";
+    const sinceUsage = earlier.slice(earlier.findLastIndex((event) => event.type === "turn_usage") + 1);
+    // The results just given to cut-off calls are part of the turn too.
+    const count = sinceUsage.filter(isMessage).length + unanswered;
+    if (count === 0) return;
+    const at = this.messages.length - count;
+    this.meter.startTurn(this.messages.slice(0, at));
+    for (const message of this.messages.slice(at)) this.meter.observe(message as Message);
+    this.turns++;
+    this.record.append("turn_usage", { ...this.meter.endTurn(), recovered: true });
   }
 
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */

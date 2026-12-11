@@ -96,6 +96,23 @@ test("a long reply streaming in is followed at the bottom; scrolled up to read, 
   expect(await fromBottom()).toBeLessThanOrEqual(80);
 }, 30_000);
 
+test("a turn started outside the page's composer shows as working there too", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  const live = page.locator("#live");
+
+  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "Start-Sleep 3; 'slept'" } } }, { chunks: ["Done."] });
+  expect((await post(`/api/sessions/${id}/messages`, { text: "go" })).status).toBe(202);
+  await live.locator(".ticker", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
+  expect(await page.getByRole("button", { name: "Interrupt" }).isEnabled()).toBe(true);
+  await live.getByText("Done.").waitFor();
+  expect(await live.locator(".ticker").count()).toBe(0);
+});
+
 test("while a command runs, its card says running and the turn's line says what it waits on; a prompt says it waits for the answer", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);

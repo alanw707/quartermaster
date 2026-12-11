@@ -103,7 +103,7 @@ test("a session started from the app streams its reply as text deltas, then the 
   // The stream opens with the session as it stands, then carries the runner's events.
   expect(events.events[0]).toMatchObject({ type: "stream_opened", session: { id, provider: "anthropic", model: "claude-sonnet-4-5", busy: false } });
   expect(events.events.filter((e) => e.type === "text_delta").map((e) => e.text)).toEqual(["Hello ", "there."]);
-  expect(events.events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["stream_opened", "turn_usage", "turn_ended"]);
+  expect(events.events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["stream_opened", "turn_started", "turn_usage", "turn_ended"]);
   const usage = events.events.find((e) => e.type === "turn_usage");
   expect(usage.usage).toMatchObject({ turn: 1, tokens: { input: 1000, output: 200 }, cost: { provider: "anthropic", unit: "USD" } });
   expect(usage.usage.context).toMatchObject({ limit: 200_000 });
@@ -189,7 +189,7 @@ test("a turn that costs more than the threshold is warned about, as an event aft
   await events.until(turnEnded(1));
 
   const types = events.events.map((e) => e.type).filter((t) => t !== "text_delta");
-  expect(types).toEqual(["stream_opened", "turn_usage", "warning", "turn_ended"]);
+  expect(types).toEqual(["stream_opened", "turn_started", "turn_usage", "warning", "turn_ended"]);
   const warning = events.events.find((e) => e.type === "warning").warning;
   expect(warning).toMatchObject({ kind: "turn_cost", turn: 1, threshold: 0.01 });
   expect(warning.text).toBe("warning: turn 1 cost $0.015000 (anthropic, USD), over the per-turn threshold of $0.01");

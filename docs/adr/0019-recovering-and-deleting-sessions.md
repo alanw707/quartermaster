@@ -22,7 +22,7 @@ A record with no `session_end` used to be refused by Continue, because nothing t
 **Consequences:**
 - A process id reused by another program reads as "still running". That errs on the side of refusing; the developer can delete the `.running` file.
 - A session still run by a qm older than the mark has no mark, so a newer qm would recover it while it runs. Close old versions before continuing their sessions.
-- The turn that was cut off has no `turn_usage`. Its requests are in the record and the Inspector, but the session's cost totals do not count them.
+- The turn that was cut off gets its `turn_usage` at recovery, marked `recovered: true` and appended before `session_resumed`. Its figures come from the turn's recorded messages. A request whose reply was never recorded is not counted, so the figure can be low by one request.
 - A record whose last line is torn is still refused as damaged.
 - What a cut-off command started may still be running; qm cannot know.
 

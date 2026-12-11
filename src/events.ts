@@ -85,6 +85,8 @@ export type RunnerEvent =
   | ({ type: "dialog_answered" } & AnsweredDialog)
   /** An extension's `ui.notify`, as written to the record: nothing is asked. */
   | { type: "notified"; by: string; message: string; level: NotifyLevel }
+  /** A turn began: the first event of the turn, after `handoff_drafting` when the turn drafts a Handoff. The command line prints nothing for it. */
+  | { type: "turn_started"; turn: number }
   /**
    * The turn is over; always the turn's last event. `returned`: messages still queued when a turn
    * ended without an interrupt (a failed request), handed back as an interrupt hands them back.
