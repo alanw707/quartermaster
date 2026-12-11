@@ -1,1 +1,1 @@
-Run a command in {{shell}} in the session's folder and return its output and exit code.
+Run a command in {{shell}} in the session's folder and return its output and exit code. A command still running at its timeout (120 seconds unless the call gives another) is stopped; do not start watchers or servers that never end by themselves.

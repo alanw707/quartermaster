@@ -67,18 +67,67 @@ export function killProcessTree(pid: number): void {
   }
 }
 
+/** Seconds a command may run when the call names no timeout. */
+export const DEFAULT_SHELL_TIMEOUT = 120;
+/** The longest timeout a call may ask for, in seconds. */
+export const MAX_SHELL_TIMEOUT = 3600;
+/**
+ * How long the output may stay silent, once the shell has exited, before the
+ * tool stops waiting for it. A process the command left running (a server, a
+ * watcher) inherits the output pipes and keeps them open after the shell is gone.
+ */
+const SETTLE_MS = 300;
+
 function parametersFor(shell: ShellChoice) {
   return Type.Object({
     command: Type.String({ description: shell.name === "bash" ? "The bash command to run." : "The PowerShell command to run." }),
+    timeout: Type.Optional(
+      Type.Number({
+        description: `Seconds the command may run before it is stopped. Default ${DEFAULT_SHELL_TIMEOUT}, at most ${MAX_SHELL_TIMEOUT}. Give more for a long build or test run.`,
+      }),
+    ),
   });
 }
 
-export function shellTool(context: ToolContext, shell: ShellChoice): UndescribedTool<ReturnType<typeof parametersFor>> {
+/** What the tool waits on, replaceable in tests so none of them sleeps for minutes. */
+export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number };
+
+/** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
+function collect(stream: ReadableStream<Uint8Array>, onChunk: () => void) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const done = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        onChunk();
+      }
+    } catch {
+      // Cancelled, or the pipe broke when the processes were stopped: what arrived is kept.
+    }
+  })();
+  return { done, text: () => text, stop: () => void reader.cancel().catch(() => {}) };
+}
+
+/** The exit code first, so the output cap, which keeps the start, never cuts it off. */
+function report(exit: string, stdout: string, stderr: string): string {
+  let text = `${exit}\n`;
+  if (stdout) text += `\n${stdout}`;
+  if (stderr) text += `\n[stderr]\n${stderr}`;
+  if (!stdout && !stderr) text += "\n(no output)";
+  return text;
+}
+
+export function shellTool(context: ToolContext, shell: ShellChoice, timing: ShellTiming = {}): UndescribedTool<ReturnType<typeof parametersFor>> {
+  const settleMs = timing.settleMs ?? SETTLE_MS;
   return {
     name: "shell",
     label: "Shell",
     parameters: parametersFor(shell),
-    async execute(_id, { command }, signal) {
+    async execute(_id, { command, timeout }, signal) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
       let child;
       try {
@@ -95,20 +144,46 @@ export function shellTool(context: ToolContext, shell: ShellChoice): Undescribed
       const pid = child.pid;
       const onAbort = () => killProcessTree(pid);
       signal?.addEventListener("abort", onAbort, { once: true });
+      const seconds = typeof timeout === "number" && timeout > 0 ? Math.min(timeout, MAX_SHELL_TIMEOUT) : undefined;
+      const timeoutMs = seconds !== undefined ? seconds * 1000 : (timing.defaultTimeoutMs ?? DEFAULT_SHELL_TIMEOUT * 1000);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killProcessTree(pid);
+      }, timeoutMs);
+      let lastChunk = Date.now();
+      const heard = () => void (lastChunk = Date.now());
+      const stdout = collect(child.stdout, heard);
+      const stderr = collect(child.stderr, heard);
       try {
-        const [stdout, stderr, exitCode] = await Promise.all([
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-          child.exited,
-        ]);
+        const exitCode = await child.exited;
+        // The shell is gone. Its output normally ends with it; when something it
+        // started still holds the pipes, wait only until they have gone quiet.
+        let closed = false;
+        const pipes = Promise.all([stdout.done, stderr.done]).then(() => void (closed = true));
+        lastChunk = Date.now();
+        while (!closed && Date.now() - lastChunk < settleMs) await Promise.race([pipes, Bun.sleep(Math.min(settleMs, 50))]);
+        if (!closed) {
+          stdout.stop();
+          stderr.stop();
+        }
         if (signal?.aborted) throw new Error("The command was interrupted and its processes were stopped.");
-        // The exit code comes first so the output cap, which keeps the start, never cuts it off.
-        let text = `Exit code: ${exitCode}\n`;
-        if (stdout) text += `\n${stdout}`;
-        if (stderr) text += `\n[stderr]\n${stderr}`;
-        if (!stdout && !stderr) text += "\n(no output)";
+        if (timedOut) {
+          const waited = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000} seconds` : `${timeoutMs} ms`;
+          throw new Error(
+            report(
+              `The command was still running after ${waited}, its timeout, so it and everything it started were stopped. ` +
+                "If it needs longer, call again with a larger timeout. If it never ends by itself (a watcher, a server, a prompt for input), run it another way.",
+              stdout.text(),
+              stderr.text(),
+            ),
+          );
+        }
+        let text = report(`Exit code: ${exitCode}`, stdout.text(), stderr.text());
+        if (!closed) text += "\n\n[A process this command started is still running and holds the output open. The shell itself has exited; later output is not shown.]";
         return { content: [{ type: "text", text }], details: { exitCode } };
       } finally {
+        clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
       }
     },
