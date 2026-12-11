@@ -106,7 +106,7 @@ export function sandbox(): Sandbox {
   mkdirSync(work, { recursive: true });
   const recordFiles = () => {
     try {
-      return readdirSync(join(home, "sessions")).map((f) => join(home, "sessions", f));
+      return readdirSync(join(home, "sessions")).filter((f) => f.endsWith(".jsonl")).map((f) => join(home, "sessions", f));
     } catch {
       return [];
     }

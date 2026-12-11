@@ -109,9 +109,19 @@ function Log({ session }: { session: LiveSession }) {
     if (!element || !view) return;
     const near = () => view.scrollHeight - view.scrollTop - view.clientHeight <= FOLLOW_WITHIN;
     let following = near();
-    const onScroll = () => (following = near());
+    let top = view.scrollTop;
+    // Only a move up stops the following. A scroll event can arrive after new text has landed
+    // and before the view has caught up with it; the distance from the bottom is then large
+    // though nobody scrolled, so distance alone would read it as "scrolled up to read".
+    const onScroll = () => {
+      if (near()) following = true;
+      else if (view.scrollTop < top) following = false;
+      top = view.scrollTop;
+    };
     const onGrow = () => {
-      if (following) view.scrollTop = view.scrollHeight;
+      if (!following) return;
+      view.scrollTop = view.scrollHeight;
+      top = view.scrollTop;
     };
     view.addEventListener("scroll", onScroll, { passive: true });
     const observer = new ResizeObserver(onGrow);
@@ -123,7 +133,24 @@ function Log({ session }: { session: LiveSession }) {
   }, []);
   // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
   const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
-  const rows = entries.map((entry) => rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} />));
+  // What the running turn waits on: a call with no result yet is running, unless its permission
+  // prompt is still unanswered. Only the last turn counts: an older call left without a result never ran.
+  const busy = session.busy.value;
+  const asking = new Set(entries.flatMap((entry) => (entry.kind === "prompt" && entry.waiting.value ? [entry.prompt.toolCallId] : [])));
+  const turnStart = entries.findLastIndex((entry) => rowOf(entry, null).role === "developer");
+  const callOf = (entry: LiveEntry) =>
+    entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item?.kind === "tool_call" ? (entry.item as { toolCallId: string; name: string }) : undefined;
+  const runs = (entry: LiveEntry, n: number) => {
+    const call = callOf(entry);
+    return busy && n > turnStart && call !== undefined && !results.has(call.toolCallId) && !asking.has(call.toolCallId);
+  };
+  const rows = entries.map((entry, n) => {
+    const running = runs(entry, n);
+    const row = rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} running={running} />);
+    if (running) return { ...row, pending: `running ${callOf(entry)!.name}` };
+    if (busy && entry.kind === "prompt" && entry.waiting.value) return { ...row, pending: "waiting for your answer" };
+    return row;
+  });
   return (
     <div id="live" ref={log}>
       <Turns rows={rows} running={session.busy.value} />
@@ -160,7 +187,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   }
 }
 
-function Entry({ session, entry, results }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult> }) {
+function Entry({ session, entry, results, running }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean }) {
   switch (entry.kind) {
     case "exchange":
       return <ExchangeItem item={entry.item} results={results} />;
@@ -174,7 +201,7 @@ function Entry({ session, entry, results }: { session: LiveSession; entry: LiveE
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} />;
+      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} />;
     case "line":
       return (
         <div class={`item ${entry.cls}`}>

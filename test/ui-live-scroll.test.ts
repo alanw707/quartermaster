@@ -95,3 +95,32 @@ test("a long reply streaming in is followed at the bottom; scrolled up to read, 
   await Bun.sleep(300);
   expect(await fromBottom()).toBeLessThanOrEqual(80);
 }, 30_000);
+
+test("while a command runs, its card says running and the turn's line says what it waits on; a prompt says it waits for the answer", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  const live = page.locator("#live");
+  const card = live.locator(".card[data-tool='shell']");
+
+  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "Start-Sleep 4; 'slept'" } } }, { chunks: ["Done."] });
+  await page.getByLabel("Message").fill("go");
+  await page.getByLabel("Message").press("Enter");
+
+  // Asked first: the call has not run, and the turn waits for the developer.
+  await page.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  expect(await card.locator(".status").textContent()).toBe("not run yet");
+  await live.locator(".ticker", { hasText: "waiting for your answer" }).waitFor();
+
+  // Allowed: it is running, and the line names it with its own time.
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await live.locator(".ticker", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
+  expect(await card.locator(".status").textContent()).toBe("running");
+
+  await live.getByText("Done.").waitFor();
+  expect(await card.locator(".status").textContent()).toBe("exit 0");
+  expect(await live.locator(".ticker").count()).toBe(0);
+});

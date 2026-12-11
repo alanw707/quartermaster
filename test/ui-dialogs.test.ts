@@ -149,3 +149,22 @@ test("Cancel answers none, and a dialog waiting when the page opens shows at onc
     ["input", false],
   ]);
 }, 60_000);
+
+test("Escape pressed the moment a dialog shows cancels it: the key is listened for before the dialog is painted", async () => {
+  await openLive();
+  // The page itself presses Escape as soon as the second dialog is in the document, sooner than any person or test can.
+  await page.evaluate(`
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('[role="dialog"][data-dialog="select"]')) return;
+      observer.disconnect();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }).observe(document.body, { childList: true, subtree: true });
+  `);
+  await page.getByLabel("Message").fill("/ask");
+  await page.getByLabel("Message").press("Enter");
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("heading", { name: "Go ahead?" }).waitFor();
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  // The select dialog was cancelled by that Escape, so the input dialog is next.
+  await modal.getByRole("heading", { name: "Your name" }).waitFor({ timeout: 10_000 });
+}, 60_000);

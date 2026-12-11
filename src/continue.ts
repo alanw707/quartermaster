@@ -8,6 +8,7 @@ import { Session, UnusableRecord, type SessionOptions } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { loadSettings } from "./settings.ts";
 import { modelInEffect } from "./model-switch.ts";
+import { runningIn } from "./running-mark.ts";
 
 /**
  * Continuing an ended session (milestone four, ticket 06): the core operation
@@ -24,13 +25,20 @@ import { modelInEffect } from "./model-switch.ts";
  *
  * Readers treat a session as running again from `session_resumed` until its
  * next `session_end` (`lastEnd`).
+ *
+ * A session with no `session_end` whose process is gone (running-mark.ts) is
+ * recovered the same way: qm crashed, was killed, or the machine went down.
+ * Tool calls left without a result are given one saying so, and
+ * `session_resumed` carries `recovered: { unanswered }`. A turn cut off
+ * that way has no `turn_usage`: its requests stay in the record, but the
+ * session's totals do not count them.
  */
 
 /** Why a session cannot be continued. */
 export type CannotContinueReason =
   /** No session has that id (or the prefix fits none, or several). */
   | "unknown"
-  /** Its record has no `session_end` after its last start or `session_resumed`: running, here or in another process, or killed. */
+  /** Its record has no `session_end` after its last start or `session_resumed`, and a process still holds it: running, here or in another qm. */
   | "running"
   /** It ended in a Handoff: a Session Chain stays a chain, so it goes on only through its Handoff (ADR-0002). */
   | "handoff"
@@ -64,7 +72,7 @@ export type ContinueOptions = {
  * A session's record read strictly, checked to be one that may be continued.
  * Throws `CannotContinue` otherwise.
  */
-function continuable(path: string, isRunning?: (sessionId: string) => boolean): SessionEvent[] {
+function continuable(path: string, isRunning?: (sessionId: string) => boolean): { events: SessionEvent[]; recovering: boolean } {
   let events: SessionEvent[];
   let torn = false;
   try {
@@ -80,13 +88,12 @@ function continuable(path: string, isRunning?: (sessionId: string) => boolean): 
   if (!start) throw new CannotContinue("damaged", `the record ${path} has no session_start, so session ${id} cannot be continued`);
   if (isRunning?.(id)) throw new CannotContinue("running", `session ${id} is running; it can be continued once it has ended`);
   const end = lastEnd(events);
-  if (!end) {
-    throw new CannotContinue(
-      "running",
-      `session ${id} has not ended: it is running, here or in another qm, or qm stopped without ending it, so it cannot be continued`,
-    );
+  // No end: running in another qm, by its running mark; or left by a qm that stopped without ending it, which is recovered.
+  const holder = end ? undefined : runningIn(id);
+  if (holder !== undefined) {
+    throw new CannotContinue("running", `session ${id} has not ended: it is running, here or in another qm (process ${holder}), so it cannot be continued`);
   }
-  if (end.reason === "handoff") {
+  if (end?.reason === "handoff") {
     const started = startedFromHandoffOf(id) ?? null;
     throw new CannotContinue(
       "handoff",
@@ -98,7 +105,7 @@ function continuable(path: string, isRunning?: (sessionId: string) => boolean): 
   }
   // Appending after a torn line would leave it inside the record, where it reads as damage.
   if (torn) throw new CannotContinue("damaged", `the last line of ${path} is incomplete, so session ${id} cannot be continued`);
-  return events;
+  return { events, recovering: !end };
 }
 
 /**
@@ -121,7 +128,7 @@ export async function continueSession(session: string, options: ContinueOptions)
     throw error;
   }
   // Refused before connecting, so a refusal costs nothing...
-  const events = continuable(path, options.isRunning);
+  const { events } = continuable(path, options.isRunning);
   const start = events.find((event) => event.type === "session_start")!;
   const id = String(start.sessionId);
   const inEffect = modelInEffect(events);
@@ -137,7 +144,7 @@ export async function continueSession(session: string, options: ContinueOptions)
   // ...and checked again under the claim, read afresh: `new Session` writes
   // `session_resumed` synchronously, so no other continue comes between.
   return withContinueClaim(id, () => {
-    const current = continuable(path, options.isRunning);
+    const { events: current, recovering } = continuable(path, options.isRunning);
     try {
       return new Session({
         connection,
@@ -146,6 +153,7 @@ export async function continueSession(session: string, options: ContinueOptions)
         ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
         ...(options.startTurn ? { startTurn: options.startTurn } : {}),
         continuing: current,
+        ...(recovering ? { recovering } : {}),
         settings,
         extensions,
       });

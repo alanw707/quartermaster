@@ -22,3 +22,11 @@ export function credentialsPath(): string {
 export function sessionsDir(): string {
   return join(qmHome(), "sessions");
 }
+
+/**
+ * Where a deleted session's record goes (delete.ts): `<home>/trash/sessions/`.
+ * Nothing in Quartermaster reads it; emptying it removes the records for good.
+ */
+export function sessionsTrashDir(): string {
+  return join(qmHome(), "trash", "sessions");
+}

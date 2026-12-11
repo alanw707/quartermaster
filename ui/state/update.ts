@@ -61,3 +61,26 @@ export async function updateAction(action: "cancel" | "dismiss" | "notes" | "log
     updateProblem.value = messageOf(error);
   }
 }
+
+/** The page asks the core at most this often when the window comes back; the core checks only if its last check is an hour old. */
+export const COME_BACK_THROTTLE_MS = 60 * 1000;
+
+let lastComeBack = 0;
+
+/**
+ * Coming back to the window (focus, or shown again): ask the core to check
+ * for a newer version if its last check is old. A new state comes on the
+ * session list's stream, so the answer is not used; a failure is ignored.
+ */
+function onComeBack(): void {
+  if (document.visibilityState !== "visible") return;
+  const now = Date.now();
+  if (now - lastComeBack < COME_BACK_THROTTLE_MS) return;
+  lastComeBack = now;
+  post("/api/update/check-if-stale", {}).catch(() => {});
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  window.addEventListener("focus", onComeBack);
+  document.addEventListener("visibilitychange", onComeBack);
+}

@@ -33,7 +33,7 @@ afterEach(async () => {
   if (saved.base === undefined) delete process.env.QM_ANTHROPIC_BASE_URL;
   try {
     // Every record the test made passes the hash check and the rebuild check (ADR-0013).
-    checkRecords(existsSync(join(root, "home", "sessions")) ? readdirSync(join(root, "home", "sessions")).map((f) => join(root, "home", "sessions", f)) : []);
+    checkRecords(existsSync(join(root, "home", "sessions")) ? readdirSync(join(root, "home", "sessions")).filter((f) => f.endsWith(".jsonl")).map((f) => join(root, "home", "sessions", f)) : []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

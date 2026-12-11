@@ -5,6 +5,7 @@ import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { modelInEffect } from "./model-switch.ts";
+import { runningIn } from "./running-mark.ts";
 
 /**
  * Views over past session records: the session list (`qm sessions`) and the
@@ -106,6 +107,8 @@ export type SessionListEntry = {
   turns: number;
   /** "interrupted" when the record has no `session_end`: killed, or still running in another process. "running": a session `qm serve` is running now. */
   status: "ended" | "interrupted" | "running";
+  /** An interrupted session no process holds (running-mark.ts): qm stopped without ending it, and Continue recovers it. */
+  recoverable?: true;
   /** The status as `qm sessions` prints it, with "Handoff not started" when that is so. */
   statusText: string;
   endReason?: string;
@@ -214,6 +217,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     status,
     statusText: status,
     endReason: s.endReason,
+    ...(status === "interrupted" && runningIn(s.id) === undefined ? { recoverable: true as const } : {}),
     cost: s.total.cost,
     ...costParts(s.total),
     costText: totalCell(s),

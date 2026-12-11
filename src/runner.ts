@@ -6,6 +6,7 @@ import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, und
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { SessionRecord, type SessionEvent } from "./record.ts";
+import { markRunning, unmarkRunning } from "./running-mark.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
 import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
@@ -31,6 +32,9 @@ import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, U
 import type { SessionExtensions } from "./extensions.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
+/** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
+export const CUT_OFF_REASON =
+  "qm stopped before this call returned (a crash or a kill), so its result is unknown. It may not have run, may have run in part, or may have finished. Check the state it would have changed before relying on it or running it again.";
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
 
 export type SessionOptions = {
@@ -68,6 +72,11 @@ export type SessionOptions = {
    * be continued first.
    */
   continuing?: readonly SessionEvent[];
+  /**
+   * With `continuing`: the record has no `session_end` because qm stopped without ending the session
+   * (continue.ts). Tool calls it left without a result get one saying so, recorded before `session_resumed`.
+   */
+  recovering?: boolean;
   /**
    * The session's extensions, loaded (`loadExtensions`, which is asynchronous)
    * before the session is made, with the session's id. Their tools join the
@@ -446,9 +455,12 @@ export class Session {
       // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
       // its instruction's source and hash, and a rule-built Handoff its template's. The extensions are:
       // they are loaded afresh for the continuation, so their code may differ from `session_start`'s (ADR-0013).
-      this.record.append("session_resumed", { extensions: options.extensions.sources });
+      const recovered = options.recovering ? { recovered: { unanswered: this.answerCutOffCalls() } } : {};
+      this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
+      markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
+      markRunning(this.record.sessionId);
       this.record.append("session_start", {
         sessionId: this.record.sessionId,
         cwd: this.cwd,
@@ -1012,6 +1024,30 @@ export class Session {
     return this.endReason !== undefined;
   }
 
+  /**
+   * A recovered session's tool calls that never got a result, because qm stopped while they ran or before
+   * they started: each gets one now, an error saying so, recorded as any result is, so the next request
+   * rebuilds from the record (ADR-0003) and the model knows not to trust that the call's work was done.
+   * Only the last reply's calls can be left so. Returns how many there were.
+   */
+  private answerCutOffCalls(): number {
+    const at = this.messages.findLastIndex((message) => (message as Message).role === "assistant");
+    const reply = this.messages[at] as Message | undefined;
+    if (!reply || reply.role !== "assistant") return 0;
+    const after = this.messages.slice(at + 1) as Message[];
+    // A message after the reply other than its results: the conversation went on, so nothing is left hanging here.
+    if (after.some((message) => message.role !== "toolResult")) return 0;
+    const answered = new Set(after.map((message) => (message.role === "toolResult" ? message.toolCallId : "")));
+    const calls = reply.content.filter((part) => part.type === "toolCall" && !answered.has(part.id));
+    for (const call of calls) {
+      if (call.type !== "toolCall") continue;
+      const message: Message = { role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: CUT_OFF_REASON }], isError: true, timestamp: Date.now() };
+      this.record.append("tool_result", { message, recovered: true });
+      this.messages.push(message);
+    }
+    return calls.length;
+  }
+
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
   end(reason: EndReason): void {
     if (this.endReason) return;
@@ -1021,6 +1057,7 @@ export class Session {
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
+    unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
   }

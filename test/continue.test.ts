@@ -235,7 +235,7 @@ test("an unknown session, a running one, and settings given with --continue are 
   const id = idOf(box.records()[0]!);
   const refused = await box.run(["run", "--continue", id], "", wire.env);
   expect(refused.code).toBe(1);
-  expect(refused.stderr).toContain(`qm: session ${id} has not ended: it is running, here or in another qm, or qm stopped without ending it`);
+  expect(refused.stderr).toContain(`qm: session ${id} has not ended: it is running, here or in another qm (process `);
   running.stdin.end();
   expect(await running.exited).toBe(0);
 

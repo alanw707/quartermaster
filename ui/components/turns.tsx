@@ -19,9 +19,10 @@ import { Markdown } from "./markdown.tsx";
  * - `keep`: always shown: a warning, a failure, a dialog, a waiting prompt;
  * - `apart`: between turns, never grouped: the session's end, a continuation.
  * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, counted on the line.
+ * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; time?: number; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; pending?: string; time?: number; node: ComponentChildren };
 
 type Turn = { rows: Row[]; apart?: boolean };
 
@@ -92,22 +93,25 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
 
 function RunningTurn({ rows }: { rows: Row[] }) {
   const start = rows.find((row) => row.time !== undefined)?.time;
+  // What the turn waits on right now: the last entry still pending, timed from when it came.
+  const pending = rows.findLast((row) => row.pending !== undefined);
   return (
     <section class="turn running">
       {rows.map((row) => row.node)}
-      {start !== undefined && <Ticker since={start} label="Working" />}
+      {start !== undefined && <Ticker since={start} label="Working" doing={pending?.pending} doingSince={pending?.time} />}
     </section>
   );
 }
 
-/** "Working 12s", counting up each second. */
-function Ticker({ since, label }: { since: number; label: string }) {
+/** "Working 12s", counting up each second; with `doing`, "Working 3m 0s · running shell for 42s". */
+function Ticker({ since, label, doing, doingSince }: { since: number; label: string; doing?: string; doingSince?: number }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  return <div class="item meta ticker" aria-live="off">{`${label} ${elapsed(now - since)}`}</div>;
+  const what = doing === undefined ? "" : ` · ${doing}${doingSince === undefined ? "" : ` for ${elapsed(now - doingSince)}`}`;
+  return <div class="item meta ticker" aria-live="off">{`${label} ${elapsed(now - since)}${what}`}</div>;
 }
 
 /**
