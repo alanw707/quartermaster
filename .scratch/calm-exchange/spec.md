@@ -11,12 +11,12 @@ In a live session you chase the model's message. Today:
 - **Tool cards open themselves.** `ToolCard` renders `<details open>`, so every running-turn card shows its command, diff or arguments in full, up to 20 lines of output, and its full output a click away. Each card that arrives can push the reply down by hundreds of pixels.
 - **Exploration is noisy.** Ten reads and searches in a row are ten cards. A search that found nothing (exit code 1) is shown red, as a failure.
 - **The Working line is in the Exchange**, at the end of the running turn (`Ticker` in `turns.tsx`), so it is off screen whenever you read back. It says only time and what the turn waits on; tokens and context appear only when the turn ends (`turn_usage`).
-- **The Task List stays** above the composer after every task is done, taking up to 9.5 rem of the footer.
+- **The Task List is pinned** above the composer, taking up to 9.5 rem of the footer, even after every task is done.
 - **Long sessions get slower.** Every entry, open card and diff is in the DOM and laid out.
 
 ## Solution
 
-Only the Exchange scrolls; the header and a footer (Task List, Working Line, composer) stay put. When you send a message it moves to the top of the Exchange once, and the reply grows beneath it without the view moving again; a "Jump to latest" button appears when there is more below. Tool cards are one line, with a small fixed-height live box for a running command; Ctrl+O shows or hides every card's details. Consecutive reads, lists and searches fold into one "Explored" row. The Working Line moves to the footer and adds the turn's tokens and a context meter. The Task List goes once every task is done and the turn has ended. A test holds the app to a performance budget. Then every view is critiqued with the impeccable skill and the high-rated findings are fixed.
+Only the Exchange scrolls; the header and a footer (Task List, Working Line, composer) stay put. When you send a message it moves to the top of the Exchange once, and the reply grows beneath it without the view moving again; a "Jump to latest" button appears when there is more below. Tool cards are one line, with a small fixed-height live box for a running command; Ctrl+O shows or hides every card's details. Consecutive reads, lists and searches fold into one "Explored" row. The Working Line moves to the footer and adds the turn's tokens and a context meter. The Task List is no longer pinned: each `tasks` card says how far along it is. A test holds the app to a performance budget. Then every view is critiqued with the impeccable skill and the high-rated findings are fixed.
 
 The past-session view (`session.tsx`) shares the cards, the grouping and Ctrl+O, since it renders the same `ToolCard` and `Turns`; its own page scroll is unchanged.
 
@@ -36,7 +36,7 @@ The past-session view (`session.tsx`) shares the cards, the grouping and Ctrl+O,
 12. As a developer, a search that found nothing is shown dimmed, not as a failure.
 13. As a developer, I see how long the turn has run, what it waits on, how many tokens it has used so far and how full the context is, updating as it runs.
 14. As a developer, I click the context meter to open its breakdown in the drawer.
-15. As a developer, the Task List leaves the footer once all its tasks are done and the turn has ended, and comes back when the model sets a new list; the list stays readable in the Exchange where the model wrote it.
+15. As a developer, no Task List takes room above the composer; each `tasks` card's line says how far along the list is and what is being worked on, and opens to the list.
 16. As a developer, a session with 2,000 entries opens in under a second, scrolls smoothly, and my typing never lags while output streams.
 17. As a developer, every other view (sidebar, session list, Inspector, settings, providers, suggestions, prompts and dialogs) has been critiqued and its serious problems fixed.
 
@@ -92,11 +92,12 @@ The past-session view (`session.tsx`) shares the cards, the grouping and Ctrl+O,
 - The streaming count between responses is the UI's: characters of `text_delta`, `thinking_delta` and tool-call arguments received since the last `usage_progress`, through the same local estimate the core uses (`countTokensLocally`).
 - With no turn running, the line shows the last turn's figures, dimmed: `Last turn 41s · 18.4k tokens · context 41%`.
 
-### 7. The Task List goes when done
+### 7. The Task List is not pinned
 
-- `PinnedTasks` hides when every task of the latest list is `done` **and** the session is not busy. It shows again when a later `tasks` call sets a list with a task not done.
-- The `tasks` tool card in the Exchange keeps showing the list as the call set it.
-- The collapsed/expanded state of the pinned list is kept per session, not per render.
+Changed after the developer's review of a running session (2026-12-11): the pinned list is removed outright, not only when done. Landed early, with the first part of section 3, in pull request 16.
+
+- `PinnedTasks` is gone from the composer.
+- Each `tasks` card's line reads `1 of 2 done · <the task in progress>`; opened, it shows the list as the call set it.
 
 ### 8. Performance budget
 
@@ -147,9 +148,9 @@ Each adopted idea has a measurement, recorded in `.scratch/calm-exchange/measure
   - a closed card has no body in the DOM; a running shell shows a 5-line box that is gone after the result; a failed call is open;
   - Ctrl+O opens every card and closes them again; a click opens one;
   - three reads and a grep make one Explored row; a write after them starts a new row; a grep with no matches is dimmed;
-  - the Task List is gone after a turn that completes every task, and back after a new list.
+  - (the Task List: covered by `test/ui-tasks.test.ts`, pull request 16).
 - **Replaced:** `test/ui-live-scroll.test.ts` tests the follow-the-bottom behaviour this milestone removes; its tests are rewritten for the new model, keeping the ones still true (the running card's live output, the double-pressed permission answer).
-- **Changed:** `test/ui-layout.test.ts` header tests (start facts now behind Details), `test/ui-tasks.test.ts` (the list goes when done), `test/ui-rendering.test.ts` where it expects cards open.
+- **Changed:** `test/ui-layout.test.ts` header tests (start facts now behind Details). `test/ui-tasks.test.ts` and `test/ui-rendering.test.ts` were changed in pull request 16.
 - **Performance:** `test/ui-performance.test.ts` builds a 2,000-entry record with a fixture writer (no model calls), opens it, and measures the three budget figures with `performance.now()` and `requestAnimationFrame` in the page. Thresholds from section 8.
 
 ## Slices, in order
@@ -161,7 +162,7 @@ Each is one pull request, landing on main and usable alone.
 3. **One-line cards.** Closed by default, lazy bodies, the 5-line running box, failed opens.
 4. **Ctrl+O.**
 5. **Explored rows and dimmed searches.**
-6. **The Task List goes when done.**
+6. **The Task List is not pinned.** Done early, in pull request 16, with one-line cards and the 3-line running box from slice 3; slice 3 still has lazy bodies.
 7. **The Working Line in the footer.** `usage_progress` in the core, the line, the meter.
 8. **Performance budget.** The test, then the means until it passes.
 9. **Critique, part one** (views not rebuilt). Can start alongside slice 1; it touches other files.

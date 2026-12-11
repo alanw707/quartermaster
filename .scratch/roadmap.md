@@ -93,7 +93,7 @@ Added 2026-12-11, from a grilling the same day. The goal: you read the model's m
 - **Ctrl+O** shows or hides every card's details in the session; a click still opens one card. Two states only: a Focus view (prompt, one summary line of the tool work, the answer) is the first thing to add if the 30-minute session still has you scrolling past tool work.
 - **Exploration is grouped.** Consecutive reads, lists and searches fold into one row, "Explored: a.ts, b.ts, /pattern/", each call expandable inside it. A search that found nothing (exit code 1) is dimmed, not shown as a failure.
 - **The footer shows the turn's cost as it runs.** The Working line adds a live token count for the turn beside its time, and a context % meter whose details open in the drawer. The core reports usage only when a turn ends, so it adds an unrecorded per-response event (spec, `.scratch/calm-exchange/spec.md`).
-- **The Task List goes** once every task is done and the turn has ended, and comes back when a new list is set. The list stays in the Exchange where it was written.
+- **The Task List is not pinned.** Each `tasks` card says how far along the list is; the list stays in the Exchange where it was written.
 - **Performance budget:** a session of 2,000 entries opens in under a second, scrolling stays smooth, and typing never lags while output streams. Collapsed cards render no contents and off-screen entries are skipped by the browser; list virtualisation only if that misses the budget. Measured by a test.
 
 **What other harnesses do:**
