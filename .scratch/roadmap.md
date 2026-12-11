@@ -69,15 +69,18 @@ Spec: `.scratch/extensible/spec.md`; tickets in `.scratch/extensible/issues/`. S
 - **Memory (ADR-0015):** one file per memory, a derived SQLite FTS5 index, a memory index in the system prompt, automatic recall before each message, and `memory_search`/`memory_get`.
 - **The smart zone:** Handoffs at 40% of the context window, with auto-continue on. The Handoff carries the working state, and memory the lasting facts (ADR-0002, amended).
 
-## Since milestone five: releases 0.2.1 to 0.3.1
+## Since milestone five: releases 0.2.1 to 0.4.0
 
-Not a milestone: fixes and features that came out of using the app. All released by 2026-12-10.
+Not a milestone: fixes and features that came out of using the app. All released by 2026-12-11.
 
 - **Reading a session.** Thinking is shown per turn. A finished turn folds to one line with its elapsed time and opens on demand. The task list marks tasks done correctly.
 - **Model Switch (ADR-0018).** The composer switches provider, model, thinking level or context window between turns. The switch is recorded as `model_changed` and applies from the next request. This replaces "one model per session" (ADR-0008).
 - **The same choice at the start.** The new-session form and the Handoff panel offer the picked model's thinking levels and context windows.
 - **Cost across providers.** A session that switched provider lists each provider's part of the total instead of one figure.
 - **Safer self-update.** Before the app quits to update, it asks the registry again that the version is `latest` and downloadable; if not, it stays open and says why.
+- **Recover and delete (0.4.0, ADR-0019).** A session Quartermaster stopped without ending (a crash, a kill) is continued like an ended one; a tool call that was cut off is marked so. A session can be deleted, which moves its record to a trash folder.
+- **Shell commands cannot hang a turn (0.4.0).** A command is stopped at its timeout, and one that leaves a process running no longer blocks. The running turn says what it waits on.
+- **Update check on coming back (0.4.0).** The app checks for a new version when its window regains focus after an hour or more.
 
 ## Milestone six: Chief and workers
 
