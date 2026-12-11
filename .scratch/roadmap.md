@@ -53,7 +53,7 @@ Spec: `.scratch/daily-driver/spec.md`. Status: done (2026-12-10), merged into ma
 
 ## Milestone five: Extensible
 
-Spec: `.scratch/extensible/spec.md`; tickets in `.scratch/extensible/issues/`. Status: spec approved (2026-12-09), not started. Decided in a grilling session; the paper trail is `.scratch/extensible/grilling.md`.
+Spec: `.scratch/extensible/spec.md`; tickets in `.scratch/extensible/issues/`. Status: built and released as 0.2.0 (2026-12-10); tickets 1 to 11 are done. Ticket 12, the manual check against real providers, is still open. Decided in a grilling session; the paper trail is `.scratch/extensible/grilling.md`.
 
 - **The central rule (ADR-0013):** an extension changes what the model sees only by appending to the record. Each request's messages rebuild from the recorded events, one by one.
 - **Extensions:**
@@ -69,12 +69,22 @@ Spec: `.scratch/extensible/spec.md`; tickets in `.scratch/extensible/issues/`. S
 - **Memory (ADR-0015):** one file per memory, a derived SQLite FTS5 index, a memory index in the system prompt, automatic recall before each message, and `memory_search`/`memory_get`.
 - **The smart zone:** Handoffs at 40% of the context window, with auto-continue on. The Handoff carries the working state, and memory the lasting facts (ADR-0002, amended).
 
+## Since milestone five: releases 0.2.1 to 0.3.1
+
+Not a milestone: fixes and features that came out of using the app. All released by 2026-12-10.
+
+- **Reading a session.** Thinking is shown per turn. A finished turn folds to one line with its elapsed time and opens on demand. The task list marks tasks done correctly.
+- **Model Switch (ADR-0018).** The composer switches provider, model, thinking level or context window between turns. The switch is recorded as `model_changed` and applies from the next request. This replaces "one model per session" (ADR-0008).
+- **The same choice at the start.** The new-session form and the Handoff panel offer the picked model's thinking levels and context windows.
+- **Cost across providers.** A session that switched provider lists each provider's part of the total instead of one figure.
+- **Safer self-update.** Before the app quits to update, it asks the registry again that the version is `latest` and downloadable; if not, it stays open and says why.
+
 ## Milestone six: Chief and workers
 
-Added 2026-12-10. To be grilled into a spec once milestone five is merged.
+Added 2026-12-10. To be grilled into a spec once ticket 12 of milestone five is done.
 
 - A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
-- Model routing: each worker can run on a different model and provider than its chief. That is the way to mix models within one piece of work, since a session keeps one model (ADR-0008).
+- Model routing: each worker can run on a different model and provider than its chief. A session can also switch its own model between turns (ADR-0018); workers are for running parts of one piece of work on different models at the same time, each with its own record and cost.
 - A worker's brief reuses the Handoff mechanism (ADR-0002).
 - Cost is reported per session and per **Session Tree** (a chief and every worker under it). The app shows the tree and lets you open any worker's session and Inspector.
 - Every worker request is recorded and verifiable like any other (ADR-0003).
@@ -85,7 +95,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Kept as they are
 
-- One model per session; switching goes through a Handoff (ADR-0008).
+- The tool set is fixed when a session starts (ADR-0006). A Model Switch changes the model, not the tools.
 - No compaction; Handoffs instead (ADR-0002). Memory complements the Handoff, never replaces it.
 - Windows only.
 
