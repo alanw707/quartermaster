@@ -63,6 +63,10 @@ _Avoid_: Tool cache, manifest
 The model's breakdown of the work into steps (pending, in progress, done), kept through a tool, pinned in the app and carried across a **Handoff**.
 _Avoid_: Todo list, plan
 
+**Working Line**:
+The line in a live session's footer while a turn runs: how long it has run, what it waits on, the tokens it has used so far and how full the context is.
+_Avoid_: Spinner, status bar, ticker
+
 **Steer**:
 A message queued while a turn runs, delivered after the current batch of tool calls and before the next request; no call is skipped. Recorded only when delivered.
 _Avoid_: Interjection, injection
