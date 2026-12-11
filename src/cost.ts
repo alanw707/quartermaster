@@ -171,6 +171,12 @@ export type TurnUsage = {
   notional?: true;
   /** Context in use after the turn's last request, and the model's limit when known. */
   context: { tokens: number; limit: number | null; countedLocally?: boolean };
+  /**
+   * Present, and true, when qm stopped during the turn and the figures were
+   * worked out at recovery from the turn's recorded messages. A request
+   * whose reply was never recorded is not counted.
+   */
+  recovered?: true;
 };
 
 export type SessionTotal = {

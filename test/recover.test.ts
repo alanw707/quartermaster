@@ -81,6 +81,14 @@ test("a session killed in the middle of a tool call is continued: the call gets 
   const [resumed] = ofType(events, "session_resumed");
   expect(resumed).toMatchObject({ recovered: { unanswered: 1 } });
   expect(result.seq).toBeLessThan(resumed.seq);
+  // The cut-off turn gets the usage it never wrote, so the session's totals count its request.
+  const [cutOff, next] = ofType(events, "turn_usage");
+  expect(cutOff).toMatchObject({ turn: 1, requests: 1, recovered: true });
+  expect(cutOff.tokens.input + cutOff.tokens.output).toBeGreaterThan(0);
+  expect(result.seq).toBeLessThan(cutOff.seq);
+  expect(cutOff.seq).toBeLessThan(resumed.seq);
+  expect(next).toMatchObject({ turn: 2 });
+  expect(next.recovered).toBeUndefined();
   // The model sees the call answered, then the new message.
   const sent = JSON.stringify(fake.requests.at(-1)!.json.messages);
   expect(sent).toContain("qm stopped before this call returned");
@@ -101,6 +109,8 @@ test("a session killed between turns is continued with nothing to repair", async
   const events = box.records()[0]!;
   expect(ofType(events, "session_resumed")).toMatchObject([{ recovered: { unanswered: 0 } }]);
   expect(ofType(events, "tool_result")).toHaveLength(0);
+  // No turn was cut off, so none is metered again.
+  expect(ofType(events, "turn_usage").map((usage) => [usage.turn, usage.recovered])).toEqual([[1, undefined], [2, undefined]]);
   expectAllVerify(events);
 }, 60_000);
 

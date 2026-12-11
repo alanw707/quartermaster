@@ -58,7 +58,7 @@ test("a turn's reply arrives as text deltas, then its usage, then the end of the
   expect(await s.turn("hi")).toBe(true);
 
   expect(events.filter((e) => e.type === "text_delta").map((e) => (e as any).text)).toEqual(["Hello ", "there."]);
-  expect(events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["turn_usage", "turn_ended"]);
+  expect(events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["turn_started", "turn_usage", "turn_ended"]);
   const usage = events.find((e) => e.type === "turn_usage") as Extract<RunnerEvent, { type: "turn_usage" }>;
   expect(usage.usage.turn).toBe(1);
   expect(usage.usage.tokens.input).toBe(42);
@@ -75,7 +75,7 @@ test("a tool call that needs permission reports the call, the question with its 
 
   await s.turn("write it");
 
-  const shown = events.filter((e) => e.type !== "text_delta" && e.type !== "turn_usage" && e.type !== "turn_ended");
+  const shown = events.filter((e) => e.type !== "text_delta" && e.type !== "turn_started" && e.type !== "turn_usage" && e.type !== "turn_ended");
   expect(shown).toEqual([
     // a.txt did not exist: `previous` is null, everything written is new.
     { type: "tool_call", toolCallId: "call_1", name: "write", arguments: { path: "a.txt", content: "hi" }, previous: null },

@@ -30,8 +30,8 @@ import { runningIn } from "./running-mark.ts";
  * recovered the same way: qm crashed, was killed, or the machine went down.
  * Tool calls left without a result are given one saying so, and
  * `session_resumed` carries `recovered: { unanswered }`. A turn cut off
- * that way has no `turn_usage`: its requests stay in the record, but the
- * session's totals do not count them.
+ * that way gets its `turn_usage` then, marked `recovered`, worked out from
+ * the turn's recorded messages.
  */
 
 /** Why a session cannot be continued. */

@@ -286,6 +286,10 @@ export class LiveSession {
         return this.line("meta", cliLine(event));
       case "failure":
         return this.line("failure", cliLine(event));
+      case "turn_started":
+        // A turn started from another page, the command line or an extension is shown as running here too.
+        this.busy.value = true;
+        return;
       case "turn_ended":
         this.busy.value = false;
         // Messages a failed turn never took come back too.
