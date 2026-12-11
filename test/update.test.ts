@@ -288,6 +288,14 @@ test("while a turn runs, applying asks first; 'idle' waits for the turn to end, 
   }
 });
 
+test("a failed update's report is dropped once the running version has it", async () => {
+  mkdirSync(box.home, { recursive: true });
+  writeFileSync(join(box.home, "update.json"), JSON.stringify({ version: "0.2.0", ok: false, message: "npm installed 0.2.0 without the app" }));
+  core = await serve(box, updatableEnv());
+  expect((await core.json("/api/update")).failure).toBeNull();
+  expect(await Bun.file(join(box.home, "update.json")).exists()).toBe(false);
+});
+
 test("waiting can be cancelled, and a failed update's report is shown until dismissed", async () => {
   mkdirSync(box.home, { recursive: true });
   writeFileSync(join(box.home, "update.json"), JSON.stringify({ version: "0.3.0", ok: false, message: "npm install exited with code 1" }));

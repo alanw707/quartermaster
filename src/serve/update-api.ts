@@ -7,7 +7,7 @@ import { buildCommit } from "../version.ts";
 import { loadSettings } from "../settings.ts";
 import { openInBrowser } from "../browser.ts";
 import { openCommand } from "./settings-api.ts";
-import { compareVersions, downloadable, installOf, latestVersion, npmRegistry, releaseNotes, type Install, type InstallKind } from "../update.ts";
+import { compareVersions, downloadable, installOf, isVersion, latestVersion, npmRegistry, releaseNotes, type Install, type InstallKind } from "../update.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
@@ -189,9 +189,12 @@ export class Updates {
       refused: null,
     };
     const result = readResult();
-    if (result && !result.ok) {
+    // A failure is old news once this is its version or newer: the install was repaired by hand
+    // (npm install -g again, as the report says) or a later update went through (0.4.7, 11 December).
+    const repaired = result && !result.ok && isVersion(result.version) && isVersion(this.state.current) && compareVersions(this.state.current, result.version) >= 0;
+    if (result && !result.ok && !repaired) {
       this.state.failure = { version: result.version, message: result.message ?? "npm install failed", log: logFile() };
-    } else if (result?.ok) {
+    } else if (result) {
       rmSync(resultFile(), { force: true });
     }
     this.stopWatching = sessions.watch((change) => {

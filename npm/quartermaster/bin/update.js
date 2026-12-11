@@ -6,7 +6,7 @@
 //                  --wait <pid>,<pid> --result <update.json> --log <update.log>
 //
 // Windows will not replace a running exe, so it waits for the core and the app
-// to exit, runs `npm install -g --prefix <prefix> @alanw707/quartermaster@X.Y.Z`
+// to exit, runs `npm install -g --prefer-online --prefix <prefix> @alanw707/quartermaster@X.Y.Z`
 // with npm's output in the log, writes { version, ok, message?, at } to the
 // result file (the next launch shows a failure), and reopens the app: the new
 // version, or the old one when npm failed.

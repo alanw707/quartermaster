@@ -13,9 +13,15 @@ function npmCommand(env = process.env) {
   return { command: process.platform === "win32" ? "npm.cmd" : "npm", args: [], shell: true };
 }
 
-/** The arguments that install `version` of the launcher package into the global prefix `prefix`. */
+/**
+ * The arguments that install `version` of the launcher package into the global prefix `prefix`.
+ * `--prefer-online` has npm ask the registry again rather than trust a package document in its
+ * own cache: one cached in the minutes before a release, which does not list the version yet,
+ * makes npm skip the platform package without failing, though the app's check has just seen the
+ * registry serve all of it (0.4.7, 11 December).
+ */
 function installArgs(prefix, version) {
-  return ["install", "-g", "--prefix", prefix, `@alanw707/quartermaster@${version}`];
+  return ["install", "-g", "--prefer-online", "--prefix", prefix, `@alanw707/quartermaster@${version}`];
 }
 
 /** Quote an argument for cmd.exe, for the shell fallback. */
