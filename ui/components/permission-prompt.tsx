@@ -53,7 +53,16 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
   const [prefix, setPrefix] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const shell = prompt.name === "shell";
-  const send = async (choice: Answer, given?: string) => setProblem(await answer(choice, given));
+  // One answer per prompt: a second press before the core's decision comes back would be refused as already decided.
+  const [sending, setSending] = useState(false);
+  const send = async (choice: Answer, given?: string) => {
+    if (sending) return;
+    setSending(true);
+    const refused = await answer(choice, given);
+    setProblem(refused);
+    // Refused (a prefix the core will not take): the prompt still waits, and can be answered again.
+    if (refused !== undefined) setSending(false);
+  };
 
   if (shell && prefix !== undefined) {
     return (
@@ -68,7 +77,7 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
           Always allow commands starting with{" "}
           <input type="text" name="prefix" value={prefix} size={30} onInput={(event) => setPrefix(event.currentTarget.value)} />
         </label>{" "}
-        <button type="submit" disabled={prefix.trim() === ""}>
+        <button type="submit" disabled={sending || prefix.trim() === ""}>
           Save rule and allow
         </button>{" "}
         <button type="button" onClick={() => (setPrefix(undefined), setProblem(undefined))}>

@@ -57,7 +57,7 @@ export function itemRow(item: any, key: string | number, node: preact.ComponentC
 export const DELIVERY = { steer: "steer", followUp: "follow-up", nextTurn: "next turn" } as const;
 
 /** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
-export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyMap<string, ToolResult> }) {
+export function ExchangeItem({ item, results, live }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string }) {
   switch (item.kind) {
     case "user":
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
@@ -81,7 +81,7 @@ export function ExchangeItem({ item, results }: { item: any; results?: ReadonlyM
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} />;
+      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} />;
     case "permission":
       // A read-only tool's decision (ticket 04) says nothing its card does not.
       if (item.how === "read_only") return null;

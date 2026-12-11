@@ -42,6 +42,8 @@ export type RunnerEvent =
   | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & (PermissionDecision | ExtensionBlock))
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
   | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
+  /** The latest output of a tool still running (the shell's), replacing any sent before. Not in the record; the command line prints nothing for it. */
+  | { type: "tool_output"; toolCallId: string; text: string }
   /** A failed request is being sent again. `text` is the line the command line prints. */
   | { type: "retry"; text: string }
   /** The turn's tokens and cost (the record's `turn_usage`), and the session's total so far. */

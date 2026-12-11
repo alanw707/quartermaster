@@ -90,7 +90,7 @@ function subject(name: string, args: Args): string | undefined {
 }
 
 /** The tool's own part of the card, between its heading and its full output. */
-function Body({ name, args, previous, result }: { name: string; args: Args; previous?: PreviousContent; result?: ToolResult }) {
+function Body({ name, args, previous, result, live }: { name: string; args: Args; previous?: PreviousContent; result?: ToolResult; live?: string }) {
   switch (name) {
     case "write":
     case "edit":
@@ -100,9 +100,13 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
       // Windows programs end lines with CRLF.
       const lines = output?.split(/\r?\n/) ?? [];
       if (lines.at(-1) === "") lines.pop();
+      // Still running: the end of what it has printed so far, where the newest lines are.
+      const latest = result ? [] : (live ?? "").split(/\r?\n/);
+      if (latest.at(-1) === "") latest.pop();
       return (
         <>
           <pre class="command">{str(args.command) ?? ""}</pre>
+          {latest.length > 0 && <pre class="output live">{latest.slice(-OUTPUT_LINES).join("\n")}</pre>}
           {output !== undefined && (
             <pre class="output">
               {lines.slice(0, OUTPUT_LINES).join("\n")}
@@ -154,8 +158,8 @@ export function FullOutput({ result }: { result: ToolResult }) {
   );
 }
 
-/** `running`: the call was let through and has no result yet (a live session's running turn). */
-export function ToolCard({ name, args, previous, result, running = false }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean }) {
+/** `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately. */
+export function ToolCard({ name, args, previous, result, running = false, live }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean; live?: string }) {
   const a = argsOf(args);
   const about = subject(name, a);
   const state = status(name, a, previous, result, running);
@@ -167,7 +171,7 @@ export function ToolCard({ name, args, previous, result, running = false }: { na
         {about !== undefined && <code class="subject">{about}</code>}
         {state && <span class="status">{state}</span>}
       </summary>
-      <Body name={name} args={a} previous={previous} result={result} />
+      <Body name={name} args={a} previous={previous} result={result} live={live} />
       {result && <FullOutput result={result} />}
     </details>
   );

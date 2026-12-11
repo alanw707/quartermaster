@@ -52,6 +52,23 @@ test("a command that exits in time is not reported as timed out, however long a 
   expect(text(result)).toStartWith("Exit code: 0");
 });
 
+test("while a command runs, what it has printed so far is given to whoever watches, before its result", async () => {
+  const tool = shellTool({ cwd: process.cwd() }, shell);
+  const seen: { at: number; text: string }[] = [];
+  const started = Date.now();
+  const result = await tool.execute("call", { command: "'first line'; Start-Sleep 3; 'second line'" }, undefined, (partial) => {
+    seen.push({ at: Date.now() - started, text: (partial.content[0] as { text: string }).text });
+  });
+  const done = Date.now() - started;
+  expect(seen.length).toBeGreaterThan(0);
+  // Told while the command still slept, with only what had been printed by then.
+  expect(seen[0]!.text).toContain("first line");
+  expect(seen[0]!.text).not.toContain("second line");
+  expect(seen[0]!.at).toBeLessThan(done - 1500);
+  expect(text(result)).toContain("first line");
+  expect(text(result)).toContain("second line");
+});
+
 test("a command still running at its timeout is stopped, and the error carries the output so far", async () => {
   const tool = shellTool({ cwd: process.cwd() }, shell);
   const started = Date.now();

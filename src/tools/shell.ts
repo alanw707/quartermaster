@@ -77,6 +77,9 @@ export const MAX_SHELL_TIMEOUT = 3600;
  * watcher) inherits the output pipes and keeps them open after the shell is gone.
  */
 const SETTLE_MS = 300;
+/** Characters of a running command's latest output given to whoever watches it, and how often at most. */
+const PROGRESS_CHARS = 4000;
+const PROGRESS_EVERY_MS = 250;
 /** The longest the tool waits for that quiet once the shell has exited, when a process left running keeps printing. */
 const MAX_SETTLE_MS = 3000;
 
@@ -95,7 +98,7 @@ function parametersFor(shell: ShellChoice) {
 export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number };
 
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
-function collect(stream: ReadableStream<Uint8Array>, onChunk: () => void) {
+function collect(stream: ReadableStream<Uint8Array>, onChunk: (piece: string) => void) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let text = "";
@@ -104,8 +107,9 @@ function collect(stream: ReadableStream<Uint8Array>, onChunk: () => void) {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        text += decoder.decode(value, { stream: true });
-        onChunk();
+        const piece = decoder.decode(value, { stream: true });
+        text += piece;
+        onChunk(piece);
       }
     } catch {
       // Cancelled, or the pipe broke when the processes were stopped: what arrived is kept.
@@ -130,7 +134,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
     name: "shell",
     label: "Shell",
     parameters: parametersFor(shell),
-    async execute(_id, { command, timeout }, signal) {
+    async execute(_id, { command, timeout }, signal, onUpdate) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
       let child;
       try {
@@ -155,7 +159,19 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         killProcessTree(pid);
       }, timeoutMs);
       let lastChunk = Date.now();
-      const heard = () => void (lastChunk = Date.now());
+      // What the command has printed lately, both pipes in the order it arrived, for whoever watches it run.
+      let tail = "";
+      let telling: ReturnType<typeof setTimeout> | undefined;
+      const tell = () => {
+        telling = undefined;
+        onUpdate?.({ content: [{ type: "text", text: tail }], details: { exitCode: undefined as unknown as number } });
+      };
+      const heard = (piece: string) => {
+        lastChunk = Date.now();
+        if (!onUpdate) return;
+        tail = (tail + piece).slice(-PROGRESS_CHARS);
+        telling ??= setTimeout(tell, PROGRESS_EVERY_MS);
+      };
       const stdout = collect(child.stdout, heard);
       const stderr = collect(child.stderr, heard);
       try {
@@ -195,6 +211,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         return { content: [{ type: "text", text }], details: { exitCode } };
       } finally {
         clearTimeout(timer);
+        clearTimeout(telling);
         signal?.removeEventListener("abort", onAbort);
       }
     },

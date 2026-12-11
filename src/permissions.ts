@@ -1,4 +1,5 @@
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
 
 /**
  * Permission levels. A level is chosen when the session starts and holds for
@@ -159,6 +160,17 @@ export function deniedReason(toolName: string): string {
 
 const indent = (text: string) => text.split("\n").map((line) => `  | ${line}`).join("\n");
 
+/**
+ * ", which may run for up to 10 minutes" for a command the model gave more time than the default:
+ * what allowing it can cost is said before it is allowed. Nothing for the default or less.
+ */
+function longRun(timeout: unknown): string {
+  if (typeof timeout !== "number" || !(timeout > DEFAULT_SHELL_TIMEOUT)) return "";
+  const seconds = Math.min(timeout, MAX_SHELL_TIMEOUT);
+  const minutes = Math.round(seconds / 60);
+  return `, which may run for up to ${seconds % 60 === 0 || seconds >= 600 ? `${minutes} minute${minutes === 1 ? "" : "s"}` : `${seconds} seconds`}`;
+}
+
 /** What the developer is shown before answering: the whole of what will be written or run. */
 export function describeCall(toolName: string, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -169,7 +181,7 @@ export function describeCall(toolName: string, args: unknown): string {
     return `Permission needed to edit ${a.path}, replacing:\n${indent(String(a.oldText))}\nwith:\n${indent(String(a.newText))}`;
   }
   if (toolName === "shell") {
-    return `Permission needed to run a command:\n${indent(String(a.command))}`;
+    return `Permission needed to run a command${longRun(a.timeout)}:\n${indent(String(a.command))}`;
   }
   return `Permission needed to call ${toolName}:\n${indent(JSON.stringify(args, null, 2))}`;
 }

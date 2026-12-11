@@ -105,6 +105,12 @@ jobs:
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $tag = if ($version.Contains("-")) { "next" } else { "latest" }
           foreach ($pkg in "win32-x64", "quartermaster") {
+            # A rerun after a publish that failed part-way (0.4.2: the signing service failed on the
+            # second package) leaves a package already out as it is: npm refuses to publish a version twice.
+            $name = (Get-Content "dist/npm/$pkg/package.json" | ConvertFrom-Json).name
+            $published = npm view "$name@$version" version 2>$null
+            if ($published -eq $version) { Write-Host "$name@$version is already published"; continue }
             npm publish "dist/npm/$pkg" --access public --provenance --tag $tag
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          exit 0
