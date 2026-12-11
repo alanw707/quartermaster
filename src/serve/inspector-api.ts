@@ -1,11 +1,14 @@
-import { inspectRequest, listRequests, rawRequest } from "../inspect.ts";
+import { contextLimitOf } from "../context-report.ts";
+import { inspectRequest, listRequests, rawRequest, turnHeads } from "../inspect.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 
 /**
  * The Inspector:
  *
- *   GET /api/sessions/:id/requests          the requests the session sent
+ *   GET /api/sessions/:id/requests          the requests the session sent, each
+ *                                           turn's opening message, and the
+ *                                           context limit
  *   GET /api/sessions/:id/requests/:n       request n taken apart (see inspect.ts)
  *   GET /api/sessions/:id/requests/:n/raw   its bytes as sent, verified; the
  *                                           statement in `x-qm-verification`, and
@@ -16,7 +19,7 @@ import { openRecord } from "./sessions-api.ts";
 export function addInspectorRoutes(router: Router): void {
   router.get("/api/sessions/:id/requests", ({ params }) => {
     const record = openRecord(params.id!);
-    return json({ requests: listRequests(record.events) });
+    return json({ requests: listRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });
   });
 
   router.get("/api/sessions/:id/requests/:n", ({ params }) => {

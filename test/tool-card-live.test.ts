@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { describeCommand, redirectsOutput } from "../ui/format.ts";
+import { approxTokens, describeCommand, money, redirectsOutput, tokens, took } from "../ui/format.ts";
 
 /**
  * A running command's card says why it shows nothing when the command sends
@@ -42,4 +42,14 @@ test("a command's card names the statement that does the work, without setup or 
   expect(describeCommand("node -e \"a(); b()\"")).toEqual({ main: "node -e \"a(); b()\"", more: 0 });
   // Lines are statements too.
   expect(describeCommand("npm ci\nnpm run build")).toEqual({ main: "npm ci", more: 1 });
+});
+
+test("token, time and cost figures read at a glance", () => {
+  expect([940, 1000, 12_340, 99_999, 142_418, 1_234_567].map(tokens)).toEqual(["940", "1k", "12.3k", "100k", "142k", "1.2M"]);
+  expect(approxTokens(3251)).toBe("≈ 813 tokens");
+  expect([850, 1200, 3000, 185_000].map(took)).toEqual(["850ms", "1.2s", "3s", "3m 5s"]);
+  expect(money({ provider: "anthropic", unit: "USD", amount: 0.045945 })).toBe("$0.046");
+  expect(money({ provider: "anthropic", unit: "USD", amount: 0.00312 })).toBe("$0.0031");
+  expect(money({ provider: "anthropic", unit: "USD", amount: 1.5 })).toBe("$1.5");
+  expect(money({ provider: "copilot", unit: "credits", amount: 2, notional: true })).toBe("2 credits (notional)");
 });

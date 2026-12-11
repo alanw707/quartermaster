@@ -4,7 +4,7 @@ import { Sidebar } from "./components/sidebar.tsx";
 import { TabBar } from "./components/tabs.tsx";
 import { drawerOpen } from "./state/drawer.ts";
 import { route, type Route } from "./state/route.ts";
-import { ContextView } from "./views/context.tsx";
+import { UsageView } from "./views/usage.tsx";
 import { InspectorScreen } from "./views/inspector.tsx";
 import { LiveView } from "./views/live.tsx";
 import { NewSessionView } from "./views/new-session.tsx";
@@ -29,7 +29,7 @@ function View({ route }: { route: Route }) {
     case "reprice":
       return <RepriceView id={route.id} />;
     case "context":
-      return <ContextView id={route.id} />;
+      return <UsageView id={route.id} />;
     case "inspector":
       return <InspectorScreen id={route.id} n={route.n} />;
     case "providers":

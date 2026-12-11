@@ -79,3 +79,40 @@ export function describeCommand(command: string): { main: string; more: number }
   const main = PLUMBING.reduce((text, pattern) => text.replace(pattern, ""), picked[0]!).trim();
   return { main: main || picked[0]!, more: picked.length - 1 };
 }
+
+/** A token figure short enough for a table cell: 940, 12.3k, 142k, 1.2M. The exact figure goes in a title. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 99_950) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/**
+ * About how many tokens a text of `characters` is, marked as an estimate:
+ * the core's local count (src/cost.ts countTokensLocally), one token per four characters.
+ */
+export const approxTokens = (characters: number) => `≈ ${tokens(Math.ceil(characters / 4))} tokens`;
+
+/** How long something took: 850ms, 1.2s, 3m 5s. */
+export function took(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1).replace(/\.0$/, "")}s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** A cost as the core gives it (src/cost.ts `Cost`). */
+export type Money = { provider: string; unit: string; amount: number; notional?: true };
+
+/**
+ * A cost short enough to read at a glance: $0.046, $0.0031, 2 credits. Below a
+ * cent it keeps two significant figures, so it never reads as nothing. The
+ * core's full cost text (provider, every unit, markers) belongs in a title.
+ */
+export function money(cost: Money): string {
+  const { amount, unit } = cost;
+  const figure = amount === 0 ? "0" : amount >= 0.01 ? String(Number(amount.toFixed(3))) : amount.toPrecision(2);
+  const shown = unit === "USD" ? `$${figure}` : `${figure} ${unit}`;
+  return cost.notional ? `${shown} (notional)` : shown;
+}

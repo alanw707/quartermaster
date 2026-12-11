@@ -42,7 +42,7 @@ async function session(args: string[], input: string): Promise<string> {
 
 const readNotes = { toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } };
 
-test("a session's requests are listed with number, turn, byte length, and whether each failed or was a retry", async () => {
+test("a session's requests are listed with number, turn, byte length, whether each failed or was a retry, its reported tokens and what its reply did", async () => {
   fake.script(
     { chunks: ["Reading."], ...readNotes, usage: { input: 1000, output: 20 } },
     { chunks: ["Read it."], usage: { input: 1100, output: 10 } },
@@ -55,12 +55,37 @@ test("a session's requests are listed with number, turn, byte length, and whethe
   const body = await core.json(`/api/sessions/${id}/requests`);
 
   const sent = fake.requests.map((r) => r.bytes.length);
-  expect(body.requests).toEqual([
+  expect(body.requests.map(({ index, turn, byteLength, failed, retry }: any) => ({ index, turn, byteLength, failed, retry }))).toEqual([
     { index: 1, turn: 1, byteLength: sent[0], failed: false, retry: false },
     { index: 2, turn: 1, byteLength: sent[1], failed: false, retry: false },
     { index: 3, turn: 2, byteLength: sent[2], failed: true, retry: false },
     { index: 4, turn: 2, byteLength: sent[3], failed: false, retry: true },
   ]);
+  // The tokens each response reported, and what the reply did: the tools it called, or why it stopped.
+  expect(body.requests[0]).toMatchObject({ tokens: { sent: 1000, cached: 0, written: 0, output: 20 }, stop: "toolUse", calls: [{ name: "read", arguments: { path: "notes.txt" } }], cacheMiss: false });
+  expect(body.requests[1]).toMatchObject({ tokens: { sent: 1100, cached: 0, written: 0, output: 10 }, stop: "stop", calls: [] });
+  expect(body.requests[2].tokens).toBeNull();
+  expect(body.requests[3]).toMatchObject({ tokens: { sent: 1200, output: 10 } });
+  expect(typeof body.requests[0].ms).toBe("number");
+  // Each turn headed by the message that started it, and the limit the context is measured against.
+  expect(body.turns).toEqual([
+    { turn: 1, message: "read the notes" },
+    { turn: 2, message: "again" },
+  ]);
+  expect(body.limit).toEqual({ tokens: 200_000, source: "price_table" });
+}, 30_000);
+
+test("a request that read less from cache than the answered one before it is marked a cache miss", async () => {
+  fake.script(
+    { chunks: ["Reading."], ...readNotes, usage: { input: 100, output: 20, cacheRead: 900, cacheWrite: 50 } },
+    { chunks: ["Read it."], usage: { input: 1100, output: 10, cacheRead: 0 } },
+  );
+  const id = await session(SONNET, "read the notes\n");
+
+  core = await serve(box);
+  const body = await core.json(`/api/sessions/${id}/requests`);
+  expect(body.requests.map((r: any) => r.cacheMiss)).toEqual([false, true]);
+  expect(body.requests[0].tokens).toEqual({ sent: 1050, cached: 900, written: 50, output: 20 });
 }, 30_000);
 
 test("a request is split into its parts, each with its category and marked new, changed or same against the request before", async () => {

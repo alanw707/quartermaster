@@ -40,7 +40,10 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 
   router.get("/api/sessions/:id/cost", ({ params }) => {
     const record = openRecord(params.id!, live);
-    return json({ ...costReport(record.summary), session: record.session });
+    const report = costReport(record.summary);
+    // A session still running has no session_end yet, and that is no news.
+    const notes = record.session.status === "running" ? report.notes.filter((note) => !note.includes("no session_end")) : report.notes;
+    return json({ ...report, notes, session: record.session });
   });
 
   router.get("/api/sessions/:id/chain", ({ params }) => {
