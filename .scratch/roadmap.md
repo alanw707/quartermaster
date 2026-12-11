@@ -90,14 +90,16 @@ Added 2026-12-11, from a grilling the same day. The goal: you read the model's m
 - **Only the Exchange scrolls.** The session header shrinks to one line and stays; the composer and the Task List sit in a fixed footer. The sidebar keeps its own scroll.
 - **One movement per message.** When you send, your message moves to the top of the view once. The reply grows beneath it and the page does not move again, even past the bottom edge. A "Jump to latest" button appears while there is more below. Scrolling up to read back is never undone by new output.
 - **Tool cards are one line.** Tool, what it worked on, status; a write or edit keeps its "+3 -1". A running command adds a small fixed-height box with its latest lines, gone when it ends. A failed call opens itself. Fixed heights mean nothing below a card shifts.
-- **Ctrl+O** shows or hides every card's details in the session; a click still opens one card.
+- **Ctrl+O** shows or hides every card's details in the session; a click still opens one card. Two states only: a Focus view (prompt, one summary line of the tool work, the answer) is the first thing to add if the 30-minute session still has you scrolling past tool work.
+- **Exploration is grouped.** Consecutive reads, lists and searches fold into one row, "Explored: a.ts, b.ts, /pattern/", each call expandable inside it. A search that found nothing (exit code 1) is dimmed, not shown as a failure.
+- **The footer shows the turn's cost as it runs.** The Working line adds a live token count for the turn beside its time, and a context % meter whose details open in the drawer. The core already computes both.
 - **The Task List goes** once every task is done and the turn has ended, and comes back when a new list is set. The list stays in the Exchange where it was written.
 - **Performance budget:** a session of 2,000 entries opens in under a second, scrolling stays smooth, and typing never lags while output streams. Collapsed cards render no contents and off-screen entries are skipped by the browser; list virtualisation only if that misses the budget. Measured by a test.
 
 **What other harnesses do:**
 - Claude Code, Codex CLI, opencode, pi, Aider, Cursor, Cline, Amp, Zed and Gemini CLI are researched from primary sources (`.scratch/calm-exchange/research-harnesses.md`).
 - An idea is adopted only if it reduces the tokens sent to the model, or the time and attention needed to see what is happening, with a way to measure which. It must keep requests rebuilt from the record (ADR-0003). Being popular is not a reason.
-- This milestone takes the interface ideas. The capability ideas (context, tools, efficiency) go into a ranked list, to be decided as their own milestone or as part of Chief and workers.
+- This milestone takes the interface ideas; the capability ideas became milestone seven, Lean context. The claims the research could not verify stay listed in its file and are not chased: each adopted idea is justified by our own measurement.
 
 **Critique of every view:**
 - The impeccable skill (installed by the developer) critiques every view: first the ones this milestone does not rebuild (sidebar, session list, Inspector, settings, providers, suggestions, prompts and dialogs) while the Exchange is rebuilt, then the new Exchange.
@@ -109,9 +111,22 @@ Added 2026-12-11, from a grilling the same day. The goal: you read the model's m
 - Every high-rated critique item is closed.
 - Each adopted research idea has its measurement recorded.
 
-## Milestone seven: Chief and workers
+## Milestone seven: Lean context
 
-Added 2026-12-10 as milestone six; moved to seven on 2026-12-11. To be grilled into a spec once milestone six is done.
+Added 2026-12-11 from the research into other harnesses (`.scratch/calm-exchange/research-harnesses.md`). Fewer tokens sent per request, in this order. It comes before Chief and workers because workers multiply every context cost.
+
+1. **Output over the cap goes to a file.** The model gets its path and a short preview, not a cut-off blob; a failed command gets its head and tail (Claude Code, opencode, pi).
+2. **Head and tail lines on the shell call.** The model asks for the slice it needs; the developer still sees the full output live (Zed).
+3. **A command that reaches its timeout moves to the background**, and the model polls it, instead of losing it (Claude Code, opencode, Codex).
+4. **A large file read with no range returns an outline** of its symbols with line numbers (Zed).
+5. **Old tool outputs are masked** once the context fills, newest kept (Gemini). Needs an ADR: what is sent stops being everything recorded, though it is still rebuilt from the record by a fixed rule (ADR-0003).
+6. **The Inspector says why the prompt cache missed**, naming the likely cause of each miss (Claude Code).
+
+Each is measured by the tokens it saves on a recorded session replayed before and after.
+
+## Milestone eight: Chief and workers
+
+Added 2026-12-10 as milestone six; moved to eight on 2026-12-11. To be grilled into a spec once milestone six is done.
 
 - A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
 - Model routing: each worker can run on a different model and provider than its chief. A session can also switch its own model between turns (ADR-0018); workers are for running parts of one piece of work on different models at the same time, each with its own record and cost.
@@ -119,7 +134,7 @@ Added 2026-12-10 as milestone six; moved to seven on 2026-12-11. To be grilled i
 - Cost is reported per session and per **Session Tree** (a chief and every worker under it). The app shows the tree and lets you open any worker's session and Inspector.
 - Every worker request is recorded and verifiable like any other (ADR-0003).
 
-## Milestone eight: The week
+## Milestone nine: The week
 
 A week of real work in the app, with each friction noted and fixed as it comes up. Done when the week passes without falling back to another harness.
 
@@ -131,7 +146,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Later
 
-Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Chief and workers became milestone six, then seven. Self-update for npm installs ships with milestone five's release, 0.2.0.)
+Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Chief and workers became milestone six, then eight. Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
 ## How it is built
 
