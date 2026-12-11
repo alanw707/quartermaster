@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
@@ -112,6 +112,50 @@ test("a session killed between turns is continued with nothing to repair", async
   // No turn was cut off, so none is metered again.
   expect(ofType(events, "turn_usage").map((usage) => [usage.turn, usage.recovered])).toEqual([[1, undefined], [2, undefined]]);
   expectAllVerify(events);
+}, 60_000);
+
+/** Rewrites the crashed session's recorded reply, to stand for a record a real run leaves but the fake provider cannot script. */
+function alterReply(id: string, alter: (message: any) => void) {
+  const path = join(box.home, "sessions", `${id}.jsonl`);
+  const lines = readFileSync(path, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+  alter(lines.find((event) => event.type === "assistant_message").message);
+  writeFileSync(path, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+}
+
+test("a call in a reply whose turn ended is not given a result: nothing of an ended turn was cut off", async () => {
+  const env = await setUp();
+  fake.script({ chunks: ["One."] });
+  const id = await crashWhen(env, (events) => ofType(events, "turn_usage").length === 1);
+  alterReply(id, (message) => message.content.push({ type: "toolCall", id: "toolu_old", name: "shell", arguments: {} }));
+
+  fake.script({ chunks: ["Two."] });
+  const continued = await box.run(["run", "--continue", id], "two\n", env);
+  expect(continued.code).toBe(0);
+  const events = box.records()[0]!;
+  expect(ofType(events, "tool_result")).toHaveLength(0);
+  expect(ofType(events, "session_resumed")).toMatchObject([{ recovered: { unanswered: 0 } }]);
+  // And no turn is counted twice.
+  expect(ofType(events, "turn_usage").map((usage) => [usage.turn, usage.recovered])).toEqual([[1, undefined], [2, undefined]]);
+}, 60_000);
+
+test("a call in a reply that was interrupted is not given a result: that reply is never sent again, so the result would answer nothing", async () => {
+  const env = await setUp();
+  fake.script({ chunks: ["Running it."], toolUse: { id: "toolu_cut", name: "shell", input: { command: "Start-Sleep 60" } } });
+  const id = await crashWhen(env, (events) => ofType(events, "tool_call").length === 1);
+  // The turn never ended (no usage), but its reply is recorded as cut off mid-stream.
+  alterReply(id, (message) => void (message.stopReason = "aborted"));
+
+  fake.script({ chunks: ["Carrying on."] });
+  const continued = await box.run(["run", "--continue", id], "carry on\n", env);
+  expect(continued.code).toBe(0);
+  const events = box.records()[0]!;
+  expect(ofType(events, "tool_result")).toHaveLength(0);
+  expect(ofType(events, "session_resumed")).toMatchObject([{ recovered: { unanswered: 0 } }]);
+  // The cut-off turn is still metered, once.
+  expect(ofType(events, "turn_usage").map((usage) => [usage.turn, usage.recovered])).toEqual([[1, true], [2, undefined]]);
+  const sent = JSON.stringify(fake.requests.at(-1)!.json.messages);
+  expect(sent).not.toContain("tool_result");
+  expect(sent).not.toContain("toolu_cut");
 }, 60_000);
 
 test("the app lists a killed session as interrupted and continues it; one another qm still runs is refused", async () => {

@@ -455,7 +455,7 @@ export class Session {
       // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
       // its instruction's source and hash, and a rule-built Handoff its template's. The extensions are:
       // they are loaded afresh for the continuation, so their code may differ from `session_start`'s (ADR-0013).
-      const unanswered = options.recovering ? this.answerCutOffCalls() : 0;
+      const unanswered = options.recovering ? this.answerCutOffCalls(earlier) : 0;
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
       this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
@@ -1032,12 +1032,18 @@ export class Session {
    * A recovered session's tool calls that never got a result, because qm stopped while they ran or before
    * they started: each gets one now, an error saying so, recorded as any result is, so the next request
    * rebuilds from the record (ADR-0003) and the model knows not to trust that the call's work was done.
-   * Only the last reply's calls can be left so. Returns how many there were.
+   * Only the last reply's calls can be left so, and only in a turn that never ended: a turn that wrote
+   * its `turn_usage` ran or refused every call it was going to. A reply that failed or was interrupted
+   * is never sent again, the part of a call it holds with it, so a result for that call would reach the
+   * provider with no call to answer. Returns how many there were.
    */
-  private answerCutOffCalls(): number {
+  private answerCutOffCalls(earlier: readonly SessionEvent[]): number {
+    const sinceUsage = earlier.slice(earlier.findLastIndex((event) => event.type === "turn_usage") + 1);
+    if (!sinceUsage.some((event) => event.type === "assistant_message")) return 0;
     const at = this.messages.findLastIndex((message) => (message as Message).role === "assistant");
     const reply = this.messages[at] as Message | undefined;
     if (!reply || reply.role !== "assistant") return 0;
+    if (reply.stopReason === "error" || reply.stopReason === "aborted") return 0;
     const after = this.messages.slice(at + 1) as Message[];
     // A message after the reply other than its results: the conversation went on, so nothing is left hanging here.
     if (after.some((message) => message.role !== "toolResult")) return 0;

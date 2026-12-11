@@ -21,6 +21,37 @@ test("a command that leaves a process running returns once the shell exits, and 
   expect(text(result)).toContain("still running and holds the output open");
 });
 
+/** A child that outlives the shell, inherits its output pipes and never stops printing. */
+const CHATTER = "Start-Process -NoNewWindow node -ArgumentList '-e','setInterval(()=>console.log(1),50);setTimeout(()=>{},30000)'";
+
+test("a process left running that never stops printing does not hold the tool: it returns after a bounded wait", async () => {
+  const tool = shellTool({ cwd: process.cwd() }, shell, { settleMs: 300, maxSettleMs: 1500 });
+  const started = Date.now();
+  const result = await tool.execute("call", { command: `${CHATTER}; 'shell done'` }, undefined);
+  expect(Date.now() - started).toBeLessThan(10_000);
+  expect(text(result)).toStartWith("Exit code: 0");
+  expect(text(result)).toContain("still running and holds the output open");
+});
+
+test("an interrupt while waiting on a process left running ends the wait at once", async () => {
+  const tool = shellTool({ cwd: process.cwd() }, shell, { settleMs: 300, maxSettleMs: 60_000 });
+  const controller = new AbortController();
+  const started = Date.now();
+  // Late enough that the shell has exited by then, even where PowerShell starts slowly.
+  setTimeout(() => controller.abort(), 10_000);
+  // The command itself ran to its end, so its result is given, not an error saying it was stopped.
+  const result = await tool.execute("call", { command: `${CHATTER}; 'shell done'` }, controller.signal);
+  expect(Date.now() - started).toBeLessThan(20_000);
+  expect(text(result)).toStartWith("Exit code: 0");
+  expect(text(result)).toContain("still running and holds the output open");
+});
+
+test("a command that exits in time is not reported as timed out, however long a process it left keeps printing", async () => {
+  const tool = shellTool({ cwd: process.cwd() }, shell, { defaultTimeoutMs: 10_000, settleMs: 300, maxSettleMs: 12_000 });
+  const result = await tool.execute("call", { command: `${CHATTER}; 'shell done'` }, undefined);
+  expect(text(result)).toStartWith("Exit code: 0");
+});
+
 test("a command still running at its timeout is stopped, and the error carries the output so far", async () => {
   const tool = shellTool({ cwd: process.cwd() }, shell);
   const started = Date.now();
