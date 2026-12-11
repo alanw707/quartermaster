@@ -72,7 +72,7 @@ If the network needs a proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`) in your user 
 
 ## Update
 
-**npm install (`npm install -g`).** The app checks for a newer version at launch and every six hours. When it finds one, a quiet banner at the foot of the sidebar says **Quartermaster X.Y.Z is ready**, with **What's new** (the release notes) and **Restart to update**.
+**npm install (`npm install -g`).** The app checks for a newer version at launch and every six hours. It also checks when you come back to the window an hour or more after the last check. When it finds one, a quiet banner at the foot of the sidebar says **Quartermaster X.Y.Z is ready**, with **What's new** (the release notes) and **Restart to update**.
 
 - **Restart to update** quits the app, runs `npm install -g @alanw707/quartermaster@X.Y.Z` into the same npm prefix, and reopens the app. Windows will not replace a running exe, so a small helper (`update.js` in the launcher package) does the install once the app has closed.
 - **A running session is never interrupted unasked.** If a turn is running or a session is waiting for you, Restart asks first. **Restart when they finish** waits until none is busy; **Restart now** goes ahead. Either way, sessions end as `app_closed`, as on any quit, and can be continued afterwards.
@@ -94,6 +94,8 @@ How to remove the app depends on how you installed it:
 - **The portable zip:** delete the folder.
 
 Each way leaves `%USERPROFILE%\.quartermaster` in place. Delete that folder too to remove your sessions and credentials.
+
+Deleting one session (**Delete** in the app's sidebar, or `qm sessions delete <session>`) moves its record to `%USERPROFILE%\.quartermaster\trash\sessions`. Empty that folder to remove deleted sessions for good.
 
 ## Cutting a release (on the development machine)
 

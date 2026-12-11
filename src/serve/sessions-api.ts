@@ -1,4 +1,5 @@
 import { chainReport } from "../chain.ts";
+import { CannotDelete, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
@@ -13,6 +14,8 @@ import { ApiError, json, type Router } from "./router.ts";
  *   GET /api/sessions/:id         one session and its exchange
  *   GET /api/sessions/:id/cost    its per-turn cost table, as `qm cost`
  *   GET /api/sessions/:id/chain   its Session Chain costed, as `qm cost --chain`
+ *   DELETE /api/sessions/:id      move its record to the trash, as `qm sessions delete` (delete.ts): 200 { id, trashedTo };
+ *                                 404 no such session; 409 running, here or in another process ({ error, reason })
  *
  * `:id` is a session id or a prefix that fits only one session. A session
  * this core is running has `status: "running"` (its record has no end yet)
@@ -45,6 +48,19 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const record = openRecord(params.id!, live);
     const chain = chainReport(record.session.id);
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
+  });
+
+  router.delete("/api/sessions/:id", ({ params }) => {
+    let deleted;
+    try {
+      deleted = deleteSession(params.id!, { isRunning: (id) => live?.get(id) !== undefined });
+    } catch (error) {
+      if (!(error instanceof CannotDelete)) throw error;
+      throw new ApiError(error.reason === "unknown" ? 404 : 409, error.message, { reason: error.reason });
+    }
+    // Every open page's list drops it (session-events-api.ts).
+    live?.deleted(deleted.id);
+    return json(deleted);
   });
 }
 

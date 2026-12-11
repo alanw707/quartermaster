@@ -563,6 +563,19 @@ export class LiveSessions {
     for (const watcher of this.watchers) watcher(change);
   }
 
+  private readonly deletionWatchers = new Set<(id: string) => void>();
+
+  /** Hear each session deleted through this core (`DELETE /api/sessions/:id`). Returns the function that stops listening. */
+  watchDeletions(listener: (id: string) => void): () => void {
+    this.deletionWatchers.add(listener);
+    return () => this.deletionWatchers.delete(listener);
+  }
+
+  /** Called once a session's record has gone to the trash (delete.ts), so every open list drops it. */
+  deleted(id: string): void {
+    for (const watcher of this.deletionWatchers) watcher(id);
+  }
+
   /** A session now running in this core: kept, its folder counted as used, and told. */
   private register(live: LiveSession): LiveSession {
     this.sessions.set(live.id, live);

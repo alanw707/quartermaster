@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { startFakeRegistry, type FakeRegistry } from "./fake-registry.ts";
@@ -139,4 +139,50 @@ test("waiting to restart, the banner and its Cancel stay even when a later check
   await Bun.sleep(300);
   await banner().getByRole("button", { name: "Cancel" }).click();
   expect(await Bun.file(join(launcher, "ran")).exists()).toBe(false);
+}, 30_000);
+
+/** Run a whole session with `qm run` and return its id. Session ids carry the start second, so wait one out first. */
+async function pastSession(): Promise<string> {
+  const before = new Set(box.recordFiles());
+  await Bun.sleep(1100);
+  fake.script({ chunks: ["Hello."], usage: { input: 10, output: 2 } });
+  const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "hi\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(result.code).toBe(0);
+  return basename(box.recordFiles().find((f) => !before.has(f) && f.endsWith(".jsonl"))!, ".jsonl");
+}
+
+test("an ended session is deleted from its item: Delete, then Delete? Yes; No keeps it; a running session has no Delete", async () => {
+  const kept = await pastSession();
+  const shown = await pastSession();
+  await open();
+  const running = await startByApi();
+  const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
+  const record = (id: string) => join(box.home, "sessions", `${id}.jsonl`);
+  const trashed = (id: string) => join(box.home, "trash", "sessions", `${id}.jsonl`);
+
+  expect(await item(running).locator(".delete-session").count()).toBe(0);
+
+  // By keyboard: Tab from the item's link reaches Delete; Delete? then No leaves the session.
+  await item(kept).locator("a").focus();
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toBe(`Delete session ${kept}`);
+  expect(await page.evaluate(`getComputedStyle(document.activeElement).opacity`)).toBe("1");
+  await page.keyboard.press("Enter");
+  await item(kept).getByText("Delete?").waitFor();
+  await item(kept).getByRole("button", { name: "No" }).click();
+  await item(kept).getByRole("button", { name: `Delete session ${kept}` }).waitFor();
+  expect(existsSync(record(kept))).toBe(true);
+
+  // The session open in the main pane, by hover: Yes moves its record to the trash and the sessions home shows.
+  await item(shown).locator("a").click();
+  await page.getByRole("heading", { name: `Session ${shown}` }).waitFor();
+  await item(shown).hover();
+  await item(shown).getByRole("button", { name: `Delete session ${shown}` }).click();
+  await item(shown).getByRole("button", { name: "Yes" }).click();
+  await item(shown).waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "Sessions", exact: true }).waitFor();
+  expect(existsSync(record(shown))).toBe(false);
+  expect(existsSync(trashed(shown))).toBe(true);
+  expect(await item(kept).count()).toBe(1);
+  expect(await item(running).count()).toBe(1);
 }, 30_000);

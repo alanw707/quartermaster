@@ -49,6 +49,7 @@ export function SessionView({ id }: { id: string }) {
         </p>
       )}
       {s.status === "ended" && <ContinueOffer id={s.id} endReason={s.endReason} />}
+      {s.status === "interrupted" && (s.recoverable ? <ContinueOffer id={s.id} endReason={undefined} recover /> : <p class="continue-offer">Another qm is still running this session, so it cannot be continued here.</p>)}
       <Notes notes={cost.notes} />
       <h3>Cost</h3>
       <p>
