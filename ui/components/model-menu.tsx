@@ -1,15 +1,18 @@
 /**
- * The composer's model button and menu (ADR-0018): "GPT-5.5 · Medium". It
- * opens a menu of every model of every provider logged in to, grouped by
- * provider, the current one checked; below them a row of thinking levels (for
- * a model that can reason) and a row of context windows (when the model
- * offers more than one). A choice applies from the next message. Worked by
- * keyboard alone: ↑/↓ (and Home/End) move, Enter or Space picks, Escape or a
- * click outside closes. While a turn runs the button waits for it to end.
+ * The composer's model controls (ADR-0018), three side by side: the model
+ * button and its menu of every model of every provider logged in to, grouped
+ * by provider, the current one checked; the thinking level as a segmented
+ * control (for a model that can reason); the context window, likewise (when
+ * the model offers more than one). A choice applies from the next message; a
+ * new model's thinking level and window are the server's to fit. The menu is
+ * worked by keyboard alone: ↑/↓ (and Home/End) move, Enter or Space picks,
+ * Escape or a click outside closes; the segmented controls are radio groups,
+ * so the arrow keys move along them. While a turn runs nothing switches: the
+ * button waits, and the two controls step aside.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
-import { buttonLabel, catalogue, loadCatalogue, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
+import { catalogue, levelName, loadCatalogue, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
 import type { LiveSession, ModelChoice, ModelSwitch } from "../state/sessions.ts";
 
 const ITEMS = '[role="menuitemradio"]:not([aria-disabled="true"])';
@@ -90,7 +93,7 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         aria-expanded={open}
         aria-controls="model-menu"
         disabled={busy}
-        title={busy ? "The model can be switched when the turn ends" : "Switch the model, thinking level or context window from the next message"}
+        title={busy ? "The model can be switched when the turn ends" : "Switch the model from the next message"}
         onClick={() => {
           if (!open) void loadCatalogue();
           setOpen(!open);
@@ -103,13 +106,11 @@ export function ModelMenu({ session }: { session: LiveSession }) {
           }
         }}
       >
-        {buttonLabel(choice)} <span aria-hidden="true">▾</span>
+        {modelName(choice.provider, choice.model)} <span class="caret" aria-hidden="true">⌄</span>
       </button>
       {open && (
         <div id="model-menu" ref={menu} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
           <Models choice={choice} pick={pick} />
-          <ThinkingRow choice={choice} pick={pick} />
-          <ContextRow choice={choice} pick={pick} />
         </div>
       )}
     </div>
@@ -176,44 +177,47 @@ function Models({ choice, pick }: RowProps) {
   );
 }
 
-/** The thinking levels of the current model, when it can reason. */
-function ThinkingRow({ choice, pick }: RowProps) {
-  if (choice.thinkingLevels.length < 2) return null;
+/** The thinking level for the next message: hidden for a model that cannot reason, and while a turn runs. */
+export function ThinkingControl({ session }: { session: LiveSession }) {
+  const choice = session.modelChoice.value;
+  if (!choice || choice.thinkingLevels.length < 2 || session.busy.value) return null;
   return (
-    <div role="group" aria-label="Thinking" class="model-row">
-      <span class="model-row-name" aria-hidden="true">
-        Thinking
-      </span>
-      {choice.thinkingLevels.map((level) => (
-        <Item
-          checked={level === choice.thinking}
-          label={level}
-          onPick={() => (level === choice.thinking ? undefined : pick({ provider: choice.provider, model: choice.model, thinking: level, ...keptWindow(choice) }))}
-        />
-      ))}
-    </div>
+    <Segments
+      label="Thinking level"
+      name={`thinking-${session.id}`}
+      options={choice.thinkingLevels.map((level) => ({ value: level, text: levelName(level) }))}
+      value={choice.thinking}
+      onPick={(level) => void session.switchModel({ provider: choice.provider, model: choice.model, thinking: level, ...keptWindow(choice) })}
+    />
   );
 }
 
-/** The context windows the current model offers, when it offers more than one. */
-function ContextRow({ choice, pick }: RowProps) {
-  if (choice.contextWindows.length < 2) return null;
+/** The context window for the next message: hidden when the model offers one, and while a turn runs. */
+export function ContextControl({ session }: { session: LiveSession }) {
+  const choice = session.modelChoice.value;
+  if (!choice || choice.contextWindows.length < 2 || session.busy.value) return null;
   return (
-    <div role="group" aria-label="Context window" class="model-row">
-      <span class="model-row-name" aria-hidden="true">
-        Context
-      </span>
-      {choice.contextWindows.map((window) => {
-        const checked = window.tokens === choice.contextLimit?.tokens;
-        return (
-          <Item
-            checked={checked}
-            label={shortTokens(window.tokens)}
-            onPick={() => (checked ? undefined : pick({ provider: choice.provider, model: choice.model, thinking: choice.thinking, contextWindow: window.tokens }))}
-          />
-        );
-      })}
-    </div>
+    <Segments
+      label="Context window"
+      name={`context-${session.id}`}
+      options={choice.contextWindows.map((window) => ({ value: String(window.tokens), text: shortTokens(window.tokens) }))}
+      value={choice.contextLimit ? String(choice.contextLimit.tokens) : undefined}
+      onPick={(tokens) => void session.switchModel({ provider: choice.provider, model: choice.model, thinking: choice.thinking, contextWindow: Number(tokens) })}
+    />
+  );
+}
+
+/** Radio buttons drawn as one segmented control: a click or an arrow key picks. */
+function Segments({ label, name, options, value, onPick }: { label: string; name: string; options: { value: string; text: string }[]; value: string | undefined; onPick: (value: string) => void }) {
+  return (
+    <span class="segments" role="radiogroup" aria-label={label} title={label}>
+      {options.map((option) => (
+        <label class="segment">
+          <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => option.value !== value && onPick(option.value)} />
+          <span>{option.text}</span>
+        </label>
+      ))}
+    </span>
   );
 }
 

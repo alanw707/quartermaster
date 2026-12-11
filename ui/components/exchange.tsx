@@ -64,7 +64,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       return (
         // `source` (ticket 11): whose words these are; live items the record has not given one are the developer's.
         <div class={`item user${item.requestedBy || item.source === "quartermaster" ? " quartermaster" : ""}`} data-source={item.source ?? (item.by ? "extension" : "developer")}>
-          <div class="who">{item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")}</div>
+          <Who text={item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")} />
           {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
           <pre>{item.text}</pre>
@@ -75,7 +75,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     case "reply":
       return (
         <div class="item reply">
-          <div class="who">{`model${item.stopReason === "error" || item.stopReason === "aborted" ? ` (${item.stopReason})` : ""}`}</div>
+          <Who text={`model${item.stopReason === "error" || item.stopReason === "aborted" ? ` (${item.stopReason})` : ""}`} />
           <Markdown text={item.text} />
           {item.errorMessage && <p class="error">{item.errorMessage}</p>}
         </div>
@@ -137,4 +137,13 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
   }
+}
+
+/**
+ * Who an item is from. A plain "you" or "model" is said to a screen reader only: the
+ * message's shape says it on screen. A label that says more (a steer, an extension,
+ * a Handoff, an error) stays shown.
+ */
+export function Who({ text }: { text: string }) {
+  return <div class={text === "you" || text === "model" ? "who plain" : "who"}>{text}</div>;
 }

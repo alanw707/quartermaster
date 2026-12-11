@@ -9,7 +9,7 @@ import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } 
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { Field, ProblemLine, StartFacts } from "../components/common.tsx";
-import { ExchangeItem, itemRow, resultsInCards } from "../components/exchange.tsx";
+import { ExchangeItem, itemRow, resultsInCards, Who } from "../components/exchange.tsx";
 import { Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -196,7 +196,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
     case "reply":
       return (
         <div class="item reply">
-          <div class="who">model</div>
+          <Who text="model" />
           <Markdown text={entry.text.value} />
         </div>
       );

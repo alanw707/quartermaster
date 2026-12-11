@@ -373,7 +373,7 @@ test("the new-session form offers the model's thinking levels and context window
   const start = box.records()[0]!.find((event) => event.type === "session_start") as any;
   expect(start.settings.thinking).toBe("low");
   expect(start.contextLimit.tokens).toBe(1_000_000);
-  await page.locator(".model-button").filter({ hasText: "Low" }).waitFor();
+  await page.getByRole("radiogroup", { name: "Thinking level" }).getByRole("radio", { name: "Low" }).and(page.locator(":checked")).waitFor();
 }, 60_000);
 
 test("the composer's model menu is worked by the keyboard alone: open, move, pick, close", async () => {
@@ -442,6 +442,50 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   await page.keyboard.press("Tab");
   await menu.waitFor({ state: "detached" });
   expect(await focused()).not.toBe("model-button");
+}, 60_000);
+
+test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, a context meter after a request; none switch while a turn runs", async () => {
+  fake.script({ chunks: ["Hello."], usage: { input: 1200, output: 20, cacheRead: 3000 } }, { chunks: ["Still going", " on."], holdLast: true });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const id = await startByApi();
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByLabel("Message").waitFor();
+
+  // The model button names the model alone; the level is its own control, the session's level checked.
+  const thinking = page.getByRole("radiogroup", { name: "Thinking level" });
+  expect(await page.locator(".model-button").textContent()).not.toContain("·");
+  // One context window: nothing to choose, so no control. No request yet: no meter.
+  expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
+  expect(await page.locator(".context-meter").count()).toBe(0);
+
+  // A click picks a level: the session switches from the next message, and the control says so.
+  await thinking.getByRole("radio", { name: "High" }).check();
+  await page.waitForFunction("document.querySelector('.segments input:checked')?.value === 'high'");
+  expect(box.records()[0]!.filter((event) => event.type === "model_changed").at(-1)).toMatchObject({ thinking: "high" });
+  // The arrow keys move along the row, as along any radio group.
+  await thinking.getByRole("radio", { name: "High" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction("document.querySelector('.segments input:checked')?.value === 'medium'");
+
+  // A turn: the level steps aside while it runs, and the meter reads the request once it ends.
+  await page.getByLabel("Message").fill("hello");
+  await page.getByLabel("Message").press("Enter");
+  await page.locator("#live").getByText("Hello.").waitFor();
+  // The turn ended: the level is back.
+  await thinking.waitFor();
+  await page.getByLabel("Message").fill("more");
+  await page.getByLabel("Message").press("Enter");
+  await page.locator("#live").getByText("Still going").waitFor();
+  expect(await thinking.count()).toBe(0);
+  fake.release();
+  await thinking.waitFor();
+  const meter = page.locator(".context-meter");
+  await meter.waitFor();
+  expect(await meter.getAttribute("aria-label")).toMatch(/^Context used: [\d.]+[kM]? \/ 200k, \d+%$/);
+  // A click opens the drawer on Usage, where the turns and their parts are.
+  await meter.click();
+  await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
 }, 60_000);
 
 test("a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked", async () => {

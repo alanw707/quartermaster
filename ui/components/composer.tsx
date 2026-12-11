@@ -19,7 +19,8 @@ import { commandChoices, completingAt, fileChoices, type Choice, type Completing
 import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
-import { ModelMenu } from "./model-menu.tsx";
+import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
+import { ContextMeter } from "./context-meter.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
 
@@ -185,26 +186,6 @@ export function Composer({ session }: { session: LiveSession }) {
       }}
     >
       <QueueChips session={session} />
-      <Field label="Message">
-        <textarea
-          ref={area}
-          name="text"
-          rows={3}
-          cols={80}
-          value={draft}
-          aria-autocomplete="list"
-          aria-describedby="composer-hints"
-          aria-controls="completions"
-          aria-activedescendant={menu ? option(menu.selected) : undefined}
-          onInput={(event) => {
-            const target = event.currentTarget;
-            session.draft.value = target.value;
-            void complete(target.value, target.selectionStart);
-          }}
-          onKeyDown={onKeyDown}
-          onBlur={close}
-        />
-      </Field>
       {menu && (
         <ul id="completions" role="listbox" aria-label={menu.completing.kind === "file" ? "Files" : "Commands"}>
           {menu.choices.map((choice, n) => (
@@ -225,32 +206,62 @@ export function Composer({ session }: { session: LiveSession }) {
           ))}
         </ul>
       )}
-      {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
-      <div class="composer-row">
-        {/* The model, thinking level and context window the next message goes with (ADR-0018). */}
-        <ModelMenu session={session} />
-        <span class="hints" id="composer-hints">
-          {busy ? (
-            <>
-              <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
-            </>
-          ) : (
-            <>
-              <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>@</kbd> file · <kbd>/</kbd> command
-            </>
-          )}
-        </span>
-        <span class="buttons">
-          <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-            Interrupt
-          </button>
-          {busy && (
-            <button type="button" onClick={() => void session.submit(true)}>
-              Follow up
+      {/* One box: what is written, then what it goes with and the buttons that send it. */}
+      <div class="composer-box">
+        <Field label="Message">
+          <textarea
+            ref={area}
+            name="text"
+            rows={2}
+            cols={80}
+            value={draft}
+            placeholder={busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
+            aria-autocomplete="list"
+            aria-describedby="composer-hints"
+            aria-controls="completions"
+            aria-activedescendant={menu ? option(menu.selected) : undefined}
+            onInput={(event) => {
+              const target = event.currentTarget;
+              session.draft.value = target.value;
+              void complete(target.value, target.selectionStart);
+            }}
+            onKeyDown={onKeyDown}
+            onBlur={close}
+          />
+        </Field>
+        {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
+        <div class="composer-row">
+          {/* The model, thinking level and context window the next message goes with (ADR-0018), and how full the context is. */}
+          <span class="controls">
+            <ModelMenu session={session} />
+            <ThinkingControl session={session} />
+            <ContextControl session={session} />
+          </span>
+          <ContextMeter session={session} />
+          {/* The keys, for a screen reader; the placeholder says the short of it. */}
+          <span class="hints" id="composer-hints">
+            {busy ? (
+              <>
+                <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
+              </>
+            ) : (
+              <>
+                <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>@</kbd> file · <kbd>/</kbd> command
+              </>
+            )}
+          </span>
+          <span class="buttons">
+            <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
+              Interrupt
             </button>
-          )}
-          <button type="submit">{busy ? "Steer" : "Send"}</button>
-        </span>
+            {busy && (
+              <button type="button" onClick={() => void session.submit(true)}>
+                Follow up
+              </button>
+            )}
+            <button type="submit">{busy ? "Steer" : "Send"}</button>
+          </span>
+        </div>
       </div>
       <ProblemLine problem={session.problem} />
     </form>
