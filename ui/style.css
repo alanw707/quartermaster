@@ -87,7 +87,8 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 #app { flex: 1; min-height: 0; display: flex; }
 #sidebar { flex: 0 0 16rem; overflow: auto; background: var(--bg-side); border-right: 1px solid var(--line); padding: var(--s-3); font-size: var(--text-sm); display: flex; flex-direction: column; }
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
-#view { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5) 0; }
+/* Positioned, so what is out of the flow inside it (the hidden "you" and "model" labels) scrolls with it, not with the page. */
+#view { position: relative; flex: 1; overflow: auto; padding: var(--s-4) var(--s-5) 0; }
 #view::after { content: ""; display: block; height: var(--s-5); }
 #drawer { flex: 0 0 min(40rem, 40%); min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
 .drawer-tabs { display: flex; background: var(--bg-side); border-bottom: 1px solid var(--line); min-height: 2.25rem; }
