@@ -273,7 +273,7 @@ caption { text-align: left; color: var(--muted); font-size: var(--text-sm); }
 .card > details > summary:hover { color: var(--text); }
 .card .tool-name { font-weight: 600; flex: none; }
 .card .subject { font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.card .status { font-size: var(--text-xs); flex: none; }
+.card .status, .card .more { font-size: var(--text-xs); flex: none; }
 .card > details[open] { color: var(--text); padding-bottom: var(--s-1); }
 .card.failed { border-color: var(--bad); }
 /* A running command's latest lines: a fixed box, so the line under it never moves. */

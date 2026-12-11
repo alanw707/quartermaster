@@ -1,7 +1,8 @@
 /**
  * A tool call as a card (ticket 09): one quiet line, the tool, what it worked
  * on and how it went, opened with a click to show what matters for that tool
- * and its full output. A call that failed opens itself; a command still running
+ * and its full output. Every card starts closed, a failed one too, marked red
+ * with its status ("exit 2", "error"); a command still running
  * shows its latest few lines under the line (milestone six).
  *
  * - `edit`: the file and a line diff of the text replaced.
@@ -11,7 +12,7 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
-import { count, redirectsOutput } from "../format.ts";
+import { count, describeCommand, redirectsOutput } from "../format.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 
@@ -66,15 +67,47 @@ function changeCounts(name: string, args: Args, previous?: PreviousContent): str
   return undefined;
 }
 
-/** What the card's heading says the call worked on. */
+/**
+ * What the card's line says the call does, in a word: "Ran", "Read", "Edited"; while
+ * it has no result, "Running", "Reading", "Editing". A tool without a verb of its own
+ * (an extension's, an MCP server's) is named as it is.
+ */
+function verb(name: string, previous: PreviousContent | undefined, done: boolean): string {
+  const pick = (past: string, now: string) => (done ? past : now);
+  switch (name) {
+    case "shell":
+      return pick("Ran", "Running");
+    case "read":
+      return pick("Read", "Reading");
+    case "edit":
+      return pick("Edited", "Editing");
+    case "write":
+      return previous === null ? pick("Created", "Creating") : pick("Wrote", "Writing");
+    case "grep":
+      return pick("Searched", "Searching");
+    case "find":
+      return pick("Looked for", "Looking for");
+    case "ls":
+      return pick("Listed", "Listing");
+    case "tasks":
+      return "Plan";
+    default:
+      return name;
+  }
+}
+
+/** What the card's line says the call worked on. */
 function subject(name: string, args: Args): string | undefined {
   switch (name) {
     case "read":
     case "write":
     case "edit":
       return str(args.path);
-    case "shell":
-      return str(args.command)?.split("\n")[0];
+    case "shell": {
+      // The statement that does the work; the whole command is on hover and inside.
+      const command = str(args.command);
+      return command === undefined ? undefined : describeCommand(command).main;
+    }
     case "grep": {
       const where = [str(args.path), str(args.glob)].filter(Boolean).join(", ");
       return `/${str(args.pattern) ?? ""}/${where ? ` in ${where}` : ""}`;
@@ -89,8 +122,11 @@ function subject(name: string, args: Args): string | undefined {
       const current = tasks?.find((task) => task.status === "in_progress");
       return tasks ? `${progress(tasks)}${current ? ` · ${current.content}` : ""}` : undefined;
     }
-    default:
-      return undefined;
+    default: {
+      // A tool Quartermaster does not know: its first short text argument says most.
+      const first = Object.values(args).find((value): value is string => typeof value === "string" && value.trim() !== "");
+      return first?.split("\n")[0];
+    }
   }
 }
 
@@ -145,6 +181,7 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (name === "write" || name === "edit") return changeCounts(name, args, previous);
   // The heading already says how far along the list is.
   if (name === "tasks") return undefined;
+  if (name === "grep" && result.text.startsWith("No matches")) return "no matches";
   const lines = result.text.split("\n").filter((line) => line !== "").length;
   return `${count(lines)} line${lines === 1 ? "" : "s"}`;
 }
@@ -171,21 +208,24 @@ function LiveTail({ command, live }: { command: string; live?: string }) {
 export function ToolCard({ name, args, previous, result, running = false, live }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean; live?: string }) {
   const a = argsOf(args);
   const about = subject(name, a);
+  const command = name === "shell" ? str(a.command) : undefined;
+  const more = command !== undefined ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running);
   const failed = result?.isError || (name === "shell" && result && (shellOutput(result.text).exitCode ?? 0) !== 0);
   // A command with no result that is running, or has printed something, shows its latest lines.
   const tail = name === "shell" && !result && (running || live !== undefined);
   return (
     <div class={`item tool card${failed ? " failed" : ""}`} data-tool={name}>
-      {/* Closed: one line. A failed call opens itself; once open or closed by a click, it stays so. */}
-      <details open={Boolean(failed)}>
+      {/* Closed: one line, until a click opens it. */}
+      <details>
         <summary>
-          <span class="tool-name">{name}</span>
+          <span class="tool-name">{verb(name, previous, Boolean(result))}</span>
           {about !== undefined && (
-            <code class="subject" title={about}>
+            <code class="subject" title={command ?? about}>
               {about}
             </code>
           )}
+          {more > 0 && <span class="more">{`+${more} more`}</span>}
           {state && <span class="status">{state}</span>}
         </summary>
         <Body name={name} args={a} previous={previous} result={result} />
