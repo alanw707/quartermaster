@@ -208,6 +208,7 @@ test("edit and write cards are one line, opened with a click to show the file's 
   const edit = page.locator("#exchange .card[data-tool='edit']");
   expect(await edit.locator("summary").first().textContent()).toContain("widget.ts");
   expect(await edit.locator(".status").textContent()).toBe("+2 -1");
+  expect(await edit.locator(".tool-name").textContent()).toBe("Edited");
   expect(await edit.locator("tr.del").allTextContents()).toEqual(["-export const widget = 1;"]);
   expect(await edit.locator("tr.add").allTextContents()).toEqual(["+export const gadget = 1;", "+export const extra = 3;"]);
 
@@ -263,22 +264,27 @@ test("a shell card shows the command, its exit code and its output; read and unk
   const shell = live.locator(".card[data-tool='shell']");
   // Attached, not visible: the turn may finish and fold its cards (ADR-0017) before this wait.
   await shell.locator(".status", { hasText: "exit 3" }).waitFor({ state: "attached" });
-  expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
+  // The line says what the call did, in a word, and names the statement that does the work; the whole command is on hover.
+  expect(await shell.locator("summary .tool-name").textContent()).toBe("Ran");
+  expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'");
+  expect(await shell.locator("summary .subject").getAttribute("title")).toBe("Write-Output 'hello from the shell'; exit 3");
   expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
   expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
-  // A non-zero exit marks the card, and opens it.
+  // A non-zero exit marks the card; like every card, it starts closed.
   expect(await shell.getAttribute("class")).toContain("failed");
-  expect(await shell.locator("> details").getAttribute("open")).not.toBeNull();
+  expect(await shell.locator("> details").getAttribute("open")).toBeNull();
   expect(await shell.locator(".result pre").textContent()).toStartWith("Exit code: 3\n");
 
   await live.getByText("Ran it.").waitFor();
   const read = live.locator(".card[data-tool='read']");
+  expect(await read.locator(".tool-name").textContent()).toBe("Read");
   expect(await read.locator(".subject").textContent()).toBe("notes.txt");
   // A call that went well stays one line.
   expect(await read.locator("> details").getAttribute("open")).toBeNull();
   expect(await read.locator(".status").textContent()).toBe("2 lines");
   // grep (ticket 03): what it looked for, and its matches in the full output.
   const grep = live.locator(".card[data-tool='grep']");
+  expect(await grep.locator(".tool-name").textContent()).toBe("Searched");
   expect(await grep.locator(".subject").textContent()).toBe("/sec.nd/ in *.txt");
   expect(await grep.getAttribute("class")).not.toContain("failed");
   expect(await grep.locator(".result pre").textContent()).toContain("second");

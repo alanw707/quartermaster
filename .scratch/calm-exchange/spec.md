@@ -30,7 +30,7 @@ The past-session view (`session.tsx`) shares the cards, the grouping and Ctrl+O,
 6. As a developer, the composer and what the turn is doing are always on screen, wherever I have scrolled.
 7. As a developer, each tool call takes one line: the tool, what it worked on, and its outcome ("exit 0", "+3 -1", "12 lines", "error").
 8. As a developer, while a command runs I see its latest lines in a small box that does not grow, and the box goes when it ends.
-9. As a developer, a call that failed opens itself, so I see why without looking for it.
+9. As a developer, every card starts closed; a call that failed is marked red with its status, and I open it to see why.
 10. As a developer, I press Ctrl+O to show every card's details and again to hide them, and a click still opens one card.
 11. As a developer, a run of reads, lists and searches shows as one "Explored" row naming what was looked at, and I can open it to see each call.
 12. As a developer, a search that found nothing is shown dimmed, not as a failure.
@@ -61,10 +61,11 @@ The past-session view (`session.tsx`) shares the cards, the grouping and Ctrl+O,
 
 ### 3. Tool cards are one line
 
-- `ToolCard` renders closed by default. Its summary is one line, fixed height, never wrapping: tool name, subject (ellipsis when long; the full text in its `title`), status. Status as today: `exit N`, `+3 -1`, `N lines`, `error`, `running`, `not run yet`.
+- `ToolCard` renders closed by default. Its summary is one line, fixed height, never wrapping, and says what the call did: a verb (Ran, Read, Edited, Created, Wrote, Searched, Looked for, Listed, Plan; Running, Reading… while it has no result; a tool without a verb is named as it is), the subject (ellipsis when long; the full text in its `title`), and the status: `exit N`, `+3 -1`, `N lines`, `no matches`, `error`, `running`, `not run yet`.
+- **A command is described, not quoted:** the line names the first statement that does the work, without setup (variable assignments, `cd`, `exit`), echoes or redirections, and adds `+N more` for the statements after it (`describeCommand` in `ui/format.ts`). The whole command is on hover and inside the card.
 - **The card's body renders only while open.** A closed card renders its summary alone; the diff, the command, the output and `FullOutput` are not in the DOM. (Preact: an `open` state, set from `onToggle`.)
 - **Running shell:** under the summary, outside the closed details, a box of exactly 5 lines' height (`height: calc(5 * 1lh)`, `overflow: hidden`), showing the last 5 lines of `live`. It is removed when the result arrives. The 20-line live view of 0.4.3 moves inside the opened card.
-- **A failed call opens itself:** `isError`, or a shell exit code other than 0 that is not a dimmed search (below). Open on arrival; the developer can close it.
+- **Everything starts closed, a failed call too** (changed 2026-12-11 after the developer's review): a failure is `isError`, or a shell exit code other than 0 that is not a dimmed search (below). It is marked red with its status (`exit 2`, `error`) and opened by a click.
 - A card's height while closed is one line, whatever its state, so a card changing state never moves the cards under it. The running box is the one exception: its fixed height comes and goes once.
 
 ### 4. Ctrl+O
