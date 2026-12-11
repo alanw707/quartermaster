@@ -49,7 +49,7 @@ const lookups = new Map<number, { at: number; startedAt: number | undefined }>()
 
 /**
  * When the process with that id started, asked of the system: undefined when it cannot be told.
- * `since` is when the mark's process started. A lookup made before then was of whatever had the id
+ * `since` is when the mark's process started. A lookup made before then, or in the same millisecond, may have been of whatever had the id
  * earlier, and is never used: it would call a qm that has just started some other program.
  *
  * Windows only. It keeps a process's creation time as it was at creation; elsewhere `ps` works the
@@ -59,7 +59,7 @@ const lookups = new Map<number, { at: number; startedAt: number | undefined }>()
 function startOf(pid: number, since: number, ask: (pid: number) => number | undefined): number | undefined {
   if (pid === process.pid) return OWN_START;
   const kept = lookups.get(pid);
-  if (kept && kept.at >= since && Date.now() - kept.at < LOOKUP_KEPT_MS) return kept.startedAt;
+  if (kept && kept.at > since && Date.now() - kept.at < LOOKUP_KEPT_MS) return kept.startedAt;
   const at = Date.now();
   const startedAt = ask(pid);
   lookups.set(pid, { at, startedAt });

@@ -113,6 +113,46 @@ test("a turn started outside the page's composer shows as working there too", as
   expect(await live.locator(".ticker").count()).toBe(0);
 });
 
+test("a running command's card shows what it has printed so far, and its result replaces that", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  const card = page.locator("#live .card[data-tool='shell']");
+
+  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "'first line'; Start-Sleep 4; 'second line'" } } }, { chunks: ["Done."] });
+  await page.getByLabel("Message").fill("go");
+  await page.getByLabel("Message").press("Enter");
+
+  await card.locator("pre.output.live", { hasText: "first line" }).waitFor();
+  expect(await card.locator(".status").textContent()).toBe("running");
+  expect(await card.locator("pre.output.live").textContent()).not.toContain("second line");
+
+  await page.locator("#live").getByText("Done.").waitFor();
+  expect(await card.locator("pre.output.live").count()).toBe(0);
+  expect(await card.locator("pre.output").first().textContent()).toContain("second line");
+});
+
+test("a permission answer pressed twice is sent once: the call is allowed and nothing is reported as wrong", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+
+  fake.script({ chunks: [], toolUse: { id: "toolu_twice", name: "shell", input: { command: "Start-Sleep 2; 'ran'" } } }, { chunks: ["Done."] });
+  await page.getByLabel("Message").fill("go");
+  await page.getByLabel("Message").press("Enter");
+  await page.getByRole("button", { name: "Always allow…" }).click();
+  await page.getByRole("button", { name: "Save rule and allow" }).dblclick();
+
+  await page.locator("#live").getByText("Done.").waitFor();
+  expect(await page.getByText("has already been decided").count()).toBe(0);
+});
+
 test("while a command runs, its card says running and the turn's line says what it waits on; a prompt says it waits for the answer", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);

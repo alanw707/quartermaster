@@ -190,7 +190,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
 function Entry({ session, entry, results, running }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean }) {
   switch (entry.kind) {
     case "exchange":
-      return <ExchangeItem item={entry.item} results={results} />;
+      return <ExchangeItem item={entry.item} results={results} live={entry.item?.kind === "tool_call" ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
     case "reply":
       return (
         <div class="item reply">
@@ -201,7 +201,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} />;
+      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} />;
     case "line":
       return (
         <div class={`item ${entry.cls}`}>
