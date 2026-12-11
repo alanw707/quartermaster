@@ -710,6 +710,11 @@ export class Session {
         this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
+      if (event.type === "tool_execution_update") {
+        // A running tool's output so far (the shell's): shown while it runs, never recorded. The result is (ADR-0003).
+        const text = (event.partialResult as { content?: { type: string; text?: string }[] } | undefined)?.content?.find((part) => part.type === "text")?.text;
+        if (typeof text === "string") this.emit({ type: "tool_output", toolCallId: event.toolCallId, text });
+      }
       if (event.type === "tool_execution_end") {
         this.phase = { during: "reply" };
         // The loop's next request comes after this.

@@ -87,6 +87,8 @@ export class LiveSession {
   readonly entries: Signal<LiveEntry[]>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
+  /** What each tool call still running has printed lately, by call id; gone once its result is in. */
+  readonly outputs = signal<ReadonlyMap<string, string>>(new Map());
   /** Why the session ended, once it has (while open or before). */
   readonly ended = signal<string | undefined>(undefined);
   /** The Handoff, once drafted: its panel stays after the session ends. */
@@ -255,7 +257,15 @@ export class LiveSession {
       }
       case "permission_asked":
         return this.ask(event);
+      case "tool_output":
+        this.outputs.value = new Map(this.outputs.value).set(event.toolCallId, event.text);
+        return;
       case "tool_result":
+        if (this.outputs.value.has(event.toolCallId)) {
+          const left = new Map(this.outputs.value);
+          left.delete(event.toolCallId);
+          this.outputs.value = left;
+        }
         return this.add({ kind: "exchange", item: { ...event, kind: "tool_result", ...(event.inner ? { name: event.inner } : {}) } });
       case "permission_decided":
         // A read-only tool's decision (ticket 04) says nothing the card does not.
@@ -520,6 +530,8 @@ export class LiveSession {
       await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer, ...(prefix !== undefined ? { prefix } : {}) });
       return undefined;
     } catch (error) {
+      // Decided meanwhile, from another page or by a press just before this one: there is nothing left to answer, and nothing wrong.
+      if (messageOf(error).includes("has already been decided")) return undefined;
       this.say(error);
       return messageOf(error);
     }
