@@ -10,7 +10,7 @@ Quartermaster is my daily-driver coding agent. I work in the **desktop app**; `q
 
 Two conditions, both needed:
 
-1. Every item on the checklist below is done.
+1. The daily-driver checklist through milestone ten is done. Milestones eleven to fourteen are follow-on improvements, not prerequisites for daily use.
 2. I do a full week of real work in the app without falling back to another harness.
 
 The milestones so far were each written from a problem (seeing what was sent and what it cost, reading it comfortably, running into the context limit). None said what a usable product needs, so "all tickets done" never meant "I can use it". This file is that definition.
@@ -124,19 +124,67 @@ Added 2026-12-11 from the research into other harnesses (`.scratch/calm-exchange
 
 Each is measured by the tokens it saves on a recorded session replayed before and after.
 
-## Milestone eight: Chief and workers
+## Milestone eight: Checkpoints and workspace isolation
 
-Added 2026-12-10 as milestone six; moved to eight on 2026-12-11. To be grilled into a spec once milestone six is done.
+Before two agents can write at once, I need to know whose changes I am looking at and be able to undo one agent's work without losing anyone else's.
+
+- Show the branch, worktree and active sessions for each project. Offer a separate Git worktree and branch for each writing session. Flag changes to HEAD or files since the agent read them.
+- Checkpoint the starting state, including uncommitted work, and each turn's changes independently of commits. Show a diff by file and hunk before restoring a file or a turn. Keep checkpoints available after a crash.
+- Never silently overwrite a later edit. When ownership is ambiguous, show the conflict and leave the file alone until the developer decides.
+
+**Done when:** two sessions edit the same project while the developer makes an overlapping change. After a restart, restoring one session preserves the other session's work and the developer's edits, or stops at a visible conflict. Test both paths.
+
+## Milestone nine: Verification and evaluations
+
+A model saying it is done and the harness verifying its work are two different things.
+
+- Let a project name its checks (typecheck, tests, build) and acceptance criteria. Run commands under the existing permission rules. Show the command, result and evidence in the app and session record.
+- Compare with the starting state. Distinguish new and pre-existing failures, skipped or missing checks, timeouts and results made stale by later edits. Only mark the change verified when all required checks pass on the current state.
+- Build a repeatable evaluation suite from coding tasks at fixed revisions, each in a clean workspace. Record model, settings, harness version and trial count. Compare completion rate, regressions, false completion claims, human interventions, elapsed time, tokens and cost per successful task. Keep notional and billed costs separate.
+
+**Done when:** a fixture with an existing failure, a regression and an edit after a passing check reports each correctly. A baseline and a candidate can run the same suite and produce a comparison linked to the underlying records.
+
+## Milestone ten: Chief and workers
+
+Moved after workspace isolation and verification: parallel work should be reversible and independently checked before it is integrated.
 
 - A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
 - Model routing: each worker can run on a different model and provider than its chief. A session can also switch its own model between turns (ADR-0018); workers are for running parts of one piece of work on different models at the same time, each with its own record and cost.
 - A worker's brief reuses the Handoff mechanism (ADR-0002).
 - Cost is reported per session and per **Session Tree** (a chief and every worker under it). The app shows the tree and lets you open any worker's session and Inspector.
 - Every worker request is recorded and verifiable like any other (ADR-0003).
+- Delegate only separable work. Reuse the Handoff for each brief: objective, acceptance criteria, dependencies, permitted tools, files in scope, time and token limits. Give writing workers isolated worktrees.
+- Each worker returns a diff, verification evidence and unresolved questions. The Chief surfaces conflicts, asks before integrating changes and verifies the combined result.
 
-## Milestone nine: The week
+**Done when:** two workers complete independent parts of a feature, a third can be cancelled without losing work, and the developer can inspect the combined diff, checks and total cost before accepting it.
 
-A week of real work in the app, with each friction noted and fixed as it comes up. Done when the week passes without falling back to another harness.
+## Milestone eleven: Semantic code intelligence
+
+Start with TypeScript. Use language services for definitions, references, diagnostics and safe renames. Fall back to text search when a language service is unavailable. Add languages based on real project demand.
+
+**Done when:** a cross-file rename passes the project's checks, and the evaluation suite compares tokens, time and correctness against text search alone.
+
+## Milestone twelve: Model routing and budgets
+
+Let the developer choose models for exploration, implementation and review, or pin one model. Make fallback providers opt-in. Record why a model changed, and apply limits across the whole Session Tree, not separately to every worker.
+
+**Done when:** a simulated rate limit uses only an approved fallback, and reaching a budget pauses new requests across the tree. Unknown prices are shown as unknown, not zero.
+
+## Milestone thirteen: Project memory and reusable workflows
+
+Extend Memory with source sessions, approval and last verification. Surface stale or conflicting decisions. Build workflows from explicit stages, checks and approval gates; a Skill supplies instructions, not permission to bypass a gate.
+
+**Done when:** a feature workflow resumes after a Handoff with its pending approval intact, and the developer can trace and correct an outdated project decision.
+
+## Milestone fourteen: Browser integration and visual verification
+
+Let a session exercise a local app in an isolated browser, capture screenshots and console errors, and attach evidence to acceptance criteria. Keep browser actions within the developer-approved scope.
+
+**Done when:** a repeatable UI task catches a broken interaction and a layout regression, shows the evidence, and passes after the fixes.
+
+## After every major milestone: The week
+
+Use the desktop app for a full week of real work. Record each time I need another harness, intervene manually or undo an agent mistake. Turn repeatable failures into regression tests or evaluation tasks. Fix blockers and repeat until a week passes without falling back to another harness.
 
 ## Kept as they are
 
@@ -146,7 +194,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Later
 
-Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Chief and workers became milestone six, then eight. Self-update for npm installs ships with milestone five's release, 0.2.0.)
+Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
 ## How it is built
 
