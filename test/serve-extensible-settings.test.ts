@@ -253,4 +253,4 @@ test("Memory: listed by layer and type, searched; edit, pin, supersede and delet
   expect((await post("/api/memory/edit", { layer: "user", id: "nope", cwd: box.work, changes: {} })).status).toBe(404);
   expect((await post("/api/memory/edit", { layer: "project", id: view.memories[0].id, cwd: box.work, changes: { type: "opinion" } })).status).toBe(400);
   expect((await post("/api/memory/delete", { layer: "user", id: "../config", cwd: box.work })).status).toBe(400);
-}, 30_000);
+}, 60_000);

@@ -152,7 +152,7 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
   expect(await message.isVisible()).toBe(true);
   expect(await message.textContent()).toBe("read the notes");
   const worked = turn.locator("details.worked");
-  expect(await worked.locator("> summary").textContent()).toMatch(/^Worked for \d+s · 1 tool call$/);
+  expect(await worked.locator("> summary").textContent()).toMatch(/^Worked for \d+s · 1 thought · 1 tool call$/);
   const last = turn.locator(".reply", { hasText: "Read them." });
   expect(await last.isVisible()).toBe(true);
   // The tool card, the reply before the last and the thinking are folded inside it.
@@ -167,7 +167,8 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
   expect(await card.isVisible()).toBe(true);
   expect(await card.locator(".subject").textContent()).toBe("notes.txt");
   const thinking = worked.locator("details.thinking");
-  expect(await thinking.locator("summary").textContent()).toMatch(/^Thought for \d+s$/);
+  // Its line says what it was about: the summary's first line.
+  expect(await thinking.locator("summary").textContent()).toMatch(/^Thought for \d+s · The notes are in notes.txt.$/);
   // The thinking opens to its summary.
   const thought = thinking.locator(".markdown");
   expect(await thought.isVisible()).toBe(false);

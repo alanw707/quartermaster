@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { approxTokens, describeCommand, money, redirectsOutput, tokens, took } from "../ui/format.ts";
+import { approxTokens, describeCommand, thoughtLine, money, redirectsOutput, tokens, took } from "../ui/format.ts";
 
 /**
  * A running command's card says why it shows nothing when the command sends
@@ -52,4 +52,11 @@ test("token, time and cost figures read at a glance", () => {
   expect(money({ provider: "anthropic", unit: "USD", amount: 0.00312 })).toBe("$0.0031");
   expect(money({ provider: "anthropic", unit: "USD", amount: 1.5 })).toBe("$1.5");
   expect(money({ provider: "copilot", unit: "credits", amount: 2, notional: true })).toBe("2 credits (notional)");
+});
+
+test("a thought's line is its summary's first line, markdown marks taken off", () => {
+  expect(thoughtLine("**Designing async parser**\n\nI'm weighing chunked reads.")).toBe("Designing async parser");
+  expect(thoughtLine("\n\n## Planning the `fix`\nmore")).toBe("Planning the fix");
+  expect(thoughtLine("   ")).toBeUndefined();
+  expect(thoughtLine("x".repeat(150))).toBe(`${"x".repeat(100)}…`);
 });

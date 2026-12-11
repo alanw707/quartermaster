@@ -116,3 +116,15 @@ export function money(cost: Money): string {
   const shown = unit === "USD" ? `$${figure}` : `${figure} ${unit}`;
   return cost.notional ? `${shown} (notional)` : shown;
 }
+
+/**
+ * What a thought was about, on one line: its summary's first line, markdown
+ * marks taken off ("**Designing async parser**" reads "Designing async
+ * parser"), cut short. Undefined for a thought with no text.
+ */
+export function thoughtLine(text: string): string | undefined {
+  const first = text.split("\n").map((line) => line.trim()).find((line) => line !== "");
+  if (!first) return undefined;
+  const plain = first.replace(/^#+\s*/, "").replace(/^[-*]\s+/, "").replace(/(\*\*|__|\*|_|`)/g, "").trim();
+  return plain.length > 100 ? `${plain.slice(0, 100)}…` : plain;
+}

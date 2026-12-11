@@ -172,6 +172,8 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
       return { key, role: "reply", node, ...time };
     case "tool":
       return { key, role: "work", tool: true, node, ...time };
+    case "thinking":
+      return { key, role: "work", thought: true, node, ...time };
     case "line":
       // The session's end stands between turns, as the record's does; the turn's usage line closes it; a warning or failure stays shown.
       if (entry.cls.includes("ended")) return { key, role: "apart", node, ...time };

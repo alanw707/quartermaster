@@ -9,6 +9,7 @@
  */
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { thoughtLine } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
 
 /**
@@ -18,11 +19,11 @@ import { Markdown } from "./markdown.tsx";
  * - `work`: shown when the turn is opened: thinking, tools, notes, usage;
  * - `keep`: always shown: a warning, a failure, a dialog, a waiting prompt;
  * - `apart`: between turns, never grouped: the session's end, a continuation.
- * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, counted on the line.
+ * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line.
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; pending?: string; time?: number; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; node: ComponentChildren };
 
 type Turn = { rows: Row[]; apart?: boolean };
 
@@ -72,6 +73,7 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
   const start = rows.find((row) => row.time !== undefined)?.time;
   const end = (rows.find((row) => row.ends) ?? rows.findLast((row) => row.time !== undefined))?.time;
   const tools = folded.filter((row) => row.tool).length;
+  const thoughts = folded.filter((row) => row.thought).length;
   const took = start !== undefined && end !== undefined && end > start ? `Worked for ${elapsed(end - start)}` : "Worked";
   return (
     <section class="turn">
@@ -80,6 +82,7 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
         <details class="worked">
           <summary>
             {took}
+            {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
           <div class="worked-items">{folded.map((row) => row.node)}</div>
@@ -115,7 +118,8 @@ function Ticker({ since, label, doing, doingSince }: { since: number; label: str
 }
 
 /**
- * The model's thinking: "Thought for 12s", opened to read its summary. A provider that sends it
+ * The model's thinking: "Thought for 12s · Designing the parser", its summary's heading on the
+ * line (as a tool card says what it did), opened to read the summary. A provider that sends it
  * encrypted gives no summary, so there is nothing to open. `since`: thinking now, timed as it goes.
  */
 export function Thinking({ text, ms, since }: { text: string; ms?: number; since?: number }) {
@@ -129,9 +133,13 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
   }
   const label = ms !== undefined ? `Thought for ${elapsed(ms)}` : "Thought";
   if (!text) return <div class="item thinking meta">{label}</div>;
+  const about = thoughtLine(text);
   return (
     <details class="item thinking">
-      <summary>{label}</summary>
+      <summary>
+        {label}
+        {about && <span class="about" title={about}>{` · ${about}`}</span>}
+      </summary>
       <Markdown text={text} />
     </details>
   );

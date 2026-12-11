@@ -164,6 +164,8 @@ export type CostRow = {
   costText: string;
   countedLocally: boolean;
   cacheUnreported: boolean;
+  /** Present when the turn got a response but its provider's price table has no price for its model. */
+  priceUnknown?: { provider: string; model: string };
 };
 
 export type CostReport = {
@@ -331,6 +333,7 @@ export function costRow(turn: TurnUsage): CostRow {
     costText: costCell(cost, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, cacheUnreported, "none (no response)"),
     countedLocally: turn.countedLocally,
     cacheUnreported,
+    ...(respondedTo(turn) && !turn.cost ? { priceUnknown: { provider: turn.provider, model: turn.model } } : {}),
   };
 }
 
