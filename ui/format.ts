@@ -20,3 +20,10 @@ export function shownCall(call: { name: string; inner?: string; arguments?: unkn
   if (!call.inner) return { name: call.name, args: call.arguments };
   return { name: call.inner, args: (call.arguments as { arguments?: unknown } | undefined)?.arguments };
 }
+
+/**
+ * A command that sends its output to a file (`> out.log`, `*> $log`, `| Out-File`),
+ * so nothing shows while it runs. Not `2>`: only the errors go elsewhere.
+ */
+const REDIRECTED = /(?:^|[^=\-\d])(?:\*|1)?>>?\s*[^\s>&|]|\|\s*(?:Out-File|Set-Content|Add-Content)\b/i;
+export const redirectsOutput = (command: string) => REDIRECTED.test(command);

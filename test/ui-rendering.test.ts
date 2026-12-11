@@ -186,7 +186,7 @@ test("a streamed reply in a live session renders as markdown too", async () => {
   expect(chunks).toEqual([]);
 }, 30_000);
 
-test("edit and write cards show the file and a line diff, with the full output a click away", async () => {
+test("edit and write cards are one line, opened with a click to show the file's line diff and the full output", async () => {
   writeFileSync(join(box.work, "widget.ts"), "export const widget = 1;\nexport const other = 2;\n");
   writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
   fake.script(
@@ -224,15 +224,21 @@ test("edit and write cards show the file and a line diff, with the full output a
   expect(await fresh.locator("tr.add td.code").allTextContents()).toEqual(["one", "two"]);
   expect(await fresh.locator("tr.del, tr.same").count()).toBe(0);
 
-  // The full output: folded, then shown with a click (the turn's work opened first: ADR-0017).
+  // The card is one line (milestone six); a click opens it (the turn's work opened first: ADR-0017).
   await openTurns(page);
+  expect(await edit.locator("summary").first().isVisible()).toBe(true);
+  expect(await edit.locator("table.diff").isVisible()).toBe(false);
+  await edit.locator("summary").first().click();
+  expect(await edit.locator("table.diff").isVisible()).toBe(true);
+
+  // The full output: folded, then shown with a click.
   const output = edit.locator(".result pre");
   expect(await output.isVisible()).toBe(false);
   await edit.locator(".result summary").click();
   expect(await output.isVisible()).toBe(true);
   expect(await output.textContent()).toBe("Edited widget.ts: replaced 25 characters with 49.");
 
-  // A card folds away.
+  // A card folds away again.
   await edit.locator("summary").first().click();
   expect(await edit.locator("table.diff").isVisible()).toBe(false);
 }, 30_000);
@@ -260,13 +266,16 @@ test("a shell card shows the command, its exit code and its output; read and unk
   expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
   expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
   expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
-  // A non-zero exit marks the card.
+  // A non-zero exit marks the card, and opens it.
   expect(await shell.getAttribute("class")).toContain("failed");
+  expect(await shell.locator("> details").getAttribute("open")).not.toBeNull();
   expect(await shell.locator(".result pre").textContent()).toStartWith("Exit code: 3\n");
 
   await live.getByText("Ran it.").waitFor();
   const read = live.locator(".card[data-tool='read']");
   expect(await read.locator(".subject").textContent()).toBe("notes.txt");
+  // A call that went well stays one line.
+  expect(await read.locator("> details").getAttribute("open")).toBeNull();
   expect(await read.locator(".status").textContent()).toBe("2 lines");
   // grep (ticket 03): what it looked for, and its matches in the full output.
   const grep = live.locator(".card[data-tool='grep']");

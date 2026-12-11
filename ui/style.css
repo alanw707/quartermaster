@@ -192,12 +192,13 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .item.user > pre { font-family: inherit; font-size: var(--text-md); }
 .item.reply { border-color: var(--running); }
 .item.reply .markdown { max-width: 72ch; line-height: 1.55; }
-.item.tool { border-color: var(--tool); }
 .item.result.failed { border-color: var(--bad); }
 .item.failure { color: var(--bad); border-color: var(--bad); }
 .item.meta { color: var(--muted); font-size: var(--text-sm); }
 /* Status lines in the live log read like the same lines in a past session: in the UI font. */
-#live > .item:not(.user, .tool, .prompt) > pre { font-family: inherit; }
+#live .item:not(.user, .tool, .prompt) > pre { font-family: inherit; margin: 0; }
+/* Notes about the work (a permission decided, a tool joining the lookup) are as quiet as a tool card's line. */
+.item.meta:not(.ticker) { font-size: var(--text-xs); border-left-width: 2px; padding: 0 var(--s-2); }
 /* Ticket 03: a call an extension blocked, and what was typed before an extension changed it. */
 .item.meta.blocked { color: var(--bad); border-color: var(--bad); }
 .typed.meta { color: var(--muted); font-size: var(--text-xs); margin-top: var(--s-1); }
@@ -263,11 +264,21 @@ caption { text-align: left; color: var(--muted); font-size: var(--text-sm); }
 .hljs-type, .hljs-title.class_, .hljs-attr, .hljs-attribute, .hljs-params { color: var(--typ); }
 .hljs-deletion { color: var(--bad); }
 
-.card > summary { cursor: pointer; display: flex; gap: var(--s-2); align-items: baseline; flex-wrap: wrap; padding: 0.125rem 0; }
-.card .tool-name { font-weight: 600; color: var(--tool); }
-.card .subject { font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.card .status { color: var(--muted); font-size: var(--text-xs); }
+/* A tool call is one quiet line (milestone six): dim, small, never wrapping; opened, it shows its parts. */
+.card { border-left-width: 2px; padding: 0 var(--s-2); font-size: var(--text-sm); color: var(--muted); }
+.card > details > summary { cursor: pointer; display: flex; gap: var(--s-2); align-items: baseline; white-space: nowrap; min-width: 0; padding: 0.0625rem 0; list-style: none; }
+.card > details > summary::-webkit-details-marker { display: none; }
+.card > details > summary::before { content: "▸"; font-size: var(--text-xs); flex: none; }
+.card > details[open] > summary::before { content: "▾"; }
+.card > details > summary:hover { color: var(--text); }
+.card .tool-name { font-weight: 600; flex: none; }
+.card .subject { font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.card .status { font-size: var(--text-xs); flex: none; }
+.card > details[open] { color: var(--text); padding-bottom: var(--s-1); }
 .card.failed { border-color: var(--bad); }
+/* A running command's latest lines: a fixed box, so the line under it never moves. */
+.card pre.output.live { height: calc(3lh + 2 * var(--s-1)); max-height: none; overflow: hidden; margin: 0.125rem 0 var(--s-1); font-size: var(--text-xs); color: var(--muted); }
+.card .live-note { margin: 0.125rem 0 var(--s-1); font-size: var(--text-xs); font-style: italic; }
 .card.failed .status { color: var(--bad); }
 .card pre.command::before { content: "$ "; color: var(--muted); }
 .card pre.output, .card pre.arguments, .card pre.written { max-height: 20rem; overflow: auto; background: var(--code-bg); padding: var(--s-1) var(--s-2); border-radius: 4px; }
@@ -380,15 +391,7 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 #queue .chip-text { max-width: 30rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #queue input { font: inherit; width: 20rem; }
 
-/* The task list (milestone five, ticket 07): pinned at the top of the docked composer, collapsible, and in its tool card. */
-#tasks { max-width: 60rem; margin: 0 0 var(--s-2); padding: 0 0 var(--s-2); border-bottom: 1px solid var(--line); }
-#tasks .tasks-toggle { background: none; border: 0; padding: var(--s-1) 0; display: flex; align-items: baseline; gap: var(--s-2); width: 100%; text-align: left; min-width: 0; }
-#tasks .tasks-toggle::before { content: "▾"; color: var(--muted); font-size: var(--text-xs); }
-#tasks .tasks-toggle[aria-expanded="false"]::before { content: "▸"; }
-#tasks .tasks-title { font-weight: 600; font-size: var(--text-sm); }
-#tasks .tasks-progress, #tasks .tasks-current { color: var(--muted); font-size: var(--text-xs); }
-#tasks .tasks-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-#tasks-items { max-height: 9.5rem; overflow: auto; }
+/* The task list (milestone five, ticket 07), in its tool card. */
 .tasks { list-style: none; margin: var(--s-1) 0; padding: 0; display: flex; flex-direction: column; gap: 0.125rem; font-size: var(--text-sm); }
 .task { display: flex; gap: var(--s-2); align-items: baseline; }
 .task-status { flex: 0 0 5.5rem; font-size: var(--text-xs); color: var(--muted); }

@@ -6,9 +6,9 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 /**
  * The task list in the app (milestone five, ticket 07), driven in the
  * installed Edge through Playwright against the real `qm serve` with the fake
- * provider: the latest `tasks` call's list is pinned above the composer and
- * updates as calls arrive, collapses to its heading, is read back from the
- * record when the page is opened again, and shows in the call's tool card.
+ * provider: each `tasks` call's card says how far along the list is and what
+ * is being worked on, and holds the list; nothing is pinned above the composer
+ * (milestone six). A page opened again reads the cards back from the record.
  *
  * `bun run test:ui` runs these with the other page tests.
  */
@@ -71,19 +71,10 @@ async function openLive(): Promise<string> {
 }
 
 const composer = () => page.getByLabel("Message");
-const pinned = () => page.getByRole("region", { name: "Task list" });
-const toggle = () => pinned().getByRole("button");
+const cards = () => page.locator('#live .card[data-tool="tasks"]');
+const itemsOf = async (n: number) => (await cards().nth(n).locator(".task").allTextContents()).map((text) => text.trim());
 
-/** Wait until the pinned list reads `lines` ("status content"), in order. */
-async function pinnedReads(lines: string[]) {
-  for (const deadline = Date.now() + 5_000; ; await Bun.sleep(25)) {
-    const shown = (await pinned().locator(".task").allTextContents()).map((text) => text.trim());
-    if (JSON.stringify(shown) === JSON.stringify(lines)) return;
-    if (Date.now() > deadline) expect(shown).toEqual(lines);
-  }
-}
-
-test("the pinned list updates as tasks calls arrive, collapses, shows in the tool card, and is read back from the record", async () => {
+test("each tasks call's card says how far along the list is and what is being worked on; nothing is pinned above the composer", async () => {
   fake.script(
     { chunks: [], toolUse: { id: "toolu_t1", name: "tasks", input: { items: PLAN } } },
     // Held after the first call, so the list can be seen while the turn runs.
@@ -91,45 +82,36 @@ test("the pinned list updates as tasks calls arrive, collapses, shows in the too
     { chunks: ["All done."] },
   );
   const id = await openLive();
-  // No list yet: nothing is pinned.
-  expect(await pinned().count()).toBe(0);
 
   await composer().fill("rename the widget");
   await composer().press("Enter");
   await page.locator("#live").getByText("Renaming").waitFor();
-  await pinnedReads(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
-  await expect(toggle().textContent()).resolves.toContain("1 of 3 done");
+  expect(await cards().nth(0).locator(".subject").textContent()).toBe("1 of 3 done · Rename it");
+  expect(await itemsOf(0)).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
   // Never asked: no permission prompt came up for the call.
   expect(await page.locator(".prompt").count()).toBe(0);
+  // Nothing is pinned above the composer.
+  expect(await page.getByRole("region", { name: "Task list" }).count()).toBe(0);
+  expect(await page.locator("#composer .task").count()).toBe(0);
 
-  // The next call replaces the list.
+  // The next call's card holds the list it set.
   fake.release();
   await page.locator("#live").getByText("All done.").waitFor();
-  await pinnedReads(["done Find the widget", "done Rename it", "done Run the tests"]);
-  await expect(toggle().textContent()).resolves.toContain("3 of 3 done");
+  await page.locator("#live details.worked > summary").last().click();
+  expect(await cards().count()).toBe(2);
+  expect(await cards().nth(1).locator(".subject").textContent()).toBe("3 of 3 done");
+  expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
+  // One line each: the list is a click away.
+  expect(await cards().nth(1).locator(".task").first().isVisible()).toBe(false);
+  await cards().nth(1).locator("summary").first().click();
+  expect(await cards().nth(1).locator(".task").first().isVisible()).toBe(true);
 
-  // Collapsed, only the heading stays; expanded again, the list is back.
-  await toggle().click();
-  expect(await toggle().getAttribute("aria-expanded")).toBe("false");
-  expect(await pinned().locator(".task").count()).toBe(0);
-  await toggle().click();
-  await pinnedReads(["done Find the widget", "done Rename it", "done Run the tests"]);
-
-  // Each call's card shows the list it set.
-  const cards = page.locator('#live .card[data-tool="tasks"]');
-  expect(await cards.count()).toBe(2);
-  expect((await cards.nth(0).locator(".task").allTextContents()).map((text) => text.trim())).toEqual([
-    "done Find the widget",
-    "in progress Rename it",
-    "pending Run the tests",
-  ]);
-  expect(await cards.nth(0).locator(".subject").textContent()).toBe("1 of 3 done");
-
-  // A page opened afresh reads the latest list from the record.
+  // A page opened afresh reads the cards back from the record.
   await page.close();
   page = await browser.newPage();
   await page.goto(core!.open);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await composer().waitFor();
-  await pinnedReads(["done Find the widget", "done Rename it", "done Run the tests"]);
+  await cards().nth(1).waitFor({ state: "attached" });
+  expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
 });
