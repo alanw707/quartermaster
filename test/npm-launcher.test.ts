@@ -111,7 +111,7 @@ test.skipIf(!NODE)("update.js waits for the app to exit, installs the version in
   const app = Bun.spawn([process.execPath, "-e", "await Bun.sleep(1500)"]);
   const run = await runHelper({ wait: [app.pid] });
   expect(run.npm.alive).toBe(false);
-  expect(run.npm.argv).toEqual(["install", "-g", "--prefix", join(root, "global"), "@alanw707/quartermaster@0.3.0"]);
+  expect(run.npm.argv).toEqual(["install", "-g", "--prefer-online", "--prefix", join(root, "global"), "@alanw707/quartermaster@0.3.0"]);
   expect(run.result).toMatchObject({ version: "0.3.0", ok: true });
   expect(run.log).toContain("npm says hello");
   expect(run.relaunched).toBe(true);
