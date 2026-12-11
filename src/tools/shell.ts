@@ -77,6 +77,8 @@ export const MAX_SHELL_TIMEOUT = 3600;
  * watcher) inherits the output pipes and keeps them open after the shell is gone.
  */
 const SETTLE_MS = 300;
+/** The longest the tool waits for that quiet once the shell has exited, when a process left running keeps printing. */
+const MAX_SETTLE_MS = 3000;
 
 function parametersFor(shell: ShellChoice) {
   return Type.Object({
@@ -90,7 +92,7 @@ function parametersFor(shell: ShellChoice) {
 }
 
 /** What the tool waits on, replaceable in tests so none of them sleeps for minutes. */
-export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number };
+export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number };
 
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
 function collect(stream: ReadableStream<Uint8Array>, onChunk: () => void) {
@@ -123,6 +125,7 @@ function report(exit: string, stdout: string, stderr: string): string {
 
 export function shellTool(context: ToolContext, shell: ShellChoice, timing: ShellTiming = {}): UndescribedTool<ReturnType<typeof parametersFor>> {
   const settleMs = timing.settleMs ?? SETTLE_MS;
+  const maxSettleMs = timing.maxSettleMs ?? MAX_SETTLE_MS;
   return {
     name: "shell",
     label: "Shell",
@@ -161,13 +164,21 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         // started still holds the pipes, wait only until they have gone quiet.
         let closed = false;
         const pipes = Promise.all([stdout.done, stderr.done]).then(() => void (closed = true));
-        lastChunk = Date.now();
-        while (!closed && Date.now() - lastChunk < settleMs) await Promise.race([pipes, Bun.sleep(Math.min(settleMs, 50))]);
+        // The shell has ended: the timeout and the interrupt have nothing left to stop, and its id may
+        // soon be another process's. An interrupt from here on only ends the wait below.
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        const interrupted = Boolean(signal?.aborted);
+        const exited = Date.now();
+        lastChunk = exited;
+        // Quiet for `settleMs`, or `maxSettleMs` in all: a process that never stops printing cannot hold the turn.
+        const settled = () => closed || Boolean(signal?.aborted) || Date.now() - lastChunk >= settleMs || Date.now() - exited >= maxSettleMs;
+        while (!settled()) await Promise.race([pipes, Bun.sleep(Math.min(settleMs, 50))]);
         if (!closed) {
           stdout.stop();
           stderr.stop();
         }
-        if (signal?.aborted) throw new Error("The command was interrupted and its processes were stopped.");
+        if (interrupted) throw new Error("The command was interrupted and its processes were stopped.");
         if (timedOut) {
           const waited = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000} seconds` : `${timeoutMs} ms`;
           throw new Error(

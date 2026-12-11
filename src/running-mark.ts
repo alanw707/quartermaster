@@ -21,14 +21,14 @@ export function runningMarkPath(sessionId: string): string {
 
 export function markRunning(sessionId: string): void {
   mkdirSync(sessionsDir(), { recursive: true });
-  writeFileSync(runningMarkPath(sessionId), JSON.stringify({ pid: process.pid }) + "\n");
+  writeFileSync(runningMarkPath(sessionId), JSON.stringify({ pid: process.pid, startedAt: OWN_START }) + "\n");
 }
 
 export function unmarkRunning(sessionId: string): void {
   rmSync(runningMarkPath(sessionId), { force: true });
 }
 
-/** Whether a process with that id exists. A process id reused by another program reads as alive: the safe side. */
+/** Whether a process with that id exists, whichever program it is. */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -39,13 +39,65 @@ function alive(pid: number): boolean {
   }
 }
 
-/** The process running the session, by its mark: undefined when there is no mark or its process is gone. */
-export function runningIn(sessionId: string): number | undefined {
-  let pid: unknown;
+/** When this process started, in ms since the epoch, as the system would give it to within a second. */
+const OWN_START = Math.round(Date.now() - process.uptime() * 1000);
+/** How far two readings of one process's start may lie apart: the runtime's own start-up, and clock rounding. */
+const SAME_START_MS = 10_000;
+/** A start time looked up is kept this long: a session list asks about the same process many times over. */
+const LOOKUP_KEPT_MS = 60_000;
+const lookups = new Map<number, { at: number; startedAt: number | undefined }>();
+
+/**
+ * When the process with that id started, asked of the system: undefined when it cannot be told.
+ * `since` is when the mark's process started. A lookup made before then was of whatever had the id
+ * earlier, and is never used: it would call a qm that has just started some other program.
+ *
+ * Windows only. It keeps a process's creation time as it was at creation; elsewhere `ps` works the
+ * start out from the clock as it is now, so a clock that was set since would make a running qm look
+ * like another program. There the id alone decides.
+ */
+function startOf(pid: number, since: number, ask: (pid: number) => number | undefined): number | undefined {
+  if (pid === process.pid) return OWN_START;
+  const kept = lookups.get(pid);
+  if (kept && kept.at >= since && Date.now() - kept.at < LOOKUP_KEPT_MS) return kept.startedAt;
+  const at = Date.now();
+  const startedAt = ask(pid);
+  lookups.set(pid, { at, startedAt });
+  return startedAt;
+}
+
+/** The system's own answer to when a process started. Replaceable in tests, which cannot make a process id be reused. */
+export function systemStartOf(pid: number): number | undefined {
+  if (process.platform !== "win32") return undefined;
+  let startedAt: number | undefined;
   try {
-    pid = JSON.parse(readFileSync(runningMarkPath(sessionId), "utf8"))?.pid;
+    const command = ["powershell", "-NoProfile", "-NonInteractive", "-Command", `[DateTimeOffset]::new((Get-Process -Id ${pid}).StartTime).ToUnixTimeMilliseconds()`];
+    const out = Bun.spawnSync(command, { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5000 }).stdout.toString().trim();
+    const read = Number(out);
+    if (out && Number.isFinite(read) && read > 0) startedAt = read;
+  } catch {
+    // No PowerShell here, or the process went meanwhile: it cannot be told.
+  }
+  return startedAt;
+}
+
+/**
+ * The process running the session, by its mark: undefined when there is no mark or its process is gone.
+ * A process id is reused, after a reboot above all, so the mark also says when its process started: a
+ * live process with that id that started at another time is some other program, and holds nothing.
+ * When the start cannot be told (always, off Windows), or the mark has none (versions before 0.4.2), the id alone decides,
+ * and a reused one reads as alive: the safe side.
+ */
+export function runningIn(sessionId: string, ask: (pid: number) => number | undefined = systemStartOf): number | undefined {
+  let mark: { pid?: unknown; startedAt?: unknown } | undefined;
+  try {
+    mark = JSON.parse(readFileSync(runningMarkPath(sessionId), "utf8"));
   } catch {
     return undefined;
   }
-  return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && alive(pid) ? pid : undefined;
+  const pid = mark?.pid;
+  if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0 && alive(pid))) return undefined;
+  if (typeof mark?.startedAt !== "number") return pid;
+  const startedAt = startOf(pid, mark.startedAt, ask);
+  return startedAt !== undefined && Math.abs(startedAt - mark.startedAt) > SAME_START_MS ? undefined : pid;
 }
