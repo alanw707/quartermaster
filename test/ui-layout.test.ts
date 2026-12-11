@@ -235,19 +235,17 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await drawer.getByText("Open a session").waitFor();
 
   await item(id).getByRole("link").click();
-  await drawer.locator("#drawer-cost tbody tr", { hasText: "total" }).waitFor();
-  expect(await drawer.locator("#drawer-cost tbody tr").count()).toBe(2);
-
-  await drawer.getByRole("tab", { name: "Context" }).click();
-  await drawer.locator("#context-turns tbody tr").first().waitFor();
-  expect(await drawer.locator("#context-turns").textContent()).toContain("tool results");
+  // Usage: one row per turn, and the total; the context by kind.
+  await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();
+  expect(await drawer.locator("#context-turns tbody tr").count()).toBe(2);
+  expect(await drawer.locator(".legend").textContent()).toContain("tool results");
   expect(await drawer.getByText("Back to the session").count()).toBe(0);
 
   await drawer.getByRole("tab", { name: "Inspector" }).click();
   await drawer.locator("#requests tbody tr").nth(1).waitFor();
   await drawer.locator("#requests tbody tr").nth(1).getByRole("link").click();
   await drawer.locator("#parts tbody tr").first().waitFor();
-  expect(await drawer.locator("#parts").textContent()).toContain("tool_result");
+  expect(await drawer.locator("#parts").textContent()).toContain("tool result");
   await drawer.getByRole("link", { name: "All requests" }).click();
   await drawer.locator("#requests").waitFor();
 

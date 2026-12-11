@@ -12,7 +12,7 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
-import { count, describeCommand, redirectsOutput } from "../format.ts";
+import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 
@@ -50,7 +50,7 @@ export function ChangeDiff({ name, args, previous }: { name: string; args: unkno
   const why =
     previous === undefined
       ? "What the file held before is not known; the content written:"
-      : `The file held ${previous.chars !== undefined ? `${count(previous.chars)} characters` : `${count(previous.bytes ?? 0)} bytes`}, too large to compare; the content written:`;
+      : `The file held ${approxTokens(previous.chars ?? previous.bytes ?? 0)}, too large to compare; the content written:`;
   return (
     <>
       <p class="note">{why}</p>
@@ -130,6 +130,15 @@ function subject(name: string, args: Args): string | undefined {
   }
 }
 
+/**
+ * A finished call in a few words, as its card's line reads: "Read notes.txt",
+ * "Ran bun test". The Inspector says with it what a reply asked for.
+ */
+export function callLine(name: string, args: unknown): string {
+  const about = subject(name, (typeof args === "object" && args !== null ? args : {}) as Args);
+  return about ? `${verb(name, undefined, true)} ${about}` : verb(name, undefined, true);
+}
+
 /** The tool's own part of the card, between its heading and its full output. */
 function Body({ name, args, previous, result }: { name: string; args: Args; previous?: PreviousContent; result?: ToolResult }) {
   switch (name) {
@@ -190,7 +199,7 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
 export function FullOutput({ result }: { result: ToolResult }) {
   return (
     <details class={`result${result.isError ? " failed" : ""}`}>
-      <summary>{`${result.name} result${result.isError ? " (error)" : ""}: ${count(result.text.length)} characters`}</summary>
+      <summary>{`${result.name} result${result.isError ? " (error)" : ""}: ${approxTokens(result.text.length)}`}</summary>
       <pre>{result.text}</pre>
     </details>
   );

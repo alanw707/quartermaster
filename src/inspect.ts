@@ -23,7 +23,33 @@ export type RequestSummary = {
   failed: boolean;
   /** It resent the request before it, which had failed. */
   retry: boolean;
+  /**
+   * What the response reported, in tokens: `sent` is the whole input (input + cached-read +
+   * cache-write), of which `cached` was read from cache and `written` written to it. Null when
+   * nothing answered the request or the response carried no usage.
+   */
+  tokens: { sent: number; cached: number; written: number; output: number } | null;
+  /** Why the reply stopped, as the provider said: `toolUse`, `stop`, `length`, `error`, `aborted`; null when nothing answered. */
+  stop: string | null;
+  /** The tools the reply called, in order, their long text arguments cut short. */
+  calls: RequestCall[];
+  /** From the request to its reply, in milliseconds; null when either time is missing. */
+  ms: number | null;
+  /** It read fewer tokens from cache than the answered request before it, which read some: the cache broke here. */
+  cacheMiss: boolean;
 };
+
+/** A tool call a reply made, as the record has it, text arguments longer than `CALL_TEXT` cut. */
+export type RequestCall = { name: string; arguments: unknown };
+const CALL_TEXT = 300;
+
+/** A value with every string longer than `CALL_TEXT` cut, so a call's arguments stay small. */
+function shortened(value: unknown): unknown {
+  if (typeof value === "string") return value.length > CALL_TEXT ? `${value.slice(0, CALL_TEXT)}…` : value;
+  if (Array.isArray(value)) return value.map(shortened);
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, shortened(inner)]));
+  return value;
+}
 
 /** Where each request sits in the record, and what followed it. */
 type Placement = {
@@ -34,6 +60,8 @@ type Placement = {
   retry: boolean;
   /** The assistant message that answered it, if any. */
   response: Record<string, any> | undefined;
+  /** When that message was recorded. */
+  responseTime: string | undefined;
 };
 
 /**
@@ -53,7 +81,7 @@ function placements(events: SessionEvent[]): Placement[] {
       turn = Number(event.turn) + 1;
       current = undefined;
     } else if (event.type === "request") {
-      current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined };
+      current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined, responseTime: undefined };
       placed.push(current);
     } else if (event.type === "request_failed") {
       failed.add(Number(event.request));
@@ -61,6 +89,7 @@ function placements(events: SessionEvent[]): Placement[] {
       retried.add(Number(event.request));
     } else if (event.type === "assistant_message" && current && !current.response) {
       current.response = event.message as Record<string, any>;
+      current.responseTime = event.time;
     }
   }
   for (const p of placed) {
@@ -71,17 +100,78 @@ function placements(events: SessionEvent[]): Placement[] {
   return placed;
 }
 
-const summaryOf = (p: Placement): RequestSummary => ({
-  index: p.index,
-  turn: p.turn,
-  byteLength: typeof p.event.byteLength === "number" ? p.event.byteLength : null,
-  failed: p.failed,
-  retry: p.retry,
-});
+/** A request's reported tokens, or null when nothing answered it or its response carried no usage. */
+function reportedTokens(p: Placement): RequestSummary["tokens"] {
+  if (!p.response?.usage) return null;
+  const t = tokensOf(p.response.usage);
+  const sent = t.input + t.cacheRead + t.cacheWrite;
+  if (sent === 0 && t.output === 0) return null;
+  return { sent, cached: t.cacheRead, written: t.cacheWrite, output: t.output };
+}
+
+function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSummary {
+  const tokens = reportedTokens(p);
+  const content: unknown[] = Array.isArray(p.response?.content) ? p.response!.content : [];
+  const calls = content.flatMap((part: any) => (part?.type === "toolCall" && typeof part.name === "string" ? [{ name: part.name, arguments: shortened(part.arguments) }] : []));
+  const sentAt = Date.parse(p.event.time);
+  const answeredAt = p.responseTime ? Date.parse(p.responseTime) : NaN;
+  return {
+    index: p.index,
+    turn: p.turn,
+    byteLength: typeof p.event.byteLength === "number" ? p.event.byteLength : null,
+    failed: p.failed,
+    retry: p.retry,
+    tokens,
+    stop: typeof p.response?.stopReason === "string" ? p.response.stopReason : null,
+    calls,
+    ms: Number.isFinite(sentAt) && Number.isFinite(answeredAt) ? Math.max(0, answeredAt - sentAt) : null,
+    cacheMiss: tokens !== null && before !== null && before.cached > 0 && tokens.cached < before.cached,
+  };
+}
+
+/** The summaries of placed requests, each told whether the cache broke against the answered request before it. */
+function summarise(placed: Placement[]): RequestSummary[] {
+  let before: RequestSummary["tokens"] = null;
+  return placed.map((p) => {
+    const summary = summaryOf(p, before);
+    if (summary.tokens !== null && !summary.failed) before = summary.tokens;
+    return summary;
+  });
+}
 
 /** Every request the session sent, in order. */
 export function listRequests(events: SessionEvent[]): RequestSummary[] {
-  return placements(events).map(summaryOf);
+  return summarise(placements(events));
+}
+
+/** A turn as the request list heads it: the developer's message that started it. */
+export type TurnHead = { turn: number; message: string | null };
+const HEAD_CHARACTERS = 160;
+
+/**
+ * Each turn's opening message, by the same turn numbering as the requests: the
+ * first message the developer sent in it (not an extension's or a note), on one line.
+ */
+export function turnHeads(events: SessionEvent[]): TurnHead[] {
+  const heads: TurnHead[] = [];
+  let turn = 1;
+  for (const event of events) {
+    if (event.type === "turn_usage") {
+      turn = Number(event.turn) + 1;
+      continue;
+    }
+    if (event.type !== "user_message" || event.by !== undefined || heads.some((h) => h.turn === turn)) continue;
+    const content = (event.message as { content?: unknown } | undefined)?.content;
+    const text =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((block: any) => (block?.type === "text" && typeof block.text === "string" ? block.text : "")).join(" ")
+          : "";
+    const line = text.replace(/\s+/g, " ").trim();
+    heads.push({ turn, message: line === "" ? null : line.length > HEAD_CHARACTERS ? `${line.slice(0, HEAD_CHARACTERS)}…` : line });
+  }
+  return heads;
 }
 
 // ------------------------------------------------------------------ parts
@@ -232,6 +322,8 @@ export type SplitPart = Part & {
   partlyCached: boolean;
   /** Of `estimatedTokens`, how many were read from cache: all of a cached part, some of a partly cached one, else 0. An estimate. */
   cachedTokens: number;
+  /** The tool calls a model reply made, or the one a tool result answers, from the record; absent when none or unknown. */
+  calls?: RequestCall[];
 };
 
 /**
@@ -409,7 +501,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   const all = placements(events);
   const place = all.find((p) => p.index === index);
   if (!place) return undefined;
-  const summary = summaryOf(place);
+  const summary = summarise(all).find((s) => s.index === index)!;
   const analysis = analyse(events, place);
   if (!analysis.ok) {
     const { ok: _, ...why } = analysis;
@@ -441,11 +533,39 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     });
     return typed.length > 0 ? typed.join("\n") : undefined;
   };
+  // The tool calls a part made (a reply's) or answers (a result's), from the record's `tool_call` events.
+  const callById = (id: unknown): RequestCall | undefined => {
+    const call = events.find((e) => e.type === "tool_call" && e.toolCallId === id);
+    if (!call) return undefined;
+    const via = typeof call.inner === "string";
+    return { name: via ? (call.inner as string) : String(call.name), arguments: shortened(via ? (call.arguments as { arguments?: unknown } | undefined)?.arguments : call.arguments) };
+  };
+  const callsOf = (item: number | undefined) => {
+    if (!checked.ok || item === undefined) return undefined;
+    const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
+    const calls = seqs.flatMap((seq): RequestCall[] => {
+      const event = events.find((e) => e.seq === seq);
+      if (event?.type === "tool_result") {
+        const call = callById((event.message as { toolCallId?: unknown } | undefined)?.toolCallId);
+        return call ? [call] : [];
+      }
+      if (event?.type === "assistant_message") {
+        const content = (event.message as { content?: unknown } | undefined)?.content;
+        return (Array.isArray(content) ? content : []).flatMap((part: any) => {
+          const call = part?.type === "toolCall" ? callById(part.id) : undefined;
+          return call ? [call] : [];
+        });
+      }
+      return [];
+    });
+    return calls.length > 0 ? calls : undefined;
+  };
   const parts: SplitPart[] = analysis.parts.map(({ item, ...part }) => {
     const old = previous[part.position];
     const source = sourceOf(item);
     const typed = typedOf(item);
-    return { ...part, ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
+    const calls = callsOf(item);
+    return { ...part, ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), ...(calls ? { calls } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
   const rebuildCheck = checked.ok
     ? { ok: true, statement: rebuiltStatement(index, checked.messages.length) }

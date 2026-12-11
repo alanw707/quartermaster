@@ -251,8 +251,11 @@ test("the Exchange and the Inspector label each message's source: an extension, 
   expect(await page.locator('#exchange .item.user[data-source="extension"] .who').first().textContent()).toBe("watcher (extension, next turn)");
 
   // The Inspector: the developer's own words are "you"; the changed part shows what was typed.
+  // Older turns start folded; open them all.
+  await page.locator("#requests details.turn").first().waitFor({ state: "attached" });
+  await page.locator("#requests details.turn").evaluateAll((all: any[]) => all.forEach((turn) => (turn.open = true)));
   await page.locator("#requests tbody tr").first().getByRole("link").click();
-  const userParts = page.locator("#parts tbody tr", { hasText: "user_message" });
+  const userParts = page.locator("#parts tbody tr", { hasText: "user message" });
   await userParts.first().waitFor();
   expect(await userParts.nth(0).locator(".source").textContent()).toBe(" (watcher (extension, next turn))");
   expect(await userParts.nth(1).locator(".source").textContent()).toBe(" (you (changed by watcher))");
@@ -278,8 +281,11 @@ test("a session started from a Handoff labels its first message as the Handoff, 
   await page.locator("#exchange").waitFor();
   const handoff = page.locator('#exchange .item.user[data-source="handoff"]');
   expect(await handoff.locator(".who").textContent()).toBe(`Handoff (from session ${first.slice(0, 8)})`);
+  // Older turns start folded; open them all.
+  await page.locator("#requests details.turn").first().waitFor({ state: "attached" });
+  await page.locator("#requests details.turn").evaluateAll((all: any[]) => all.forEach((turn) => (turn.open = true)));
   await page.locator("#requests tbody tr").first().getByRole("link").click();
-  await page.locator("#parts tbody tr", { hasText: "user_message" }).locator(".source", { hasText: "Handoff (from session" }).waitFor();
+  await page.locator("#parts tbody tr", { hasText: "user message" }).locator(".source", { hasText: "Handoff (from session" }).waitFor();
 
   await page.goto("about:blank");
   await page.goto(core.open);

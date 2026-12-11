@@ -10,10 +10,10 @@ import { go } from "../state/route.ts";
 import { Link, Notes, SessionLink, StartFacts, Table, useLoad } from "../components/common.tsx";
 import { ExchangeList } from "../components/exchange.tsx";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
-import { RequestsSection, requestsPath } from "./inspector.tsx";
+import { RequestsSection, requestsPath, type RequestList } from "./inspector.tsx";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 
-type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: any[] };
+type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: RequestList };
 
 async function load(id: string): Promise<Loaded> {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
@@ -25,7 +25,7 @@ async function load(id: string): Promise<Loaded> {
     api(`${base}/handoff`).then(async ({ handoff }) =>
       !handoff ? null : handoff.startedSessionId ? { started: handoff } : { ready: await readyHandoff(handoff) },
     ),
-    api(requestsPath(id)).then((read) => read.requests),
+    api(requestsPath(id)) as Promise<RequestList>,
   ]);
   return { body, cost, chain, handoff, requests };
 }
@@ -60,9 +60,9 @@ export function SessionView({ id }: { id: string }) {
       {/* Beside the chain: the session's Handoff, with a start when none has started from it. */}
       {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
       <p>
-        <Link action={() => go({ view: "context", id: s.id })}>Context usage</Link>
+        <Link action={() => go({ view: "context", id: s.id })}>Usage</Link>
       </p>
-      <RequestsSection id={s.id} requests={requests} />
+      <RequestsSection id={s.id} list={requests} />
       <h3>Exchange</h3>
       <div id="exchange">
         <ExchangeList items={body.exchange} />

@@ -103,6 +103,11 @@ function defaultTable(events: readonly SessionEvent[]): PriceTable | undefined {
  * loaded as the meter loads it unless given. Null: no table, so the limit
  * comes from the record alone.
  */
+/** The session's context limit as the report states it: the provider's, a model switch's, or the price table's. */
+export function contextLimitOf(events: SessionEvent[], table: PriceTable | null | undefined = defaultTable(events)): ContextReport["limit"] {
+  return contextLimit(events, table);
+}
+
 export function contextReport(events: SessionEvent[], table: PriceTable | null | undefined = defaultTable(events)): ContextReport {
   const limit = contextLimit(events, table);
   const requests = listRequests(events);

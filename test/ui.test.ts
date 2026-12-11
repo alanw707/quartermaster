@@ -127,12 +127,13 @@ test("the inspector opens on a request from the session's request list, with its
   const parts = page.locator("#parts tbody tr");
   await parts.first().waitFor();
   expect(await parts.count()).toBe(5);
-  expect(await page.locator("#parts").textContent()).toContain("tool_result");
+  expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
+  expect(await page.locator("#parts").textContent()).toContain("model reply → Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("estimated");
   expect(await page.locator("#cache").textContent()).toContain("900");
   expect(await page.locator("#usage").textContent()).toContain("1,100");
 
-  await parts.filter({ hasText: "tool_result" }).getByRole("link").click();
+  await parts.filter({ hasText: "tool result" }).getByRole("link").click();
   await page.locator("#part").getByText("second line").waitFor();
 
   await page.getByRole("link", { name: "raw bytes" }).click();
@@ -152,13 +153,13 @@ test("the inspector's system-prompt part names its prompt file and each instruct
   await page.locator("#requests tbody tr").first().getByRole("link").click();
   const parts = page.locator("#parts tbody tr");
 
-  await parts.filter({ hasText: "system_prompt" }).getByRole("link").click();
+  await parts.filter({ hasText: "system prompt" }).getByRole("link").click();
   await page.locator("#part").getByText("Use tabs.").waitFor();
   const sources = await page.locator("#sources").textContent();
   expect(sources).toContain("SYSTEM.md: builtin");
   expect(sources).toContain(`instructions: ${join(box.work, "AGENTS.md")}`);
 
-  await parts.filter({ hasText: "tool_definitions" }).getByRole("link").click();
+  await parts.filter({ hasText: "tool definitions" }).getByRole("link").click();
   await page.locator("#part").getByText("Read a file, as the user put it.").waitFor();
   expect(await page.locator("#sources").textContent()).toContain(`tools/read.md: ${join(box.home, "prompts", "tools", "read.md")}`);
 });
@@ -181,8 +182,8 @@ test("the inspector shows a part the cache ended inside as partly cached, with i
   const row = page.locator("#parts tbody tr").nth(2);
   await row.waitFor();
   const cached = message.cachedTokens.toLocaleString("en-US");
-  expect(await row.textContent()).toContain(`partly cached (about ${cached})`);
-  expect(await page.locator("#cache").textContent()).toContain(`ends inside part 2 (user_message), about ${cached} of its`);
+  expect(await row.textContent()).toContain(`partly, ≈ ${cached}`);
+  expect(await page.locator("#cache").textContent()).toContain(`ends inside part 2 (user message), about ${cached} of its`);
 });
 
 test("a session started from the form streams its reply and shows the turn's usage, and shows as running in the list", async () => {
@@ -289,18 +290,19 @@ test("a past session's context usage report: per-turn table and bars by category
   await page.goto(core.open);
   await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
 
-  await page.getByRole("link", { name: "Context usage" }).click();
+  await page.getByRole("link", { name: "Usage", exact: true }).click();
 
   const turn = page.locator("#context-turns tbody tr").first();
   await turn.waitFor();
-  // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000.
-  expect(await turn.textContent()).toContain("2,000");
-  expect(await turn.textContent()).toContain("1.0%");
-  expect(await page.locator("#context-turns").textContent()).toContain("tool results");
+  // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000; the exact figure on hover.
+  expect(await turn.textContent()).toContain("2k · 1.0%");
+  expect(await turn.locator(".context").getAttribute("title")).toContain("2,000 tokens sent by request 2");
+  expect(await turn.textContent()).toContain("read the notes");
+  expect(await page.locator(".legend").textContent()).toContain("tool results");
   expect(await page.locator(".context-bar").count()).toBe(1);
   expect(await page.locator("#largest-parts tbody tr").count()).toBe(5);
   expect(await page.locator("#largest-parts").textContent()).toContain("first line");
-  expect(await page.getByRole("note").first().textContent()).toContain("estimated");
+  expect(await page.locator(".key").textContent()).toContain("estimated");
 }, 30_000);
 
 test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {

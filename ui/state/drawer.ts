@@ -1,14 +1,13 @@
 /**
  * The drawer beside the conversation: whether it is open, and which of its
- * tabs (Cost, Context, Inspector, Handoff, Proposals) it shows. It shows the current
+ * tabs (Usage, Inspector, Handoff, Proposals) it shows. It shows the current
  * session (`currentSessionId` in route.ts). Kept in the page's local storage,
  * so it stays as the developer left it.
  */
 import { effect, signal } from "@preact/signals";
 
 export const DRAWER_TABS = [
-  ["cost", "Cost"],
-  ["context", "Context"],
+  ["usage", "Usage"],
   ["inspector", "Inspector"],
   ["handoff", "Handoff"],
   // Across sessions, not of the current one (ticket 10): shown with no session open too.
@@ -36,7 +35,7 @@ function store(key: string, value: string): void {
 const savedTab = stored("qm.drawer.tab");
 
 export const drawerOpen = signal(stored("qm.drawer.open") === "true");
-export const drawerTab = signal<DrawerTab>(DRAWER_TABS.some(([key]) => key === savedTab) ? (savedTab as DrawerTab) : "cost");
+export const drawerTab = signal<DrawerTab>(DRAWER_TABS.some(([key]) => key === savedTab) ? (savedTab as DrawerTab) : "usage");
 
 effect(() => store("qm.drawer.open", String(drawerOpen.value)));
 effect(() => store("qm.drawer.tab", drawerTab.value));
