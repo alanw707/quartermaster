@@ -1,7 +1,8 @@
 /**
- * A tool call as a card (ticket 09): collapsible, headed by the tool and what
- * it worked on, with what matters for that tool inside and its full output a
- * click away.
+ * A tool call as a card (ticket 09): one quiet line, the tool, what it worked
+ * on and how it went, opened with a click to show what matters for that tool
+ * and its full output. A call that failed opens itself; a command still running
+ * shows its latest few lines under the line (milestone six).
  *
  * - `edit`: the file and a line diff of the text replaced.
  * - `write`: the file and a line diff against what it held before (all added
@@ -10,7 +11,7 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
-import { count } from "../format.ts";
+import { count, redirectsOutput } from "../format.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 
@@ -25,8 +26,10 @@ type Args = Record<string, unknown>;
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 const argsOf = (args: unknown): Args => (typeof args === "object" && args !== null ? (args as Args) : {});
 
-/** Lines of a shell's output shown in its card before the full output. */
+/** Lines of a shell's output shown in its opened card before the full output. */
 const OUTPUT_LINES = 20;
+/** Lines of a running command's latest output shown under its card's line. */
+const LIVE_LINES = 3;
 
 /** A shell result's text, split into its exit code and the output after it (src/tools/shell.ts writes "Exit code: N" first). */
 export function shellOutput(text: string): { exitCode?: number; output: string } {
@@ -81,8 +84,10 @@ function subject(name: string, args: Args): string | undefined {
     case "ls":
       return str(args.path) || ".";
     case "tasks": {
+      // How far along the list is, and what is being worked on.
       const tasks = tasksOf(args);
-      return tasks ? progress(tasks) : undefined;
+      const current = tasks?.find((task) => task.status === "in_progress");
+      return tasks ? `${progress(tasks)}${current ? ` · ${current.content}` : ""}` : undefined;
     }
     default:
       return undefined;
@@ -90,7 +95,7 @@ function subject(name: string, args: Args): string | undefined {
 }
 
 /** The tool's own part of the card, between its heading and its full output. */
-function Body({ name, args, previous, result, live }: { name: string; args: Args; previous?: PreviousContent; result?: ToolResult; live?: string }) {
+function Body({ name, args, previous, result }: { name: string; args: Args; previous?: PreviousContent; result?: ToolResult }) {
   switch (name) {
     case "write":
     case "edit":
@@ -100,13 +105,9 @@ function Body({ name, args, previous, result, live }: { name: string; args: Args
       // Windows programs end lines with CRLF.
       const lines = output?.split(/\r?\n/) ?? [];
       if (lines.at(-1) === "") lines.pop();
-      // Still running: the end of what it has printed so far, where the newest lines are.
-      const latest = result ? [] : (live ?? "").split(/\r?\n/);
-      if (latest.at(-1) === "") latest.pop();
       return (
         <>
           <pre class="command">{str(args.command) ?? ""}</pre>
-          {latest.length > 0 && <pre class="output live">{latest.slice(-OUTPUT_LINES).join("\n")}</pre>}
           {output !== undefined && (
             <pre class="output">
               {lines.slice(0, OUTPUT_LINES).join("\n")}
@@ -158,22 +159,40 @@ export function FullOutput({ result }: { result: ToolResult }) {
   );
 }
 
+/** A running command's latest lines, in a box that does not grow; or why there are none yet. */
+function LiveTail({ command, live }: { command: string; live?: string }) {
+  const lines = (live ?? "").split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length > 0) return <pre class="output live">{lines.slice(-LIVE_LINES).join("\n")}</pre>;
+  return <p class="live-note">{redirectsOutput(command) ? "Its output goes to a file, so nothing shows until it ends." : "Nothing printed yet."}</p>;
+}
+
 /** `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately. */
 export function ToolCard({ name, args, previous, result, running = false, live }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean; live?: string }) {
   const a = argsOf(args);
   const about = subject(name, a);
   const state = status(name, a, previous, result, running);
   const failed = result?.isError || (name === "shell" && result && (shellOutput(result.text).exitCode ?? 0) !== 0);
+  // A command with no result that is running, or has printed something, shows its latest lines.
+  const tail = name === "shell" && !result && (running || live !== undefined);
   return (
-    <details class={`item tool card${failed ? " failed" : ""}`} data-tool={name} open>
-      <summary>
-        <span class="tool-name">{name}</span>
-        {about !== undefined && <code class="subject">{about}</code>}
-        {state && <span class="status">{state}</span>}
-      </summary>
-      <Body name={name} args={a} previous={previous} result={result} live={live} />
-      {result && <FullOutput result={result} />}
-    </details>
+    <div class={`item tool card${failed ? " failed" : ""}`} data-tool={name}>
+      {/* Closed: one line. A failed call opens itself; once open or closed by a click, it stays so. */}
+      <details open={Boolean(failed)}>
+        <summary>
+          <span class="tool-name">{name}</span>
+          {about !== undefined && (
+            <code class="subject" title={about}>
+              {about}
+            </code>
+          )}
+          {state && <span class="status">{state}</span>}
+        </summary>
+        <Body name={name} args={a} previous={previous} result={result} />
+        {result && <FullOutput result={result} />}
+      </details>
+      {tail && <LiveTail command={str(a.command) ?? ""} live={live} />}
+    </div>
   );
 }
 

@@ -135,6 +135,25 @@ test("a running command's card shows what it has printed so far, and its result 
   expect(await card.locator("pre.output").first().textContent()).toContain("second line");
 });
 
+test("a running command that sends its output to a file says so, since it shows nothing until it ends", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  const card = page.locator("#live .card[data-tool='shell']");
+
+  fake.script({ chunks: [], toolUse: { id: "toolu_quiet", name: "shell", input: { command: "'hidden' *> quiet.log; Start-Sleep 3" } } }, { chunks: ["Done."] });
+  await page.getByLabel("Message").fill("go");
+  await page.getByLabel("Message").press("Enter");
+
+  await card.locator(".live-note", { hasText: "Its output goes to a file" }).waitFor();
+  expect(await card.locator("> details").getAttribute("open")).toBeNull();
+  await page.locator("#live").getByText("Done.").waitFor();
+  expect(await card.locator(".live-note").count()).toBe(0);
+});
+
 test("a permission answer pressed twice is sent once: the call is allowed and nothing is reported as wrong", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
