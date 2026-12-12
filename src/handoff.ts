@@ -15,6 +15,7 @@ import { loadSettings, type ThinkingSetting } from "./settings.ts";
 import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
+import { carried, workflowHandoffSection, type CarriedWorkflow } from "./workflows/state.ts";
 
 /**
  * Handoffs (ADR-0002, amended 2026-12-08): the core operations both clients
@@ -85,6 +86,11 @@ export type Handoff = {
   cwd: string;
   permissionLevel: PermissionLevel;
   toolOutputCap?: number;
+  /**
+   * The workflow running when the session ended (milestone thirteen, ticket 05): its stage and any gate
+   * pending. A session started from the Handoff goes on with it, whatever the text says.
+   */
+  workflow?: CarriedWorkflow;
 };
 
 /**
@@ -161,7 +167,10 @@ export function buildHandoffByRules(session: Session): Handoff {
  */
 function endWithHandoff(session: Session, text: string, drafted: Drafted): Handoff {
   const { handoff, handoffRules } = session.handoffPrompts;
-  session.record.append("handoff", { text, drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
+  // A running workflow is carried (ticket 05): its state recorded beside the text, and a section added to the text.
+  const workflow = carried(session.workflowNow);
+  const carriedText = workflow ? `${text}\n\n${workflowHandoffSection(workflow)}` : text;
+  session.record.append("handoff", { text: carriedText, ...(workflow ? { workflow } : {}), drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
   session.end("handoff");
   return handoffOf(readEvents(session.record.path))!;
 }
@@ -277,6 +286,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
     cwd: String(start.cwd),
     permissionLevel,
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
+    ...(handoff.workflow && typeof handoff.workflow === "object" ? { workflow: handoff.workflow as CarriedWorkflow } : {}),
   };
 }
 
@@ -422,6 +432,7 @@ export async function startFromHandoff(
         sessionId: handoff.sessionId,
         text,
         ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
+        ...(handoff.workflow ? { workflow: handoff.workflow } : {}),
       },
     });
   });
