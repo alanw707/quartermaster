@@ -1,6 +1,6 @@
 # Spec: milestone 7B, Token efficiency across a whole task
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–06 not started.
+Status: implemented and evaluated locally on 2026-12-12. See report.md for 96 live trials and the recommendation. The default interface is unchanged. Stored output search is opt-in and scoped to the current session. The one-turn suite cannot measure Handoff chains.
 
 Labels: ready-for-agent
 

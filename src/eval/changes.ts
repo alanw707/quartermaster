@@ -94,14 +94,14 @@ export const CHANGES: readonly Change[] = [
     id: "interface-short",
     title: "Tool interface: short",
     set: { "tools.interface": "short" },
-    noReplay: "it changes the tool definitions every request carries (5,030 characters against the default's 5,681): live runs only",
+    noReplay: "the tool definitions depend on the session. The live comparison measures their size from each session record",
     evidence: "none",
   },
   {
     id: "interface-file",
     title: "Tool interface: file",
     set: { "tools.interface": "file" },
-    noReplay: "it changes the tool definitions every request carries (5,476 characters against the default's 5,681): live runs only",
+    noReplay: "the tool definitions depend on the session. The live comparison measures their size from each session record",
     evidence: "none",
   },
   {
