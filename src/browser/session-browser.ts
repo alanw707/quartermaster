@@ -8,7 +8,7 @@ import { runningIn } from "../running-mark.ts";
 import { originAllowed } from "./origins.ts";
 
 /**
- * A session's own browser (milestone fourteen, ticket 01; ADR-0028): the installed Edge, driven
+ * A session's own browser (milestone fourteen, ticket 01; ADR-0029): the installed Edge, driven
  * by Playwright, in a profile folder made for this session alone, so it never sees the
  * developer's own Edge profile, cookies or extensions.
  *

@@ -293,3 +293,50 @@ test("a skill is a command in the composer: offered with its argument hint, and 
   const last = fake.requests[0]!.json.messages.at(-1);
   expect(last.content.map((c: any) => c.text).join("")).toBe("Review src/app.ts for bugs.");
 }, 30_000);
+
+test("double submission and a late acknowledgement cannot duplicate a message or erase the next draft", async () => {
+  fake.script({ chunks: ["Answer", "."], holdLast: true });
+  const id = await openLive();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/messages", async route => {
+    const response = await route.fetch();
+    await pending;
+    await route.fulfill({ response });
+  });
+  const acknowledged = page.waitForResponse(r => r.url().endsWith("/messages"));
+  try {
+    await composer().fill("Start only once");
+    await composer().press("Enter");
+    await composer().press("Enter");
+    await composer().fill("My next draft");
+    await page.locator(".stop-turn").waitFor();
+  } finally {
+    release();
+  }
+  await acknowledged;
+  await page.locator(".stop-turn").click();
+  await page.getByRole("button", { name: "Send", exact: true }).waitFor();
+  expect(await composer().inputValue()).toBe("My next draft");
+  expect(asked.filter(line => line === "POST /api/sessions/" + id + "/messages")).toHaveLength(1);
+  expect(asked.filter(line => line.endsWith("/queue"))).toHaveLength(0);
+});
+
+test("narrow session controls stay separate and navigation returns focus on Escape", async () => {
+  await openLive();
+  for (const width of [720, 410]) {
+    await page.setViewportSize({ width, height: 760 });
+    const trigger = page.getByRole("button", { name: "Sessions and settings" });
+    await trigger.click();
+    await page.locator("#sidebar").waitFor();
+    await page.keyboard.press("Escape");
+    expect(await trigger.evaluate((el: any) => el.ownerDocument.activeElement === el)).toBe(true);
+    const obscured = await page.locator("#composer button:visible, #view header button:visible").evaluateAll(nodes =>
+      nodes.filter((node: any) => {
+        const r = node.getBoundingClientRect();
+        return !node.contains(node.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map(n => n.textContent));
+    expect(obscured).toEqual([]);
+    await composer().fill("Still usable");
+  }
+});

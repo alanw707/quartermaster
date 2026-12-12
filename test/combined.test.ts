@@ -278,3 +278,14 @@ test("discard removes the worker's worktree and its branch, changes and all", as
   expect(view.workers[0]!.files).toEqual([]);
   expect(view.conflicts).toEqual([]);
 });
+
+test("accept respects the chief checkout's line endings, and still rejects an overlapping edit", () => {
+  for (const [chief, worker] of [["\n", "\r\n"], ["\r\n", "\n"]] as const) {
+    const path = "app.txt";
+    const files = [{ path, base: Buffer.from("one" + worker), theirs: Buffer.from("changed\n") }];
+    writeFileSync(join(work, path), "one" + chief);
+    expect(planAccept(files, work).files[0]).toMatchObject({ result: "applied", content: "changed" + chief });
+    writeFileSync(join(work, path), "developer edit" + chief);
+    expect(planAccept(files, work).files[0]!.result).toBe("conflict");
+  }
+});

@@ -6,4 +6,4 @@
 
 **Covers stories:** 1
 
-**Status:** done (2026-12-12): `SessionBrowser` in `src/browser/session-browser.ts`, closed from `Session.end`; ADR-0028; `test/session-browser.test.ts`.
+**Status:** done (2026-12-12): `SessionBrowser` in `src/browser/session-browser.ts`, closed from `Session.end`; ADR-0029; `test/session-browser.test.ts`.

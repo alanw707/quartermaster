@@ -887,6 +887,7 @@ export class LiveSessions {
     const relayed = Promise.withResolvers<void>();
     const started = await startFromHandoff(handoff, {
       ...choices,
+      onWorker: (worker) => relay?.onWorker(worker),
       onEvent: (event) => {
         if (relay) relay.onEvent(event);
         else early.push(event);
@@ -925,6 +926,7 @@ export class LiveSessions {
     let relay: Hooks | undefined;
     const relayed = Promise.withResolvers<void>();
     const session = await continueSession(id, {
+      onWorker: (worker) => relay?.onWorker(worker),
       onEvent: (event) => relay?.onEvent(event),
       readAnswer: (signal) => relay!.readAnswer(signal),
       startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),

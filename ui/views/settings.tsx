@@ -220,6 +220,7 @@ function Row({ row, cwd, onSaved }: { row: SettingRow; cwd: string; onSaved: (vi
     <tr data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
       <td>
         <code>{row.key}</code>
+        {row.key === "contextPolicy" && <p class="muted">Full uses only the output limit. Balanced uses configured previews. Maximum adds local summaries and reversible masking by default. Applies to new sessions.</p>}
       </td>
       <td class="value">{shown(row.value)}</td>
       <td>

@@ -367,6 +367,7 @@ function refuseSecondStart(sessionId: string): void {
 export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
+  onWorker?: SessionOptions["onWorker"];
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
@@ -425,6 +426,7 @@ export async function startFromHandoff(
       extensions,
       permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
       onEvent: options.onEvent,
+      ...(options.onWorker ? { onWorker: options.onWorker } : {}),
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
       ...(options.startTurn ? { startTurn: options.startTurn } : {}),
       ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),

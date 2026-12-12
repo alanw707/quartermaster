@@ -7,7 +7,7 @@ import { originAllowed, originOf } from "./origins.ts";
 import { fillPlainText, type ConsoleEntry, type SessionBrowser } from "./session-browser.ts";
 
 /**
- * `browser` (milestone fourteen, ticket 02; ADR-0028): the model's view of the app it builds, in the
+ * `browser` (milestone fourteen, ticket 02; ADR-0029): the model's view of the app it builds, in the
  * session's own Edge (session-browser.ts). A Resident Tool, sent in full after the built-ins and
  * before `delegate`, in a session whose config approves origins or has a visual check.
  *
@@ -207,6 +207,6 @@ function text(body: string, cap: number, fields: BrowserActionFields) {
  * Whether a new session gets the `browser` tool: its config names `browser.origins`, or a check is
  * `kind: "visual"` (ticket 04). A continued session has it only if its recorded tool set does (ADR-0006).
  */
-export function browserWanted(settings: { browser: { origins: readonly string[] | null }; checks: { list: readonly object[] } }): boolean {
-  return settings.browser.origins !== null || settings.checks.list.some((check) => (check as { kind?: unknown }).kind === "visual");
+export function browserWanted(settings: { browser: { origins: readonly string[] | null }; checks: { list: readonly import("../checks/config.ts").CheckConfig[] } }): boolean {
+  return settings.browser.origins !== null || settings.checks.list.some((check) => check.visual !== undefined);
 }

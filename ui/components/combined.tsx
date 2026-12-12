@@ -278,7 +278,7 @@ function AcceptPreview({ id, callId, plan, cancel, done }: { id: string; callId:
     setProblem(undefined);
     try {
       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
-      const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run." : "";
+      const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. To verify the combined files, run qm verify " + id + "." : "";
       done(`Job ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
     } catch (error) {
       setProblem(messageOf(error));

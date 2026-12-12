@@ -175,6 +175,23 @@ function chiefPath(chiefCwd: string, top: string, path: string): string {
   return relative(chiefCwd, join(top, path)).replaceAll("\\", "/");
 }
 
+
+/** A fresh Git worktree may use CRLF while the unchanged chief file uses LF,
+ * or the reverse. Match only a pure checkout conversion, preserving every
+ * other difference for the normal three-way merge and stale plan guard. */
+function matchCheckout(file: WorkerFile, current: Uint8Array | null): WorkerFile {
+  if (!current || !file.base || !file.theirs || !storable(file.base) || !storable(file.theirs) || !storable(current)) return file;
+  const text = (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8");
+  const base = text(file.base);
+  const now = text(current);
+  if (base === now || base.replaceAll("\r\n", "\n") !== now.replaceAll("\r\n", "\n")) return file;
+  const ending = (s: string) => s.includes("\r\n") ? (/(?<!\r)\n/.test(s) ? null : "\r\n") : "\n";
+  const eol = ending(now);
+  const next = text(file.theirs);
+  if (!eol || !ending(base) || !ending(next) || [base, now, next].some(s => s.includes("\uFFFD"))) return file;
+  return { path: file.path, base: current, theirs: Buffer.from(next.replace(/\r?\n/g, eol)) };
+}
+
 /**
  * Work out accepting a worker's changes into the chief's folder `chiefCwd`, writing nothing: for each file
  * the worker changed, its hunks (start head → the worker's file) applied onto the chief's file now. A file
@@ -191,7 +208,8 @@ export function planAccept(files: readonly WorkerFile[], chiefCwd: string): Acce
     return sha;
   };
   // A restore of the change "the worker's file → the base" turns the base into the worker's file.
-  const changes = files.map(
+  const read = readIn(chiefCwd);
+  const changes = files.map(f => matchCheckout(f, read(chiefPath(chiefCwd, top, f.path)))).map(
     (file, seq): ChangeToUndo => ({
       path: chiefPath(chiefCwd, top, file.path),
       before: keep(file.theirs),
@@ -203,7 +221,6 @@ export function planAccept(files: readonly WorkerFile[], chiefCwd: string): Acce
       seq,
     }),
   );
-  const read = readIn(chiefCwd);
   const plan = planRestore(changes, read, (sha) => blobs.get(sha));
   const shown = plan.files.map((file): AcceptFile => {
     if (file.result === "applied") {

@@ -1,5 +1,5 @@
 /**
- * Approved origins (milestone fourteen, ticket 02; ADR-0028): where the session's browser may go.
+ * Approved origins (milestone fourteen, ticket 02; ADR-0029): where the session's browser may go.
  * Pure. A pattern is `scheme://host[:port]`: the host exact or `*.example.com` (any subdomain), the
  * port a number, `*` for any, or left out for the scheme's default. `http://localhost:*` approves
  * every local port. Nothing else (no paths, no wildcard schemes).

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir } from "../src/browser/session-browser.ts";
 
 /**
- * A session's own browser (milestone fourteen, ticket 01; ADR-0028): the installed Edge through
+ * A session's own browser (milestone fourteen, ticket 01; ADR-0029): the installed Edge through
  * Playwright, started on first use, a fresh profile per session, closed with its profile deleted,
  * and a crash reported, then started again.
  */

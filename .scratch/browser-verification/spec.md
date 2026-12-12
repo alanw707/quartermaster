@@ -37,5 +37,5 @@ Remote browsers, mobile emulation beyond viewport size, recording videos.
 
 ## Further Notes
 
-- ADR-0028: the browser is isolated per session and limited to approved origins. Written in ticket 01.
+- ADR-0029: the browser is isolated per session and limited to approved origins. Written in ticket 01.
 - New GLOSSARY terms: Visual Check.

@@ -162,7 +162,7 @@ export type RunnerEvent =
   /** This session's turn ended at a request boundary because the developer chose to stop at a budget. */
   | { type: "budget_stopped"; text: string }
   | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string; tests?: FailingTests }[] }
-  /** What the session's browser did (milestone fourteen, ADR-0028), as recorded in `browser_action`: a tool call's action, or a navigation refused. */
+  /** What the session's browser did (milestone fourteen, ADR-0029), as recorded in `browser_action`: a tool call's action, or a navigation refused. */
   | ({ type: "browser_action" } & BrowserActionFields);
 
 /**

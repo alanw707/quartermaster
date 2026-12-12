@@ -287,3 +287,26 @@ test("reports combine under one heading per job, a job without a reply saying wh
     ]),
   ).toBe("## Job 1 of 2 (worker s1, anthropic/m)\n\nFound it.\n\n## Job 2 of 2 (no worker, anthropic/m)\n\n(The worker gave no reply.)\n\n(The worker could not start: no credentials)");
 });
+
+test("a chief enforces allowed worker models and reserves whole batches across calls", async () => {
+  writeFileSync(join(root, "home", "config.json"), JSON.stringify({
+    workers: { maxPerRun: 1, allowedModels: ["anthropic/claude-sonnet-4-5"] },
+  }));
+  const call = (id: string, jobs: object[]) => ({ chunks: [], toolUse: { id, name: "delegate", input: { jobs } } });
+  fake.script(
+    call("blocked", [{ brief: "no", model: "codex/gpt-6-luna" }]),
+    call("too_many", [{ brief: "one" }, { brief: "two" }]),
+    call("allowed", [{ brief: "SINGLE-JOB" }]),
+    { chunks: ["Done."], match: "SINGLE-JOB" },
+    call("again", [{ brief: "extra" }]),
+    { chunks: ["Finished."] },
+  );
+  const { s, events } = await chief();
+  await s.turn("verify worker limits");
+  s.end("user_exit");
+  expect(workers()).toHaveLength(1);
+  const results = events.filter(e => e.type === "tool_result");
+  expect(results.map(r => r.isError)).toEqual([true, true, false, true]);
+  expect(results[0]!.text).toContain("workers.allowedModels");
+  expect(results[3]!.text).toContain("workers.maxPerRun");
+});

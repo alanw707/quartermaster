@@ -390,3 +390,30 @@ test("bun-test: a final recap may repeat the exact failures, but cannot introduc
     expect(show("bun-test-fail-noisy", ["bun-test"], { text: recap(lines) }).rule).toBe("whole");
   }
 });
+
+test("context profiles record effective previews and preserve explicit settings and provider choice", async () => {
+  for (const config of [
+    { contextPolicy: "full", summarisers: ["bun-test"], masking: { on: true } },
+    { contextPolicy: "maximum" },
+    { contextPolicy: "maximum", summarisers: [], masking: { on: false } },
+  ]) {
+    const { fake, box, events } = await recordTestRun(config);
+    try {
+      const start = events.find(e => e.type === "session_start");
+      expect(start.contextPolicy).toBe(config.contextPolicy);
+      expect(start.provider).toBe("anthropic");
+      const preview = events.find(e => e.type === "tool_result").message.details.shown;
+      if (!config.masking) {
+        expect(start.masking).toBeDefined();
+        expect(preview.rule).toBe("bun-test");
+      } else {
+        expect(start.masking).toBeUndefined();
+        expect(start.previewRules).toEqual(config.contextPolicy === "full" ? ["cap"] : ["slice", "outline", "preview"]);
+        expect(preview.rule).toBe("whole");
+      }
+    } finally {
+      await fake.stop();
+      box.cleanup();
+    }
+  }
+}, 60000);

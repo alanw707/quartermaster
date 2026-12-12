@@ -103,6 +103,7 @@ export async function modelProblem(spec: ModelSpec, chief: ModelSpec): Promise<s
 
 /** The `delegate` tool for the chief `chief()` describes. */
 export function delegateTool(chief: () => Chief): UndescribedTool<typeof DELEGATE_PARAMETERS> {
+  let reserved = 0;
   return {
     name: DELEGATE,
     label: "Delegate",
@@ -112,11 +113,14 @@ export function delegateTool(chief: () => Chief): UndescribedTool<typeof DELEGAT
       const host = chief();
       // Every job's model is checked before any worker starts: one wrong name starts none.
       // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
+      const { maxPerRun, allowedModels } = host.settings.settings.workers;
       const specs: ResolvedModel[] = [];
       const problems: string[] = [];
       for (const [i, job] of jobs.entries()) {
         const parsed = job.model ? resolveModel(job.model, host.settings.settings.models) : host.model;
-        const problem = "problem" in parsed ? parsed.problem : await modelProblem(parsed, host.model);
+        const problem = "problem" in parsed ? parsed.problem :
+          allowedModels && !allowedModels.includes(parsed.provider + "/" + parsed.model)
+            ? "Model outside workers.allowedModels." : await modelProblem(parsed, host.model);
         if (problem) problems.push(`Job ${i + 1}: ${problem}`);
         else specs.push(parsed as ResolvedModel);
       }
@@ -124,6 +128,11 @@ export function delegateTool(chief: () => Chief): UndescribedTool<typeof DELEGAT
       // Resolved once for the call, so every worker of it is framed by the same text.
       const framing = resolvePrompt(WORKER_PROMPT, host.cwd);
       // One prompt at a time from this call's workers: the chief's client has one place to answer (ticket 03).
+      // Reserve the whole batch synchronously. Concurrent calls cannot share slots.
+      if (maxPerRun != null && reserved + jobs.length > maxPerRun) {
+        throw new Error("No worker was started. Worker limit for this run reached or exceeded (workers.maxPerRun).");
+      }
+      reserved += jobs.length;
       const gate = promptGate();
       const reports = await Promise.all(
         jobs.map((job, i) => runJob(host, { toolCallId, job, number: i + 1, of: jobs.length, spec: specs[i]!, framing, gate, ...(signal ? { signal } : {}) })),

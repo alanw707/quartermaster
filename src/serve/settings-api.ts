@@ -54,6 +54,8 @@ function inputOf(key: SettingKey): Input {
   switch (key) {
     case "provider":
       return { kind: "choice", choices: [null, ...PROVIDERS] };
+    case "contextPolicy":
+      return { kind: "choice", choices: ["full", "balanced", "maximum"] };
     case "permissionLevel":
       return { kind: "choice", choices: [...PERMISSION_LEVELS] };
     case "shell":

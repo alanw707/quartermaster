@@ -56,7 +56,7 @@ import shortDiagnostics from "../prompts/tools/short/diagnostics.md" with { type
 import shortRename from "../prompts/tools/short/rename.md" with { type: "text" };
 // Workflows (milestone thirteen): how the model says a stage is done.
 import builtinStageDone from "../prompts/tools/stage_done.md" with { type: "text" };
-// The session's browser (milestone fourteen, ADR-0028).
+// The session's browser (milestone fourteen, ADR-0029).
 import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
 
 /**

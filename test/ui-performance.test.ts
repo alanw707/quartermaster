@@ -179,3 +179,20 @@ test("a keypress in the composer paints within 50 ms while a reply streams 100 d
   expect(await composer.inputValue()).toBe("steadytyping");
   await page.locator("#live").getByText(/word399/).waitFor();
 }, 60_000);
+
+test("a burst of split Markdown in the large session settles exactly without losing a draft", async () => {
+  await page.locator(`#sidebar [data-session="${big}"]`).getByRole("link").click();
+  const code = Array.from({ length: 300 }, (_, i) => "export const value" + i + " = " + i + ";\n");
+  const chunks = ["Streaming a table.\n\n", "~~", "~ts\n", ...code, "~~~\n\n", "| State |\n", "| --- |\n", "| Settled |\n"];
+  fake.script({ chunks, chunkDelayMs: 8 });
+  const input = page.getByLabel("Message");
+  await input.fill("Please stream code");
+  await input.press("Enter");
+  const latest = page.locator("#live .turn").last();
+  await latest.getByText("Streaming a table.").waitFor();
+  await input.fill("Keep my draft");
+  await latest.getByRole("cell", { name: "Settled" }).waitFor();
+  await page.getByRole("button", { name: "Send", exact: true }).waitFor();
+  expect(await latest.locator("pre code").textContent()).toBe(code.join(""));
+  expect(await input.inputValue()).toBe("Keep my draft");
+}, 60000);

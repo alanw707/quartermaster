@@ -121,3 +121,30 @@ test("qm verify is told what is wrong", async () => {
   expect(missing.stderr).toContain('no session "no-such-session"');
   expect((await box!.run(["help"])).stdout).toContain("qm verify <session> [--status]");
 }, 60_000);
+
+test("browser tools record evidence and an ended session can repeat its visual check", async () => {
+  const app = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch: () => new Response("<button>Ready</button>", { headers: { "content-type": "text/html" } }),
+  });
+  try {
+    await setUp();
+    writeProject({ checks: [{ name: "Ready", kind: "visual", url: app.url.href, expectText: "Ready" }] });
+    fake!.script(
+      { chunks: [], toolUse: { id: "toolu_open", name: "browser", input: { action: "open", url: app.url.href } } },
+      { chunks: [], toolUse: { id: "toolu_capture", name: "browser", input: { action: "screenshot", evidence: "Ready" } } },
+      { chunks: ["Finished."] },
+    );
+    const run = await runSession("yolo", "Capture the local page.\n");
+    expect(run.code).toBe(0);
+    const record = box!.records()[0]!;
+    const capture = record.find(e => e.type === "browser_action" && e.action === "screenshot");
+    expect(capture).toMatchObject({ evidence: { kind: "check", name: "Ready" }, screenshot: { sha256: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+    const verify = await box!.run(["verify", String(record[0]!.sessionId)]);
+    expect(verify.stdout).toContain("Ready: passed");
+    expect(verify.code).toBe(0);
+    expect(checkRuns().at(-1)?.visual).toMatchObject({ actual: { bytes: expect.any(Number) } });
+  } finally {
+    app.stop(true);
+  }
+}, 60000);

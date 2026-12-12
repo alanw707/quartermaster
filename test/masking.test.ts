@@ -222,3 +222,11 @@ test("qm replay measures masking on a session recorded without it: the batches a
   expect(high.stdout).toContain("masking: 0 batches (no request passed 90% of the 200k limit with enough to mask)");
   expect((await box.run(["replay", id, "--mask", "2"])).stderr).toContain("--mask needs a share");
 }, 60_000);
+
+test("new masks preserve failure evidence while historical masks still rebuild", () => {
+  const failure = { role: "toolResult", toolName: "shell", isError: true, toolCallId: "error",
+    content: [{ type: "text", text: "fail".repeat(2000) }],
+    details: { shown: { chars: 8000, sha256: "abc", path: "result.txt" } } };
+  expect(maskItems([failure], true)[0]!.mask).toBeNull();
+  expect(maskItems([failure])[0]!.mask).toContain("result.txt");
+});

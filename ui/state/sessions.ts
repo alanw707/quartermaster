@@ -271,6 +271,16 @@ export class LiveSession {
     this.add({ kind: "line", cls, text });
   }
 
+  private pendingReply = "";
+  private replyFrame?: number;
+
+  private flushReply(): void {
+    if (this.replyFrame !== undefined) cancelAnimationFrame(this.replyFrame);
+    this.replyFrame = undefined;
+    if (this.reply && this.pendingReply) this.reply.value += this.pendingReply;
+    this.pendingReply = "";
+  }
+
   private streamReply(text: string): void {
     this.reply = signal(text);
     this.replyStreaming = signal(true);
@@ -279,6 +289,7 @@ export class LiveSession {
 
   /** The reply streaming now, if any, has ended: it is drawn whole. */
   private endReply(): void {
+    this.flushReply();
     if (this.replyStreaming) this.replyStreaming.value = false;
     this.reply = undefined;
     this.replyStreaming = undefined;
@@ -386,8 +397,11 @@ export class LiveSession {
         this.thinking = undefined;
         return;
       case "text_delta":
-        if (!this.reply) this.streamReply("");
-        this.reply!.value += event.text;
+        if (!this.reply) this.streamReply(event.text);
+        else {
+          this.pendingReply += event.text;
+          this.replyFrame ??= requestAnimationFrame(() => this.flushReply());
+        }
         return;
       case "tool_call": {
         // A `use_tool` call's card shows the tool it calls (ticket 02).
@@ -612,12 +626,24 @@ export class LiveSession {
    * command waits unless it may run meanwhile (`/end`). With no turn running,
    * `followUp` changes nothing: the message is sent.
    */
+  private submitting = false;
   async submit(followUp = false): Promise<void> {
+    if (this.submitting || this.stopping.peek()) return;
+    this.submitting = true;
+    try {
+      await this.submitOnce(followUp);
+    } finally {
+      this.submitting = false;
+    }
+  }
+
+  private async submitOnce(followUp: boolean): Promise<void> {
     const text = this.draft.value.trim();
     if (!text) return;
     const typed = commandIn(text);
     if (typed) {
       await this.loadCommands();
+      if (this.draft.peek().trim() !== text) return;
       const command = this.commands.value.find((c) => c.name === typed.name);
       if (!command) {
         const offered = this.commands.value.map((c) => `/${c.name}`).join(", ");
@@ -644,12 +670,12 @@ export class LiveSession {
       await post(`${this.base}/queue`, { text, kind });
       batch(() => {
         this.remember(text);
-        this.draft.value = "";
+        if (this.draft.peek().trim() === text) this.draft.value = "";
       });
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.
       if (this.busy.value && messageOf(error).startsWith("no turn is running")) await this.turnOver();
-      if (!this.busy.value) return this.send();
+      if (!this.busy.value) return this.send(text);
       this.say(error);
     }
   }
@@ -705,7 +731,7 @@ export class LiveSession {
       await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
       batch(() => {
         this.remember(text);
-        this.draft.value = "";
+        if (this.draft.peek().trim() === text) this.draft.value = "";
       });
     } catch (error) {
       batch(() => {
@@ -717,8 +743,7 @@ export class LiveSession {
   }
 
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
-  async send(): Promise<void> {
-    const text = this.draft.value.trim();
+  async send(text = this.draft.value.trim()): Promise<void> {
     if (!text) return;
     const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text } };
     batch(() => {
@@ -732,7 +757,7 @@ export class LiveSession {
       await post(`${this.base}/messages`, { text });
       batch(() => {
         this.remember(text);
-        this.draft.value = "";
+        if (this.draft.peek().trim() === text) this.draft.value = "";
       });
     } catch (error) {
       batch(() => {

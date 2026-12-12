@@ -9,7 +9,7 @@ import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
-import { withSummarisers } from "./context/summarisers.ts";
+import { SUMMARISER_NAMES, withSummarisers } from "./context/summarisers.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import { applySummary, chooseSummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
@@ -407,11 +407,14 @@ export class Session {
     if ((this.masking || this.summarising) && limit) this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
     if (this.masking && limit) {
       const tokens = estimateRequest(applySummary(applyMasks(messages, this.masks), this.summary), this.fixedChars!);
-      const items = maskItems(messages);
+      // Avoid scanning tool arguments until a batch can actually be applied.
+      // Preserve error evidence. Historical masks still rebuild from the original decisions.
+      const items = tokens > this.masking.contextShare * limit ? maskItems(messages, true) : [];
       const batch = chooseBatch(items, new Set(this.masks.keys()), { tokens, limit, masking: this.masking });
       if (batch) {
         this.record.append("context_masked", { toolCallIds: batch.toolCallIds, rule: "mask", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
-        for (const item of items) if (batch.toolCallIds.includes(item.id)) this.masks.set(item.id, item.mask!);
+        const ids = new Set(batch.toolCallIds);
+        for (const item of items) if (ids.has(item.id)) this.masks.set(item.id, item.mask!);
       }
     }
     const masked = applyMasks(messages, this.masks);
@@ -512,7 +515,7 @@ export class Session {
   private sessionBrowser: SessionBrowser | undefined;
 
   /**
-   * The session's own browser (milestone fourteen, ticket 01; ADR-0028): made on first use, and
+   * The session's own browser (milestone fourteen, ticket 01; ADR-0029): made on first use, and
    * Edge itself starts only when something browses. Closed, its profile folder deleted, in `end`.
    */
   get browser(): SessionBrowser {
@@ -593,10 +596,15 @@ export class Session {
     }
     this.shell = shell;
     this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
-    // A new session adds the summarisers the settings name (milestone 7B); a continued one keeps the rules it recorded.
-    this.previewRules = recorded?.previewRules ?? withSummarisers(DEFAULT_PREVIEW_RULES, settings.summarisers);
-    this.masking = recorded ? recorded.masking : resolveMasking(settings.masking, settings.handoff.contextShare);
-    this.summarising = recorded ? recorded.summarising : resolveSummarising(settings.history, settings.handoff.contextShare);
+    // Continuations always keep the recorded choices. Explicit knobs override
+    // Maximum defaults. Full is the literal capped baseline, including on replay.
+    const full = settings.contextPolicy === "full";
+    const maximum = settings.contextPolicy === "maximum";
+    const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
+    const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
+    this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(DEFAULT_PREVIEW_RULES, summaries));
+    this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
+    this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
@@ -682,7 +690,7 @@ export class Session {
         ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
         : discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
     const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
-    // `browser` (milestone fourteen, ADR-0028): resident, right before `delegate`, when the config approves origins or
+    // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
     // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
     const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
     const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
@@ -828,6 +836,7 @@ export class Session {
         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
         ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
         toolOutputCap: this.toolOutputCap,
+        contextPolicy: settings.contextPolicy,
         previewRules: this.previewRules,
         ...(this.masking ? { masking: this.masking } : {}),
         ...(this.summarising ? { summarise: this.summarising } : {}),

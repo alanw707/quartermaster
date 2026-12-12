@@ -75,12 +75,12 @@ export type MaskItem = {
   mask: string | null;
 };
 
-type AnyMessage = { role?: string; content?: unknown; toolCallId?: string; toolName?: string; details?: any };
+type AnyMessage = { isError?: boolean; role?: string; content?: unknown; toolCallId?: string; toolName?: string; details?: any };
 
 const textParts = (content: unknown): { type: string; text?: string }[] => (Array.isArray(content) ? content : []);
 
 /** Every tool result among `messages` (Pi's: `assistant` replies carry the calls, `toolResult` the results), with the line that would mask it. */
-export function maskItems(messages: readonly unknown[]): MaskItem[] {
+export function maskItems(messages: readonly unknown[], protectFailures = false): MaskItem[] {
   const args = new Map<string, unknown>();
   const items: MaskItem[] = [];
   for (const message of messages as AnyMessage[]) {
@@ -95,7 +95,7 @@ export function maskItems(messages: readonly unknown[]): MaskItem[] {
       items.push({
         id,
         chars: parts.reduce((sum, part) => sum + (typeof part?.text === "string" ? part.text.length : 0), 0),
-        mask: allText && stored ? maskText(String(message.toolName ?? ""), args.get(id), shown) : null,
+        mask: allText && stored && !(protectFailures && message.isError) ? maskText(String(message.toolName ?? ""), args.get(id), shown) : null,
       });
     }
   }

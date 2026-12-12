@@ -74,6 +74,7 @@ export type Settings = {
    * against: `handoff.contextShare`, `warnings.contextShare` and `masking.contextShare`. 1 for the whole limit.
    */
   contextCap: number;
+  contextPolicy: "full" | "balanced" | "maximum";
   handoff: HandoffSettings;
   /**
    * Masking old tool outputs (ADR-0020). `on`: new sessions mask. `contextShare`: the share of the context
@@ -117,7 +118,7 @@ export type Settings = {
   /** Acceptance criteria in words: what "done" means in this project, beside the checks. Replaced whole. */
   acceptance: string[];
   /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
-  workers: { enabled: boolean };
+  workers: { enabled: boolean; maxPerRun: number | null; allowedModels: string[] | null };
   /**
    * The code tools (milestone eleven, ADR-0025). `enabled`: a new session in a folder that holds TypeScript gets
    * `definition`, `references`, `diagnostics` and `rename`; off, it has text search alone (the evaluation's "without").
@@ -135,7 +136,7 @@ export type Settings = {
    */
   budgets: BudgetSettings;
   /**
-   * The session's browser (milestone fourteen, ADR-0028). `origins`: the origins it may open, such as
+   * The session's browser (milestone fourteen, ADR-0029). `origins`: the origins it may open, such as
    * `"http://localhost:*"`; null for none set, and then a new session has no `browser` tool unless a check
    * is `kind: "visual"` (it then may open the default origins, localhost and 127.0.0.1 on any port).
    * `headless`: no window (default); false shows Edge.
@@ -161,6 +162,7 @@ export const DEFAULT_SETTINGS: Settings = {
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   contextCap: DEFAULT_CONTEXT_CAP,
+  contextPolicy: "balanced",
   handoff: DEFAULT_HANDOFF_SETTINGS,
   masking: DEFAULT_MASKING_SETTINGS,
   history: DEFAULT_HISTORY_SETTINGS,
@@ -174,7 +176,7 @@ export const DEFAULT_SETTINGS: Settings = {
   retro: { auto: "end", minTurns: 5, autoApply: false },
   checks: DEFAULT_CHECK_SETTINGS,
   acceptance: [],
-  workers: { enabled: true },
+  workers: { enabled: true, maxPerRun: null, allowedModels: null },
   code: { enabled: true },
   models: DEFAULT_MODELS,
   budgets: { session: null, tree: null, day: null },
@@ -226,6 +228,7 @@ const SCHEMA = {
     },
     contextShare: share("none"),
   },
+  contextPolicy: (v) => v === "full" || v === "balanced" || v === "maximum" ? undefined : "must be full, balanced or maximum",
   contextCap: (v) => (typeof v === "number" && v > 0 && v <= 1 ? undefined : "is not a share above 0 and at most 1, such as 0.9 for 90%"),
   handoff: {
     contextShare: share("off"),
@@ -276,6 +279,8 @@ const SCHEMA = {
   acceptance: names("criteria in words", '["The new endpoint is documented"]'),
   workers: {
     enabled: boolean,
+    maxPerRun: v => v === null ? undefined : positiveInteger(v),
+    allowedModels: v => v === null ? undefined : names("worker models", '["codex/gpt-6-luna"]')(v),
   },
   code: {
     enabled: boolean,
