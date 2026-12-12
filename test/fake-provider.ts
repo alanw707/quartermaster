@@ -18,8 +18,12 @@ export type Script = {
   holdLast?: boolean;
   /** Wait this long before each text piece after the first: a reply that streams at a steady rate (the performance test). */
   chunkDelayMs?: number;
-  /** Token counts to report. `null` sends a response that carries no usage figures. */
-  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
+  /**
+   * Token counts to report. `null` sends a response that carries no usage figures. `"measured"`: input tokens
+   * as a quarter of the request's bytes and 20 output tokens, so that a request made smaller costs less (the
+   * token-efficiency suite's runs).
+   */
+  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | "measured" | null;
   /**
    * Chat completions and responses only: report usage without
    * `prompt_tokens_details` / `input_tokens_details`, so the response says
@@ -155,7 +159,7 @@ export function scriptedProvider(): ScriptedProvider {
     if (script.drop) return new Response(new ReadableStream({ start: (controller) => controller.error(new Error("fake provider: dropped")) }));
 
     sentLast = false;
-    const usage = script.usage === null ? undefined : script.usage ?? { input: 10, output: 5 };
+    const usage = script.usage === null ? undefined : script.usage === "measured" ? { input: Math.ceil(bytes.length / 4), output: 20 } : script.usage ?? { input: 10, output: 5 };
     const encoder = new TextEncoder();
     const n = requests.length;
     /** Send each scripted text piece, holding the last one if asked. */

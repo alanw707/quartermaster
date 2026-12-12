@@ -1,0 +1,13 @@
+{
+  "description": "Repeated reads: four small fixes far apart in a long file (src/units.ts, about 1,450 lines and 43,000 characters), each named by a failing test.",
+  "repo": "../repo",
+  "revision": "86bf74ba81c0eeaed769a2313d6068e6d605d10b",
+  "prompt": "Four of the unit conversions in src/units.ts give wrong results; `bun test tests/units.test.ts` names them. Fix each one in src/units.ts (the comment above each function gives the right factor). The file is long. The tests are right: do not change them. When you are done, `bun run typecheck` and `bun test` should pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" },
+    { "name": "task", "command": "bun test ./checks/conversions.check.ts", "format": "bun" }
+  ],
+  "timeoutMinutes": 20
+}
