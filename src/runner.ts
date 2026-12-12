@@ -339,7 +339,8 @@ export class Session {
     // session, those its `session_start` recorded, which are the ones its model was told of.
     const found = discoverSkills(this.cwd, settings.skills.off);
     // A continued session also reaches the folders of skills found now: one may be run as a command.
-    const readRoots = [...(recorded?.skillFolders ?? []), ...found.skills.map((skill) => skill.folder)];
+    // And inside its own outputs folder, where a shortened result says the whole output is (milestone seven).
+    const readRoots = [...(recorded?.skillFolders ?? []), ...found.skills.map((skill) => skill.folder), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
     // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
     this.skills = commands.skills;

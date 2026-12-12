@@ -169,7 +169,7 @@ test("shell output is subject to the output cap, and the exit code survives the 
 
   const [outcome] = toolResultsIn(fake.requests[1]!);
   expect(outcome!.text.startsWith("Exit code: 0")).toBe(true);
-  expect(outcome!.text).toContain("Output cut: this is the first 200 of");
+  expect(outcome!.text).toContain("[Output shortened: this is its start and its end; it has");
   expect(outcome!.text).not.toContain("z".repeat(201));
 }, 30_000);
 
