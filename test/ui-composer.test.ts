@@ -80,7 +80,8 @@ async function openLive(): Promise<string> {
   return id;
 }
 
-const composer = () => page.getByLabel("Message");
+// The session tab also includes the first prompt, which may contain “message”.
+const composer = () => page.getByRole("textbox", { name: "Message", exact: true });
 /**
  * Wait until the composer is empty: it is cleared when the send's request returns,
  * which can come after the session's stream has already shown what was sent.
