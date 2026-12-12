@@ -336,9 +336,12 @@ test("suggestions are shown with their figures and a link to the session they ca
   expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
   await page.getByRole("link", { name: "Suggestions" }).click();
   await page.getByLabel("Recent sessions").fill("1");
-  await page.getByRole("button", { name: "Show" }).click();
+  await page.getByLabel("Recent sessions").press("Enter");
   await page.getByText("Nothing to suggest").waitFor();
   expect(await page.locator(".suggestion").count()).toBe(0);
+  // It says what was checked.
+  expect(await page.locator(".rules-checked li").count()).toBe(4);
+  expect(await page.locator('.rules-checked li[data-rule="tool_results_fill_context"]').textContent()).toBe("tool results over 50% of the last turn's context");
 }, 30_000);
 
 test("the page without the token shows no sessions and says why", async () => {

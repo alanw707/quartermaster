@@ -68,22 +68,42 @@ export function SuggestionsView() {
   if (!shown) return null;
   // The field shows the number the core used, once it has answered; what was typed until then.
   const recentValue = recent ?? ("body" in shown ? String(shown.body.recent) : "");
-  const show = () =>
+  // Applied on Enter, or when the number is changed and left; a number already shown is not asked for again.
+  const show = () => {
+    if (recent === undefined) return;
     void fetchSuggestions(`?recent=${encodeURIComponent(recentValue)}`).then((next) => {
       setLater(next);
       if ("body" in next) setRecent(undefined);
     });
+  };
+  const found = "body" in shown ? shown.body.sessions.length : undefined;
   return (
     <>
       <h2>Suggestions</h2>
       <p>Advice from fixed rules over your session records. Nothing is changed by it.</p>
-      <p>
-        <label for="suggestions-recent">Recent sessions</label>{" "}
-        <input id="suggestions-recent" type="number" min="1" step="1" value={recentValue} onInput={(event) => setRecent(event.currentTarget.value)} />{" "}
-        <button type="button" onClick={show}>
-          Show
-        </button>
-      </p>
+      <p class="facts">Not the same as Proposals, in the drawer: those are changes to memory or files that a retrospective proposes after a session, for you to accept or reject.</p>
+      <form
+        class="suggestions-recent"
+        onSubmit={(event) => {
+          event.preventDefault();
+          show();
+        }}
+      >
+        {"Looking at the last "}
+        <input
+          id="suggestions-recent"
+          aria-label="Recent sessions"
+          type="number"
+          min="1"
+          step="1"
+          value={recentValue}
+          onInput={(event) => setRecent(event.currentTarget.value)}
+          onChange={show}
+        />
+        {" sessions"}
+        {found !== undefined && recent === undefined && found < Number(recentValue) && <span class="muted">{` (${found} found)`}</span>}
+        {"."}
+      </form>
       <div id="suggestions">
         {"error" in shown ? (
           <p class="error" role="alert">
@@ -100,12 +120,24 @@ export function SuggestionsView() {
 function Suggestions({ body }: { body: any }) {
   return (
     <>
-      <p class="facts">{`Over the ${body.sessions.length} most recent sessions (of up to ${body.recent}).`}</p>
       {body.skipped.map((s: any) => (
         <p class="notice">{`skipped ${s.id}: ${s.reason}`}</p>
       ))}
       {body.suggestions.length === 0 ? (
-        <p role="status">{body.message}</p>
+        <>
+          <p role="status">{body.message}</p>
+          {/* What was checked, so that nothing found means something. */}
+          {body.rules?.length > 0 && (
+            <div class="rules-checked">
+              <p class="muted">The rules looked for:</p>
+              <ul>
+                {body.rules.map((r: any) => (
+                  <li data-rule={r.rule}>{r.checks}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
       ) : (
         <ul class="suggestions">
           {body.suggestions.map((s: any) => (

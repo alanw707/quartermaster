@@ -651,3 +651,10 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .provider .login-actions .link-button { background: none; border: 0; padding: 0.375rem var(--s-1); color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .provider .login-actions .link-button:hover:not(:disabled) { background: none; color: var(--accent-hover); }
 .provider .log-out-confirm { color: var(--bad); }
+
+/* Suggestions (critique suggestions#1, #2): the count is one sentence with a small field in it; an empty result lists what the rules looked for. */
+.suggestions-recent { margin: var(--s-3) 0; }
+.suggestions-recent input { width: 4rem; margin: 0 var(--s-1); }
+.rules-checked { color: var(--muted); font-size: var(--text-sm); }
+.rules-checked p { margin: var(--s-3) 0 var(--s-1); }
+.rules-checked ul { margin: 0; padding-left: 1.2em; }
