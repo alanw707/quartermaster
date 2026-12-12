@@ -417,6 +417,21 @@ export class LiveSession {
     return this.session.record.append(type, fields());
   }
 
+  /**
+   * Record several events at once from outside its turns, as `recordBetweenTurns` records one: an accepted
+   * worker's changes (milestone ten, ticket 06). `make` is called only once they can be recorded, and does
+   * the work they describe; nothing runs between its events.
+   */
+  recordAllBetweenTurns(make: () => readonly { type: string; fields: Record<string, unknown> }[]): SessionEvent[] {
+    this.refuseUnlessIdle();
+    return make().map(({ type, fields }) => this.session.record.append(type, fields));
+  }
+
+  /** Whether the session has checks to run (milestone nine): the settings' list, read at its start. */
+  get hasChecks(): boolean {
+    return this.session.checks.length > 0;
+  }
+
   /** Refused while a turn runs or once the session has ended. */
   private refuseUnlessIdle(): void {
     if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);

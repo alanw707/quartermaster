@@ -87,15 +87,15 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
   const card = page.locator('.tool.card[data-tool="delegate"]');
   // The turn's work is folded under its reply (ADR-0017): opened, the card shows its workers on its closed line.
-  await card.locator(".worker-links li").nth(1).waitFor({ state: "attached" });
+  await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
   await page.locator("details.worked > summary").first().click();
-  await card.locator(".worker-links li").nth(1).waitFor();
-  expect(await card.locator(".worker-links .worker-job").allTextContents()).toEqual(["Job 1", "Job 2"]);
-  expect([await card.locator(".worker-links li").nth(0).getAttribute("data-worker"), await card.locator(".worker-links li").nth(1).getAttribute("data-worker")]).toEqual(workers);
-  expect(await card.locator(".worker-links .worker-status").allTextContents()).toEqual(["reported", "reported"]);
+  await card.locator(".delegate-workers li").nth(1).waitFor();
+  expect(await card.locator(".delegate-workers .worker-job").allTextContents()).toEqual(["Job 1", "Job 2"]);
+  expect([await card.locator(".delegate-workers li").nth(0).getAttribute("data-worker"), await card.locator(".delegate-workers li").nth(1).getAttribute("data-worker")]).toEqual(workers);
+  expect(await card.locator(".delegate-workers .worker-status").allTextContents()).toEqual(["reported", "reported"]);
 
   // Inspector: the worker's session, with the drawer open on its Inspector.
-  await card.locator(`.worker-links li[data-worker="${workers[1]}"] .worker-inspector`).click();
+  await card.locator(`.delegate-workers li[data-worker="${workers[1]}"] .worker-inspector`).click();
   await page.getByRole("heading", { name: `Session ${workers[1]}` }).waitFor();
   await page.locator("#drawer").waitFor();
   expect(await page.locator("#drawer-tab-inspector").getAttribute("aria-selected")).toBe("true");
@@ -113,8 +113,8 @@ test("workers nest under their chief, collapsed, running while they run; the del
 
   // Open worker: the other worker's past-session view.
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
-  await card.locator(".worker-links li").nth(1).waitFor({ state: "attached" });
+  await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
   await page.locator("details.worked > summary").first().click();
-  await card.locator(`.worker-links li[data-worker="${workers[0]}"] .worker-open`).click();
+  await card.locator(`.delegate-workers li[data-worker="${workers[0]}"] .worker-open`).click();
   await page.getByRole("heading", { name: `Session ${workers[0]}` }).waitFor();
 }, 60_000);

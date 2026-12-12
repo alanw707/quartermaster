@@ -20,7 +20,7 @@ import { changesNothing, noChangeWords } from "../state/no-change.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 import { currentSessionId } from "../state/route.ts";
-import { WorkerLinks } from "./worker-links.tsx";
+import { DelegateWorkers } from "./workers.tsx";
 
 /** What a `write`'s file held before it, as the core carries it (src/tools/previous.ts). */
 export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
@@ -302,7 +302,7 @@ export function ToolCard({
         {open && result && <FullOutput result={result} />}
       </details>
       {tail && <LiveTail command={str(a.command) ?? ""} live={live} />}
-      {name === "delegate" && callId && currentSessionId.value && <WorkerLinks chief={currentSessionId.value} callId={callId} />}
+      {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
   );
 }

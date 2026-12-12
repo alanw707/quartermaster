@@ -167,16 +167,18 @@ export function leftoversText(left: Leftovers, branch: string): string {
  * Remove a session's worktree, called only on the developer's yes:
  * `git worktree remove` (which itself refuses a worktree with changes), then
  * its branch with `git branch -d`, which keeps a branch not merged. Returns
- * whether the branch went too.
+ * whether the branch went too. `force`: a Worker's work discarded on the
+ * developer's yes (milestone ten, ticket 06): `--force` removes the worktree
+ * with its changes, and `git branch -D` the branch, merged or not.
  */
-export async function removeWorktree(path: string, branch?: string): Promise<{ branchRemoved: boolean }> {
+export async function removeWorktree(path: string, branch?: string, { force = false }: { force?: boolean } = {}): Promise<{ branchRemoved: boolean }> {
   const info = await gitInfo(path);
   if (!info) throw new GitFailed(`${path} is not a git worktree`);
   if (!info.worktreeOf) throw new GitFailed(`${path} is a main checkout, not a worktree`);
   const repo = info.worktreeOf;
-  await gitOk(repo, ["worktree", "remove", path]);
+  await gitOk(repo, ["worktree", "remove", ...(force ? ["--force"] : []), path]);
   if (!branch) return { branchRemoved: false };
-  const removed = await git(repo, ["branch", "-d", branch]);
+  const removed = await git(repo, ["branch", force ? "-D" : "-d", branch]);
   return { branchRemoved: removed.code === 0 };
 }
 
