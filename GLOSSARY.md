@@ -44,8 +44,12 @@ A named set of written instructions (a folder with `SKILL.md`, in the Agent Skil
 _Avoid_: Prompt template, command file, recipe
 
 **Memory**:
-A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted.
+A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted; one no longer wanted is retired, kept on disk. Each names the sessions it came from, whether the developer approved it and when it was last verified; it is a **Stale Memory** or in conflict when flagged so.
 _Avoid_: Notes, knowledge base, context
+
+**Stale Memory**:
+A **Memory** last verified more than 30 days ago, or about a file that changed since. It is flagged in the Memory view and recalled marked "may be stale"; nothing removes it but the developer.
+_Avoid_: Expired memory (an expired memory is past its `expires` date and is no longer recalled at all)
 
 **Memory Recall**:
 A recorded note appended before a user's message, naming the few memories that best match it and that the session has not seen yet: each one's id, description and score, not its text.

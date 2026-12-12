@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withFrontmatter } from "../src/memory/files.ts";
 import { MemoryIndex } from "../src/memory/index.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -73,6 +74,19 @@ const searchIds = (query: string) => {
   }
 };
 
+/**
+ * The day a written memory was stamped approved and verified: the core's local day, which bun test's
+ * UTC clock may not share, so it is read back and checked to be one date for both.
+ */
+function stampOf(path: string): { approved: string; verified: string } {
+  const text = readFileSync(path, "utf8");
+  const approved = /^approved: "(\d{4}-\d{2}-\d{2})"$/m.exec(text)?.[1];
+  const verified = /^verified: "(\d{4}-\d{2}-\d{2})"$/m.exec(text)?.[1];
+  expect(approved).toBeDefined();
+  expect(verified).toBe(approved!);
+  return { approved: approved!, verified: verified! };
+}
+
 test("the pending proposals of ended sessions are listed; accepting writes the file, records the decision and updates the index", async () => {
   const id = await endedWithProposals();
   core = await serve(box);
@@ -91,7 +105,8 @@ test("the pending proposals of ended sessions are listed; accepting writes the f
 
   const accepted = await decide(id, "p1", { decision: "accept" });
   expect(accepted.status).toBe(200);
-  expect(readFileSync(add.target, "utf8")).toBe(add.after);
+  // Accepted by the developer: written approved and verified today (milestone thirteen).
+  expect(readFileSync(add.target, "utf8")).toBe(withFrontmatter(add.after, stampOf(add.target)));
   expect(decisions()).toEqual([
     expect.objectContaining({ proposalId: "p1", decision: "accepted", by: "developer", written: [{ path: add.target, hash: expect.stringMatching(/^sha256:/) }] }),
   ]);
@@ -112,7 +127,7 @@ test("superseding keeps the old file, marked supersededBy, and the index leaves 
   expect((await decide(id, "p3", { decision: "accept" })).status).toBe(200);
 
   const supersede = (box.records()[0]!.find((e) => e.type === "improvement_proposal" && e.id === "p3") as any)!;
-  expect(readFileSync(supersede.target, "utf8")).toBe(supersede.after);
+  expect(readFileSync(supersede.target, "utf8")).toBe(withFrontmatter(supersede.after, stampOf(supersede.target)));
   // The old file stays, with its text, and says what replaced it.
   const old = readFileSync(oldPath, "utf8");
   expect(old).toBe(before.replace('type: "reference"\n', `type: "reference"\nsupersededBy: "${supersede.memoryId}"\n`));

@@ -129,7 +129,7 @@ declare module "@quartermaster/extension" {
 
   /** An Improvement Proposal: one file's new text, with its text when proposed (absent for a new file). */
   export type ProposalDraft = {
-    kind: "memory_add" | "memory_update" | "memory_supersede" | "memory_remove" | "file_edit";
+    kind: "memory_add" | "memory_update" | "memory_supersede" | "memory_remove" | "memory_conflict" | "file_edit";
     target: string;
     before?: string;
     after: string;

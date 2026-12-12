@@ -1,6 +1,7 @@
 import type { SessionEvent } from "../record.ts";
 import { qmHome } from "../paths.ts";
 import { MemoryIndex, type IndexedDoc, type Match, type MemoryKind } from "./index.ts";
+import { hashFiles, marksOf, memoryFlags, type MemoryFlags } from "./provenance.ts";
 
 /**
  * What a session knows of memory (ADR-0015), every piece recorded:
@@ -13,6 +14,10 @@ import { MemoryIndex, type IndexedDoc, type Match, type MemoryKind } from "./ind
  *      `by: "memory"`;
  *   3. the tools `memory_search` and `memory_get` (tools/memory.ts).
  *
+ * Each memory is marked, in both, with what the developer should know before
+ * relying on it (milestone thirteen): "unapproved", "may be stale" and "in
+ * conflict", recorded with it as `marks`.
+ *
  * A memory is "seen" once the session has had it: its body pinned at start,
  * recalled, or fetched with `memory_get`. A seen memory is not recalled again.
  */
@@ -24,28 +29,48 @@ export const PINNED_CAP = 1024;
 /** The least score a match needs to be recalled. A match on a common word or two scores below it. */
 export const RECALL_THRESHOLD = 1;
 
-/** A memory as the record names it. */
-export type MemoryRef = { id: string; path: string; hash: string };
+/** A memory as the record names it; `marks` when it was marked (unapproved, may be stale, in conflict). */
+export type MemoryRef = { id: string; path: string; hash: string; marks?: string[] };
+
+/** Flags by memory path, as `memoryFlags` gives them. */
+export type FlagsByPath = ReadonlyMap<string, MemoryFlags>;
 
 /** What `session_start.memory` records: the memories listed in `{{memory}}`, and those whose bodies were pinned there. */
 export type StartMemory = { index: MemoryRef[]; pinned: MemoryRef[] };
 
-const ref = ({ id, path, hash }: IndexedDoc): MemoryRef => ({ id, path, hash });
+const ref = ({ id, path, hash }: IndexedDoc, flags?: FlagsByPath): MemoryRef => {
+  const marks = marksOf(flags?.get(path));
+  return marks.length > 0 ? { id, path, hash, marks } : { id, path, hash };
+};
+const marked = (doc: IndexedDoc, flags?: FlagsByPath, before = "") => {
+  const marks = marksOf(flags?.get(doc.path));
+  return marks.length > 0 ? ` (${before}${marks.join("; ")})` : before ? ` (${before.replace(/; $/, "")})` : "";
+};
+
+/** The line `{{memory}}` adds when any memory listed is marked. */
+export const MARKS_NOTE =
+  'A memory marked "unapproved" was not approved by the developer; "may be stale" was last verified over 30 days ago or names a file changed since; "in conflict" disagrees with another memory or a session. Check a marked memory before relying on it.';
+
+/** Each memory's flags, worked out now: the files they are about are hashed. */
+export function flagsOf(docs: readonly IndexedDoc[], now = new Date()): Map<string, MemoryFlags> {
+  const memories = docs.filter((doc) => doc.kind === "memory" && doc.layer);
+  return memoryFlags(memories as (IndexedDoc & { layer: "user" | "project" })[], hashFiles(memories as (IndexedDoc & { layer: "user" | "project" })[]), now);
+}
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 /** The text `{{memory}}` stands for, from the memories in the order they are listed, and what of them it holds. */
-export function memoryPromptText(docs: readonly IndexedDoc[]): { text: string; recorded: StartMemory } {
+export function memoryPromptText(docs: readonly IndexedDoc[], flags?: FlagsByPath): { text: string; recorded: StartMemory } {
   if (docs.length === 0) return { text: "", recorded: { index: [], pinned: [] } };
   const lines: string[] = [];
   const index: MemoryRef[] = [];
   let used = 0;
   for (const doc of docs) {
-    const line = `- ${doc.id} [${doc.type}] ${doc.description}`;
+    const line = `- ${doc.id} [${doc.type}] ${doc.description}${marked(doc, flags)}`;
     const size = bytes(line) + 1;
     if (used + size > INDEX_CAP) break;
     used += size;
     lines.push(line);
-    index.push(ref(doc));
+    index.push(ref(doc, flags));
   }
   const left = docs.length - lines.length;
   if (left > 0) lines.push(`- (${left} more not listed: find them with memory_search)`);
@@ -61,10 +86,11 @@ export function memoryPromptText(docs: readonly IndexedDoc[]): { text: string; r
     if (used + size > PINNED_CAP) continue;
     used += size;
     bodies.push(block);
-    pinned.push(ref(doc));
+    pinned.push(ref(doc, flags));
   }
 
-  let text = `Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.\n${lines.join("\n")}`;
+  const note = index.some((listed) => listed.marks) ? `\n${MARKS_NOTE}` : "";
+  let text = `Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.${note}\n${lines.join("\n")}`;
   if (bodies.length > 0) text += `\n\nPinned memories:\n\n${bodies.join("\n\n")}`;
   return { text, recorded: { index, pinned } };
 }
@@ -73,8 +99,8 @@ export function memoryPromptText(docs: readonly IndexedDoc[]): { text: string; r
 export type Recall = { text: string; memories: MemoryRef[] };
 
 /** The text of a recall note: id, description and score of each match, best first. */
-export function recallText(matches: readonly Match[]): string {
-  const lines = matches.map((m) => `- ${m.id}: ${m.description} (score ${m.score.toFixed(2)})`);
+export function recallText(matches: readonly Match[], flags?: FlagsByPath): string {
+  const lines = matches.map((m) => `- ${m.id}: ${m.description}${marked(m, flags, `score ${m.score.toFixed(2)}; `)}`);
   return `Memories that may bear on the next message (read one whole with memory_get):\n${lines.join("\n")}`;
 }
 
@@ -133,7 +159,8 @@ export class SessionMemory {
   /** `{{memory}}` for a new session, and what `session_start.memory` records. Its pinned memories count as seen. */
   start(now?: Date): { text: string; recorded: StartMemory } {
     if (!this.usable) return memoryPromptText([]);
-    const prompt = memoryPromptText(this.withIndex((index) => index.listed(this.cwd, now)));
+    const docs = this.withIndex((index) => index.listed(this.cwd, now));
+    const prompt = memoryPromptText(docs, this.flags(docs, now));
     for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
     return prompt;
   }
@@ -160,7 +187,17 @@ export class SessionMemory {
       .slice(0, this.options.recallCount);
     if (matches.length === 0) return undefined;
     for (const match of matches) this.seen.add(match.id);
-    return { text: recallText(matches), memories: matches.map(ref) };
+    const flags = this.flags(matches, now);
+    return { text: recallText(matches, flags), memories: matches.map((match) => ref(match, flags)) };
+  }
+
+  /** The flags of what is listed or recalled; none when they cannot be worked out, which must not stop the session. */
+  private flags(docs: readonly IndexedDoc[], now?: Date): FlagsByPath | undefined {
+    try {
+      return flagsOf(docs, now);
+    } catch {
+      return undefined;
+    }
   }
 
   /** `memory_search`: the best matches, compact. */

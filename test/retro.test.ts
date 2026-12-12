@@ -111,7 +111,7 @@ test("/retro: a last turn from RETRO.md after a recorded message of the nearest 
   expect(add.memoryId).toMatch(/^rename-widgets-with-the-rename-script-[0-9a-f]{6}$/);
   expect(add.before).toBeUndefined();
   expect(add.after).toContain('type: "mistake"');
-  expect(add.after).toContain(`fromSession: "${events[0]!.sessionId}"`);
+  expect(add.after).toContain(`source: ["${events[0]!.sessionId}"]`);
   expect(add.after).toEndWith("Run `scripts/rename.ts`; editing by hand misses the index.\n");
   expect(update).toMatchObject({ target: join(memoryDir(), "use-bun-1a2b3c.md"), memoryId: "use-bun-1a2b3c", why: "the flag saves time" });
   expect(update.before).toContain("never `npm test`.");
