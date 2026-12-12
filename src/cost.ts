@@ -5,6 +5,7 @@ import codexPrices from "../prices/codex.json" with { type: "json" };
 import copilotPrices from "../prices/copilot.json" with { type: "json" };
 import { dataOverridePaths } from "./bundled-data.ts";
 import { qmHome } from "./paths.ts";
+import { unknownCostText, withUnknown, type UnknownTurns } from "./cost-words.ts";
 
 /**
  * Cost: turns usage plus a price table into a labelled cost, per turn and per
@@ -204,6 +205,11 @@ export type SessionTotal = {
    * known part of the total, never the whole of it.
    */
   unpriced?: string[];
+  /**
+   * Present when some responding turn's price is unknown (milestone twelve, ticket 04): how
+   * many such turns, per provider, in the order first seen. Such turns are in no figure.
+   */
+  unknownTurns?: UnknownTurns;
   countedLocally: boolean;
   /** True when any turn's cache figures were not reported. */
   cacheUnreported: boolean;
@@ -270,12 +276,15 @@ export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
   // `cost` keeps the meaning it had before switching: set only when every
   // responding turn is priced and all of them add into one.
   const cost = unpriced.length === 0 && groups.length === 1 ? groups[0]! : null;
+  const unknownTurns: UnknownTurns = {};
+  for (const turn of responding) if (!turn.cost) unknownTurns[turn.provider] = (unknownTurns[turn.provider] ?? 0) + 1;
   return {
     turns: turns.length,
     responded: responding.length,
     tokens,
     cost,
     ...(!cost && groups.length > 0 ? { costs: groups, ...(unpriced.length > 0 ? { unpriced } : {}) } : {}),
+    ...(unpriced.length > 0 ? { unknownTurns } : {}),
     countedLocally: turns.some((t) => t.countedLocally),
     cacheUnreported: turns.some((t) => t.cacheReported === false),
   };
@@ -283,8 +292,8 @@ export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
 
 /**
  * A session total that is not one cost, as its parts side by side: each
- * part as `formatCost` writes it, joined by ` + `, with ` + price unknown
- * (<provider>)` for each provider whose price is unknown. A part also given
+ * part as `formatCost` writes it, joined by ` + `, then ` + 2 turns at unknown prices (<providers>)` when
+ * some turns' price is unknown (ticket 04: never left out unsaid). A part also given
  * in another unit is bracketed, so its ` = ` is not read across the ` + `.
  * The session's marks go inside every part's labels. Undefined when the
  * total has no `costs`.
@@ -296,7 +305,7 @@ export function formatCostParts(total: SessionTotal): string | undefined {
     const text = formatCost(cost, total.countedLocally, total.cacheUnreported);
     return several && cost.alsoIn?.length ? `[${text}]` : text;
   });
-  return [...parts, ...(total.unpriced ?? []).map((provider) => `price unknown (${provider})`)].join(" + ");
+  return withUnknown(parts.join(" + "), total.unknownTurns ?? Object.fromEntries((total.unpriced ?? []).map((p) => [p, 1])));
 }
 
 /** True when at least one request of the turn got a response. */
@@ -564,7 +573,7 @@ export function formatTurnUsage(turn: TurnUsage, total: SessionTotal): string {
         ? "none (no response)"
         : turn.cost
           ? formatCost(turn.cost, turn.countedLocally, unreported)
-          : `price unknown for ${turn.model} (${turn.provider})`),
+          : unknownCostText(turn.provider, turn.model)),
     `session cost: ` +
       (total.cost
         ? formatCost(total.cost, total.countedLocally, total.cacheUnreported)
@@ -572,7 +581,7 @@ export function formatTurnUsage(turn: TurnUsage, total: SessionTotal): string {
           ? formatCostParts(total)!
           : total.responded === 0
             ? "no usage"
-            : `price unknown (${turn.provider})`) +
+            : (withUnknown(undefined, total.unknownTurns) ?? unknownCostText(turn.provider))) +
       ` over ${total.turns} ${total.turns === 1 ? "turn" : "turns"}`,
   ];
   const { tokens, limit, countedLocally } = turn.context;

@@ -52,7 +52,7 @@ export type LiveEntry =
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
   | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
-  | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money } }
+  | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money | "unknown" } }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
   | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
@@ -389,7 +389,7 @@ export class LiveSession {
       case "turn_usage":
         // The turn's own account wins over what was counted as it ran.
         this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
-        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : {}) } });
+        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : event.usage.requests > 0 ? { cost: "unknown" as const } : {}) } });
       case "warning":
         return this.line("warning", cliLine(event));
       case "interrupted":

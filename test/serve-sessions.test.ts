@@ -83,7 +83,7 @@ test("the session list has each session's start, provider, model, folder, turns 
   expect(priced.cost.amount).toBeCloseTo(0.016455, 9);
   expect(rowOf(printed, first)).toContain(priced.costText);
 
-  expect(unpriced).toMatchObject({ id: second, model: "claude-not-in-the-table", turns: 1, cost: null, costText: "price unknown (anthropic)" });
+  expect(unpriced).toMatchObject({ id: second, model: "claude-not-in-the-table", turns: 1, cost: null, costText: "unknown (1 turn at an unknown price, anthropic)" });
   expect(rowOf(printed, second)).toContain(unpriced.costText);
 
   // Totals are kept apart by provider, unit and notional, with the text qm sessions prints.
@@ -91,7 +91,7 @@ test("the session list has each session's start, provider, model, folder, turns 
   expect(list.totals[0]).toMatchObject({ provider: "anthropic", unit: "USD", notional: false, sessions: 1 });
   expect(list.totals[0].cost.amount).toBeCloseTo(0.016455, 9);
   expect(printed).toContain(list.totals[0].text);
-  expect(list.unpriced).toEqual([{ provider: "anthropic", sessions: 1, text: "price unknown (anthropic) for 1 session, not in any total" }]);
+  expect(list.unpriced).toEqual([{ provider: "anthropic", sessions: 1, turns: 1, text: "+ 1 turn at an unknown price (anthropic) over 1 session, in no total above" }]);
   expect(printed).toContain(list.unpriced[0].text);
 }, 30_000);
 
