@@ -28,6 +28,12 @@ export function TabBar() {
       <button
         type="button"
         id="drawer-toggle"
+        onKeyDown={event => {
+          if (event.key === "Escape" && drawerOpen.value) {
+            event.stopPropagation();
+            drawerOpen.value = false;
+          }
+        }}
         aria-expanded={drawerOpen.value}
         aria-controls="drawer"
         title={`${drawerOpen.value ? "Hide" : "Show"} the drawer: ${currentSessionId.value === undefined ? "the Improvement Proposals waiting for a decision" : "this session's usage, requests and Handoff, and the proposals"}`}

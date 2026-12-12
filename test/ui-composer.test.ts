@@ -357,4 +357,7 @@ test("analysis tabs fit and support keyboard navigation across the drawer", asyn
     await page.setViewportSize({ width, height: 780 });
     expect(await list.evaluate((el: any) => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
+  await first.press("Escape");
+  await page.locator("#drawer").waitFor({ state: "hidden" });
+  expect(await page.locator("#drawer-toggle").evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
 });

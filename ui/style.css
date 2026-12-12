@@ -937,3 +937,41 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 @media (forced-colors: active) {
   .tab.current, .drawer-tabs button[aria-selected="true"], .composer-box:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* The drawer is often narrower than the seven columns of the turn table.
+ * Group a turn's message, context and four counters in that reading order. */
+.usage-breakdown { container: usage / inline-size; }
+.usage-breakdown .compact-key { display: none; }
+@container usage (max-width: 39rem) {
+  .usage-breakdown .compact-key { display: block; }
+  .usage-breakdown .wide-key { display: none; }
+  #context-turns, #context-turns tbody { display: block; }
+  #context-turns thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #context-turns tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr);
+    row-gap: var(--s-1);
+    border-top: 1px solid var(--line);
+    padding-block: var(--s-3);
+  }
+  #context-turns tbody tr td {
+    min-width: 0; border: 0; padding: 0; white-space: normal; overflow-wrap: anywhere;
+  }
+  #context-turns tbody td:first-child { text-align: left; font-weight: 600; }
+  #context-turns tbody tr:not(.total) td:first-child::before { content: "Turn "; }
+  #context-turns tbody td:nth-child(2) { grid-column: 2 / -1; }
+  #context-turns tbody td:nth-child(3) { grid-column: 1 / -1; }
+  #context-turns tbody tr.total td { border: 0; }
+  #context-turns tr.total td:first-child { grid-column: 1 / -1; text-transform: capitalize; }
+  #context-turns tr.total td:is(:nth-child(2), :nth-child(3)) { display: none; }
+  #context-turns td:nth-child(n+4)::before {
+    display: block; font-size: var(--text-xs); font-weight: normal; color: var(--muted);
+  }
+  #context-turns td:nth-child(4) { text-align: left; }
+  #context-turns td:nth-child(4)::before { content: "New"; }
+  #context-turns td:nth-child(5)::before { content: "Cached"; }
+  #context-turns td:nth-child(6)::before { content: "Output"; }
+  #context-turns td:nth-child(7)::before { content: "Cost"; }
+}
+details.largest { overflow-x: auto; }
+#largest-parts { min-width: 32rem; }

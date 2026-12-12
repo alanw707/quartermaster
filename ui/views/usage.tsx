@@ -156,51 +156,53 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
         </p>
       )}
       {latest && <ContextNow turn={latest} limit={limit} />}
-      {/* One line; what each column counts is on its heading's hover (critique usage#4). */}
-      <p class="key muted">By turn, in tokens; the kinds are estimated. Hover a heading for what it counts.</p>
-      <table id="context-turns">
-        <thead>
-          <tr>
-            <th class="num">turn</th>
-            <th title="The message that opened the turn">message</th>
-            <th
-              title={`What the turn's last request sent; the bars compare the turns with each other${limit ? `, the share is of the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"})` : ""}`}
-            >
-              context
-            </th>
-            <th class="num" title="Sent fresh over the turn's requests: input and cache writes">
-              new
-            </th>
-            <th class="num" title="Read from cache over the turn's requests">
-              cached
-            </th>
-            <th class="num" title="Written by the model over the turn's requests">
-              out
-            </th>
-            <th class="num">cost</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows}
-          <tr class="total">
-            <td>total</td>
-            <td />
-            <td />
-            <td class="num" title={`${count(newOf(all))} tokens`}>
-              {tokens(newOf(all))}
-            </td>
-            <td class="num" title={`${count(all.cacheRead)} tokens`}>
-              {tokens(all.cacheRead)}
-            </td>
-            <td class="num" title={`${count(all.output)} tokens`}>
-              {tokens(all.output)}
-            </td>
-            <td class="num">
-              <CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} total={cost.total} />
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="usage-breakdown">
+        <p class="key muted compact-key">Tokens by turn · estimated breakdown</p>
+        <p class="key muted wide-key">By turn, in tokens; the kinds are estimated. Hover a heading for what it counts.</p>
+        <table id="context-turns">
+          <thead>
+            <tr>
+              <th class="num">turn</th>
+              <th title="The message that opened the turn">message</th>
+              <th
+                title={`What the turn's last request sent; the bars compare the turns with each other${limit ? `, the share is of the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"})` : ""}`}
+              >
+                context
+              </th>
+              <th class="num" title="Sent fresh over the turn's requests: input and cache writes">
+                new
+              </th>
+              <th class="num" title="Read from cache over the turn's requests">
+                cached
+              </th>
+              <th class="num" title="Written by the model over the turn's requests">
+                out
+              </th>
+              <th class="num">cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows}
+            <tr class="total">
+              <td>total</td>
+              <td />
+              <td />
+              <td class="num" title={`${count(newOf(all))} tokens`}>
+                {tokens(newOf(all))}
+              </td>
+              <td class="num" title={`${count(all.cacheRead)} tokens`}>
+                {tokens(all.cacheRead)}
+              </td>
+              <td class="num" title={`${count(all.output)} tokens`}>
+                {tokens(all.output)}
+              </td>
+              <td class="num">
+                <CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} total={cost.total} />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <UnpricedHint unpriced={unpriced} />
       {/* A chief or a worker: the Session Tree's total by unit (milestone ten, ticket 07). */}
       {hasTree(id) && <TreeTotal id={id} />}

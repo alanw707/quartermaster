@@ -19,7 +19,7 @@ import { useSignal } from "@preact/signals";
 import { useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { DRAWER_TABS, drawerTab, shownTab, type DrawerTab } from "../state/drawer.ts";
+import { DRAWER_TABS, drawerOpen, drawerTab, shownTab, type DrawerTab } from "../state/drawer.ts";
 import { readyHandoff } from "../state/handoff.ts";
 import { currentSessionId } from "../state/route.ts";
 import { changesOf } from "../state/session-list.ts";
@@ -38,7 +38,12 @@ export function Drawer() {
   const tab = shownTab(drawerTab.value, id);
   const version = id === undefined ? 0 : (changesOf.value.get(id) ?? 0);
   return (
-    <aside id="drawer" aria-label="Session analysis">
+    <aside id="drawer" aria-label="Session analysis" onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.stopPropagation();
+      drawerOpen.value = false;
+      document.getElementById("drawer-toggle")?.focus();
+    }}>
       <div role="tablist" class="drawer-tabs" aria-label="Session analysis" onKeyDown={event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];

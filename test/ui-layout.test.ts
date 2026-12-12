@@ -247,6 +247,15 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   // Usage: one row per turn, and the total; the context by kind.
   await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();
   expect(await drawer.locator("#context-turns tbody tr").count()).toBe(2);
+  const original = page.viewportSize()!;
+  await page.setViewportSize({ width: 410, height: 780 });
+  const row = drawer.locator("#context-turns tbody tr").first();
+  await drawer.getByText("Tokens by turn · estimated breakdown").waitFor();
+  expect(await row.locator(".turn-message").innerText()).toContain("read the notes");
+  expect(await row.evaluate((el: any) => Array.from(el.cells).every((cell: any) =>
+    cell.clientWidth > 0 && cell.scrollWidth <= cell.clientWidth + 1
+  ))).toBe(true);
+  await page.setViewportSize(original);
   expect(await drawer.locator(".legend").textContent()).toContain("tool results");
   expect(await drawer.getByText("Back to the session").count()).toBe(0);
 
