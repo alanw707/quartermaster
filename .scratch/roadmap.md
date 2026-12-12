@@ -160,6 +160,8 @@ Start measuring before the Lean context changes. A small request is not a win if
 
 Spec and tickets: `.scratch/checkpoints/` (grilled 2026-12-12 with every default taken).
 
+Status: built on `milestone-eight`, tickets 01–09. Every change by write, edit or shell is checkpointed, and a turn or a file can be restored from the Changes tab or `qm restore`, with a three-way merge that stops at conflicts. A stale-file guard, HEAD-moved notices, a worktree per writing session, branch facts and a pencil in the sidebar, crash reconciliation and blob collection are in. The done-when test (`test/checkpoints-isolation.test.ts`) passes. Left: ticket 10, the manual check against real providers. Not done in the app: taking only the hunks that apply in a conflict, and opening a conflicting file in an editor (grilling decision 7). A shell call cut off by a crash is not reconciled. Seen while testing, not looked into: reloading the page with three sessions running stuck on "Loading sessions…".
+
 Before two agents can write at once, I need to know whose changes I am looking at and be able to undo one agent's work without losing anyone else's.
 
 - Show the branch, worktree and active sessions for each project. Offer a separate Git worktree and branch for each writing session. Flag changes to HEAD or files since the agent read them.
