@@ -63,6 +63,9 @@ test("chat completions (Copilot's GPT models): the system message is the system 
   expect(second.split).toMatchObject({ basis: "reported", total: 1100 });
   // The turn had a response without a cached-token count: the cache is not reported, which is not "none".
   expect(second.cache).toEqual({ reported: false, label: "cached tokens not reported" });
+  // The request list says the same of that turn's requests, so its cache cells read "not reported", not 0.
+  const list = await core!.json(`/api/sessions/${basename(box!.recordFiles()[0]!, ".jsonl")}/requests`);
+  expect(list.requests.map((r: any) => r.tokens.cacheReported)).toEqual([false, false]);
 }, 30_000);
 
 test("Anthropic messages through Copilot (Claude models)", async () => {

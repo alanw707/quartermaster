@@ -1,4 +1,5 @@
-import { countTokensLocally, type Tokens } from "./cost.ts";
+import { countTokensLocally, messageCharacters, type Tokens } from "./cost.ts";
+import { masksInForce } from "./context/masking.ts";
 import type { SessionEvent } from "./record.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
 import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
@@ -26,10 +27,11 @@ export type RequestSummary = {
   retry: boolean;
   /**
    * What the response reported, in tokens: `sent` is the whole input (input + cached-read +
-   * cache-write), of which `cached` was read from cache and `written` written to it. Null when
-   * nothing answered the request or the response carried no usage.
+   * cache-write), of which `input` was neither read from nor written to the cache, `cached` was
+   * read from cache and `written` written to it. Null, never zeros, when nothing answered the
+   * request or the response carried no usage: not reported is not the same as none.
    */
-  tokens: { sent: number; cached: number; written: number; output: number } | null;
+  tokens: RequestTokens | null;
   /** Why the reply stopped, as the provider said: `toolUse`, `stop`, `length`, `error`, `aborted`; null when nothing answered. */
   stop: string | null;
   /** The tools the reply called, in order, their long text arguments cut short. */
@@ -39,6 +41,14 @@ export type RequestSummary = {
   /** It read fewer tokens from cache than the answered request before it, which read some: the cache broke here. */
   cacheMiss: boolean;
 };
+
+/**
+ * One request's tokens as its response reported them (see `RequestSummary.tokens`).
+ * `cacheReported` is false when the request's turn noted a response with no
+ * cached-token count (TurnUsage.cacheReported): any cached reads are then
+ * inside `input`, and `cached` and `written` say nothing.
+ */
+export type RequestTokens = { sent: number; input: number; cached: number; written: number; output: number; cacheReported: boolean };
 
 /** A tool call a reply made, as the record has it, text arguments longer than `CALL_TEXT` cut. */
 export type RequestCall = { name: string; arguments: unknown };
@@ -63,6 +73,8 @@ type Placement = {
   response: Record<string, any> | undefined;
   /** When that message was recorded. */
   responseTime: string | undefined;
+  /** False when its turn noted a response with no cached-token count. */
+  cacheReported: boolean;
 };
 
 /**
@@ -75,14 +87,16 @@ function placements(events: SessionEvent[]): Placement[] {
   const placed: Placement[] = [];
   const failed = new Set<number>();
   const retried = new Set<number>();
+  const cacheUnreported = new Set<number>();
   let turn = 1;
   let current: Placement | undefined;
   for (const event of events) {
     if (event.type === "turn_usage") {
+      if (event.cacheReported === false) cacheUnreported.add(Number(event.turn));
       turn = Number(event.turn) + 1;
       current = undefined;
     } else if (event.type === "request") {
-      current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined, responseTime: undefined };
+      current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined, responseTime: undefined, cacheReported: true };
       placed.push(current);
     } else if (event.type === "request_failed") {
       failed.add(Number(event.request));
@@ -97,6 +111,7 @@ function placements(events: SessionEvent[]): Placement[] {
     const stop = p.response?.stopReason;
     p.failed = failed.has(p.index) || stop === "error" || stop === "aborted";
     p.retry = retried.has(p.index - 1);
+    p.cacheReported = !cacheUnreported.has(p.turn);
   }
   return placed;
 }
@@ -107,7 +122,7 @@ function reportedTokens(p: Placement): RequestSummary["tokens"] {
   const t = tokensOf(p.response.usage);
   const sent = t.input + t.cacheRead + t.cacheWrite;
   if (sent === 0 && t.output === 0) return null;
-  return { sent, cached: t.cacheRead, written: t.cacheWrite, output: t.output };
+  return { sent, input: t.input, cached: t.cacheRead, written: t.cacheWrite, output: t.output, cacheReported: p.cacheReported };
 }
 
 function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSummary {
@@ -140,10 +155,17 @@ function summarise(placed: Placement[]): RequestSummary[] {
   });
 }
 
-/** Every request the session sent, in order. */
-export function listRequests(events: SessionEvent[]): RequestSummary[] {
+/**
+ * Every request the session sent, in order: not only each turn's last but
+ * failed requests and their retries too, each with its bytes when they were
+ * captured and the usage its response reported, or null when it reported none.
+ */
+export function allRequests(events: SessionEvent[]): RequestSummary[] {
   return summarise(placements(events));
 }
+
+/** The request list by its earlier name: the same as `allRequests`. */
+export const listRequests = allRequests;
 
 /** A turn as the request list heads it: the developer's message that started it. */
 export type TurnHead = { turn: number; message: string | null };
@@ -173,6 +195,108 @@ export function turnHeads(events: SessionEvent[]): TurnHead[] {
     heads.push({ turn, message: line === "" ? null : line.length > HEAD_CHARACTERS ? `${line.slice(0, HEAD_CHARACTERS)}…` : line });
   }
   return heads;
+}
+
+// ----------------------------------------------------------- tool results
+
+/**
+ * One tool result and what sending it cost (Tool Result Cost, GLOSSARY): a
+ * result is sent again in every request after it, so a large one read early
+ * costs input tokens in every request that follows.
+ */
+export type ToolResultCost = {
+  toolCallId: string;
+  /** The tool that made it; a call through the lookup (`use_tool`) is named by the tool it used. */
+  tool: string;
+  /** What the call was about, in a few words: the path it read, the command it ran, what it searched for; "" when none. */
+  subject: string;
+  /** Characters of what the first request carrying it sent: its text, or its mask line when a batch masked it before it was ever sent. Its text when no request carried it. */
+  characters: number;
+  /** How many requests carried it: every request recorded after it, failed ones and retries included, since each was sent with it. */
+  sent: number;
+  /** Of those, how many carried its one-line mask instead of its text (ADR-0020). */
+  masked: number;
+  /** Input tokens it cost over those requests, counted locally (`countTokensLocally`) on what each one sent. An estimate. */
+  estimatedTokens: number;
+};
+
+/** A tool's results, the costliest first, with their sums. */
+export type ToolResultCostsByTool = { tool: string; calls: ToolResultCost[]; characters: number; sent: number; estimatedTokens: number };
+
+/** A session's tool results by tool, the costliest tool first, and the estimated tokens of them all. */
+export type ToolResultCosts = { tools: ToolResultCostsByTool[]; estimatedTokens: number };
+
+const SUBJECT_CHARACTERS = 80;
+
+/** What a call was about, from its arguments: the path, command, pattern or query, on one line. */
+function subjectOf(args: unknown): string {
+  const a = isObject(args) ? args : {};
+  const value = [a.path, a.command, a.pattern, a.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
+  const line = (value ?? "").split(/\r?\n/)[0]!.trim();
+  return line.length <= SUBJECT_CHARACTERS ? line : `${line.slice(0, SUBJECT_CHARACTERS)}…`;
+}
+
+/**
+ * Each tool result a session recorded, with the characters it was first sent
+ * with, how many requests carried it and the input tokens that cost, summed
+ * by tool. A request carries a result when it was recorded after it; from the
+ * first request after a masking batch that names it (the requests
+ * `masksInForce(events, request.seq)` gives its mask for), it carries the mask
+ * line instead. Pure: a function of the record alone.
+ */
+export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
+  const requests = requestEvents(events).map((e) => e.seq);
+  const requestsAfter = (seq: number) => requests.filter((s) => s > seq).length;
+  // Each masked result's line, and the batch that first named it: the same masks
+  // `masksInForce` gives request by request, found in one pass over the record.
+  const lines = masksInForce(events);
+  const maskedAt = new Map<string, number>();
+  const calls = new Map<string, SessionEvent>();
+  for (const event of events) {
+    if (event.type === "tool_call") calls.set(String(event.toolCallId), event);
+    if (event.type === "context_masked" && Array.isArray(event.toolCallIds)) {
+      for (const id of event.toolCallIds) if (!maskedAt.has(String(id))) maskedAt.set(String(id), event.seq);
+    }
+  }
+
+  const costs: ToolResultCost[] = [];
+  for (const event of events) {
+    if (event.type !== "tool_result") continue;
+    const message = (event.message ?? {}) as { toolCallId?: unknown; toolName?: unknown };
+    const id = String(message.toolCallId);
+    const call = calls.get(id);
+    const via = typeof call?.inner === "string";
+    const tool = via ? String(call!.inner) : String(call?.name ?? message.toolName ?? "?");
+    const args = via ? (call!.arguments as { arguments?: unknown } | undefined)?.arguments : call?.arguments;
+    const text = messageCharacters(message);
+    const sent = requestsAfter(event.seq);
+    const line = lines.get(id);
+    const from = maskedAt.get(id);
+    const masked = line !== undefined && from !== undefined ? requestsAfter(Math.max(from, event.seq)) : 0;
+    const whole = sent - masked;
+    costs.push({
+      toolCallId: id,
+      tool,
+      subject: subjectOf(args),
+      characters: whole === 0 && masked > 0 ? line!.length : text,
+      sent,
+      masked,
+      estimatedTokens: whole * countTokensLocally(text) + masked * countTokensLocally(line?.length ?? 0),
+    });
+  }
+
+  const byTool = new Map<string, ToolResultCost[]>();
+  for (const cost of costs) byTool.set(cost.tool, [...(byTool.get(cost.tool) ?? []), cost]);
+  const sum = (list: ToolResultCost[], key: "characters" | "sent" | "estimatedTokens") => list.reduce((total, c) => total + c[key], 0);
+  const tools = [...byTool].map(([tool, list]) => ({
+    tool,
+    calls: [...list].sort((a, b) => b.estimatedTokens - a.estimatedTokens),
+    characters: sum(list, "characters"),
+    sent: sum(list, "sent"),
+    estimatedTokens: sum(list, "estimatedTokens"),
+  }));
+  tools.sort((a, b) => b.estimatedTokens - a.estimatedTokens || a.tool.localeCompare(b.tool));
+  return { tools, estimatedTokens: sum(costs, "estimatedTokens") };
 }
 
 // ------------------------------------------------------------------ parts
