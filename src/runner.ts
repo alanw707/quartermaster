@@ -244,17 +244,17 @@ export class Session {
     return { provider: this.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
   }
 
-  /**
-   * The messages a request is sent with (ADR-0020): the conversation, with each masked tool result as its
-   * one-line reference. When the request would pass the masking threshold, the next batch is chosen and
-   * recorded here, before the request goes. Nothing else may change what is sent (ADR-0013).
-   */
   /** The session's Output Store, opened on first use. Its index, when rebuilt, reads the record so far. */
   private outputs(): OutputStore {
     this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId), { events: () => readRecord(this.record.path, () => {}) });
     return this.outputStore;
   }
 
+  /**
+   * The messages a request is sent with (ADR-0020): the conversation, with each masked tool result as its
+   * one-line reference. When the request would pass the masking threshold, the next batch is chosen and
+   * recorded here, before the request goes. Nothing else may change what is sent (ADR-0013).
+   */
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
     // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
     const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
