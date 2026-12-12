@@ -141,9 +141,11 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
 /**
  * Where a running session stands, for the app's session list (ticket 08):
  * `waiting` while a permission prompt or a dialog waits for the developer, else
- * `running`; `busy` while a turn (or a drafting turn) runs.
+ * `running`; `busy` while a turn (or a drafting turn) runs. `writing` (milestone eight,
+ * ticket 08): the current turn, or the last one until the next starts, has a
+ * `file_changed` event; left out otherwise.
  */
-export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor };
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor; writing?: true };
 
 /** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
 export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string };
@@ -151,7 +153,8 @@ export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string }
 export function liveStatus(live: LiveSession): LiveStatus {
   const dialog = live.pendingDialogs[0];
   const waitingFor: WaitingFor | undefined = live.pendingPrompt ? { kind: "permission" } : dialog ? { kind: "dialog", by: dialog.by } : undefined;
-  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor } : { status: "running", busy: live.busy };
+  const writing = live.writing ? { writing: true as const } : {};
+  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor, ...writing } : { status: "running", busy: live.busy, ...writing };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -193,6 +196,8 @@ export class LiveSession {
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
   private readonly asked = new Set<string>();
   private handoff: PendingHandoff | undefined;
+  /** Whether the current turn (or the last, until the next starts) has recorded a `file_changed` event. */
+  private wrote = false;
 
   /** The provider the next request goes to: the one it started on, or switched to (ADR-0018). */
   get provider(): ProviderName {
@@ -225,6 +230,13 @@ export class LiveSession {
   constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged">) {
     const made = make({
       onEvent: (event) => {
+        // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
+        // `track` marks the session busy; `track` clears it too and tells both at once, so it is told here only mid-run
+        // (a drafting or auto-continued turn after the one tracked).
+        if (event.type === "turn_started" && this.wrote) {
+          this.wrote = false;
+          if (this.busy) this.owner.changed(this);
+        }
         if (event.type === "permission_asked") {
           this.asked.add(event.toolCallId);
           this.prompt = {
@@ -250,6 +262,12 @@ export class LiveSession {
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    // A file the session changed this turn marks it in the session list (ticket 08), told as the change is recorded.
+    this.session.record.watch((event) => {
+      if (event.type !== "file_changed" || this.wrote) return;
+      this.wrote = true;
+      this.owner.changed(this);
+    });
     // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
     for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
     if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
@@ -258,6 +276,11 @@ export class LiveSession {
   /** True while a turn runs, a drafting turn included. */
   get busy(): boolean {
     return this.running !== undefined;
+  }
+
+  /** Whether the current turn, or the last one until the next starts, changed files (a `file_changed` event, ticket 08). */
+  get writing(): boolean {
+    return this.wrote;
   }
 
   /** The session's extensions, loaded at its start, with the commands they registered. */
@@ -390,6 +413,7 @@ export class LiveSession {
         this.owner.changed(this);
       });
     this.running = turn;
+    this.wrote = false;
     this.owner.changed(this);
   }
 

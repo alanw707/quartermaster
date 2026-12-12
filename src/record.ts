@@ -48,7 +48,20 @@ export class SessionRecord {
   append(type: string, fields: Record<string, unknown> = {}): SessionEvent {
     const event: SessionEvent = { seq: this.seq++, time: new Date().toISOString(), type, ...fields };
     appendFileSync(this.path, JSON.stringify(event) + "\n");
+    for (const watcher of this.watchers) watcher(event);
     return event;
+  }
+
+  private readonly watchers = new Set<(event: SessionEvent) => void>();
+
+  /**
+   * Hear each event as it is appended, once it is in the file (the app's
+   * session list marks a session that changed files this turn, milestone
+   * eight ticket 08). Returns the function that stops listening.
+   */
+  watch(listener: (event: SessionEvent) => void): () => void {
+    this.watchers.add(listener);
+    return () => this.watchers.delete(listener);
   }
 }
 

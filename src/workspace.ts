@@ -193,3 +193,32 @@ export function worktreeFolders(): string[] {
 export function shortIdOf(sessionId: string): string {
   return sessionId.split("-").at(-1)!;
 }
+
+/**
+ * What a sidebar folder group's heading says of git (milestone eight, ticket
+ * 08): the branch checked out (null when HEAD is detached), and for a linked
+ * worktree the main checkout's folder (`worktreeOf`) and its name (`repo`).
+ */
+export type FolderGit = { branch: string | null; worktreeOf?: string; repo?: string };
+
+/** A folder's `GitInfo` as its heading shows it. */
+export function folderGitOf(info: GitInfo): FolderGit {
+  return { branch: info.branch, ...(info.worktreeOf ? { worktreeOf: info.worktreeOf, repo: basename(info.worktreeOf) } : {}) };
+}
+
+/**
+ * The git facts of each folder, keyed by the folder as given (each asked of
+ * git once, case aside on Windows); null for a folder outside git or gone.
+ * Read when asked, never polled: a branch switched outside Quartermaster
+ * shows the next time they are read.
+ */
+export async function foldersGit(folders: readonly string[]): Promise<Record<string, FolderGit | null>> {
+  const key = (folder: string) => (process.platform === "win32" ? folder.toLowerCase() : folder);
+  const asked = new Map<string, Promise<FolderGit | null>>();
+  for (const folder of folders) {
+    if (!asked.has(key(folder))) asked.set(key(folder), gitInfo(folder).then((info) => (info ? folderGitOf(info) : null), () => null));
+  }
+  const out: Record<string, FolderGit | null> = {};
+  await Promise.all(folders.map(async (folder) => (out[folder] = await asked.get(key(folder))!)));
+  return out;
+}

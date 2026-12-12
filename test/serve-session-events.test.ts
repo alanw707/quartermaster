@@ -105,8 +105,9 @@ test("the list's stream opens with the list, then tells each session started, ea
   expect(listed.live).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "permission" } });
   expect((await post(`/api/sessions/${id}/permissions/toolu_w1`, { answer: "allow" })).status).toBe(200);
   await list.until((e) => e.type === "status" && e.id === id && e.status === "running" && !e.busy);
-  const statuses = list.events.filter((e) => e.type === "status").map((e) => `${e.status}${e.busy ? " busy" : ""}`);
-  expect(statuses).toEqual(["running busy", "waiting busy", "running busy", "running"]);
+  const statuses = list.events.filter((e) => e.type === "status").map((e) => `${e.status}${e.busy ? " busy" : ""}${e.writing ? " writing" : ""}`);
+  // The write recorded a file_changed: the session is marked as writing until its next turn starts (milestone eight, ticket 08).
+  expect(statuses).toEqual(["running busy", "waiting busy", "running busy", "running busy writing", "running writing"]);
   // Its first message titles it, once.
   const titled = list.events.filter((e) => e.type === "changed" && e.session.id === id);
   expect(titled).toHaveLength(1);
@@ -121,6 +122,34 @@ test("the list's stream opens with the list, then tells each session started, ea
   expect((await post(`/api/sessions/${id}/continue`)).status).toBe(201);
   const again = await list.until((e) => e.type === "started" && e.session.continued === 1);
   expect(again.session).toMatchObject({ id, status: "running", live: { status: "running", busy: false } });
+  await list.cancel();
+});
+
+test("writing: a turn that changes a file marks its session, until the next turn starts (milestone eight, ticket 08)", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const list = await listStream();
+  await list.until((e) => e.type === "snapshot");
+  const id = await start(box.work, "allow-edits");
+
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "a.txt", content: "a\n" } } },
+    { chunks: ["Written."] },
+  );
+  expect((await post(`/api/sessions/${id}/messages`, { text: "write it" })).status).toBe(202);
+  await list.until((e) => e.type === "status" && e.id === id && e.busy && e.writing);
+  // Still marked once the turn is over: the mark is the turn's, kept until the next one starts.
+  await list.until((e) => e.type === "status" && e.id === id && !e.busy && e.writing);
+  const listed = (await core.json("/api/sessions")).sessions.find((s: any) => s.id === id);
+  expect(listed.live).toEqual({ status: "running", busy: false, writing: true });
+
+  // The next turn changes nothing: the mark clears as it starts, in the same status as its start.
+  const before = list.events.length;
+  fake.script({ chunks: ["Nothing to change."] });
+  expect((await post(`/api/sessions/${id}/messages`, { text: "just talk" })).status).toBe(202);
+  await list.until((e) => list.events.indexOf(e) >= before && e.type === "status" && e.id === id && !e.busy);
+  const later = list.events.slice(before).filter((e) => e.type === "status" && e.id === id);
+  expect(later.map((e) => `${e.busy ? "busy" : "idle"}${e.writing ? " writing" : ""}`)).toEqual(["busy", "idle"]);
+  expect((await core.json("/api/sessions")).sessions.find((s: any) => s.id === id).live).toEqual({ status: "running", busy: false });
   await list.cancel();
 });
 
