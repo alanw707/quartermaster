@@ -126,6 +126,7 @@ export type Connection = {
     listener: (request: SentRequest) => void,
     attempts: AttemptReporter & { refused?(reason: string): void },
     responses: (scan: ResponseScan) => void,
+    beforeAttempt?: () => Promise<boolean>,
   ): { settled(): Promise<void>; within<T>(work: () => T): T };
 };
 
@@ -344,9 +345,9 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
       // The session id changes the bytes sent, so only a provider that asks for it gets it.
       return streamSimple(m, context, { ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key });
     },
-    watch(listener, attempts, responses) {
+    watch(listener, attempts, responses, beforeAttempt) {
       attemptLog = attempts;
-      const captured = captureRequests(routeRequests(), model.baseUrl, access.secrets, listener);
+      const captured = captureRequests(routeRequests(), model.baseUrl, access.secrets, listener, beforeAttempt);
       // Outside the capture, so each retry is recorded as its own request.
       const retried = retryRequests(captured, model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
       // Outside the retries, so only the response handed to Pi is read.

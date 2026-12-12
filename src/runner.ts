@@ -3,8 +3,8 @@ import { runVisual } from "./browser/visual.ts";
 import { dirname } from "node:path";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
-import { TreeBudget } from "./budget-ledger.ts";
-import { budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
+import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
+import { ceilingFor, budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
 import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
@@ -342,6 +342,9 @@ export class Session {
   readonly workers = new RunningWorkers();
   /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
   private budget: TreeBudget | undefined;
+  private reservation: number | undefined;
+  private attemptSent = false;
+  private retryStopped = false;
   /** Whether this session started the tree's budgets, and so asks the developer when one is reached. */
   private ownsBudget = false;
   /** Checks run so far, for each permission prompt's id. */
@@ -919,6 +922,7 @@ export class Session {
         },
         this.attempts,
         (scan) => this.meter.noteResponse(scan),
+        () => this.beforeAttempt(),
       );
     this.responses = this.watchConnection(connection);
     this.joinBudget(earlier);
@@ -934,11 +938,16 @@ export class Session {
   private joinBudget(earlier: readonly SessionEvent[] | undefined): void {
     this.budget = this.options.budget ?? TreeBudget.for(this.record.sessionId, this.settings.settings.budgets);
     if (!this.budget) return;
-    const counted = (event: SessionEvent) => event.type === "request" || event.type === "turn_usage" || event.type === "budget_decided";
-    const own: SessionEvent[] = (earlier ?? []).filter(counted);
+    const own = (earlier ?? []).filter(budgetEvent);
     this.record.watch((event) => {
-      if (event.type === "request") this.budget?.dispatched(this.record.sessionId);
-      if (counted(event)) own.push(event);
+      if (event.type === "request") {
+        this.attemptSent = true;
+        this.budget?.dispatched(this.record.sessionId);
+      }
+      if (budgetEvent(event)) own.push(event);
+      if (event.type === "request_failed" && (event.sent === false || [400, 401, 403, 404, 413, 429].includes(Number(event.status)))) {
+        this.finishReservation(true);
+      }
     });
     this.budget.join(this.record.sessionId, () => {
       const running = this.meter.provisional();
@@ -956,6 +965,12 @@ export class Session {
    */
   private async budgetAllows(signal?: AbortSignal): Promise<boolean> {
     if (!this.budget) return true;
+    // A smaller display window does not constrain the provider. Ignore
+    // guessed fallback limits. Where no output cap is guaranteed, reserve
+    // the entire window for output independently of the input allowance.
+    const window = Math.max(0, ...this.connection.contextWindows.map(option => option.tokens));
+    const output = this.connection.provider === "anthropic" ? this.model.maxTokens : Math.max(window, this.model.maxTokens);
+    const maximum = ceilingFor(window, output, this.meter.appliedPrice);
     return this.budget.check(
       this.record.sessionId,
       (state) => {
@@ -963,8 +978,35 @@ export class Session {
         this.record.append("budget_reached", reached);
         this.emit({ type: "budget_reached", text: budgetWords(state), ...reached });
       },
-      signal,
+      signal, maximum, () => {
+        this.reservation = this.record.append("budget_reserved", { provider: this.connection.provider, model: this.model.id, maximum }).seq;
+      },
     );
+  }
+
+  /** Retain the ceiling on ambiguous failures and local estimates. A confirmed
+   * rejection releases it. A metered reply replaces it with cumulative usage
+   * so other processes see the turn even while its tools are running. */
+  private finishReservation(release: boolean): void {
+    const reservation = this.reservation;
+    if (reservation === undefined) return;
+    this.reservation = undefined;
+    const usage = this.meter.provisional();
+    this.record.append("budget_settled", { reservation, release, ...(usage ? { usage } : {}) });
+  }
+
+  /** The stream already reserved its first attempt. HTTP retries, including
+   * those after credential renewal, must independently pass the same gate. */
+  private async beforeAttempt(): Promise<boolean> {
+    if (!this.budget) return true;
+    if (this.retryStopped || this.current?.signal.aborted) return false;
+    if (!this.attemptSent) return true;
+    this.finishReservation(false);
+    if (!await this.budgetAllows(this.current?.signal)) {
+      this.retryStopped = true;
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -977,8 +1019,11 @@ export class Session {
     this.emit({ type: "budget_asked", text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
     const read = this.options.readAnswer;
     const answer = read ? await read(signal) : undefined;
-    // An empty line takes the suggestion, as Enter takes a prefix's proposal.
-    const decision = parseBudgetAnswer(answer === "" ? String(suggestedRaise(state)) : answer);
+    // A hard ceiling can be raised only by entering an explicit amount.
+    const parsed = parseBudgetAnswer(answer === "" && !state.budget.hard ? String(suggestedRaise(state)) : answer);
+    const decision: BudgetDecision = parsed.decision === "raise" && (!Number.isFinite(state.limit + parsed.by) ||
+      ((state.budget.unit === "requests" || state.budget.unit === "tokens") && !Number.isSafeInteger(parsed.by)))
+      ? { decision: "stop" } : parsed;
     const decided = {
       scope: state.scope,
       session: sessionId,
@@ -1251,9 +1296,11 @@ export class Session {
     // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
     // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
     // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
+    this.retryStopped = false;
     let budgetStopped = false;
     const stream: StreamFn = async (model, streamContext, streamOptions) => {
-      if (!(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
+      this.attemptSent = false;
+      if (this.retryStopped || !(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
         budgetStopped = true;
         return notSentForBudget(model);
       }
@@ -1332,6 +1379,10 @@ export class Session {
         }
       } else if (message.role === "assistant") {
         this.record.append("assistant_message", { message, ...(thinkingMs > 0 ? { thinkingMs } : {}) });
+        if (this.reservation !== undefined) {
+          const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
+          this.finishReservation(!this.attemptSent || measured);
+        }
         thinkingMs = 0;
         this.streaming = "";
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
@@ -1416,7 +1467,7 @@ export class Session {
     const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
     for (;;) {
       const last = newMessages.at(-1) as Message | undefined;
-      if (controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
+      if (this.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
       const limit = this.attempts.limit();
       if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages]))) break;
       ok = true;
@@ -1459,6 +1510,8 @@ export class Session {
     }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
+    } else if (this.retryStopped) {
+      this.emit({ type: "budget_stopped", text: "the turn stopped at the budget before retrying." });
     } else if (budgetStopped) {
       // Not a failure: the developer chose to stop at a budget; nothing was sent.
       this.emit({ type: "budget_stopped", text: "the turn stopped at the budget: no request was sent." });
@@ -2206,6 +2259,10 @@ function reachedFields(state: ScopeState, session: string): BudgetReached {
     spent: state.spent,
     unknown: state.unknown,
     apart: state.apart,
+    ...(state.budget.hard ? { hard: true as const } : {}),
+    ...(state.blocked ? { blocked: state.blocked } : {}),
+    ...(state.next !== undefined ? { next: state.next } : {}),
+    ...(state.reserved !== undefined ? { reserved: state.reserved } : {}),
   };
 }
 

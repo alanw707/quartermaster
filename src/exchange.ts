@@ -407,7 +407,13 @@ function thinkingOf(content: unknown): string | undefined {
 function budgetEventText(event: SessionEvent): string {
   const e = event as unknown as { type: string; scope: BudgetScope; unit: string; notional?: true; limit: number; spent?: number; decision?: string; by?: number };
   const budget = { unit: String(e.unit), ...(e.notional ? { notional: true } : {}) };
-  const which = e.scope === "session" ? "the session's" : e.scope === "tree" ? "the Session Tree's" : "today's";
+  const which = e.scope === "session" ? "the session's" : e.scope === "tree" ? "the Session Tree's" : e.scope === "month" ? "this month's" : "today's";
+  if (typeof event.blocked === "string") return "qm: Request stopped. " + event.blocked;
+  if (typeof event.next === "number" || typeof event.reserved === "number") {
+    const show = (n: unknown) => budgetAmount(Number(n), budget);
+    return "qm: " + which + " limit was " + show(e.limit) + ". " + show(e.spent) + " spent, " + show(event.reserved ?? 0) +
+      " reserved. The next request needed up to " + show(event.next ?? 1) + ".";
+  }
   if (e.type === "budget_reached") return `qm: ${which} budget of ${budgetAmount(Number(e.limit), budget)} was reached (${budgetAmount(Number(e.spent), budget)} spent): requests paused.`;
   return e.decision === "raise"
     ? `qm: ${which} budget raised by ${budgetAmount(Number(e.by), budget)} to ${budgetAmount(Number(e.limit), budget)}.`

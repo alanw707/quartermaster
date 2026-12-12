@@ -345,8 +345,7 @@ export class LiveSession {
     const waiting = signal(true);
     this.waiting.set(BUDGET_KEY, waiting);
     this.asking.value = true;
-    const { text, scope, unit, notional, limit, spent, suggested } = question;
-    this.add({ kind: "budget", question: { text, scope, unit, ...(notional ? { notional } : {}), limit, spent, suggested }, waiting });
+    this.add({ kind: "budget", question, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {

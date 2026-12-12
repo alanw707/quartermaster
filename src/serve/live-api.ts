@@ -411,6 +411,13 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     if (answer !== "raise" && answer !== "stop") throw new ApiError(400, 'answer "raise" (with "by") or "stop"');
     if (answer === "raise" && !(typeof by === "number" && by > 0 && Number.isFinite(by))) throw new ApiError(400, '"by" is not an amount above zero');
     try {
+      const pending = live.pendingBudget;
+      if (answer === "raise" && pending && (pending.unit === "requests" || pending.unit === "tokens") && !Number.isSafeInteger(by)) {
+        throw new ApiError(400, "Use a whole number of " + pending.unit + ".");
+      }
+      if (answer === "raise" && pending?.next !== undefined && pending.limit + Number(by) < pending.spent + (pending.reserved ?? 0) + pending.next) {
+        throw new ApiError(400, "The proposed limit does not cover the next request.");
+      }
       live.answerBudget(answer === "stop" ? "stop" : { raise: by as number });
     } catch (error) {
       if (error instanceof NoBudgetQuestion) throw new ApiError(409, error.message);

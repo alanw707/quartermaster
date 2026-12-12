@@ -45,3 +45,6 @@ export function unroutedFetch(): Fetch {
 export function withSessionFetch<T>(sessionFetch: Fetch, work: () => T): T {
   return turnFetch.run(sessionFetch, work);
 }
+
+/** A local refusal must never be classified as a failed HTTP attempt or retried. */
+export class BudgetRefused extends Error {}

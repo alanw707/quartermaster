@@ -15,6 +15,8 @@ export type BudgetQuestion = {
   limit: number;
   spent: number;
   suggested: number;
+  next?: number;
+  reserved?: number;
 };
 
 /** Answers the question; resolves to why the core refused, if it did. */
@@ -33,15 +35,22 @@ function Buttons({ question, answer }: { question: BudgetQuestion; answer: Answe
   const [by, setBy] = useState(String(question.suggested));
   const [problem, setProblem] = useState<string>();
   const amount = Number(by);
-  const valid = by.trim() !== "" && Number.isFinite(amount) && amount > 0;
+  const whole = question.unit === "tokens" || question.unit === "requests";
+  const proposed = question.limit + amount;
+  const required = question.spent + (question.reserved ?? 0) + (question.next ?? 0);
+  const valid = Number.isFinite(proposed) && amount > 0 && (!whole || Number.isSafeInteger(amount)) &&
+    (question.next === undefined || proposed >= required);
   const send = async (given: { raise: number } | "stop") => setProblem(await answer(given));
   return (
     <div class="answer">
       <label>
         {"Raise by "}
-        <input type="number" class="budget-raise" min="0" step="any" value={by} onInput={(e) => setBy((e.target as HTMLInputElement).value)} aria-label={`Raise by, in ${question.unit}`} />
+        <input type="number" class="budget-raise" min={whole ? "1" : "0"} step={whole ? "1" : "any"} value={by} onInput={(e) => setBy((e.target as HTMLInputElement).value)} aria-label={`Raise by, in ${question.unit}`} />
         {` ${question.unit}`}
       </label>
+      {question.next !== undefined && <span class="budget-total" aria-live="polite">
+        {valid ? "New limit " + budgetAmount(proposed, question) : "Enter enough to cover " + budgetAmount(required, question) + " in total."}
+      </span>}
       <button class="primary" disabled={!valid} onClick={() => send({ raise: amount })} title={valid ? `New budget: ${budgetAmount(question.limit + amount, question)}` : undefined}>
         Raise and go on
       </button>

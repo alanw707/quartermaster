@@ -1,6 +1,6 @@
 import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
 import type { SessionRecord } from "./record.ts";
-import type { Fetch } from "./request-routing.ts";
+import { BudgetRefused, type Fetch } from "./request-routing.ts";
 import type { LimitKind } from "./model-roles.ts";
 
 /**
@@ -273,7 +273,7 @@ export function retryRequests(
           if (response.ok) return response;
           failure = await fromResponse(response, host);
         } catch (error) {
-          if (init?.signal?.aborted) throw error;
+          if (error instanceof BudgetRefused || init?.signal?.aborted) throw error;
           thrown = error;
           failure = fromError(error, host);
         }
@@ -323,7 +323,7 @@ export function retryRequests(
         if (response.ok) return response;
         failure = await fromResponse(response, host);
       } catch (error) {
-        if (init?.signal?.aborted) throw error;
+        if (error instanceof BudgetRefused || init?.signal?.aborted) throw error;
         thrown = error;
         failure = fromError(error, host);
       }

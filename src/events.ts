@@ -190,6 +190,10 @@ export type BudgetReached = {
   spent: number;
   unknown: { turns: number; tokens: number };
   apart: number;
+  hard?: true;
+  blocked?: string;
+  next?: number;
+  reserved?: number;
 };
 
 /** A decision about a reached budget (`budget_decided`): `session` names the session whose session budget it raises. */

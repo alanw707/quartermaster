@@ -2,7 +2,7 @@ import { TreeBudget } from "../src/budget-ledger.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { budgetProblem, budgetState, parseBudgetAnswer, type BudgetSettings } from "../src/budgets.ts";
+import { ceilingFor, type RequestCeiling, budgetProblem, budgetState, parseBudgetAnswer, type BudgetSettings } from "../src/budgets.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -101,14 +101,18 @@ let fake: FakeProvider;
 let box: Sandbox;
 let env: Record<string, string>;
 
+const originalHome = process.env.QM_HOME;
 beforeEach(async () => {
   fake = startFakeProvider();
   box = sandbox();
+  process.env.QM_HOME = box.home;
   env = { QM_ANTHROPIC_BASE_URL: fake.url };
   await box.run(["login", "anthropic"], KEY + "\n");
 });
 
 afterEach(async () => {
+  if (originalHome === undefined) delete process.env.QM_HOME;
+  else process.env.QM_HOME = originalHome;
   await fake.stop();
   // The cleanup runs the rebuild check on every record (ADR-0013): a stopped request leaves it whole.
   box.cleanup();
@@ -212,4 +216,124 @@ test("two workers cannot reserve the last request together", async () => {
   ledger.dispatched("left");
   ledger.join("left", () => [{ type: "request" }]);
   expect(ledger.state("chief").reached?.spent).toBe(1);
+});
+
+test("ceiling reserves cache writes, supports credits and never guesses a missing or notional price", () => {
+  const price = { unit: "credits", input: 1, cacheRead: 0.1, cacheWrite: 2, output: 5, perTokens: 100, alsoIn: { USD: 0.01 } };
+  const quote = ceilingFor(100, 10, price);
+  expect(quote).toMatchObject({ tokens: 110, cost: { amount: 2.5 } });
+  const settings = { ...NONE, tree: { ...USD(0.025), hard: true } };
+  const state = (maximum: RequestCeiling) => budgetState({ sessionId: "x", session: [] }, settings, NOW, maximum);
+  expect(state(quote).scopes[0]).toMatchObject({ next: 0.025, reached: false, spent: 0 });
+  expect(state(ceilingFor(100, 10, { ...price, notional: true })).reached?.blocked).toContain("price");
+  expect(state(ceilingFor(100, 10, { ...price, output: -1 })).reached?.blocked).toContain("price");
+  expect(state(ceilingFor(null, 10, price)).reached?.blocked).toContain("ceiling");
+  expect(budgetProblem({ ...USD(1), hard: "yes" })).toContain("hard");
+});
+
+test("two workers share the final token or monetary reservation before either request finishes", async () => {
+  for (const limit of [{ amount: 100, unit: "tokens" }, USD(1)]) {
+    const ledger = TreeBudget.for("chief", { ...NONE, tree: { ...limit, hard: true } })!;
+    const quote = { tokens: 60, cost: usd(0.6) };
+    let reached;
+    const allowed = await Promise.all(["left", "right"].map(id => ledger.check(id, state => { reached = state; }, undefined, quote)));
+    expect(allowed).toEqual([true, false]);
+    expect(reached).toMatchObject({ spent: 0, next: limit.amount * 0.6, reserved: limit.amount * 0.6 });
+  }
+});
+
+test("a hard ceiling stops before the first dispatch, with the reason and separate actual spend", async () => {
+  budgets({ tree: { ...USD(0.01), hard: true } });
+  const run = await box.run(RUN, "go\nstop\n", env);
+  expect(run.stdout).toContain("The next request needs up to");
+  expect(fake.requests).toHaveLength(0);
+  expect(ofType(box.records()[0]!, "budget_reached")[0]).toMatchObject({ spent: 0, next: expect.any(Number) });
+});
+
+test("an unknown price or ceiling stops without asking for an ineffective raise", async () => {
+  budgets({ tree: { ...USD(100), hard: true } });
+  const run = await box.run([...RUN.slice(0, -1), "unlisted-model"], "go\n", env);
+  expect(run.stderr).toContain("token ceiling is unknown");
+  expect(run.stdout).not.toContain("Raise it");
+  expect(fake.requests).toHaveLength(0);
+});
+
+test("a metered reply releases the reserve without double counting after turn_usage", async () => {
+  const tree = { ...USD(50), hard: true };
+  budgets({ tree });
+  fake.script({ chunks: [], toolUse: { id: "c", name: "ls", input: {} }, usage: TURN }, { chunks: ["Done."], usage: TURN });
+  await box.run(RUN, "go\n", env);
+  expect(fake.requests).toHaveLength(2);
+  const events = box.records()[0]!;
+  const settled = ofType(events, "budget_settled");
+  expect(settled).toHaveLength(2);
+  expect(settled.every(e => e.release)).toBe(true);
+  const state = (session: SessionEvent[]) => budgetState({ sessionId: "x", session }, { ...NONE, tree }).scopes[0]!;
+  expect(state(events.slice(0, events.indexOf(settled[0]!))).reserved).toBeGreaterThan(0);
+  expect(state(events.slice(0, events.indexOf(settled[0]!) + 1)).spent).toBeCloseTo(0.0045, 8);
+  expect(state(events).reserved).toBeUndefined();
+  expect(state(events).spent).toBeCloseTo(0.009, 8);
+});
+
+test("a rate-limit retry cannot consume an unapproved second request", async () => {
+  budgets({ tree: { amount: 1, unit: "requests" } });
+  fake.script({ chunks: [], status: 429, errorType: "rate_limit_error", errorMessage: "limit" }, { chunks: ["must not arrive"] });
+  const run = await box.run(RUN, "go\nstop\n", { ...env, QM_MAX_RETRIES: "1", QM_RETRY_BASE_MS: "0" });
+  expect(fake.requests).toHaveLength(1);
+  expect(run.stderr).toContain("before retrying");
+  const events = box.records()[0]!;
+  expect(ofType(events, "request")).toHaveLength(1);
+  expect(ofType(events, "request_failed")).toHaveLength(1);
+  expect(ofType(events, "budget_decided")).toHaveLength(1);
+});
+
+test("independent CLI trees cannot spend a shared daily request twice", async () => {
+  budgets({ day: { unit: "requests", amount: 1 } });
+  fake.script({ chunks: ["allowed"] }, { chunks: ["extra"] });
+  const results = await Promise.all(["left", "right"].map(name => box.run(RUN, name + "\n", env)));
+  expect(fake.requests).toHaveLength(1);
+  expect(results.filter(r => r.stderr.includes("stopped at the budget"))).toHaveLength(1);
+});
+
+test("a monthly hold is visible in another CLI process and becomes measured usage after the response", async () => {
+  budgets({ month: { ...USD(2), hard: true } });
+  fake.script({ chunks: ["busy", " done"], holdLast: true, usage: TURN }, { chunks: ["next"], usage: TURN });
+  const first = box.run(RUN, "first\n", env);
+  try {
+    for (const end = Date.now() + 10_000; !fake.requests.length; await Bun.sleep(10)) {
+      if (Date.now() > end) throw Error("no first dispatch");
+    }
+    const second = await box.run(RUN, "second\nstop\n", env);
+    expect(fake.requests).toHaveLength(1);
+    expect(second.stdout).toContain("this month's limit");
+    expect(second.stdout).toContain("$1.71 reserved");
+  } finally {
+    fake.release();
+    await first;
+  }
+  const third = await box.run(RUN, "third\n", env);
+  expect(third.stdout).toContain("next");
+  expect(fake.requests).toHaveLength(2);
+}, 30_000);
+
+test("a missing usage report keeps the ceiling, and empty input never increases a hard limit", async () => {
+  budgets({ tree: { ...USD(2), hard: true } });
+  fake.script({ chunks: ["local estimate"], usage: null }, { chunks: ["over limit"] });
+  const run = await box.run(RUN, "first\nsecond\n\n", env);
+  expect(fake.requests).toHaveLength(1);
+  expect(run.stdout).toContain("press Enter to stop");
+  const events = box.records()[0]!;
+  expect(ofType(events, "budget_settled")[0]?.release).toBe(false);
+  expect(ofType(events, "budget_decided")[0]?.decision).toBe("stop");
+});
+
+test("a rejected attempt releases its monetary hold before a permitted retry", async () => {
+  budgets({ session: { ...USD(2), hard: true } });
+  fake.script({ chunks: [], status: 429, errorType: "rate_limit_error", errorMessage: "limit" }, { chunks: ["retried"], usage: TURN });
+  const run = await box.run(RUN, "go\n", { ...env, QM_MAX_RETRIES: "1", QM_RETRY_BASE_MS: "0" });
+  expect(run.stdout).toContain("retried");
+  const events = box.records()[0]!;
+  expect(ofType(events, "budget_reserved")).toHaveLength(2);
+  expect(ofType(events, "budget_settled").map(e => e.release)).toEqual([true, true]);
+  expect(ofType(events, "request")).toHaveLength(2);
 });

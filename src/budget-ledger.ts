@@ -1,5 +1,8 @@
-import { statSync } from "node:fs";
-import { budgetState, type BudgetDecision, type BudgetSettings, type BudgetState, type ScopeState } from "./budgets.ts";
+import { join } from "node:path";
+import { qmHome, sessionsTrashDir } from "./paths.ts";
+import { withFileLock } from "./file-update.ts";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { budgetState, type BudgetDecision, type BudgetSettings, type BudgetState, type ScopeState, type RequestCeiling } from "./budgets.ts";
 import { readRecord } from "./record.ts";
 import { recordPaths, summariseFile } from "./sessions.ts";
 import { flatten, treeOf } from "./workers/tree.ts";
@@ -20,7 +23,7 @@ import { flatten, treeOf } from "./workers/tree.ts";
 type Events = readonly { type: string; time?: string; [field: string]: unknown }[];
 
 /** What the budgets read of a record: turns and decisions. */
-const counted = (event: { type: string }) => event.type === "request" || event.type === "turn_usage" || event.type === "budget_decided";
+export const budgetEvent = (event: { type: string }) => event.type === "request" || event.type === "turn_usage" || event.type === "budget_decided" || event.type === "budget_reserved" || event.type === "budget_settled";
 
 const compact = (event: Events[number]) => event.type === "request" ? { type: event.type, time: event.time! } : event;
 
@@ -31,18 +34,24 @@ export type BudgetAsk = (state: ScopeState, sessionId: string, signal?: AbortSig
 class DayRecords {
   private readonly cache = new Map<string, { size: number; mtimeMs: number; events: Events }>();
 
-  read(skip: ReadonlySet<string>, now: Date, monthly: boolean): Events[] {
+  read(skip: ReadonlySet<string>, now: Date, monthly: boolean, strict: boolean): Events[] {
     const start = new Date(now);
     if (monthly) start.setDate(1);
     start.setHours(0, 0, 0, 0);
     const found: Events[] = [];
-    for (const path of recordPaths()) {
+    const trash = sessionsTrashDir();
+    const paths = recordPaths();
+    if (strict && existsSync(trash)) {
+      for (const file of readdirSync(trash)) if (file.endsWith(".jsonl")) paths.push(join(trash, file));
+    }
+    for (const path of paths) {
       const id = path.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
       if (skip.has(id)) continue;
       let stat;
       try {
         stat = statSync(path);
-      } catch {
+      } catch (error) {
+        if (strict) throw error;
         continue;
       }
       if (stat.mtimeMs < start.getTime()) continue;
@@ -52,10 +61,11 @@ class DayRecords {
         continue;
       }
       try {
-        const events = readRecord(path, () => {}).filter(counted).map(compact);
+        const events = readRecord(path, () => { if (strict) throw new Error("Incomplete budget record"); }).filter(budgetEvent).map(compact);
         this.cache.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, events });
         found.push(events);
-      } catch {
+      } catch (error) {
+        if (strict) throw error;
         // A damaged record counts nothing: the day budget cannot read it.
       }
     }
@@ -70,7 +80,7 @@ function treeOnDisk(sessionId: string): Map<string, Events> {
     const tree = treeOf(recordPaths().map(summariseFile), sessionId);
     for (const { node } of tree ? flatten(tree) : []) {
       if (node.session.id === sessionId) continue;
-      out.set(node.session.id, readRecord(node.session.path, () => {}).filter(counted).map(compact));
+      out.set(node.session.id, readRecord(node.session.path, () => {}).filter(budgetEvent).map(compact));
     }
   } catch {
     // Unreadable records leave the tree as the live sessions.
@@ -81,7 +91,9 @@ function treeOnDisk(sessionId: string): Map<string, Events> {
 export class TreeBudget {
   private readonly live = new Map<string, () => Events>();
   private readonly onDisk: Map<string, Events>;
-  private readonly pending = new Map<string, string>();
+  private readonly pending = new Map<string, Events[number]>();
+  readonly reserves: boolean;
+  private readonly shared: boolean;
   private readonly day: DayRecords | undefined;
   private asking: Promise<BudgetDecision> | undefined;
   /** Set by a stop: every request of the tree is refused until the chief's next turn (`reset`). */
@@ -93,7 +105,10 @@ export class TreeBudget {
     readonly settings: BudgetSettings,
     readonly rootId: string,
   ) {
-    const wide = !!(settings.tree || settings.day || settings.month);
+    const reserve = (budget: BudgetSettings["day"] | undefined) => !!(budget?.hard || budget?.unit === "requests");
+    this.shared = reserve(settings.day) || reserve(settings.month);
+    this.reserves = this.shared || reserve(settings.tree) || reserve(settings.session);
+    const wide = !!settings.tree;
     this.onDisk = wide ? treeOnDisk(rootId) : new Map();
     this.day = settings.day || settings.month ? new DayRecords() : undefined;
   }
@@ -115,13 +130,19 @@ export class TreeBudget {
   }
 
   /** The budgets judged for `sessionId` now. */
-  state(sessionId: string, now = new Date()): BudgetState {
+  state(sessionId: string, now = new Date(), quote?: RequestCeiling): BudgetState {
     const members = new Map(this.onDisk);
     for (const [id, events] of this.live) members.set(id, events());
-    for (const [id, time] of this.pending) members.set(id, [...(members.get(id) ?? []), { type: "request", time }]);
+    for (const [id, hold] of this.pending) members.set(id, [...(members.get(id) ?? []), hold]);
     const tree = [...members.values()];
-    const day = this.day ? [...tree, ...this.day.read(new Set(members.keys()), now, !!this.settings.month)] : undefined;
-    return budgetState({ sessionId, session: members.get(sessionId) ?? [], tree, ...(day ? { day } : {}) }, this.settings, now);
+    // A continued worker may now belong to a different process. Refresh
+    // calendar totals from disk for everyone except the live members.
+    const local = new Set([...this.live.keys(), ...this.pending.keys()]);
+    const day = this.day ? [
+      ...[...local].map(id => members.get(id)!),
+      ...this.day.read(local, now, !!this.settings.month, this.shared),
+    ] : undefined;
+    return budgetState({ sessionId, session: members.get(sessionId) ?? [], tree, ...(day ? { day } : {}) }, this.settings, now, quote);
   }
 
   dispatched(sessionId: string): void {
@@ -133,7 +154,7 @@ export class TreeBudget {
    * developer is asked, every session of the tree waits here. `onReached` hears each reached budget
    * this session found before it waits on the answer (the runner records `budget_reached`).
    */
-  async check(sessionId: string, onReached: (state: ScopeState) => void, signal?: AbortSignal): Promise<boolean> {
+  async check(sessionId: string, onReached: (state: ScopeState) => void, signal?: AbortSignal, quote: RequestCeiling = {}, reserve?: () => void): Promise<boolean> {
     // One in-flight provider stream per session. Retire an undispatched attempt.
     this.pending.delete(sessionId);
     for (;;) {
@@ -143,13 +164,30 @@ export class TreeBudget {
         if (!decision || decision.decision === "stop") return false;
         continue;
       }
-      const reached = this.state(sessionId).reached;
-      if (!reached) {
-        if (Object.values(this.settings).some(b => b?.unit === "requests")) this.pending.set(sessionId, new Date().toISOString());
-        return true;
+      // Keep the decision and durable reservation in the same critical section.
+      // The lock never spans a prompt, network wait or provider stream.
+      const admit = (): ScopeState | undefined => {
+        const now = new Date();
+        const reached = this.state(sessionId, now, quote).reached;
+        if (reached) return reached;
+        if (this.reserves) {
+          if (reserve) reserve();
+          else this.pending.set(sessionId, { type: "budget_reserved", time: now.toISOString(), seq: -1, maximum: quote });
+        }
+      };
+      let reached: ScopeState | undefined;
+      try {
+        reached = this.shared ? withFileLock(join(qmHome(), "budget"), admit) : admit();
+      } catch (error) {
+        // Never turn a failed reservation or unreadable period into permission.
+        const scope = (["day", "month", "tree", "session"] as const).find(key => this.settings[key])!;
+        const budget = this.settings[scope]!;
+        reached = { scope, budget, spent: 0, raised: 0, limit: budget.amount, reached: true,
+          unknown: { turns: 0, tokens: 0 }, apart: 0, blocked: "Could not verify the shared budget. " + String(error) };
       }
+      if (!reached) return true;
       onReached(reached);
-      if (!this.asker) {
+      if (reached.blocked || !this.asker) {
         this.stopped = true;
         return false;
       }

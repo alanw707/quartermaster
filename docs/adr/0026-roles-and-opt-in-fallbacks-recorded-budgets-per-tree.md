@@ -42,3 +42,7 @@ Every session used one model chosen by hand, a rate limit stopped work, and noth
 - A fallback after part of a turn adds a `turn_usage` mid-turn: a turn may have two usage lines, one per model. A worker's `tokenLimit` counts the part since the fallback.
 - The session stays on the fallback after the turn; the developer switches back from the menu.
 - The `delegate` tool's `model` description names roles (49 characters more in the tool definitions).
+
+## Reservation update, 12 December 2026
+
+Every HTTP retry must pass the budget gate, including credential renewal. An opt-in hard token or price limit requires a model ceiling and a comparable local rate. The budget_reserved record precedes dispatch. A budget_settled record links its sequence number to a confirmed rejection or to cumulative usage for the running turn. Final turn_usage replaces provisional figures. Missing metering leaves the reservation in place. A calendar limit checks other active and trashed records under a local file lock during admission. The lock is released before a prompt or network operation. The model provider still controls its actual billing.

@@ -10,7 +10,7 @@ import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
 import { DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem, type ModelsSettings } from "./model-roles.ts";
-import { budgetProblem, type BudgetSettings } from "./budgets.ts";
+import { budgetProblem, type Budget, type BudgetSettings } from "./budgets.ts";
 import { originListProblem } from "./browser/origins.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
@@ -429,6 +429,16 @@ export function loadSettings(cwd?: string): LoadedSettings {
         } else if (typeof node === "function") {
           const wrong = node(value);
           if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
+          // A project cannot turn off or widen a user-level hard limit.
+          if (source === "project" && prefix === "budgets.") {
+            const userLimit = target[key] as Budget | null;
+            const proposed = value as Budget | null;
+            if (userLimit?.hard && (!proposed?.hard || proposed.unit !== userLimit.unit ||
+              !!proposed.notional !== !!userLimit.notional || proposed.amount > userLimit.amount)) {
+              notices.push("Kept your hard limit for " + path + ". The project setting would weaken or replace it.");
+              continue;
+            }
+          }
           // The checks merge by name (checks/config.ts); every other value replaces the one before it.
           target[key] =
             path === "checks.list"

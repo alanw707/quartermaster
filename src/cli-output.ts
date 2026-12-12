@@ -120,6 +120,7 @@ export function cliText(event: RunnerEvent): CliText {
     case "budget_reached":
       return err(`qm: ${event.text}\n`);
     case "budget_asked":
+      if (event.hard) return out(`\n${event.text}\nEnter a raise in ${event.unit} (suggested ${event.suggested}), or press Enter to stop. `);
       return out(`\n${event.text}\nRaise it by how much (Enter for ${event.suggested}, s to stop)? `);
     case "budget_decided":
       return out(event.decision === "raise" ? `(budget raised by ${budgetAmount(event.by ?? 0, event)} to ${budgetAmount(event.limit, event)})\n` : "(stopped at the budget)\n");

@@ -219,7 +219,13 @@ The following example limits the number of workers in one delegation, the models
 }
 ```
 
-Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. The harness checks before dispatch. Concurrent workers in the same tree reserve request slots. Usage and price limits can overshoot while requests are in flight or usage is still unreported. Independent processes do not share a lock. Subscription estimates do not show remaining provider quota.
+Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. Request counts include retries. Ordinary token and money limits pause when measured usage reaches the limit. Requests already in flight can exceed those limits.
+
+To reserve capacity before sending, use a setting such as `"tree": { "amount": 10, "unit": "USD", "hard": true }`. Set `notional` to `true` for a subscription price table. A hard limit uses the largest known input window at the most expensive input or cache rate, plus the output ceiling. For a provider without a reliable output cap, Quartermaster allows at least another full window for output. This can pause even a short request. An unknown limit, missing price or mismatched unit stops the request. The prompt separates recorded usage, outstanding reservations and the next request's maximum. Enter stops at a hard limit. Type a positive amount to raise it.
+
+Workers share reservations. Processes using the same Quartermaster home and calendar policy coordinate through a local lock. Pending reservations survive restart. A metered reply or confirmed rejection releases a hold. Interrupted or unmetered attempts can retain their maximum for the budget period. A project can tighten a user hard limit. It cannot remove it, change units or raise it.
+
+The limits apply to Quartermaster's local accounting. Prices depend on the configured table, and estimates do not show remaining subscription quota. Other clients, fees, changes in provider rates and usage outside this home are outside the calculation.
 
 In the desktop app, F5 and Ctrl+R refresh the session list while preserving the open tabs and drafts. Closing the app discards unsent drafts. When using `qm serve` in a browser, keep the original address private. A fresh page needs the token in that address.
 

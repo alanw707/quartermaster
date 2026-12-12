@@ -100,3 +100,35 @@ test("a reached budget asks in the app: raise by an amount and the request goes 
   await page.getByText("qm: the turn stopped at the budget: no request was sent.").waitFor();
   expect(fake.requests).toHaveLength(2);
 }, 60_000);
+
+test("a hard limit previews the new total, survives refresh and waits for an explicit raise at narrow width", async () => {
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ budgets: { tree: { amount: 1, unit: "USD", hard: true } } }));
+  fake.script({ chunks: ["Raised explicitly."], usage: { input: 1000, output: 100 } });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const send = async (path: string, body: object) => core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const started = await send("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = await started.json() as { id: string };
+  await page.locator('#sidebar [data-session="' + id + '"]').getByRole("link").click();
+  await page.locator("#composer textarea").waitFor();
+  await send("/api/sessions/" + id + "/messages", { text: "show the cost" });
+  const prompt = page.locator(".budget-prompt .answer");
+  await prompt.waitFor();
+  await page.setViewportSize({ width: 410, height: 812 });
+  await page.keyboard.press("F5");
+  await prompt.waitFor();
+  expect(await page.locator(".budget-prompt pre").textContent()).toContain("$0.00 spent, $0.00 reserved");
+  expect(await page.locator(".budget-prompt pre").textContent()).toContain("up to $1.71");
+  expect(await page.locator(".budget-prompt").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const amount = prompt.getByRole("spinbutton");
+  const raise = prompt.getByRole("button", { name: "Raise and go on" });
+  expect((await send("/api/sessions/" + id + "/budget", { answer: "raise", by: 0.3 })).status).toBe(400);
+  await amount.fill("0.3");
+  expect(await raise.isDisabled()).toBe(true);
+  expect(fake.requests).toHaveLength(0);
+  await amount.fill("0.8");
+  expect(await prompt.locator(".budget-total").textContent()).toBe("New limit $1.80");
+  await raise.press("Enter");
+  await page.getByText("Raised explicitly.").waitFor();
+  expect(fake.requests).toHaveLength(1);
+}, 60_000);
