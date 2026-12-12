@@ -103,7 +103,7 @@ export type CompareOptions = {
 type Pair = { name: string; was?: string; changed: boolean; a: Trial[]; b: Trial[]; hashA: string; hashB: string };
 
 /** The tasks of the two runs, matched: by hash first, then by name ("task changed"); the rest are in one run only. */
-function matchTasks(a: RunFile, b: RunFile) {
+export function matchTasks(a: RunFile, b: RunFile) {
   const trialsOf = (run: RunFile, name: string) => run.trials.filter((t) => t.task === name);
   const pairs: Pair[] = [];
   const leftA = [...a.tasks];
@@ -129,7 +129,7 @@ function matchTasks(a: RunFile, b: RunFile) {
 }
 
 /** The figures of a set of trials. */
-type Figures = {
+export type Figures = {
   trials: number;
   outcomes: Record<TrialOutcome, number>;
   medianMs?: number;
@@ -190,7 +190,7 @@ function trialRecordFigures(trial: Trial): RecordFigures | undefined {
   }
 }
 
-function figuresOf(trials: readonly Trial[]): Figures {
+export function figuresOf(trials: readonly Trial[]): Figures {
   const outcomes = Object.fromEntries(TRIAL_OUTCOMES.map((o) => [o, 0])) as Record<TrialOutcome, number>;
   const cost: CostSplit[] = [];
   const unpriced: string[] = [];

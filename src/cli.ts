@@ -99,6 +99,12 @@ const USAGE = `qm, the Quartermaster command line
       [--out <file.md>] [--any]            Markdown, per task and in total: outcomes, completion rate, time, tokens
                                            and cost, each trial linked to its session record. Tasks are matched by
                                            their task.json; runs of different suites are refused unless --any
+  qm eval report <baseline> [<run>...]     the before/after report (milestone 7B) as Markdown: each change's run,
+      [--estimate] [--min-trials N]        found by its --set settings, against the baseline (pass rate, cost per
+      [--out <file.md>]                    verified task, tokens, errors, permissions) and the adoption decision;
+                                           --estimate adds each change's replay estimate over the baseline's records
+  qm eval estimate-changes <run>           each replay-able change (summarisers, masking) over a run's recorded
+      [--change <name>]...                 sessions: tokens sent and with the change, verified, evidence lost
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
   qm update                                update Quartermaster when it was installed with npm install -g (the app
                                            must be closed); --check only says whether a newer version is out
