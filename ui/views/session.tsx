@@ -4,7 +4,7 @@
  * its usage), the Session Chain it belongs to, and its requests.
  */
 import { api } from "../api.ts";
-import { count, money, when } from "../format.ts";
+import { count, localTime, money } from "../format.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
 import { go } from "../state/route.ts";
@@ -113,7 +113,7 @@ function PastHead({ session: s, start, total }: { session: any; start?: StartFac
         <details class="head-details">
           <summary>More</summary>
           <div class="head-details-body">
-            <p class="start-facts" id="session-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"}, started ${when(s.started)} UTC in ${folder}, ${status}`}</p>
+            <p class="start-facts" id="session-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"}, started ${localTime(s.started)} in ${folder}, ${status}`}</p>
             <StartFacts start={start} />
           </div>
         </details>

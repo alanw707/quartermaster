@@ -2,13 +2,14 @@ import { basename } from "node:path";
 import { loadSettings } from "../settings.ts";
 import { DamagedRecordError } from "../record.ts";
 import { readSession, recordPaths } from "../sessions.ts";
-import { NOTHING_TO_SUGGEST, priceTables, sessionFacts, suggest, THRESHOLDS, type SessionFacts } from "../suggestions.ts";
+import { NOTHING_TO_SUGGEST, priceTables, rulesChecked, sessionFacts, suggest, THRESHOLDS, type SessionFacts } from "../suggestions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
  * Suggestions:
  *
- *   GET /api/suggestions?recent=N   suggestions over the N most recent sessions (default 20)
+ *   GET /api/suggestions?recent=N   suggestions over the N most recent sessions (default 20),
+ *                                   with `rules`: what each rule looks for, as the thresholds in effect have it
  *
  * Records are read, never written. A damaged record is skipped and listed.
  */
@@ -32,9 +33,11 @@ export function addSuggestionRoutes(router: Router): void {
 
     // The user's settings: these sessions span folders, so no project's file applies.
     const { settings } = loadSettings();
-    const suggestions = suggest(facts, { contextShare: settings.warnings.contextShare, handoffShare: settings.handoff.contextShare });
+    const ruleSettings = { contextShare: settings.warnings.contextShare, handoffShare: settings.handoff.contextShare };
+    const suggestions = suggest(facts, ruleSettings);
     return json({
       recent,
+      rules: rulesChecked(ruleSettings),
       sessions: facts.map((f) => f.id),
       skipped,
       suggestions,

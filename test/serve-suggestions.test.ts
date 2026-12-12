@@ -71,6 +71,10 @@ test("a clean set of sessions gets no suggestions at all, and says there is noth
   expect(body.sessions).toEqual([b, a]);
   expect(body.recent).toBe(20);
   expect(body.message).toContain("Nothing to suggest");
+  // What was checked, so that nothing found means something.
+  expect(body.rules.map((r: any) => r.rule)).toEqual(["repeated_cache_misses", "tool_results_fill_context", "context_near_limit", "cheaper_model"]);
+  expect(body.rules[1].checks).toBe("tool results over 50% of the last turn's context");
+  expect(body.rules[3].checks).toBe("a model of the same provider that would have cost under 50% as much, saving at least $0.10 a session");
 }, 30_000);
 
 test("repeated cache misses: a session with two turns after its first that read nothing from cache gets a suggestion; one miss does not", async () => {

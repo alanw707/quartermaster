@@ -36,6 +36,10 @@ export function ProvidersView({ provider }: { provider?: string }) {
 
 function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry: ProviderEntry; focused: boolean }) {
   const enterprise = useSignal("");
+  /** Whether the GitHub Enterprise field is shown: most people never need it. */
+  const usingEnterprise = useSignal(false);
+  /** Whether Log out was pressed and waits for its Yes. */
+  const confirmingLogOut = useSignal(false);
   const flow = entry.flow;
   const waiting = flow?.state === "waiting";
   const problem = state.problems.value[entry.name];
@@ -49,19 +53,43 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
       </p>
       {!waiting && (
         <div class="login-actions">
-          {name === "copilot" && !entry.loggedIn && (
-            <Field label="GitHub Enterprise domain (optional)">
+          {name === "copilot" && !entry.loggedIn && usingEnterprise.value && (
+            <Field label="GitHub Enterprise domain">
               <input value={enterprise.value} placeholder="company.ghe.com" onInput={(e) => (enterprise.value = e.currentTarget.value)} />
             </Field>
           )}
-          <button type="button" onClick={() => void state.logIn(name, { enterprise: enterprise.value.trim() || undefined })}>
+          {/* Log in is the next step for a provider not logged into, so it is primary there. */}
+          <button type="button" class={entry.loggedIn ? undefined : "primary"} onClick={() => void state.logIn(name, { enterprise: (usingEnterprise.value && enterprise.value.trim()) || undefined })}>
             {entry.loggedIn ? "Log in again" : "Log in"}
           </button>{" "}
-          {entry.loggedIn && (
-            <button type="button" onClick={() => void state.logOut(name)}>
-              Log out
+          {name === "copilot" && !entry.loggedIn && !usingEnterprise.value && (
+            <button type="button" class="link-button" onClick={() => (usingEnterprise.value = true)}>
+              Using GitHub Enterprise?
             </button>
           )}
+          {entry.loggedIn &&
+            (confirmingLogOut.value ? (
+              <span class="log-out-confirm" role="group" aria-label={`Log out of ${titleOf(name)}?`}>
+                {`Log out of ${titleOf(name)}?`}{" "}
+                <button
+                  type="button"
+                  class="danger"
+                  onClick={() => {
+                    confirmingLogOut.value = false;
+                    void state.logOut(name);
+                  }}
+                >
+                  Yes
+                </button>{" "}
+                <button type="button" onClick={() => (confirmingLogOut.value = false)}>
+                  No
+                </button>
+              </span>
+            ) : (
+              <button type="button" class="danger" onClick={() => (confirmingLogOut.value = true)}>
+                Log out
+              </button>
+            ))}
         </div>
       )}
       {flow && <FlowPanel state={state} entry={entry} flow={flow} />}

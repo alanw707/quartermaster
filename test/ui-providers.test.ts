@@ -79,6 +79,11 @@ async function expectNoSecretReachedThePage(secrets: string[]) {
 test("Anthropic: a pasted key is saved, never shown again; Log out removes it", async () => {
   await openProviders();
   expect(await panel("anthropic").locator(".login-state").textContent()).toBe("Not logged in");
+  // Not logged in, Log in is the primary action; Copilot's Enterprise field waits behind a link.
+  expect(await panel("anthropic").getByRole("button", { name: "Log in" }).getAttribute("class")).toBe("primary");
+  expect(await panel("copilot").getByLabel("GitHub Enterprise domain").count()).toBe(0);
+  await panel("copilot").getByRole("button", { name: "Using GitHub Enterprise?" }).click();
+  await panel("copilot").getByLabel("GitHub Enterprise domain").waitFor();
   await panel("anthropic").getByRole("button", { name: "Log in" }).click();
   const field = panel("anthropic").getByLabel("Anthropic API key");
   expect(await field.getAttribute("type")).toBe("password");
@@ -88,7 +93,13 @@ test("Anthropic: a pasted key is saved, never shown again; Log out removes it", 
   expect(credentials().anthropic).toEqual({ kind: "api-key", key: KEY });
   await expectNoSecretReachedThePage([KEY]);
 
+  // Log out asks first: No keeps the login, Yes removes it.
   await panel("anthropic").getByRole("button", { name: "Log out" }).click();
+  await panel("anthropic").getByText("Log out of Anthropic?").waitFor();
+  await panel("anthropic").getByRole("button", { name: "No" }).click();
+  expect(credentials().anthropic).toEqual({ kind: "api-key", key: KEY });
+  await panel("anthropic").getByRole("button", { name: "Log out" }).click();
+  await panel("anthropic").getByRole("button", { name: "Yes" }).click();
   await panel("anthropic").locator(".login-state", { hasText: /^Not logged in/ }).waitFor();
   expect(credentials().anthropic).toBeUndefined();
 }, 30_000);
@@ -111,6 +122,7 @@ test("Copilot: the device code and address are shown, and the screen follows the
   await expectNoSecretReachedThePage([copilot.githubToken, copilot.deviceCode, ...copilot.copilotTokens]);
 
   await panel("copilot").getByRole("button", { name: "Log out" }).click();
+  await panel("copilot").getByRole("button", { name: "Yes" }).click();
   await panel("copilot").locator(".login-state", { hasText: /^Not logged in/ }).waitFor();
 }, 30_000);
 

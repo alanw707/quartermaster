@@ -186,3 +186,29 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   expect(await item(kept).count()).toBe(1);
   expect(await item(running).count()).toBe(1);
 }, 30_000);
+
+test("a session's row is titled by its first message, with its model and its start in local time; until then, by its model", async () => {
+  const past = await pastSession();
+  // A zone far from UTC, so a time shown in UTC would differ.
+  await page.close();
+  page = await browser.newPage({ timezoneId: "Pacific/Auckland" });
+  await open();
+  const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
+
+  await item(past).locator(".title", { hasText: "hi" }).waitFor();
+  expect(await item(past).locator(".item-model").textContent()).toContain("claude-sonnet-4-5");
+  expect(await item(past).locator(".status").textContent()).toBe("ended");
+  const started = ((await core!.json("/api/sessions")) as any).sessions.find((s: any) => s.id === past).started as string;
+  const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Pacific/Auckland", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(started));
+  expect(await item(past).locator(".when").textContent()).toBe(local);
+  // Nothing says UTC.
+  expect(await page.locator("#sidebar").innerHTML()).not.toContain("UTC");
+
+  // A new session is titled by its model until its first message, then by that message.
+  const id = await startByApi();
+  expect(await item(id).locator(".title").textContent()).toBe("claude-sonnet-4-5");
+  fake.script({ chunks: ["Done."] });
+  await post(`/api/sessions/${id}/messages`, { text: "tidy the readme\nand the changelog" });
+  await item(id).locator(".title", { hasText: "tidy the readme" }).waitFor();
+  expect(await item(id).locator(".title").textContent()).toBe("tidy the readme");
+}, 30_000);

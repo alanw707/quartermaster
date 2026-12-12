@@ -349,7 +349,7 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
 
   // Opened again while it waits: the prompt comes back from the stream's opening, diff and all.
   await page.locator("#home").click();
-  await page.locator("#sessions tbody tr", { hasText: "running" }).getByRole("link").first().click();
+  await page.locator("#sessions tbody tr", { hasText: "waiting for permission" }).getByRole("link").first().click();
   const again = page.locator("#live .prompt[data-tool='write']");
   await again.locator("tr.add td.code", { hasText: "BETA" }).waitFor();
   await page.getByRole("button", { name: "Allow", exact: true }).click();

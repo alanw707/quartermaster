@@ -62,7 +62,10 @@ test("the page opened with the token lists a past session, and opens its exchang
 
   const row = page.locator("#sessions tbody tr", { hasText: id });
   await row.waitFor();
-  expect(await row.textContent()).toContain("$0.008655 (anthropic, USD)");
+  // The provider and unit every cost shares are said once, in the heading.
+  expect(await row.textContent()).toContain("$0.008655");
+  expect(await row.textContent()).not.toContain("(anthropic, USD)");
+  expect(await page.locator("#sessions th", { hasText: "cost" }).textContent()).toBe("cost (anthropic, USD)");
   // The token does not stay in the address bar.
   expect(page.url()).not.toContain(core.token);
 
@@ -93,10 +96,11 @@ test("sessions linked by a Handoff show where each came from, and a past session
   const row = page.locator("#sessions tbody tr", { hasText: `${next}` }).filter({ has: page.getByRole("link", { name: next, exact: true }) });
   await row.waitFor();
   expect(await row.textContent()).toContain(first);
-  expect(await row.textContent()).toContain("Handoff not started");
+  expect(await row.textContent()).toContain("Handoff drafted, not started");
   // The first session is named in the second's "from" cell too, so its row is found by its own cell.
   const firstRow = page.locator("#sessions tbody tr").filter({ has: page.locator("td:nth-child(2)", { hasText: first }) });
-  expect(await firstRow.textContent()).not.toContain("Handoff not started");
+  expect(await firstRow.textContent()).toContain("handed off");
+  expect(await firstRow.textContent()).not.toContain("not started");
 
   await row.getByRole("link", { name: next, exact: true }).click();
   const links = page.locator("#chain-links");
@@ -209,12 +213,12 @@ test("a session started from the form streams its reply and shows the turn's usa
   expect(await live.textContent()).toContain("say hello");
   expect(await live.textContent()).toContain("context: 1,200 of 200,000 tokens (0.6%)");
 
-  // Back to the list: the session is there, running; and it opens live again.
+  // Back to the list: the session is there, idle between turns, as the sidebar says; and it opens live again.
   await page.getByRole("link", { name: "Quartermaster" }).click();
   const id = basename(box.recordFiles()[0]!, ".jsonl");
   const row = page.locator("#sessions tbody tr", { hasText: id });
   await row.waitFor();
-  expect(await row.textContent()).toContain("running");
+  expect(await row.textContent()).toContain("idle");
   await row.getByRole("link", { name: id }).click();
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
@@ -336,9 +340,12 @@ test("suggestions are shown with their figures and a link to the session they ca
   expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
   await page.getByRole("link", { name: "Suggestions" }).click();
   await page.getByLabel("Recent sessions").fill("1");
-  await page.getByRole("button", { name: "Show" }).click();
+  await page.getByLabel("Recent sessions").press("Enter");
   await page.getByText("Nothing to suggest").waitFor();
   expect(await page.locator(".suggestion").count()).toBe(0);
+  // It says what was checked.
+  expect(await page.locator(".rules-checked li").count()).toBe(4);
+  expect(await page.locator('.rules-checked li[data-rule="tool_results_fill_context"]').textContent()).toBe("tool results over 50% of the last turn's context");
 }, 30_000);
 
 test("the page without the token shows no sessions and says why", async () => {
