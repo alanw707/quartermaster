@@ -7,6 +7,7 @@ import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
 import type { CheckRun } from "./checks/events.ts";
 import type { CheckOutcome, FailingTests } from "./checks/verdict.ts";
 import type { ReportedVerdict } from "./checks/notice.ts";
+import type { GateFields, StageFields } from "./workflows/state.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -15,6 +16,13 @@ import type { ReportedVerdict } from "./checks/notice.ts";
  * sends them to the app as they are, so every field is plain JSON.
  */
 export type RunnerEvent =
+  /**
+   * A workflow stage moved (milestone thirteen), as the record's `workflow_stage` holds it: started, claimed done,
+   * its checks failed, waiting at its gate (`approval: "pending"`), done, or stopped.
+   */
+  | ({ type: "workflow_stage" } & StageFields)
+  /** The developer answered a gate (ticket 04), as the record's `workflow_gate` holds it. */
+  | ({ type: "workflow_gate" } & GateFields)
   /** A piece of the reply as it streams. */
   | { type: "text_delta"; text: string }
   /**
