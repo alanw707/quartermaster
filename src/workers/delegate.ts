@@ -8,6 +8,7 @@ import { fillPlaceholders, resolvePrompt } from "../prompts.ts";
 import { newSessionId } from "../record.ts";
 import { sha256 } from "../requests.ts";
 import type { LoadedSettings } from "../settings.ts";
+import type { TreeBudget } from "../budget-ledger.ts";
 import { checksNoticeText, reportedVerdict } from "../checks/notice.ts";
 import type { CheckConfig } from "../checks/config.ts";
 import type { Verdict } from "../checks/verdict.ts";
@@ -16,7 +17,8 @@ import { worktreeDiff } from "./evidence.ts";
 import type { RunningWorkers } from "./running.ts";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { BriefStart, SessionOptions } from "../runner.ts";
-import { accessText, briefText, combineReports, MAX_JOBS, parseModelSpec, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
+import { resolveModel, type ResolvedModel } from "../model-roles.ts";
+import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
 
 /**
  * `delegate` (milestone ten, tickets 01 to 05; ADR-0023): the chief's resident tool. One call
@@ -40,7 +42,7 @@ export const DELEGATE_PARAMETERS = Type.Object({
   jobs: Type.Array(
     Type.Object({
       brief: Type.String({ description: "Everything the worker needs; it sees nothing else." }),
-      model: Type.Optional(Type.String({ description: "provider/model; default yours." })),
+      model: Type.Optional(Type.String({ description: "A role (explore, implement, review) or provider/model; default yours." })),
       access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Default read." })),
       files: Type.Optional(Type.Array(Type.String(), { description: "Files in scope." })),
       timeLimitMinutes: Type.Optional(Type.Number({ description: "Default 30." })),
@@ -66,6 +68,8 @@ export type Chief = {
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** The chief's running workers, to list and cancel (ticket 05). */
   workers: RunningWorkers;
+  /** The tree's budgets (milestone twelve, ticket 03), shared with every worker; absent when none is set. */
+  budget?: TreeBudget;
 };
 
 /** What `delegate` uses of a worker's session. */
@@ -107,13 +111,14 @@ export function delegateTool(chief: () => Chief): UndescribedTool<typeof DELEGAT
       const jobs = readJobs(args);
       const host = chief();
       // Every job's model is checked before any worker starts: one wrong name starts none.
-      const specs: ModelSpec[] = [];
+      // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
+      const specs: ResolvedModel[] = [];
       const problems: string[] = [];
       for (const [i, job] of jobs.entries()) {
-        const parsed = job.model ? parseModelSpec(job.model) : host.model;
+        const parsed = job.model ? resolveModel(job.model, host.settings.settings.models) : host.model;
         const problem = "problem" in parsed ? parsed.problem : await modelProblem(parsed, host.model);
         if (problem) problems.push(`Job ${i + 1}: ${problem}`);
-        else specs.push(parsed as ModelSpec);
+        else specs.push(parsed as ResolvedModel);
       }
       if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
       // Resolved once for the call, so every worker of it is framed by the same text.
@@ -162,7 +167,7 @@ type JobRun = {
   job: Job;
   number: number;
   of: number;
-  spec: ModelSpec;
+  spec: ResolvedModel;
   framing: { name: string; text: string; source: string };
   gate: <T>(ask: () => Promise<T>) => Promise<T>;
   signal?: AbortSignal;
@@ -174,6 +179,7 @@ const tokensUsed = (t: { input: number; output: number; cacheRead: number; cache
 /** Why a worker stopped, in the report's words. */
 function stopWords(stop: WorkerStop, job: Job, share: number | null): string {
   if (stop === "time") return `Stopped at its time limit of ${job.timeLimitMinutes} minutes; this is what the worker had.`;
+  if (stop === "budget") return "Stopped at a budget: the developer chose to stop; this is what the worker had.";
   if (stop === "tokens") return `Stopped at its token limit of ${job.tokenLimit} tokens; this is what the worker had.`;
   return `Stopped with its context at the Handoff threshold${share !== null ? ` (${Math.round(share * 100)}%)` : ""}: a worker reports instead of handing off; this is what it had.`;
 }
@@ -232,9 +238,15 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...(host.readAnswer ? { readAnswer: host.readAnswer } : {}),
       promptGate: run.gate,
       rulesFolder: host.cwd,
+      // The tree's budgets: checked before each of its requests, and paused with the rest of the tree (milestone twelve).
+      ...(host.budget ? { budget: host.budget } : {}),
       ...(worktree ? { worktree } : {}),
+      // The role the job named, recorded as `session_start.role`: a fallback listed for it applies (ADR-0026).
+      ...(spec.role !== undefined ? { role: spec.role } : {}),
       onEvent: (event: RunnerEvent) => {
         if (event.type === "failure") failure = event.text.replace(/^qm: /, "");
+        // A budget's stop (milestone twelve, ticket 03) ended its turn at a request boundary: it reports what it had.
+        if (event.type === "budget_stopped" && !stop && !cancelled) stop = "budget";
         if (event.type === "permission_asked" || event.type === "permission_prefix_asked") {
           asked.add(event.toolCallId);
           host.emit({ ...event, worker: label });

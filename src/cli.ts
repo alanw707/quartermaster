@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { defaultModel } from "./model-roles.ts";
 import { printEvent } from "./cli-output.ts";
 import { codexLogin } from "./codex-commands.ts";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
@@ -337,12 +338,14 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     // Flags win; a setting fills in what they leave out.
     const permissionLevel = values.permissions ?? settings.permissionLevel;
     if (!isPermissionLevel(permissionLevel)) fail(`unknown permission level "${permissionLevel}". Known: ${PERMISSION_LEVELS.join(", ")}`);
-    if (values.provider === undefined && settings.provider === null) {
+    // With neither flag, the settings choose (milestone twelve, ADR-0026): the pin, else the implement role, else provider and model.
+    const routed = values.provider === undefined && values.model === undefined ? defaultModel(settings) : undefined;
+    if (values.provider === undefined && settings.provider === null && !routed) {
       fail(`name a provider with --provider, or set "provider" in ${userConfigPath()}: ${PROVIDERS.join(", ")}`);
     }
-    const provider = requireProvider(values.provider ?? settings.provider ?? undefined);
+    const provider = routed?.provider ?? requireProvider(values.provider ?? settings.provider ?? undefined);
     // The default model belongs to the default provider: another provider named by flag does not take it.
-    const model = values.model ?? (settings.provider === null || settings.provider === provider ? settings.model : null);
+    const model = routed?.model ?? values.model ?? (settings.provider === null || settings.provider === provider ? settings.model : null);
     if (!model) fail(`name a model with --model, or set "model" in ${userConfigPath()}`);
     let connection;
     try {
@@ -353,7 +356,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     }
     try {
       const extensions = await loadExtensions({ cwd, settings: loaded, model: connection.model.id, sessionId: newSessionId() });
-      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions });
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions, ...(routed?.role ? { role: routed.role } : {}) });
     } catch (error) {
       // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
       if (error instanceof ConfigError) fail(error.message);

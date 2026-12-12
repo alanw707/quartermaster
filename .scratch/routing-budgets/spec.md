@@ -1,6 +1,6 @@
 # Spec: milestone twelve, Model routing and budgets
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–04 not started.
+Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–04 done (2026-12-12).
 
 Labels: ready-for-agent
 

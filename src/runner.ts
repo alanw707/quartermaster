@@ -1,6 +1,9 @@
 import { dirname } from "node:path";
-import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
-import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
+import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
+import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
+import { TreeBudget } from "./budget-ledger.ts";
+import { budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
+import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
@@ -8,7 +11,8 @@ import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import { withSummarisers } from "./context/summarisers.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import { applySummary, chooseSummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
-import type { Connection, ContextLimit } from "./gateway.ts";
+import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
+import { fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
@@ -21,7 +25,7 @@ import { asOp, FILE } from "./tools/file-op.ts";
 import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
-import { AttemptLog } from "./retry.ts";
+import { AttemptLog, type ProviderLimitError } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
 import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
@@ -131,6 +135,18 @@ export type SessionOptions = {
    * one prompt at a time to the chief's client, which has one place to answer.
    */
   promptGate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  /**
+   * The role a new session's model was chosen for (milestone twelve), recorded as `session_start.role`:
+   * a fallback listed for the role applies to it.
+   */
+  role?: string;
+  /** How a fallback reaches its model (ADR-0026); the gateway's `connect` unless a test gives another. */
+  connect?: (provider: ProviderName, model: string) => Promise<Connection>;
+  /**
+   * A Worker's (milestone twelve, ticket 03): its chief's budgets, shared, so the tree is judged and paused as one.
+   * Without it a session with any budget set starts its own, and asks the developer itself.
+   */
+  budget?: TreeBudget;
 };
 
 /** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
@@ -180,6 +196,10 @@ export class Session {
   private contextLimit: ContextLimit | undefined;
   /** How hard the model thinks (ADR-0017): the settings' level for a new session, the recorded one for a continued session. */
   private thinking: ThinkingSetting;
+  /** The role the model is in effect for (milestone twelve): undefined after the developer's own pick. */
+  private role: string | undefined;
+  /** Why a listed fallback was not taken in the running turn, said after its failure (ADR-0026). */
+  private fallbackNotes: string[] = [];
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
@@ -294,6 +314,10 @@ export class Session {
   private stopAsked: string | undefined;
   /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
   readonly workers = new RunningWorkers();
+  /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
+  private budget: TreeBudget | undefined;
+  /** Whether this session started the tree's budgets, and so asks the developer when one is reached. */
+  private ownsBudget = false;
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
   /** Whether Ctrl+C stopped the last turn that ran. */
@@ -389,6 +413,10 @@ export class Session {
       contextLimit: this.contextLimit ?? (this.meter.contextLimit ? { tokens: this.meter.contextLimit, source: "price table" } : null),
       thinkingLevels: this.connection.thinkingLevels,
       contextWindows: this.connection.contextWindows,
+      // Milestone twelve: the role in effect, and every role the settings map (through the pin), for the model menu.
+      ...(this.role !== undefined ? { role: this.role } : {}),
+      roles: roleList(this.settings.settings.models).map(({ role, provider, model }) => ({ role, provider, model })),
+      pin: this.settings.settings.models.pin,
     };
   }
 
@@ -400,7 +428,11 @@ export class Session {
    * system prompt and conversation stay as they are (ADR-0006). Refused while a turn runs
    * (`TurnRunningError`) and once the session has ended.
    */
-  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number } = {}): ModelChoice {
+  switchModel(
+    connection: Connection,
+    choice: { thinking?: ThinkingSetting; contextTokens?: number } = {},
+    reason: SwitchReason = { kind: "developer" },
+  ): ModelChoice {
     if (this.ended) throw new Error("the session has ended");
     if (this.current) throw new TurnRunningError("a turn is running; switch the model once it has ended");
     const levels = connection.thinkingLevels;
@@ -415,7 +447,16 @@ export class Session {
         throw new SwitchRefused(`${connection.model.id} has no context window of ${choice.contextTokens} tokens${offered ? ` (it has ${offered})` : ""}`);
       }
     }
-    const thinking = choice.thinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
+    this.applySwitch(connection, contextLimit, choice.thinking, reason);
+    return this.modelChoice;
+  }
+
+  /**
+   * Record `model_changed` with its reason and send the next request to `connection`: `switchModel`'s between turns,
+   * a fallback's within one (ADR-0026). Throws only when the new model's price table cannot be read; nothing is recorded then.
+   */
+  private applySwitch(connection: Connection, contextLimit: ContextLimit | undefined, chosenThinking: ThinkingSetting | undefined, reason: SwitchReason): void {
+    const thinking = chosenThinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
     // The new price table first: one that cannot be read changes nothing.
     this.meter.switchTo({ provider: connection.provider, model: connection.model.id, ...(contextLimit ? { contextLimit: contextLimit.tokens } : {}) });
     const fields = {
@@ -424,6 +465,7 @@ export class Session {
       wire: connection.model.api,
       thinking,
       ...(contextLimit ? { contextLimit } : {}),
+      reason,
     };
     // Recorded before any request goes to the new model (ADR-0003).
     this.record.append("model_changed", fields);
@@ -431,10 +473,10 @@ export class Session {
     this.model = connection.model;
     this.thinking = thinking;
     this.contextLimit = contextLimit;
+    this.role = reason.kind === "role" ? reason.role : reason.kind === "fallback" ? reason.role : undefined;
     this.responses = this.watchConnection(connection);
     this.warnings.modelChanged();
     this.emit({ type: "model_changed", ...fields, thinkingLevels: connection.thinkingLevels, contextWindows: connection.contextWindows });
-    return this.modelChoice;
   }
 
   constructor(private readonly options: SessionOptions) {
@@ -453,6 +495,7 @@ export class Session {
     this.model = connection.model;
     this.contextLimit = connection.contextLimit;
     this.thinking = recorded ? recorded.thinking : (options.thinking ?? this.settings.settings.thinking);
+    this.role = earlier ? modelInEffect(earlier).role : options.role;
     this.cwd = recorded?.cwd ?? options.cwd;
     this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
     const { settings } = this.settings;
@@ -539,6 +582,7 @@ export class Session {
             emit: (event) => this.emit(event),
             ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
             workers: this.workers,
+            ...(this.budget ? { budget: this.budget } : {}),
           })),
         ]
       : [];
@@ -683,6 +727,8 @@ export class Session {
         // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
         wire: connection.model.api,
         ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
+        // The role its model was chosen for (milestone twelve), when one was.
+        ...(options.role !== undefined ? { role: options.role } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
@@ -764,8 +810,74 @@ export class Session {
         (scan) => this.meter.noteResponse(scan),
       );
     this.responses = this.watchConnection(connection);
+    this.joinBudget(earlier);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
+  }
+
+  /**
+   * Join the tree's budgets (milestone twelve, ticket 03): a worker its chief's, any other session its own when
+   * a budget is set. The budgets read the session's turns (a continued session's earlier ones too) and the
+   * running turn's figures so far, so a long turn is counted before it ends.
+   */
+  private joinBudget(earlier: readonly SessionEvent[] | undefined): void {
+    this.budget = this.options.budget ?? TreeBudget.for(this.record.sessionId, this.settings.settings.budgets);
+    if (!this.budget) return;
+    const counted = (event: SessionEvent) => event.type === "turn_usage" || event.type === "budget_decided";
+    const own: SessionEvent[] = (earlier ?? []).filter(counted);
+    this.record.watch((event) => {
+      if (counted(event)) own.push(event);
+    });
+    this.budget.join(this.record.sessionId, () => {
+      const running = this.meter.provisional();
+      return running ? [...own, { seq: -1, time: new Date().toISOString(), type: "turn_usage", ...running } as SessionEvent] : own;
+    });
+    if (!this.options.budget) {
+      this.ownsBudget = true;
+      this.budget.asker = (state, sessionId, signal) => this.askBudget(state, sessionId, signal);
+    }
+  }
+
+  /**
+   * Before every request (milestone twelve, ticket 03): true to send it. A reached budget is recorded as
+   * `budget_reached` and waits on the developer's answer, which the tree's chief asks for.
+   */
+  private async budgetAllows(signal?: AbortSignal): Promise<boolean> {
+    if (!this.budget) return true;
+    return this.budget.check(
+      this.record.sessionId,
+      (state) => {
+        const reached = reachedFields(state, this.record.sessionId);
+        this.record.append("budget_reached", reached);
+        this.emit({ type: "budget_reached", text: budgetWords(state), ...reached });
+      },
+      signal,
+    );
+  }
+
+  /**
+   * The chief's question about a reached budget (any session of its tree may have reached it): asked as a
+   * permission prompt is, through `readAnswer`; no answer (no client, input ended, an interrupt) stops.
+   * The decision is recorded in this record as `budget_decided`, where the tree's raises are read from.
+   */
+  private async askBudget(state: ScopeState, sessionId: string, signal?: AbortSignal): Promise<BudgetDecision> {
+    const reached = reachedFields(state, sessionId);
+    this.emit({ type: "budget_asked", text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
+    const read = this.options.readAnswer;
+    const answer = read ? await read(signal) : undefined;
+    // An empty line takes the suggestion, as Enter takes a prefix's proposal.
+    const decision = parseBudgetAnswer(answer === "" ? String(suggestedRaise(state)) : answer);
+    const decided = {
+      scope: state.scope,
+      session: sessionId,
+      unit: state.budget.unit,
+      decision: decision.decision,
+      ...(decision.decision === "raise" ? { by: decision.by } : {}),
+      limit: state.limit + (decision.decision === "raise" ? decision.by : 0),
+    };
+    this.record.append("budget_decided", decided);
+    this.emit({ type: "budget_decided", ...decided });
+    return decision;
   }
 
   /**
@@ -957,6 +1069,8 @@ export class Session {
       }
     }
     if (typedByDeveloper) this.autoContinueCount = 0;
+    // A budget's stop lasts until the developer's next message to the tree's chief (milestone twelve, ticket 03).
+    if (typedByDeveloper && this.ownsBudget) this.budget?.reset();
     // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
     const recall = typedByDeveloper ? this.recall(note?.typed ?? text) : undefined;
     // In order: messages extensions sent for this turn (not for a drafting turn, which is Quartermaster's),
@@ -1019,6 +1133,17 @@ export class Session {
     let thinkingMs = 0;
     // Whether the turn recorded a `file_changed`: then the checks run after it (ticket 03).
     let changedFiles = false;
+    // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
+    // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
+    // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
+    let budgetStopped = false;
+    const stream: StreamFn = async (model, streamContext, streamOptions) => {
+      if (!(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
+        budgetStopped = true;
+        return notSentForBudget(model);
+      }
+      return this.connection.stream(model, streamContext, streamOptions);
+    };
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update") {
         const piece = event.assistantMessageEvent;
@@ -1130,7 +1255,9 @@ export class Session {
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
-    const newMessages = await this.responses.within(() => runAgentLoop(messages, context, {
+    this.fallbackNotes = [];
+    // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
+    const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
       model: this.model,
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
       ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
@@ -1166,7 +1293,26 @@ export class Session {
         if (taken.length === 0) this.queue.close();
         return taken;
       },
-    }, emit, controller.signal, this.connection.stream));
+    });
+    let newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
+    // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
+    // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
+    // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
+    const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
+    for (;;) {
+      const last = newMessages.at(-1) as Message | undefined;
+      if (controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
+      const limit = this.attempts.limit();
+      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages]))) break;
+      ok = true;
+      this.attempts.startStep();
+      // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
+      const sent = [...this.messages, ...newMessages];
+      while ((sent.at(-1) as Message | undefined)?.role === "assistant") sent.pop();
+      const resumed: AgentContext = { systemPrompt: this.systemPrompt, messages: sent, tools: this.tools };
+      const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, stream));
+      newMessages = [...newMessages, ...more];
+    }
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
@@ -1198,9 +1344,13 @@ export class Session {
     }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
+    } else if (budgetStopped) {
+      // Not a failure: the developer chose to stop at a budget; nothing was sent.
+      this.emit({ type: "budget_stopped", text: "the turn stopped at the budget: no request was sent." });
     } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
-      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
+      const notes = this.fallbackNotes.map((note) => ` ${note}.`).join("");
+      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}${notes}` });
     }
     // Auto-verify (ticket 03): a turn that changed files is followed by the checks, still within the turn, so
     // nothing else starts meanwhile; Ctrl+C stops them. Not after Ctrl+C stopped the turn itself.
@@ -1208,6 +1358,57 @@ export class Session {
     const returned = !interrupted && left.length > 0 ? { returned: left } : {};
     this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted, ...returned });
     return ok;
+  }
+
+  /**
+   * Take the first fallback the settings list for the model in effect (or its role) on `limit` (ADR-0026): never to a
+   * provider that is not logged in, nor to one already tried this turn. The part of the turn answered so far is
+   * recorded as its own `turn_usage`, at the old model's prices, then `model_changed { reason: fallback }`.
+   * False when none could be taken; why each listed one was not is said after the turn's failure.
+   */
+  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[]): Promise<boolean> {
+    const from = { provider: this.connection.provider, model: this.model.id };
+    for (const to of fallbacksFor(from, this.role, limit.kind, this.settings.settings.models, tried)) {
+      const target = specText(to);
+      tried.push(target);
+      if (!loggedIn(to.provider)) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${to.provider} is not logged in`);
+        continue;
+      }
+      let connection: Connection;
+      try {
+        connection = await (this.options.connect ?? gatewayConnect)(to.provider, to.model);
+      } catch (error) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      await this.responses.settled();
+      // Each part of the turn keeps its own provider and model (ADR-0018): what the old model answered is its own usage.
+      const progress = this.meter.progress();
+      const t = progress?.turn;
+      if (t && t.input + t.output + t.cacheRead + t.cacheWrite > 0) {
+        const usage = this.meter.endTurn();
+        this.record.append("turn_usage", usage);
+        this.emit({ type: "turn_usage", usage, total: this.meter.total() });
+        this.meter.startTurn(history);
+      }
+      const reason: SwitchReason = {
+        kind: "fallback",
+        from: specText(from),
+        to: target,
+        ...(to.role !== undefined ? { role: to.role } : {}),
+        error: { kind: limit.kind, status: limit.status, message: limit.message },
+      };
+      try {
+        this.applySwitch(connection, connection.contextLimit, undefined, reason);
+      } catch (error) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      this.attempts.forget();
+      return true;
+    }
+    return false;
   }
 
   /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */
@@ -1689,6 +1890,40 @@ function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
 }
 
 /** A record to continue that lacks what its requests need, or names a tool this version does not have. Nothing has been written. */
+/** A reached budget as `budget_reached` and the question record and tell it (milestone twelve, ticket 03). */
+function reachedFields(state: ScopeState, session: string): BudgetReached {
+  return {
+    scope: state.scope,
+    session,
+    unit: state.budget.unit,
+    ...(state.budget.notional ? { notional: true as const } : {}),
+    limit: state.limit,
+    spent: state.spent,
+    unknown: state.unknown,
+    apart: state.apart,
+  };
+}
+
+/** The reply to a request a budget's stop kept from being sent: no content, aborted, so the loop ends the turn and nothing is counted. */
+function notSentForBudget(model: Model<Api>) {
+  const stream = createAssistantMessageEventStream();
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const message: AssistantMessage = {
+    role: "assistant",
+    content: [],
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: { ...zero, totalTokens: 0, cost: { ...zero, total: 0 } },
+    stopReason: "aborted",
+    errorMessage: "stopped at the budget",
+    timestamp: Date.now(),
+  };
+  stream.push({ type: "error", reason: "aborted", error: message });
+  stream.end(message);
+  return stream;
+}
+
 export class UnusableRecord extends Error {}
 
 /** A model switch asked for while a turn runs (ADR-0018): it waits for the turn to end. */
@@ -1706,4 +1941,10 @@ export type ModelChoice = {
   contextLimit: ContextLimit | null;
   thinkingLevels: string[];
   contextWindows: ContextLimit[];
+  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
+  role?: string;
+  /** Every role the settings map, resolved through the pin when there is one (ADR-0026). */
+  roles: { role: string; provider: string; model: string }[];
+  /** The pinned model, "provider/model", or null. */
+  pin: string | null;
 };

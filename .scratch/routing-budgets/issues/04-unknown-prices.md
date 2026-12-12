@@ -6,4 +6,4 @@
 
 **Covers stories:** 5
 
-**Status:** not started
+**Status:** done (2026-12-12): `src/cost-words.ts` shared by core and app; every cost display says "unknown" and totals name the turns they leave out; `test/unknown-prices.test.ts`.

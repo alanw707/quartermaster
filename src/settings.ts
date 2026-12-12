@@ -9,6 +9,8 @@ import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
+import { DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem, type ModelsSettings } from "./model-roles.ts";
+import { budgetProblem, type BudgetSettings } from "./budgets.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
 /**
@@ -120,6 +122,17 @@ export type Settings = {
    * `definition`, `references`, `diagnostics` and `rename`; off, it has text search alone (the evaluation's "without").
    */
   code: { enabled: boolean };
+  /**
+   * Model routing (milestone twelve, ADR-0026; model-roles.ts). `roles`: role name to "provider/model", replaced whole.
+   * `pin`: one "provider/model" for every role and default, or null. `fallbacks`: `{ from, to, on? }` rules taken
+   * only on a rate limit or an overload, replaced whole.
+   */
+  models: ModelsSettings;
+  /**
+   * Budgets (milestone twelve, ticket 03; budgets.ts): per session, per Session Tree and per day, each
+   * `{ amount, unit, notional? }` or null for none. Reaching one pauses new requests across the whole tree.
+   */
+  budgets: BudgetSettings;
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -155,6 +168,8 @@ export const DEFAULT_SETTINGS: Settings = {
   acceptance: [],
   workers: { enabled: true },
   code: { enabled: true },
+  models: DEFAULT_MODELS,
+  budgets: { session: null, tree: null, day: null },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -255,6 +270,16 @@ const SCHEMA = {
   },
   code: {
     enabled: boolean,
+  },
+  models: {
+    roles: rolesProblem,
+    pin: pinProblem,
+    fallbacks: fallbacksProblem,
+  },
+  budgets: {
+    session: budgetProblem,
+    tree: budgetProblem,
+    day: budgetProblem,
   },
 } satisfies Schema;
 

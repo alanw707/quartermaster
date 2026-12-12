@@ -1,5 +1,4 @@
 import type { WorkerStop } from "../events.ts";
-import { isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 
 /**
  * The pure part of delegating (milestone ten; ADR-0023): a `delegate` call's
@@ -22,21 +21,8 @@ export const DEFAULT_TIME_LIMIT_MINUTES = 30;
 /** One job as the chief's model wrote it, checked; the time limit filled in. */
 export type Job = { brief: string; model?: string; access: Access; files?: string[]; timeLimitMinutes: number; tokenLimit?: number };
 
-/** A model as `provider/model`. */
-export type ModelSpec = { provider: ProviderName; model: string };
-
-/**
- * `provider/model` read: the provider before the first `/`, the model id after it, which may hold
- * more slashes. A problem in words when it is not one: no slash, an empty part, or no such provider.
- */
-export function parseModelSpec(spec: string): ModelSpec | { problem: string } {
-  const at = spec.indexOf("/");
-  const provider = at < 0 ? "" : spec.slice(0, at).trim();
-  const model = at < 0 ? "" : spec.slice(at + 1).trim();
-  if (!provider || !model) return { problem: `"${spec}" is not provider/model, such as anthropic/claude-sonnet-4-5` };
-  if (!isProvider(provider)) return { problem: `"${spec}" names no provider qm has (${PROVIDERS.join(", ")})` };
-  return { provider, model };
-}
+// A job's model is `provider/model` or a role (milestone twelve): read in model-roles.ts.
+export { parseModelSpec, type ModelSpec } from "../model-roles.ts";
 
 /** The jobs of a `delegate` call, checked beyond its schema; throws a message for the model when they cannot run. */
 export function readJobs(args: unknown): Job[] {

@@ -4,6 +4,7 @@
  * Pure, so bun test reaches it.
  */
 import { money, tokens as short, type Money } from "../format.ts";
+import { isUnknownCostText, shortTotal, UNKNOWN, type UnknownTurns } from "../../src/cost-words.ts";
 
 export type TurnTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 export type Context = { tokens: number; limit: number | null; countedLocally?: boolean };
@@ -49,11 +50,28 @@ export const contextWarns = (context: Context) => (contextShare(context) ?? 0) >
 /**
  * A turn's usage on one quiet line, where an opened turn lists its work (critique live#10):
  * "18.4k tokens · $0.062". Its full account (every kind of token, the provider, the unit) is
- * folded under it. `cost` undefined: priced at nothing known, so the tokens alone.
+ * folded under it. `cost` "unknown": the turn got a response but its price is not known, said so
+ * (ticket 04: never as nothing, never as $0); undefined: no cost at all (no response), the tokens alone.
  */
-export function usageWords(tokens: TurnTokens, cost?: Money): string {
+export function usageWords(tokens: TurnTokens, cost?: Money | typeof UNKNOWN): string {
   const all = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
-  return `${short(all)} tokens${cost ? ` · ${money(cost)}` : ""}`;
+  const words = cost === UNKNOWN ? "cost unknown" : cost ? money(cost) : undefined;
+  return `${short(all)} tokens${words ? ` · ${words}` : ""}`;
+}
+
+/** A cost text's cost for `usageWords`: the cost it names, "unknown" when it says the price is unknown, else undefined. */
+export function usageCost(text: string): Money | typeof UNKNOWN | undefined {
+  return costOfText(text) ?? (isUnknownCostText(text) ? UNKNOWN : undefined);
+}
+
+/**
+ * A session's total in short (a past session's head): one cost, or its costs side by side, then
+ * the turns at unknown prices ("$0.42 + 2 turns at unknown prices"), or "unknown". Undefined with no usage.
+ */
+export function totalWords(total: { cost?: Money | null; costs?: Money[]; unknownTurns?: UnknownTurns } | undefined): string | undefined {
+  if (!total) return undefined;
+  const known = total.cost ? [total.cost] : (total.costs ?? []);
+  return shortTotal(known.map(money), total.unknownTurns);
 }
 
 /** The cost in a record's cost text ("$0.061800 (anthropic, USD)", "1.500000 (copilot, credits, notional)"); undefined when it names none. */

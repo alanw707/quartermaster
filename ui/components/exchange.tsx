@@ -4,7 +4,7 @@ import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
-import { costOfText, usageWords } from "../state/working-line.ts";
+import { usageCost, usageWords } from "../state/working-line.ts";
 
 /**
  * The results to show inside their call's card, by tool call id: every
@@ -38,8 +38,9 @@ export function itemRole(item: any): Role {
     case "dialog":
     case "interrupt":
       return "keep";
-    // A model switch (ADR-0018) is made between turns, and shows there.
+    // A model switch (ADR-0018) is made between turns, and shows there; a fallback (ADR-0026) within one, and stays in sight.
     case "model_changed":
+      return item.reason?.kind === "fallback" ? "keep" : "apart";
     case "head_moved":
     // Milestone nine: checks run between turns, and show there; so does telling the model their results.
     case "check_run":
@@ -139,7 +140,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       const t = item.tokens;
       return (
         <UsageRow
-          words={usageWords(t, costOfText(item.costText))}
+          words={usageWords(t, usageCost(item.costText))}
           full={`turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`}
         />
       );
@@ -172,7 +173,8 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       );
     case "model_changed":
       // ADR-0018: the model, thinking level or context window changed from the next request on.
-      return <div class="item meta model-changed">{item.text}</div>;
+      // Milestone twelve: a fallback after a rate limit or overload is marked, still a quiet line.
+      return <div class={`item meta model-changed${item.reason?.kind === "fallback" ? " fallback" : ""}`}>{item.text}</div>;
     case "check_run":
       // Milestone nine: a check's result, its output's end folded under it.
       return (

@@ -1,5 +1,6 @@
 import type { Verdict } from "../checks/verdict.ts";
 import type { Cost, TurnUsage, Tokens } from "../cost.ts";
+import { withUnknown } from "../cost-words.ts";
 
 /**
  * A trial's outcome and its figures (milestone nine, ticket 07). Pure.
@@ -76,6 +77,8 @@ export type UsageFigures = {
   tokens: Tokens;
   cost: CostSplit[];
   unpriced: string[];
+  /** Responding turns with no price (ticket 04): in no figure of `cost`. Absent in runs before it. */
+  unknownTurns?: number;
 };
 
 const sameGroup = (a: { provider: string; unit: string; notional?: true }, b: { provider: string; unit: string; notional?: true }) =>
@@ -102,7 +105,7 @@ export function addTokens(into: Tokens, more: Tokens): void {
 
 /** The figures of a session's `turn_usage` events. */
 export function usageFigures(turns: readonly TurnUsage[]): UsageFigures {
-  const figures: UsageFigures = { requests: 0, tokens: noTokens(), cost: [], unpriced: [] };
+  const figures: UsageFigures = { requests: 0, tokens: noTokens(), cost: [], unpriced: [], unknownTurns: 0 };
   for (const turn of turns) {
     figures.requests += turn.requests;
     addTokens(figures.tokens, turn.tokens);
@@ -110,6 +113,7 @@ export function usageFigures(turns: readonly TurnUsage[]): UsageFigures {
     const price = turn.price;
     if (!price) {
       if (!figures.unpriced.includes(turn.provider)) figures.unpriced.push(turn.provider);
+      figures.unknownTurns! += 1;
       continue;
     }
     const part = (tokens: number, rate: number) => (tokens * rate) / price.perTokens;
@@ -125,6 +129,17 @@ export function usageFigures(turns: readonly TurnUsage[]): UsageFigures {
     addSplit(figures.cost, { ...split, amount: split.input + split.output + split.cacheRead + split.cacheWrite });
   }
   return figures;
+}
+
+/**
+ * A set of figures' cost in words (ticket 04): the known parts joined by " + ", then the turns at
+ * unknown prices ("0.42 USD + 2 turns at unknown prices (copilot)"), or "unknown (…)" with nothing
+ * known. Undefined with no cost at all. A run file from before `unknownTurns` counts one turn a provider.
+ */
+export function figuresCostWords(figures: Pick<UsageFigures, "cost" | "unpriced" | "unknownTurns">): string | undefined {
+  const known = figures.cost.length > 0 ? figures.cost.map(costWords).join(" + ") : undefined;
+  const n = figures.unknownTurns ?? figures.unpriced.length;
+  return withUnknown(known, figures.unpriced.length > 0 && n > 0 ? { [figures.unpriced.join(", ")]: n } : undefined);
 }
 
 /** "0.0123 USD", "1.20 credits (notional)": a cost as `qm eval run` prints it. */

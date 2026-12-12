@@ -4,7 +4,7 @@
  * its usage), the Session Chain it belongs to, and its requests.
  */
 import { api } from "../api.ts";
-import { count, localTime, money } from "../format.ts";
+import { count, localTime } from "../format.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
 import { go } from "../state/route.ts";
@@ -18,6 +18,7 @@ import { RequestsSection, requestsPath, type RequestList } from "./inspector.tsx
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { useDetailsKey } from "../components/tool-card.tsx";
+import { totalWords } from "../state/working-line.ts";
 
 type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: RequestList; verdict?: VerdictView };
 
@@ -114,7 +115,7 @@ function PastHead({ session: s, start, total }: { session: any; start?: StartFac
           <span class="folder">{shortFolder(folder)}</span>
           {start?.worktree && <span class="branch" title={`worktree of ${start.worktree.repo}`}>{` · ${start.worktree.branch}`}</span>}
           {` · ${status}`}
-          {total?.cost ? ` · ${money(total.cost)}` : ""}
+          {totalWords(total) ? ` · ${totalWords(total)}` : ""}
         </span>
         {start?.permissionLevel === "yolo" && <span class="yolo-badge">yolo</span>}
         <details class="head-details">

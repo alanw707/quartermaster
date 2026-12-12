@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { textOf } from "./message-text.ts";
+import { unknownCostText, unknownTurnsWords, withUnknown, type UnknownTurns } from "./cost-words.ts";
 import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
@@ -179,6 +180,8 @@ export type SessionListEntry = {
   costs?: Cost[];
   /** As in `SessionTotal`: providers whose price is unknown, present only with `costs`. */
   unpriced?: string[];
+  /** As in `SessionTotal`: turns at unknown prices per provider, present when there are any. */
+  unknownTurns?: UnknownTurns;
   /** The cost as `qm sessions` prints it, or why there is none. */
   costText: string;
   countedLocally: boolean;
@@ -217,7 +220,7 @@ export type SessionList = {
   sessions: SessionListEntry[];
   totals: CostTotal[];
   /** Sessions with usage but no price, per provider; in no total. */
-  unpriced: { provider: string; sessions: number; text: string }[];
+  unpriced: { provider: string; sessions: number; turns: number; text: string }[];
 };
 
 export type CostRow = {
@@ -236,7 +239,7 @@ export type CostRow = {
 export type CostReport = {
   session: SessionListEntry;
   turns: CostRow[];
-  total: { tokens: Tokens; cost: Cost | null; costs?: Cost[]; unpriced?: string[]; costText: string };
+  total: { tokens: Tokens; cost: Cost | null; costs?: Cost[]; unpriced?: string[]; unknownTurns?: UnknownTurns; costText: string };
   /** Notes about the record's state, as `qm cost` prints them on stderr. */
   notes: string[];
 };
@@ -258,18 +261,19 @@ function costCell(
   if (cost) return formatCost(cost, countedLocally, cacheUnreported);
   if (turns === 0) return "no turns";
   if (responded === 0) return noResponse;
-  return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
+  return unknownCostText(provider, undefined, countedLocally);
 }
 
 /** A session total's cost cell: one cost, or its costs side by side when they do not add into one (ADR-0018). */
 function totalCell(s: SessionSummary): string {
-  return formatCostParts(s.total) ?? costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported);
+  return formatCostParts(s.total) ?? (s.total.cost ? undefined : withUnknown(undefined, s.total.unknownTurns)) ?? costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported);
 }
 
 /** The total's `costs` and `unpriced`, when it has them, to spread into an entry. */
 const costParts = (total: SessionTotal) => ({
   ...(total.costs ? { costs: total.costs } : {}),
   ...(total.unpriced ? { unpriced: total.unpriced } : {}),
+  ...(total.unknownTurns ? { unknownTurns: total.unknownTurns } : {}),
 });
 
 export function listEntry(s: SessionSummary): SessionListEntry {
@@ -363,15 +367,21 @@ export function sessionList(): SessionList {
  */
 export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionList, "totals" | "unpriced"> {
   const groups = new Map<string, Omit<CostTotal, "text" | "provider" | "unit" | "notional">>();
-  const unpriced = new Map<string, number>();
-  const countUnpriced = (provider: string) => unpriced.set(provider, (unpriced.get(provider) ?? 0) + 1);
+  const unpriced = new Map<string, { sessions: number; turns: number }>();
+  const countUnpriced = (provider: string, turns: number) => {
+    const known = unpriced.get(provider) ?? { sessions: 0, turns: 0 };
+    unpriced.set(provider, { sessions: known.sessions + 1, turns: known.turns + turns });
+  };
   for (const s of sessions) {
     const parts = s.total.cost ? [s.total.cost] : (s.total.costs ?? []);
     if (parts.length === 0) {
-      if (s.total.responded > 0) countUnpriced(s.provider ?? "?");
+      if (s.total.responded > 0) {
+        const unknown = s.total.unknownTurns ?? { [s.provider ?? "?"]: s.total.responded };
+        for (const [provider, turns] of Object.entries(unknown)) countUnpriced(provider, turns);
+      }
       continue;
     }
-    for (const provider of s.total.unpriced ?? []) countUnpriced(provider);
+    for (const provider of s.total.unpriced ?? []) countUnpriced(provider, s.total.unknownTurns?.[provider] ?? 1);
     for (const cost of parts) {
       const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
       const group = groups.get(key);
@@ -394,7 +404,12 @@ export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionLis
       ...g,
       text: `total: ${formatCost(g.cost, g.countedLocally, g.cacheUnreported)} over ${plural(g.sessions)}`,
     })),
-    unpriced: [...unpriced].map(([provider, n]) => ({ provider, sessions: n, text: `price unknown (${provider}) for ${plural(n)}, not in any total` })),
+    // Ticket 04: what the totals above leave out, said with them.
+    unpriced: [...unpriced].map(([provider, n]) => ({
+      provider,
+      ...n,
+      text: `+ ${unknownTurnsWords(n.turns)} (${provider}) over ${plural(n.sessions)}, in no total above`,
+    })),
   };
 }
 
@@ -406,7 +421,10 @@ export function costRow(turn: TurnUsage): CostRow {
     turn: turn.turn,
     tokens: turn.tokens,
     cost,
-    costText: costCell(cost, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, cacheUnreported, "none (no response)"),
+    costText:
+      respondedTo(turn) && !cost
+        ? unknownCostText(turn.provider, turn.model, turn.countedLocally)
+        : costCell(cost, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, cacheUnreported, "none (no response)"),
     countedLocally: turn.countedLocally,
     cacheUnreported,
     ...(respondedTo(turn) && !turn.cost ? { priceUnknown: { provider: turn.provider, model: turn.model } } : {}),

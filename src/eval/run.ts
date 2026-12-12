@@ -14,7 +14,7 @@ import { isSettingKey, loadSettings, settingProblem, SETTING_KEYS, type LoadedSe
 import { chooseShell } from "../tools/shell.ts";
 import { buildCommit } from "../version.ts";
 import { earlierRuns, estimate, estimateWords, type Estimate } from "./estimate.ts";
-import { addSplit, addTokens, classify, costWords, noTokens, TRIAL_OUTCOMES, usageFigures, type CostSplit, type TrialOutcome } from "./outcome.ts";
+import { addSplit, addTokens, classify, figuresCostWords, noTokens, TRIAL_OUTCOMES, usageFigures, type CostSplit, type TrialOutcome } from "./outcome.ts";
 import { loadSuite, type EvalTask } from "./task.ts";
 import { addTrialWorktree, removeTrialWorktree, taskRepo } from "./worktree.ts";
 
@@ -65,6 +65,8 @@ export type Trial = {
   cost: CostSplit[];
   /** Providers of turns with no price: the cost is then only part of the whole. */
   unpriced: string[];
+  /** How many turns had no price (ticket 04); absent in runs before it. */
+  unknownTurns?: number;
   /** The settings the session ran on, as its `session_start` recorded them. */
   settings?: Settings;
 };
@@ -93,7 +95,7 @@ export type RunFile = {
   endedAt?: string;
   durationMs?: number;
   trials: Trial[];
-  totals: { trials: number; outcomes: Record<TrialOutcome, number>; durationMs: number; requests: number; tokens: Tokens; cost: CostSplit[]; unpriced: string[] };
+  totals: { trials: number; outcomes: Record<TrialOutcome, number>; durationMs: number; requests: number; tokens: Tokens; cost: CostSplit[]; unpriced: string[]; unknownTurns?: number };
 };
 
 export type EvalRunOptions = {
@@ -191,8 +193,9 @@ const emptyOutcomes = () => Object.fromEntries(TRIAL_OUTCOMES.map((o) => [o, 0])
 
 /** The run's totals over its trials so far. */
 export function totalsOf(trials: readonly Trial[]): RunFile["totals"] {
-  const totals: RunFile["totals"] = { trials: trials.length, outcomes: emptyOutcomes(), durationMs: 0, requests: 0, tokens: noTokens(), cost: [], unpriced: [] };
+  const totals: RunFile["totals"] = { trials: trials.length, outcomes: emptyOutcomes(), durationMs: 0, requests: 0, tokens: noTokens(), cost: [], unpriced: [], unknownTurns: 0 };
   for (const trial of trials) {
+    totals.unknownTurns! += trial.unknownTurns ?? (trial.unpriced.length > 0 ? trial.unpriced.length : 0);
     totals.outcomes[trial.outcome]++;
     totals.durationMs += trial.durationMs;
     totals.requests += trial.requests;
@@ -262,7 +265,8 @@ export async function runEvaluation(options: EvalRunOptions): Promise<EvalRunRes
       run.trials.push(trial);
       run.totals = totalsOf(run.trials);
       writeRun(path, run);
-      const cost = trial.cost.length > 0 ? `, ${trial.cost.map(costWords).join(" + ")}` : "";
+      const costText = figuresCostWords(trial);
+      const cost = costText ? `, ${costText}` : "";
       options.say(`qm: ${task.name} #${n}: ${trial.outcome} (${trial.why}); ${(trial.durationMs / 1000).toFixed(1)} s, ${tokenTotal(trial.tokens).toLocaleString("en-US")} tokens${cost}`);
     }
   }
@@ -272,7 +276,7 @@ export async function runEvaluation(options: EvalRunOptions): Promise<EvalRunRes
   const o = run.totals.outcomes;
   options.say(
     `qm: ${run.totals.trials} trials: ${TRIAL_OUTCOMES.filter((k) => o[k] > 0).map((k) => `${o[k]} ${k}`).join(", ")}` +
-      (run.totals.cost.length > 0 ? `; cost ${run.totals.cost.map(costWords).join(" + ")}` : ""),
+      (figuresCostWords(run.totals) ? `; cost ${figuresCostWords(run.totals)}` : ""),
   );
   return { ran: true, run, path };
 }
