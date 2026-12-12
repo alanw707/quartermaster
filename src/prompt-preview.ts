@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { FileOutputStore, outputsDir } from "./context/output-store.ts";
 import { loadExtensions } from "./extensions.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL } from "./lookup.ts";
 import { userMemoryDir } from "./memory/files.ts";
@@ -106,7 +107,8 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const hasMemory = memory.exists(now);
     const available = undescribedTools(
       { cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore },
-      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs() },
+      // `result_search` as `tools.result_search` says; its store is never opened here, as nothing runs.
+      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}) },
     );
     const memoryStart = memory.start(now);
     const found = discoverSkills(cwd, settings.skills.off);
