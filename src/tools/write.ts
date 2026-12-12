@@ -28,6 +28,8 @@ export function writeTool(context: ToolContext): UndescribedTool<typeof paramete
     async execute(_id, { path, content }) {
       const full = resolveInFolder(context, path);
       const before = currentBytes(full, path);
+      // The stale-file guard (milestone eight): an existing file must be as this session last saw it.
+      context.checkpoints?.seen?.check(full, path, before);
       let change;
       try {
         // Checkpointed (milestone eight): both contents stored, then the file replaced atomically.

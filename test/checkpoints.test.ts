@@ -49,13 +49,16 @@ function recordFiles(): string[] {
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => join(dir, f)) : [];
 }
 
-async function session() {
+async function session(hear: (event: RunnerEvent) => void = () => {}) {
   const events: RunnerEvent[] = [];
   const s = new Session({
     connection: await connect("anthropic", "claude-sonnet-4-5"),
     cwd: work,
     permissionLevel: "yolo",
-    onEvent: (event) => events.push(event),
+    onEvent: (event) => {
+      events.push(event);
+      hear(event);
+    },
     extensions: noExtensions(newSessionId()),
   });
   return { s, events, record: () => readEvents(s.record.path) };
@@ -150,4 +153,59 @@ test("a continued session records its workspace again after session_resumed", as
   continued.end("user_exit");
   const types = readEvents(s.record.path).map((e) => e.type);
   expect(types[types.indexOf("session_resumed") + 1]).toBe("workspace");
+});
+
+test("an edit is refused when the file changed on disk between the read and the edit", async () => {
+  writeFileSync(join(work, "a.txt"), "one\n");
+  fake.script(
+    call("r1", "read", { path: "a.txt" }),
+    call("e1", "edit", { path: "a.txt", oldText: "one", newText: "uno" }),
+    { chunks: ["Refused."] },
+  );
+  // Another session, or the developer, changes the file once the read has returned.
+  const { s, record } = await session((event) => {
+    if (event.type === "tool_result" && event.toolCallId === "r1") writeFileSync(join(work, "a.txt"), "one\ntheirs\n");
+  });
+  await s.turn("edit it");
+  const recorded = record();
+  expect((resultOf(recorded, "r1").message as any).details.fileSha256).toBe(sha256("one\n"));
+  const refused = resultOf(recorded, "e1").message as any;
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0].text).toBe("a.txt changed since you last read it. Read it again before changing it.");
+  expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("one\ntheirs\n");
+  expect(recorded.some((e) => e.type === "file_changed")).toBe(false);
+});
+
+test("write over an existing file the session never read is refused; a new file is written; read first, it is replaced", async () => {
+  writeFileSync(join(work, "old.txt"), "theirs\n");
+  fake.script(
+    call("w1", "write", { path: "old.txt", content: "mine\n" }),
+    call("w2", "write", { path: "new.txt", content: "fresh\n" }),
+    call("r1", "read", { path: "old.txt" }),
+    call("w3", "write", { path: "old.txt", content: "mine\n" }),
+    call("e1", "edit", { path: "new.txt", oldText: "fresh", newText: "fresher" }),
+    { chunks: ["Done."] },
+  );
+  const { s, record } = await session();
+  await s.turn("write them");
+  const recorded = record();
+  expect((resultOf(recorded, "w1").message as any).content[0].text).toBe("old.txt changed since you last read it. Read it again before changing it.");
+  expect((resultOf(recorded, "w2").message as any).isError).toBe(false);
+  expect((resultOf(recorded, "w3").message as any).isError).toBe(false);
+  // Its own write counts as seen: the edit after it goes through.
+  expect((resultOf(recorded, "e1").message as any).isError).toBe(false);
+  expect(readFileSync(join(work, "old.txt"), "utf8")).toBe("mine\n");
+  expect(readFileSync(join(work, "new.txt"), "utf8")).toBe("fresher\n");
+});
+
+test("a continued session remembers what it read, from its record", async () => {
+  writeFileSync(join(work, "a.txt"), "one\n");
+  fake.script(call("r1", "read", { path: "a.txt" }), { chunks: ["Read."] }, call("e1", "edit", { path: "a.txt", oldText: "one", newText: "uno" }), { chunks: ["Edited."] });
+  const { s } = await session();
+  await s.turn("read it");
+  s.end("user_exit");
+  const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+  await continued.turn("now edit it");
+  continued.end("user_exit");
+  expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("uno\n");
 });

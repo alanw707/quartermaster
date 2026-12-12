@@ -33,6 +33,7 @@ import type { SessionExtensions } from "./extensions.ts";
 import { CheckpointStore } from "./checkpoints/store.ts";
 import { gitRepo, workspaceState, type GitRepo } from "./checkpoints/git.ts";
 import type { FileChange } from "./checkpoints/change.ts";
+import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -128,6 +129,10 @@ export class Session {
   private readonly repo: GitRepo | undefined;
   /** Where the session checkpoints the contents of the files it changes (ADR-0021). */
   readonly checkpoints: CheckpointStore;
+  /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
+  private readonly seen: SeenFiles;
+  /** Each running call's tool and arguments, by call id, for the guard to read its result. */
+  private readonly runningCalls = new Map<string, SeenCall>();
   /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
   private readonly systemPrompt: string;
   /**
@@ -351,8 +356,9 @@ export class Session {
     // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
     this.repo = gitRepo(this.cwd);
     this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
+    this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
     const available = undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints } },
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
       { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
@@ -723,6 +729,7 @@ export class Session {
         const named = event.toolName === USE_TOOL ? (event.args as { name?: unknown; arguments?: unknown } | undefined) : undefined;
         const via = typeof named?.name === "string" ? { inner: named.name } : {};
         if (via.inner) this.innerNames.set(event.toolCallId, via.inner);
+        this.runningCalls.set(event.toolCallId, callOf(event.toolName, via.inner, event.args));
         const content = via.inner
           ? previousContent(this.cwd, via.inner, named!.arguments, this.toolOutputCap)
           : previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
@@ -780,6 +787,9 @@ export class Session {
         // A file the call changed (`write`, `edit`), recorded right before its result (milestone eight).
         const change = (message.details as { change?: FileChange } | undefined)?.change;
         if (change) this.record.append("file_changed", { toolCallId: message.toolCallId, ...change });
+        // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
+        this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
+        this.runningCalls.delete(message.toolCallId);
         this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
         const inner = this.innerNames.get(message.toolCallId);
         this.innerNames.delete(message.toolCallId);

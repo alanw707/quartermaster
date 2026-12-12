@@ -25,6 +25,8 @@ export function editTool(context: ToolContext): UndescribedTool<typeof parameter
         if (code === "EISDIR") throw new Error(`Not a file but a folder: ${path}`);
         throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
       }
+      // The stale-file guard (milestone eight): the file must be as this session last saw it.
+      context.checkpoints?.seen?.check(full, path, bytes);
       const before = bytes.toString("utf8");
       if (oldText.length === 0) throw new Error("oldText is empty. Give the exact text to replace.");
       const at = before.indexOf(oldText);

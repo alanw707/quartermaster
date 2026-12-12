@@ -191,6 +191,9 @@ test("edit and write cards are one line, opened with a click to show the file's 
   writeFileSync(join(box.work, "widget.ts"), "export const widget = 1;\nexport const other = 2;\n");
   writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
   fake.script(
+    // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "widget.ts" } } },
+    { chunks: [], toolUse: { id: "toolu_r2", name: "read", input: { path: "notes.txt" } } },
     {
       chunks: [],
       toolUse: {
@@ -333,6 +336,8 @@ test("a continued session's exchange marks the break where it was continued", as
 test("a permission prompt shows a write's and an edit's diff, still shown when the session is opened again", async () => {
   writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
   fake.script(
+    // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } },
     { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "notes.txt", content: "alpha\nBETA\ngamma\n" } } },
     { chunks: [], toolUse: { id: "toolu_e1", name: "edit", input: { path: "notes.txt", oldText: "gamma\n", newText: "delta\n" } } },
     { chunks: ["Both done."] },
@@ -372,6 +377,8 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
 test("a prompt takes the focus on Allow; Enter in the composer goes to it, not a steer; Escape denies; a write that changes nothing says so", async () => {
   writeFileSync(join(box.work, "same.txt"), "a\nb\n");
   fake.script(
+    // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "same.txt" } } },
     { chunks: [], toolUse: { id: "toolu_same", name: "write", input: { path: "same.txt", content: "a\nb\n" } } },
     { chunks: [], toolUse: { id: "toolu_sh", name: "shell", input: { command: "Write-Output 'no'" } } },
     { chunks: ["Done."] },

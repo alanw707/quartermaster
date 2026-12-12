@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { replaceFile } from "../file-update.ts";
 import { sha256, type CheckpointStore } from "./store.ts";
+import type { SeenFiles } from "./seen.ts";
 
 /**
  * One change a session made to a file (milestone eight): its path relative to
@@ -15,6 +16,8 @@ export type FileChange = { path: string; before: string | null; after: string | 
 /** What the file tools are given to checkpoint their changes (`ToolContext.checkpoints`). */
 export type SessionFiles = {
   store: CheckpointStore;
+  /** The stale-file guard's memory (ticket 03): without it, nothing is checked. */
+  seen?: SeenFiles;
 };
 
 /**
@@ -31,6 +34,8 @@ export function changeFile(files: SessionFiles | undefined, full: string, shown:
     : { before: before === null ? null : { sha256: sha256(before), stored: false }, after: { sha256: sha256(after), stored: false } };
   mkdirSync(dirname(full), { recursive: true });
   replaceFile(full, after, 0o666);
+  // The session has now seen the file as it wrote it.
+  files?.seen?.set(full, kept.after.sha256);
   return {
     path: shown,
     before: kept.before?.sha256 ?? null,

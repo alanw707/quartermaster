@@ -127,6 +127,11 @@ test("with no prompt files, the first request is as before apart from the enviro
   expect(oldTools[3].description).toContain("its timeout (120 seconds unless the call gives another)");
   delete oldTools[3].input_schema.properties.timeout;
   oldTools[3].description = "Run a command in PowerShell in the session's folder and return its output and exit code.";
+  // write and edit now say they refuse a file changed since it was read (the stale-file guard, milestone eight): taken out, they are the old ones.
+  expect(oldTools[1].description).toEndWith("is refused: read it first.");
+  expect(oldTools[2].description).toEndWith("or was never read: read it first.");
+  oldTools[1].description = "Create a file in the session's folder, or replace its whole content.";
+  oldTools[2].description = "Replace one piece of text in an existing file in the session's folder.";
   expect(sha256(JSON.stringify(oldTools))).toBe(OLD_TOOLS_HASH);
   // And the whole request, with the old system prompt and those four tools, hashes as the old one did.
   const body = request!.json;
@@ -173,7 +178,7 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
   expect(descriptionOf(request!, "read")).toBe("User read description.");
   // A project file wins over the user's, its {{shell}} filled; its Windows line ending is not sent.
   expect(descriptionOf(request!, "shell")).toBe("Project shell description, in PowerShell.");
-  expect(descriptionOf(request!, "write")).toBe("Create a file in the session's folder, or replace its whole content.");
+  expect(descriptionOf(request!, "write")).toStartWith("Create a file in the session's folder, or replace its whole content.");
 
   const events = box.records()[0]!;
   expect(start(events).prompts).toEqual({
