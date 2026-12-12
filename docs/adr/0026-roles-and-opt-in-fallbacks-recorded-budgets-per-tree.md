@@ -21,6 +21,14 @@ Every session used one model chosen by hand, a rate limit stopped work, and noth
 - **Shown as a quiet line:** "Switched to … after a rate limit on provider/model", in the exchange, kept in sight inside its turn, and on the command line. A listed fallback that could not be taken is named after the turn's failure line, with why.
 - **Budgets apply to the whole Session Tree** (tickets 03 and 04): `budgets: { session?, tree?, day? }`, checked before every request, pausing new requests in every session of the tree at the next request boundary. Unknown prices count tokens and are shown as unknown, never as zero.
 
+## Budgets (ticket 03)
+
+- **One unit per budget, never mixed:** each of `budgets.session`, `budgets.tree` and `budgets.day` is `{ amount, unit, notional? }` or null. A money budget counts billed costs, or notional ones with `notional: true`, never both; credits count in USD through the price table's `alsoIn`. A token budget counts every turn's tokens.
+- **Unknown prices are counted apart:** a turn with no price is in no money figure; the budget counts its tokens and says "price unknown" (ticket 04).
+- **Pure and rebuilt from the record:** `budgetState` (src/budgets.ts) reads only `turn_usage` and `budget_decided` events, so the record gives the same state. The running turn's figures so far count too, so a long turn is judged before it ends.
+- **Checked before every request:** the runner wraps the stream it hands the loop, reading the connection in effect at each call, so a fallback's requests are checked too. A chief and its workers share one `TreeBudget` (src/budget-ledger.ts).
+- **Asked once for the tree:** the request that finds a budget reached records `budget_reached` and waits; the chief asks the developer (`qm run` on its input, the app as a prompt in the Exchange) and records `budget_decided`. Every other session of the tree waits on the same answer. A raise goes on; a stop ends each session's turn at its next request, with nothing sent and no failure, until the developer's next message. A budget never switches the model.
+
 ## Considered Options
 
 - **Fall back on any failed request.** Rejected: a bad request or a refused key does not pass on another model, and a switch nobody asked for would surprise the developer.
