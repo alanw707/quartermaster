@@ -67,12 +67,13 @@ test("the Proposals tab lists an ended session's proposals with their diffs; Acc
 
   core = await serve(box);
   await page.goto(core.open);
-  // With no session open, the tab still lists every ended session's proposals.
+  // With no session open, the drawer opens on Proposals, which lists every ended session's proposals; no heading repeats the tab.
   await page.getByRole("button", { name: "Details" }).click();
   const drawer = page.locator("#drawer");
-  await drawer.getByRole("tab", { name: "Proposals" }).click();
+  await drawer.getByRole("tab", { name: "Proposals", selected: true }).waitFor();
   const proposals = drawer.locator("#proposals");
-  await proposals.getByRole("heading", { name: "Improvement Proposals" }).waitFor();
+  await proposals.getByText("From every ended session, not only the one shown.").waitFor();
+  expect(await proposals.getByRole("heading").count()).toBe(0);
   const items = proposals.locator("li.proposal");
   await countIs(items, 3);
 

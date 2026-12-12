@@ -8,6 +8,7 @@
 import { api } from "../api.ts";
 import { count, money, percent, tokens } from "../format.ts";
 import { Notes, useLoad } from "../components/common.tsx";
+import { shownSegments } from "../state/bars.ts";
 import { partLabel, requestsPath } from "./inspector.tsx";
 import { BackToSession } from "./session.tsx";
 
@@ -63,6 +64,8 @@ function ContextNow({ turn, limit }: { turn: any; limit: number | null }) {
         <span class="muted">{limit ? ` of ${tokens(limit)} (${percent(total / limit)})` : " (no limit known)"}</span>
       </p>
       {limit !== null && <Meter share={total / limit} />}
+      {/* Apart from the limit's meter, and said to be the make-up of the figure, not a full context (critique usage#1). */}
+      <p class="made-of muted">{`What the ${tokens(total)} is made of (estimated):`}</p>
       <Bar turn={turn} scale={total} big />
       <ul class="legend">
         {CATEGORIES.map(([key, label]) => (
@@ -111,7 +114,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
       <tr>
         <td class="num">{String(turn.turn)}</td>
         <td class="turn-message" title={message}>
-          {message}
+          <span class="clamp">{message}</span>
         </td>
         <td class="context" title={c?.request === null ? c.reason : c ? `${count(c.total)} tokens sent by request ${c.request}${c.countedLocally ? " (counted locally)" : ""}` : undefined}>
           {c && c.request !== null && (
@@ -149,18 +152,27 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
         </p>
       )}
       {latest && <ContextNow turn={latest} limit={limit} />}
-      <p class="key muted">
-        {`By turn. context: what the turn's last request sent, the bars compared with each other${limit ? `, the share of the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"}) beside it` : ""}; the kinds are estimated. new, cached and out add up the turn's requests: sent fresh, read from cache, and written by the model.`}
-      </p>
+      {/* One line; what each column counts is on its heading's hover (critique usage#4). */}
+      <p class="key muted">By turn, in tokens; the kinds are estimated. Hover a heading for what it counts.</p>
       <table id="context-turns">
         <thead>
           <tr>
             <th class="num">turn</th>
-            <th>message</th>
-            <th>context</th>
-            <th class="num">new</th>
-            <th class="num">cached</th>
-            <th class="num">out</th>
+            <th title="The message that opened the turn">message</th>
+            <th
+              title={`What the turn's last request sent; the bars compare the turns with each other${limit ? `, the share is of the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"})` : ""}`}
+            >
+              context
+            </th>
+            <th class="num" title="Sent fresh over the turn's requests: input and cache writes">
+              new
+            </th>
+            <th class="num" title="Read from cache over the turn's requests">
+              cached
+            </th>
+            <th class="num" title="Written by the model over the turn's requests">
+              out
+            </th>
             <th class="num">cost</th>
           </tr>
         </thead>
@@ -187,7 +199,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
       </table>
       <UnpricedHint unpriced={unpriced} />
       <details class="largest">
-        <summary>{context.lastRequest === null ? "Largest parts" : `Largest parts of request ${context.lastRequest}`}</summary>
+        <summary>{context.lastRequest === null ? "Largest parts" : `Largest parts of the last request (${context.lastRequest})`}</summary>
         {context.largestParts.length === 0 ? (
           <p>No successful request.</p>
         ) : (
@@ -221,15 +233,25 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
   );
 }
 
-/** A stacked bar of the turn's categories, its full width being `scale` tokens. */
+const LABELS = Object.fromEntries(CATEGORIES);
+
+/**
+ * A stacked bar of the turn's categories, its full width being `scale` tokens. A kind too
+ * small to see is left out rather than drawn as a sliver between separators (critique usage#5):
+ * under 0.5% of the large bar, 3% of a turn's short one.
+ */
 function Bar({ turn, scale, big = false }: { turn: any; scale: number; big?: boolean }) {
+  const segments = shownSegments(
+    CATEGORIES.map(([key]) => key),
+    turn.categories,
+    scale,
+    big ? 0.5 : 3,
+  );
   return (
     <div class={`context-bar${big ? " big" : ""}`}>
-      {CATEGORIES.map(([key, label]) => {
-        const n: number = turn.categories[key];
-        const width = scale > 0 ? (100 * n) / scale : 0;
-        return <span class={`seg ${key}`} style={`width:${width}%`} title={`${label}: ≈ ${count(n)} tokens`} />;
-      })}
+      {segments.map(({ key, width }) => (
+        <span class={`seg ${key}`} style={`width:${width}%`} title={`${LABELS[key]}: ≈ ${count(turn.categories[key])} tokens`} />
+      ))}
     </div>
   );
 }

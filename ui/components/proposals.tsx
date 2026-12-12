@@ -59,9 +59,10 @@ export function ProposalsPanel() {
   if (!pending) return null;
   return (
     <section id="proposals" aria-label="Improvement Proposals">
-      <h3>Improvement Proposals</h3>
+      {/* No heading: the drawer's tab names it (critique handoff-proposals#2). It is the one tab not about the session shown (#4). */}
+      <p class="muted proposals-scope">From every ended session, not only the one shown.</p>
       {pending.length === 0 ? (
-        <p class="muted">No proposals wait for a decision. A retrospective proposes them when a session ends, or on /retro.</p>
+        <p class="muted">No proposals wait for a decision. A retrospective proposes them when a session ends, or when you type /retro in a session.</p>
       ) : (
         <ul class="proposals">
           {pending.map((each) => (

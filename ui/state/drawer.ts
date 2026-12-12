@@ -39,3 +39,8 @@ export const drawerTab = signal<DrawerTab>(DRAWER_TABS.some(([key]) => key === s
 
 effect(() => store("qm.drawer.open", String(drawerOpen.value)));
 effect(() => store("qm.drawer.tab", drawerTab.value));
+
+/** The tab the drawer shows: the one picked, or Proposals, the only one that needs no session, when none is shown. */
+export function shownTab(picked: DrawerTab, session: string | undefined): DrawerTab {
+  return session === undefined ? "proposals" : picked;
+}

@@ -4,6 +4,8 @@ import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { fillPercent, shownSegments } from "../ui/state/bars.ts";
+import { shownTab } from "../ui/state/drawer.ts";
 
 /**
  * The app's three panes (milestone four, ticket 08), driven in the installed
@@ -229,12 +231,18 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   core = await serve(box);
   await page.goto(core.open);
 
-  // With no session shown, the drawer says what it is for.
+  // With no session shown, the drawer shows Proposals, the one tab that needs no session; the others wait for one.
   await page.getByRole("button", { name: "Details" }).click();
   const drawer = page.locator("#drawer");
-  await drawer.getByText("Open a session").waitFor();
+  await drawer.getByRole("tab", { name: "Proposals", selected: true }).waitFor();
+  expect(await drawer.getByRole("tab", { name: "Usage" }).isDisabled()).toBe(true);
+  await drawer.locator("#proposals").waitFor();
 
   await item(id).getByRole("link").click();
+  // The past session's page reads as the conversation first: the Exchange comes before Cost and Requests.
+  await page.locator("#exchange").getByText("Read it.").waitFor();
+  const order = await page.locator(".past-session").evaluate((view) => [...view.querySelectorAll("#exchange, #cost, #requests")].map((e) => e.id));
+  expect(order).toEqual(["exchange", "cost", "requests"]);
   // Usage: one row per turn, and the total; the context by kind.
   await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();
   expect(await drawer.locator("#context-turns tbody tr").count()).toBe(2);
@@ -243,14 +251,19 @@ test("the drawer's tabs show the current session's cost, context, requests and H
 
   await drawer.getByRole("tab", { name: "Inspector" }).click();
   await drawer.locator("#requests tbody tr").nth(1).waitFor();
-  await drawer.locator("#requests tbody tr").nth(1).getByRole("link").click();
+  // The page leaves its own Requests to the drawer while the drawer shows them.
+  await page.locator("#requests-in-drawer").waitFor();
+  expect(await page.locator("#requests").count()).toBe(1);
+  // A click anywhere on a request's row opens it.
+  await drawer.locator("#requests tbody tr").nth(1).locator("td").last().click();
   await drawer.locator("#parts tbody tr").first().waitFor();
   expect(await drawer.locator("#parts").textContent()).toContain("tool result");
   await drawer.getByRole("link", { name: "All requests" }).click();
   await drawer.locator("#requests").waitFor();
 
   await drawer.getByRole("tab", { name: "Handoff" }).click();
-  await drawer.getByText("No Handoff in this session yet.").waitFor();
+  // An ended session cannot hand off as it stands: the panel says how to.
+  await drawer.getByText("No Handoff in this session. A Handoff is drafted from a running session").waitFor();
 
   // Toggled away, and the middle pane is untouched.
   await page.getByRole("button", { name: "Details" }).click();
@@ -587,3 +600,23 @@ test("a session's header lists the extensions it loaded (milestone five, ticket 
   expect(await page.locator("#extensions").textContent()).toBe("extensions: retro (builtin), tasks (builtin), noter (project)");
   expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/extensions/noter.ts");
 }, 30_000);
+
+test("the drawer shows Proposals when no session is shown, and the tab picked otherwise", () => {
+  expect(shownTab("usage", undefined)).toBe("proposals");
+  expect(shownTab("inspector", "20261212-014514-868ee7")).toBe("inspector");
+});
+
+test("a request's bar is against the largest request, and never thinner than a visible tick", () => {
+  expect(fillPercent(9300, 9300, 6)).toBe(100);
+  expect(fillPercent(7200, 9300, 6)).toBeCloseTo(77.4, 1);
+  expect(fillPercent(10, 9300, 6)).toBe(6);
+  expect(fillPercent(0, 9300, 6)).toBe(0);
+  expect(fillPercent(5, 0, 6)).toBe(0);
+});
+
+test("a stacked bar leaves out a kind too small to see, rather than draw a sliver", () => {
+  const tokens = { system_prompt: 3000, tool_definitions: 6000, user_message: 118, model_reply: 0 };
+  const kinds = ["system_prompt", "tool_definitions", "user_message", "model_reply"] as const;
+  expect(shownSegments(kinds, tokens, 9118, 3).map((s) => s.key)).toEqual(["system_prompt", "tool_definitions"]);
+  expect(shownSegments(kinds, tokens, 9118, 0.5).map((s) => s.key)).toEqual(["system_prompt", "tool_definitions", "user_message"]);
+});

@@ -292,9 +292,11 @@ test("a past session's context usage report: per-turn table and bars by category
   await page.goto(core.open);
   await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
 
-  await page.getByRole("link", { name: "Usage", exact: true }).click();
+  // Usage by turn opens the drawer's Usage tab.
+  await page.getByRole("button", { name: "Usage by turn" }).click();
+  await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
 
-  const turn = page.locator("#context-turns tbody tr").first();
+  const turn = page.locator("#drawer #context-turns tbody tr").first();
   await turn.waitFor();
   // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000; the exact figure on hover.
   expect(await turn.textContent()).toContain("2k · 1.0%");
@@ -307,7 +309,7 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await page.locator("#context-turns .context-bar").count()).toBe(1);
   expect(await page.locator("#largest-parts tbody tr").count()).toBe(5);
   expect(await page.locator("#largest-parts").textContent()).toContain("first line");
-  expect(await page.locator(".key").first().textContent()).toContain("estimated");
+  expect(await page.locator("#drawer .key").first().textContent()).toContain("estimated");
 }, 30_000);
 
 test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {
