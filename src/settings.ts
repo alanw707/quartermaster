@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
+import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
@@ -55,6 +56,12 @@ export type Settings = {
   search: { gitignore: boolean };
   warnings: WarningSettings;
   handoff: HandoffSettings;
+  /**
+   * Masking old tool outputs (ADR-0020). `on`: new sessions mask. `contextShare`: the share of the context
+   * limit past which a batch is judged; null for three quarters of `handoff.contextShare` (0.6 with handoffs
+   * off). `keep`: the newest tool results never masked.
+   */
+  masking: MaskingSettings;
   /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
   memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
@@ -91,6 +98,7 @@ export const DEFAULT_SETTINGS: Settings = {
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   handoff: DEFAULT_HANDOFF_SETTINGS,
+  masking: DEFAULT_MASKING_SETTINGS,
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
@@ -147,6 +155,11 @@ const SCHEMA = {
     contextShare: share("off"),
     autoContinue: boolean,
     autoContinueLimit: positiveInteger,
+  },
+  masking: {
+    on: boolean,
+    contextShare: share("a share worked out from handoff.contextShare"),
+    keep: positiveInteger,
   },
   memory: {
     recall: boolean,

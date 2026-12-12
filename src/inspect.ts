@@ -366,8 +366,8 @@ export type CachedPrefix =
 export type CacheMissCause = {
   /** The request compared with. */
   against: number;
-  /** What changed first: "model", "tools", "system", "message", or "nothing". */
-  what: "model" | "tools" | "system" | "message" | "nothing";
+  /** What changed first: "model", "tools", "system", "message", a recorded masking batch ("masked", ADR-0020), or "nothing". */
+  what: "model" | "tools" | "system" | "message" | "masked" | "nothing";
   /** For a changed message that is still sent: its part in this request. */
   part?: number;
   /** Milliseconds from that request's answer to this request, when the record has both times. */
@@ -640,6 +640,13 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
       if (earlier && compared?.ok) {
         const idleMs = earlier.responseTime ? Date.parse(String(place.event.time)) - Date.parse(earlier.responseTime) : NaN;
         cause = cacheMissCause(compared.body, analysis.body, earlier.index, analysis.parts, Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : undefined);
+        // A changed message after a masking batch recorded between the two requests is that batch's doing.
+        const batches = events.filter((e) => e.type === "context_masked" && e.seq > earlier.event.seq && e.seq < place.event.seq);
+        const masked = batches.reduce((sum, e) => sum + (Array.isArray(e.toolCallIds) ? e.toolCallIds.length : 0), 0);
+        if (cause.what === "message" && masked > 0) {
+          const from = cause.part !== undefined ? `, from part ${cause.part} on` : "";
+          cause = { ...cause, what: "masked", text: `What changed first against request ${earlier.index}: a masking batch sent ${masked} old tool output${masked === 1 ? "" : "s"} as references${from}. The cache holds only what comes before it, and later requests reuse the shorter prefix.` };
+        }
       }
     }
     cache = {

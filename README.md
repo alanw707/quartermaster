@@ -100,6 +100,18 @@ The automatic trigger and auto-continue are set under `handoff` in the settings 
 
 `contextShare` drafts a Handoff after any turn that ends at or past that share of the model's context limit (`null` turns it off). With `autoContinue`, a Handoff drafted that way starts its new session straight away, at most `autoContinueLimit` times in a row; a message you type starts the count again. These are the defaults.
 
+### Masking old tool outputs
+
+In a long session, old tool outputs can be sent as one-line references to their stored full text (ADR-0020). It is off by default:
+
+```json
+{ "masking": { "on": true, "contextShare": null, "keep": 10 } }
+```
+
+- `contextShare`: the share of the context limit past which old outputs are masked. `null` means three quarters of `handoff.contextShare` (0.6 with handoffs off). Keep it below `handoff.contextShare`, or the Handoff comes first.
+- `keep`: the newest tool results that are never masked.
+- `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
+
 ## The core for the desktop app: `qm serve`
 
 `qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:

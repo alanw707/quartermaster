@@ -1,0 +1,157 @@
+import type { SessionEvent } from "../record.ts";
+
+/**
+ * Masking (milestone seven, ADR-0020): an old tool result is sent as a
+ * one-line reference to its stored full text instead of its text. It is the
+ * only step that sends something other than the recorded message, so the
+ * session records each decision (`context_masked`) before the request goes,
+ * and everything here is a pure function of what the record holds: the
+ * rebuild check, a continued session and `qm replay` all reach the same masks.
+ *
+ * Masks come in batches, to keep the provider's cached prefix: when a request
+ * passes the threshold, every maskable result older than the newest `keep` is
+ * masked at once, and only if that saves enough to be worth one cache break.
+ */
+
+/** `masking` in the layered settings. `contextShare` null: three quarters of `handoff.contextShare`, or 0.6 with handoffs off. */
+export type MaskingSettings = { on: boolean; contextShare: number | null; keep: number };
+
+export const DEFAULT_MASKING_SETTINGS: MaskingSettings = { on: false, contextShare: null, keep: 10 };
+
+/** Masking as a session runs it, recorded on `session_start`: the share of the context limit past which a batch is judged, and the newest tool results never masked. */
+export type Masking = { contextShare: number; keep: number };
+
+/** With handoffs off there is no handoff to stay under. */
+export const MASKING_SHARE_WITHOUT_HANDOFF = 0.6;
+/** Of `handoff.contextShare`: masking has to come before the handoff to change anything. */
+export const MASKING_SHARE_OF_HANDOFF = 0.75;
+/** A result shown in fewer characters than this is left as it is. */
+export const MASK_MIN_CHARS = 400;
+/** A batch must save at least this share of the context limit, or it is not worth breaking the cache for. */
+export const MIN_BATCH_SHARE = 0.05;
+
+/** The masking a new session runs with, or null when it is off. */
+export function resolveMasking(settings: MaskingSettings, handoffShare: number | null): Masking | null {
+  if (!settings.on) return null;
+  const contextShare = settings.contextShare ?? (handoffShare === null ? MASKING_SHARE_WITHOUT_HANDOFF : handoffShare * MASKING_SHARE_OF_HANDOFF);
+  return { contextShare, keep: settings.keep };
+}
+
+/** The masking a record's session ran with: what `session_start` holds, off for a record from before masking. */
+export function recordedMasking(start: SessionEvent | undefined): Masking | null {
+  const m = start?.masking as { contextShare?: unknown; keep?: unknown } | null | undefined;
+  if (!m || typeof m.contextShare !== "number" || typeof m.keep !== "number") return null;
+  return { contextShare: m.contextShare, keep: m.keep };
+}
+
+const estimate = (chars: number) => Math.ceil(chars / 4);
+const count = (n: number) => n.toLocaleString("en-US");
+
+/** What a call was about, in a few words: the path it read, the command it ran, what it searched for. */
+function subjectOf(toolName: string, args: any): { tool: string; subject: string } {
+  // A call through the lookup is named by the tool it used.
+  if (toolName === "use_tool" && typeof args?.name === "string") return subjectOf(args.name, args.arguments);
+  const value = [args?.path, args?.command, args?.pattern, args?.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
+  const line = (value ?? "").split(/\r?\n/)[0]!.trim();
+  return { tool: toolName, subject: line.length <= 80 ? line : `${line.slice(0, 80)}...` };
+}
+
+/** The line sent in place of a masked result. */
+export function maskText(toolName: string, args: unknown, stored: { chars: number; path: string }): string {
+  const { tool, subject } = subjectOf(toolName, args);
+  return `[Output of ${tool}${subject ? ` ${subject}` : ""}, ${count(stored.chars)} characters, not resent: ${stored.path}]`;
+}
+
+/** A tool result as masking sees it, in the order the results were recorded. */
+export type MaskItem = {
+  id: string;
+  /** The characters it is sent with now. */
+  chars: number;
+  /** The line that would replace it; null when it cannot be masked (no stored output, or content that is not all text). */
+  mask: string | null;
+};
+
+type AnyMessage = { role?: string; content?: unknown; toolCallId?: string; toolName?: string; details?: any };
+
+const textParts = (content: unknown): { type: string; text?: string }[] => (Array.isArray(content) ? content : []);
+
+/** Every tool result among `messages` (Pi's: `assistant` replies carry the calls, `toolResult` the results), with the line that would mask it. */
+export function maskItems(messages: readonly unknown[]): MaskItem[] {
+  const args = new Map<string, unknown>();
+  const items: MaskItem[] = [];
+  for (const message of messages as AnyMessage[]) {
+    if (message?.role === "assistant") {
+      for (const part of textParts(message.content) as any[]) if (part?.type === "toolCall") args.set(String(part.id), part.arguments);
+    } else if (message?.role === "toolResult") {
+      const parts = textParts(message.content);
+      const allText = parts.length > 0 && parts.every((part) => part?.type === "text" && typeof part.text === "string");
+      const shown = message.details?.shown;
+      const stored = shown && typeof shown.sha256 === "string" && typeof shown.path === "string" && typeof shown.chars === "number";
+      const id = String(message.toolCallId);
+      items.push({
+        id,
+        chars: parts.reduce((sum, part) => sum + (typeof part?.text === "string" ? part.text.length : 0), 0),
+        mask: allText && stored ? maskText(String(message.toolName ?? ""), args.get(id), shown) : null,
+      });
+    }
+  }
+  return items;
+}
+
+export type BatchInput = {
+  /** The request's estimated size as it would go now, masks in force applied. */
+  tokens: number;
+  /** The context limit in effect. */
+  limit: number;
+  masking: Masking;
+};
+
+export type Batch = { toolCallIds: string[]; savedTokens: number; reason: string };
+
+/**
+ * The next batch, or null: none while the request is within the threshold,
+ * and none when masking everything maskable older than the newest `keep`
+ * results would save less than `MIN_BATCH_SHARE` of the limit.
+ */
+export function chooseBatch(items: readonly MaskItem[], masked: ReadonlySet<string>, { tokens, limit, masking }: BatchInput): Batch | null {
+  if (!(limit > 0) || tokens <= masking.contextShare * limit) return null;
+  const old = items.slice(0, Math.max(0, items.length - masking.keep));
+  const chosen = old.filter((item) => item.mask !== null && !masked.has(item.id) && item.chars >= MASK_MIN_CHARS && item.chars > item.mask.length);
+  const savedTokens = estimate(chosen.reduce((sum, item) => sum + item.chars - item.mask!.length, 0));
+  if (chosen.length === 0 || savedTokens < MIN_BATCH_SHARE * limit) return null;
+  const share = `${Math.round(masking.contextShare * 100)}%`;
+  return {
+    toolCallIds: chosen.map((item) => item.id),
+    savedTokens,
+    reason: `the request was ≈ ${count(tokens)} tokens, past ${share} of the ${count(limit)} limit; ${count(chosen.length)} tool output${chosen.length === 1 ? "" : "s"} older than the newest ${masking.keep} go as references, saving ≈ ${count(savedTokens)} tokens`,
+  };
+}
+
+/** `messages` with each masked result's content replaced by its line. Messages not masked are returned as they are. */
+export function applyMasks<T>(messages: readonly T[], masks: ReadonlyMap<string, string>): T[] {
+  if (masks.size === 0) return messages as T[];
+  return messages.map((message) => {
+    const m = message as AnyMessage;
+    const text = m?.role === "toolResult" ? masks.get(String(m.toolCallId)) : undefined;
+    return text === undefined ? message : ({ ...m, content: [{ type: "text", text }] } as T);
+  });
+}
+
+/** The estimated tokens of a request made of `messages` and `fixedChars` of system prompt and tool definitions. */
+export function estimateRequest(messages: readonly unknown[], fixedChars: number): number {
+  return estimate(JSON.stringify(messages).length + fixedChars);
+}
+
+/** The masks in force for a request recorded at `before` (every mask, when left out): tool call id to the line sent, from the record alone. */
+export function masksInForce(events: readonly SessionEvent[], before = Infinity): Map<string, string> {
+  const ids = new Set<string>();
+  for (const event of events) {
+    if (event.seq >= before) break;
+    if (event.type === "context_masked" && Array.isArray(event.toolCallIds)) for (const id of event.toolCallIds) ids.add(String(id));
+  }
+  const masks = new Map<string, string>();
+  if (ids.size === 0) return masks;
+  const messages = events.filter((event) => event.type === "assistant_message" || event.type === "tool_result").map((event) => event.message);
+  for (const item of maskItems(messages)) if (ids.has(item.id) && item.mask !== null) masks.set(item.id, item.mask);
+  return masks;
+}
