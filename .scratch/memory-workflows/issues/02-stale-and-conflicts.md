@@ -6,4 +6,4 @@
 
 **Covers stories:** 2
 
-**Status:** not started
+**Status:** done (2026-12-11, branch m13-memory)

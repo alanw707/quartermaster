@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { localDay, MEMORY_TYPES, memoryId, parseMemory, projectMemoryDir, readMemoryFile, userMemoryDir, type MemoryLayer, type MemoryType } from "./memory/files.ts";
+import { filesField, localDay, MEMORY_TYPES, memoryId, parseMemory, projectMemoryDir, readMemoryFile, userMemoryDir, withFrontmatter, type MemoryFileRef, type MemoryLayer, type MemoryType } from "./memory/files.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { qmHome, sessionsDir } from "./paths.ts";
 import { projectPromptsDir, userPromptsDir } from "./prompts.ts";
@@ -23,6 +23,9 @@ import { skillRoots, SKILL_FILE } from "./skills.ts";
  *     old memory's text, so the diff reads old to new); `after` the file's whole new text
  *     (empty for a removal, which deletes the file); `supersedes { id, path }` the memory
  *     a supersede replaces, whose file is kept and marked `supersededBy`.
+ *     `memory_conflict` (milestone thirteen, ticket 02) adds a `conflict` field to the memory
+ *     `target`: it disagrees with another memory, or with what this session did. Accepting it
+ *     flags the memory (and the other one) for the developer to resolve; nothing is removed.
  *
  *   proposal_decision { proposalId, decision: "accepted" | "rejected", by: "developer" | "autoApply",
  *                       edited?: true, after?, written?: { path, hash | null }[] }
@@ -31,10 +34,12 @@ import { skillRoots, SKILL_FILE } from "./skills.ts";
  *     in `after`. `written` names each file changed and its new hash; null for a file removed.
  *
  * Accepting writes the file and brings the memory index up to date, as a memory written by
- * hand would be on the next session's start.
+ * hand would be on the next session's start. A memory the developer accepts (added, updated or
+ * superseding) is written `approved` and `verified` that day; one applied by `retro.autoApply`
+ * is not, and is recalled marked "unapproved".
  */
 
-export const PROPOSAL_KINDS = ["memory_add", "memory_update", "memory_supersede", "memory_remove", "file_edit"] as const;
+export const PROPOSAL_KINDS = ["memory_add", "memory_update", "memory_supersede", "memory_remove", "memory_conflict", "file_edit"] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** A proposal before it is recorded: what an extension hands the session to record. */
@@ -98,9 +103,12 @@ type MemoryFields = {
   pinned?: boolean;
   tags?: string[];
   created?: string;
-  fromSession?: string;
   expires?: string;
   supersededBy?: string;
+  /** The sessions it came from. */
+  source?: string[];
+  /** The files it is about, with their hashes. */
+  files?: MemoryFileRef[];
 };
 
 /** A memory file's text: frontmatter as YAML (each text quoted as JSON is, which YAML reads the same), then the body. */
@@ -109,9 +117,12 @@ export function memoryFileText(fields: MemoryFields, body: string): string {
   const lines = [`description: ${q(fields.description)}`, `type: ${q(fields.type)}`];
   if (fields.pinned) lines.push("pinned: true");
   if (fields.tags && fields.tags.length > 0) lines.push(`tags: [${fields.tags.map(q).join(", ")}]`);
-  for (const key of ["created", "fromSession", "expires", "supersededBy"] as const) {
+  for (const key of ["created", "expires", "supersededBy"] as const) {
     if (fields[key]) lines.push(`${key}: ${q(fields[key]!)}`);
   }
+  if (fields.source && fields.source.length > 0) lines.push(`source: [${fields.source.map(q).join(", ")}]`);
+  const files = filesField(fields.files ?? []);
+  if (files) lines.push(`files: ${JSON.stringify(files)}`);
   return `---\n${lines.join("\n")}\n---\n\n${body.trim()}\n`;
 }
 
@@ -141,6 +152,25 @@ export function editableFile(path: string, cwd: string): boolean {
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /**
+ * The files a proposed memory is about, each hashed as it is now: the paths
+ * given (relative to the session's folder), written relative to the project
+ * for a project memory and absolute for the user's. Undefined when none were given.
+ */
+function proposedFiles(value: unknown, cwd: string, layer: MemoryLayer): MemoryFileRef[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const files: MemoryFileRef[] = [];
+  for (const given of value) {
+    if (typeof given !== "string" || !given.trim()) continue;
+    const absolute = resolve(cwd, given.trim());
+    const path = layer === "project" && isInside(absolute, cwd) ? relative(cwd, absolute).replace(/\\/g, "/") : absolute;
+    if (files.some((file) => file.path === path)) continue;
+    const hash = existsSync(absolute) ? sha256(readFileSync(absolute)) : undefined;
+    files.push(hash ? { path, hash } : { path });
+  }
+  return files;
+}
+
+/**
  * Proposals from the items of a proposals block, each checked against the
  * files as they are: an item that cannot be made into a proposal is left out,
  * and `problems` says why.
@@ -158,7 +188,7 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
       continue;
     }
     const item = raw as Record<string, unknown>;
-    const fresh = (): { fields: MemoryFields; body: string } | string => {
+    const fresh = (layer: MemoryLayer): { fields: MemoryFields; body: string } | string => {
       const description = text(item.description);
       const body = text(item.body);
       const type = item.type;
@@ -166,7 +196,8 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
       if (typeof type !== "string" || !(MEMORY_TYPES as readonly string[]).includes(type)) return `has a type that is not one of ${MEMORY_TYPES.join(", ")}`;
       const tags = Array.isArray(item.tags) ? item.tags.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "") : [];
       const expires = typeof item.expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expires) ? { expires: item.expires } : {};
-      return { fields: { description, type: type as MemoryType, tags, created: today, fromSession: sessionId, ...expires }, body };
+      const files = proposedFiles(item.files, cwd, layer) ?? [];
+      return { fields: { description, type: type as MemoryType, tags, created: today, ...expires, source: [sessionId], files }, body };
     };
     const existing = () => {
       const id = text(item.id);
@@ -180,7 +211,7 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
     switch (item.action) {
       case "add": {
         const layer: MemoryLayer = item.layer === "user" ? "user" : "project";
-        const made = fresh();
+        const made = fresh(layer);
         if (typeof made === "string") {
           problems.push(`${n} (add) ${made}`);
           break;
@@ -208,8 +239,9 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
           pinned: memory.pinned,
           tags: memory.tags,
           ...(memory.created ? { created: memory.created } : {}),
-          ...(memory.fromSession ? { fromSession: memory.fromSession } : {}),
           ...(memory.expires ? { expires: memory.expires } : {}),
+          source: memory.source.includes(sessionId) ? memory.source : [...memory.source, sessionId],
+          files: proposedFiles(item.files, cwd, memory.layer) ?? memory.files,
         };
         drafts.push({ kind: "memory_update", target: old.path, before: old.text, after: memoryFileText(fields, body), memoryId: old.id, ...why(item) });
         break;
@@ -220,7 +252,7 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
           problems.push(`${n} (supersede) ${old}`);
           break;
         }
-        const made = fresh();
+        const made = fresh(old.memory.layer);
         if (typeof made === "string") {
           problems.push(`${n} (supersede) ${made}`);
           break;
@@ -251,6 +283,22 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
         drafts.push({ kind: "memory_remove", target: old.path, before: old.text, after: "", memoryId: old.id, ...why(item) });
         break;
       }
+      case "conflict": {
+        const old = existing();
+        const reason = text(item.why);
+        if (typeof old === "string" || !reason) {
+          problems.push(`${n} (conflict) ${typeof old === "string" ? old : "has no why"}`);
+          break;
+        }
+        const other = text(item.with);
+        if (other !== undefined && (other === old.id || !memoryFile(other, cwd))) {
+          problems.push(`${n} (conflict) names no other memory a session here has ("${other}")`);
+          break;
+        }
+        const conflict = { ...(other ? { with: other } : {}), session: sessionId, why: reason, found: today };
+        drafts.push({ kind: "memory_conflict", target: old.path, before: old.text, after: withFrontmatter(old.text, { conflict }), memoryId: old.id, why: reason });
+        break;
+      }
       case "edit": {
         const path = text(item.path);
         const after = typeof item.text === "string" && item.text.trim() ? item.text : undefined;
@@ -268,7 +316,7 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
         break;
       }
       default:
-        problems.push(`${n} has an action that is not add, update, supersede, remove or edit`);
+        problems.push(`${n} has an action that is not add, update, supersede, remove, conflict or edit`);
     }
   }
   return { drafts, problems };
@@ -305,13 +353,16 @@ function markedSuperseded(textOf: string, by: string): string {
  * place of the proposed text). Refuses (409) when the files are no longer as
  * proposed. Returns each file written and its hash, null for one removed.
  */
-export function applyProposal(proposal: Proposal, edited?: string): { path: string; hash: string | null }[] {
-  const after = edited ?? proposal.after;
+export function applyProposal(proposal: Proposal, edited?: string, options: { approvedOn?: string } = {}): { path: string; hash: string | null }[] {
+  const given = edited ?? proposal.after;
+  // The developer's acceptance of what a memory says is its approval and verification.
+  const stamped = options.approvedOn !== undefined && (proposal.kind === "memory_add" || proposal.kind === "memory_update" || proposal.kind === "memory_supersede");
   const isMemory = proposal.kind !== "file_edit";
   if (isMemory && proposal.kind !== "memory_remove") {
-    const parsed = parseMemory(after, { path: proposal.target, layer: "project" });
+    const parsed = parseMemory(given, { path: proposal.target, layer: "project" });
     if ("problem" in parsed) throw new ProposalError(400, `the memory file would not be usable: it ${parsed.problem}`);
   }
+  const after = stamped ? withFrontmatter(given, { approved: options.approvedOn, verified: options.approvedOn }) : given;
   const now = current(proposal.target);
   if (proposal.kind === "memory_add" || proposal.kind === "memory_supersede") {
     if (now !== undefined) throw new ProposalError(409, `${proposal.target} exists already; it was written after the proposal was made`);
@@ -415,7 +466,7 @@ export function decideProposal(sessionId: string, proposalId: string, decision: 
   if (events.some((event) => event.type === "proposal_decision" && event.proposalId === proposalId)) {
     throw new ProposalError(409, `proposal ${proposalId} of session ${sessionId} has been decided already`);
   }
-  const written = decision === "accepted" ? applyProposal(proposal, edited) : undefined;
+  const written = decision === "accepted" ? applyProposal(proposal, edited, { approvedOn: localDay() }) : undefined;
   const record = new SessionRecord(sessionId, events.at(-1)!.seq + 1);
   const event = record.append("proposal_decision", decisionFields(proposal, decision, "developer", decision === "accepted" ? edited : undefined, written));
   const cwd = events.find((each) => each.type === "session_start")?.cwd;

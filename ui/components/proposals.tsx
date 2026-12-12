@@ -14,7 +14,7 @@ import { SessionLink } from "./common.tsx";
 type Proposal = {
   id: string;
   by: string;
-  kind: "memory_add" | "memory_update" | "memory_supersede" | "memory_remove" | "file_edit";
+  kind: "memory_add" | "memory_update" | "memory_supersede" | "memory_remove" | "memory_conflict" | "file_edit";
   target: string;
   before?: string;
   after: string;
@@ -36,6 +36,8 @@ function title(proposal: Proposal): string {
       return `Supersede memory ${proposal.supersedes?.id} with ${proposal.memoryId}`;
     case "memory_remove":
       return `Remove memory ${proposal.memoryId}`;
+    case "memory_conflict":
+      return `Flag memory ${proposal.memoryId} as in conflict`;
     case "file_edit":
       return `Edit ${file}`;
   }

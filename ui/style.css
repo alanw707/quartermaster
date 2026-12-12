@@ -852,3 +852,14 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .combined-file.conflict .warn { font-weight: 600; }
 .combined-actions, .discard-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .discard-confirm p { flex-basis: 100%; margin: 0; }
+
+/* Milestone thirteen, tickets 01-02: a memory's provenance columns (from, approved, verified, reached, flags) and its stale and conflict flags. */
+.memory-provenance { display: grid; grid-template-columns: repeat(5, minmax(7rem, auto)); gap: 0 var(--s-3); margin: var(--s-1) 0 0; font-size: var(--text-sm); justify-content: start; }
+.memory-provenance > div { display: flex; flex-direction: column; min-width: 0; }
+.memory-provenance dt { color: var(--muted); font-size: var(--text-xs); }
+.memory-provenance dd { margin: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.memory-flag { border-radius: var(--radius); padding: 0 var(--s-1); border: 1px solid var(--line); font-size: var(--text-xs); }
+.memory-flag.unapproved, .memory-flag.retired { color: var(--muted); }
+.memory-flag.stale, .memory-flag.conflict { border-color: var(--warn, var(--accent)); color: var(--warn, var(--accent)); font-weight: 600; }
+.memory-why { font-size: var(--text-sm); border-left: 3px solid var(--warn, var(--accent)); padding: 0 var(--s-2); }
+@media (max-width: 40rem) { .memory-provenance { grid-template-columns: repeat(2, minmax(7rem, auto)); } }
