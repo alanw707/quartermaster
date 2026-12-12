@@ -1,0 +1,13 @@
+{
+  "description": "Noisy tests: a suite of 265 tests that print a long log, four of them failing; the fix is in the code.",
+  "repo": "../repo",
+  "revision": "fca124d10d88df25fe9b07420335e5ccaee6cd5a",
+  "prompt": "Some of the tests fail. Find out which with `bun test` (its output is long: every test prints what it checked) and fix the code so that every test passes. The tests are right: do not change them. When you are done, `bun run typecheck` and `bun test` should pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" },
+    { "name": "task", "command": "bun test ./checks/noisy.check.ts", "format": "bun" }
+  ],
+  "timeoutMinutes": 20
+}

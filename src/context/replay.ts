@@ -64,7 +64,7 @@ export type Replay = {
 const estimate = (chars: number) => Math.round(chars / 4);
 
 /** What `rules` would show the model of one recorded result, from its stored full text; undefined when it cannot be known. */
-function shownWith(event: SessionEvent, args: unknown, cap: number, store: OutputStore, rules: readonly string[]): Content | undefined {
+export function shownWith(event: SessionEvent, args: unknown, cap: number, store: OutputStore, rules: readonly string[]): Content | undefined {
   const message = event.message as { content: Content; isError?: boolean; toolName?: string; details?: any };
   const shown = message.details?.shown;
   if (!shown || typeof shown.sha256 !== "string") return undefined;
