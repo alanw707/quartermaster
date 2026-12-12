@@ -64,6 +64,14 @@ import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../set
  *                                                    400 for a prefix with anything else or one that chains commands.
  *                                                    The rule saved is in `permission_decided.saved`.
  *   POST /api/sessions/:id/interrupt                 stop the running turn, or the checks running, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
+ *   POST /api/sessions/:id/workers/:workerId/cancel  cancel a worker the session's `delegate` call runs (milestone ten, ticket 05) → 200 { workerId, outcome: "cancelled" | "already" };
+ *                                                    404 for no such running worker. It stops as an interrupt stops a turn, keeps its
+ *                                                    worktree and record, ends `session_end { reason: "cancelled" }`, and the chief's
+ *                                                    result says it was cancelled, with what it had. Told on the stream as `worker_ended`.
+ *
+ * A worker's permission prompts come on its chief's stream, `permission_asked` with `worker: { id, job }`, and are answered
+ * with the chief's permissions route. `worker_started` and `worker_ended` tell its start and end; the workers running
+ * when a stream opens are in `stream_opened.session.workers`.
  *   POST /api/sessions/:id/verify                    run the checks (milestone nine), as /verify does → 202 { checks: "started" }; 409 while a turn runs.
  *                                                    Told on the stream as `checks_started`, `check_run` each, `checks_ended` with the verdict.
  *
@@ -210,6 +218,8 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingDialogs.length > 0 ? { dialogs: live.pendingDialogs } : {}),
     // The model, thinking level and context limit in effect, with what the model offers (ADR-0018).
     modelChoice: live.modelChoice,
+    // The workers its `delegate` call runs now (milestone ten, ticket 05), if any.
+    ...(live.workers.length > 0 ? { workers: live.workers } : {}),
   };
 }
 
@@ -387,6 +397,13 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       throw error;
     }
     return json({ checks: "started" }, 202);
+  });
+
+  router.post("/api/sessions/:id/workers/:workerId/cancel", ({ params }) => {
+    const live = running(params.id!);
+    const outcome = live.cancelWorker(params.workerId!);
+    if (outcome === "unknown") throw new ApiError(404, `no running worker "${params.workerId}" in session ${live.id}`);
+    return json({ workerId: params.workerId, outcome });
   });
 
   router.post("/api/sessions/:id/interrupt", ({ params }) => {

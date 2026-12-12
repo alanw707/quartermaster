@@ -6,4 +6,4 @@
 
 **Covers stories:** 7
 
-**Status:** not started
+**Status:** done (cancel from the delegate card and the API; from the tree with ticket 07)

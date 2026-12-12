@@ -26,6 +26,21 @@ import type { StartFactsBody } from "../components/common.tsx";
 import type { TurnProgress, TurnTokens } from "./working-line.ts";
 import type { VerdictView } from "./verification.ts";
 
+/**
+ * A worker a `delegate` call started (milestone ten, tickets 03 and 05), as its card lists it: running, cancelling,
+ * or how it ended. Cancel is offered while it runs.
+ */
+export type WorkerView = {
+  workerId: string;
+  toolCallId: string;
+  job: number;
+  provider: string;
+  model: string;
+  access: "read" | "write";
+  worktree?: { path: string; branch: string; startHead: string };
+  state: "running" | "cancelling" | "reported" | "stopped" | "cancelled" | "failed";
+};
+
 /** One line of a live session's log. */
 export type LiveEntry =
   /** An item as the record holds it, shown as the past-session view shows it. */
@@ -122,6 +137,8 @@ export class LiveSession {
   private commandsLoad: Promise<void> | undefined;
   /** Messages queued for the running turn, shown as chips above the composer until the loop takes them (ticket 05). */
   readonly queue = signal<QueuedMessage[]>([]);
+  /** The workers its `delegate` calls started while this page watched, or were running as it opened, by worker id (milestone ten). */
+  readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
   readonly asking = signal(false);
   /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
@@ -255,10 +272,11 @@ export class LiveSession {
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
     this.asking.value = true;
-    const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
+    const { toolCallId, name, description, arguments: args, previous, proposal, worker } = prompt;
     // A `use_tool` call is asked about as the tool it calls (ticket 02): its arguments are already that tool's.
     const asked = prompt.inner ?? name;
-    this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal }, waiting });
+    // A worker's prompt (milestone ten, ticket 03) keeps its label.
+    this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal, ...(worker ? { worker } : {}) }, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {
@@ -304,6 +322,8 @@ export class LiveSession {
         this.busy.value = event.session.busy;
         this.queue.value = event.session.queue ?? [];
         if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
+        // Workers running as the page opened (milestone ten), each still cancellable.
+        for (const worker of event.session.workers ?? []) this.setWorker({ ...worker, state: worker.cancelling ? "cancelling" : "running" });
         this.loadVerdict(0);
         return;
       case "model_changed": {
@@ -335,6 +355,15 @@ export class LiveSession {
       }
       case "permission_asked":
         return this.ask(event);
+      case "worker_started": {
+        const { toolCallId, job, workerId, provider, model, access, worktree } = event;
+        return this.setWorker({ toolCallId, job, workerId, provider, model, access, ...(worktree ? { worktree } : {}), state: "running" });
+      }
+      case "worker_ended": {
+        const known = this.workers.value.get(event.workerId);
+        if (known) this.setWorker({ ...known, state: event.outcome });
+        return;
+      }
       case "tool_output":
         this.outputs.value = new Map(this.outputs.value).set(event.toolCallId, event.text);
         return;
@@ -654,6 +683,29 @@ export class LiveSession {
     } catch (error) {
       // Decided meanwhile, from another page or by a press just before this one: there is nothing left to answer, and nothing wrong.
       if (messageOf(error).includes("has already been decided")) return undefined;
+      this.say(error);
+      return messageOf(error);
+    }
+  }
+
+  private setWorker(worker: WorkerView): void {
+    this.workers.value = new Map(this.workers.value).set(worker.workerId, worker);
+  }
+
+  /**
+   * Cancel a running worker (milestone ten, ticket 05): it stops, keeps its worktree and record, and its report
+   * says it was cancelled. Shown as cancelling until `worker_ended` comes. Returns why the core refused, if it did.
+   */
+  async cancelWorker(workerId: string): Promise<string | undefined> {
+    const known = this.workers.value.get(workerId);
+    try {
+      await post(`${this.base}/workers/${encodeURIComponent(workerId)}/cancel`, {});
+      const now = this.workers.value.get(workerId);
+      if (now?.state === "running") this.setWorker({ ...now, state: "cancelling" });
+      return undefined;
+    } catch (error) {
+      // Ended meanwhile: nothing left to cancel.
+      if (known && known.state !== "running") return undefined;
       this.say(error);
       return messageOf(error);
     }

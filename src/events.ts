@@ -34,15 +34,26 @@ export type RunnerEvent =
    * The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`.
    * For a shell call, `proposal` is the prefix an "always" answer saves unless another is given (`proposePrefix`). The answer comes through the client's `readAnswer`.
    * For a `use_tool` call, the inner tool is what is asked about: `inner` names it, and `arguments` are its arguments.
+   * `worker`: a Worker's prompt, routed to its chief (milestone ten, ticket 03): the chief's client asks it, labelled.
    */
-  | { type: "permission_asked"; toolCallId: string; name: string; inner?: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string }
+  | { type: "permission_asked"; toolCallId: string; name: string; inner?: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string; worker?: WorkerLabel }
   /**
    * After "always" on a shell call: the prefix of the rule to save is asked for. `proposal` is taken
    * when the answer is empty; `problem` says why a prefix typed before will not do.
    */
-  | { type: "permission_prefix_asked"; toolCallId: string; name: string; inner?: string; proposal: string; problem?: string }
+  | { type: "permission_prefix_asked"; toolCallId: string; name: string; inner?: string; proposal: string; problem?: string; worker?: WorkerLabel }
   /** How a call was decided, as written to the record: every call, a read-only one included. `inner` as on `tool_call`. */
-  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & (PermissionDecision | ExtensionBlock | AccessBlock))
+  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string; worker?: WorkerLabel } & (PermissionDecision | ExtensionBlock | AccessBlock))
+  /**
+   * A `delegate` call started a Worker (milestone ten, ticket 03): told to the chief's client, never recorded in the
+   * chief's record (the worker's own record says where it came from). `worktree`: a writing job's.
+   */
+  | { type: "worker_started"; toolCallId: string; job: number; workerId: string; provider: string; model: string; access: "read" | "write"; worktree?: { path: string; branch: string; startHead: string } }
+  /**
+   * A Worker ended (tickets 04 and 05): `reported` when its loop stopped by itself, `stopped` by a limit
+   * (`stopped` says which), `cancelled` by the developer, `failed` when its turn failed or was interrupted.
+   */
+  | { type: "worker_ended"; toolCallId: string; job: number; workerId: string; outcome: "reported" | "stopped" | "cancelled" | "failed"; stopped?: WorkerStop }
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
   | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
   /** The latest output of a tool still running (the shell's), replacing any sent before. Not in the record; the command line prints nothing for it. */
@@ -134,6 +145,12 @@ export type ExtensionBlock = { decision: "denied"; by: string; how: "extension";
 /** A call a read-only job's worker may not make (ADR-0023): refused without asking. */
 export type AccessBlock = { decision: "denied"; by: "access"; how: "access"; reason: string };
 
+/** Which worker a routed prompt is from (milestone ten, ticket 03): its session id and its job's number in the call. */
+export type WorkerLabel = { id: string; job: number };
+
+/** Why a worker was stopped at a turn boundary (ticket 04): its time or token limit, or its context at the Handoff threshold. */
+export type WorkerStop = "time" | "tokens" | "context";
+
 export type RunnerEventListener = (event: RunnerEvent) => void;
 
 /**
@@ -143,5 +160,5 @@ export type RunnerEventListener = (event: RunnerEvent) => void;
  * while a turn would not stop (`interrupted_twice`), or a Handoff was drafted
  * in its last turn (`handoff`, ADR-0002).
  */
-/** `reported`: a worker that gave its report to its chief (ADR-0023). */
-export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice" | "handoff" | "reported";
+/** `reported`: a worker that gave its report to its chief (ADR-0023); `cancelled`: a worker the developer cancelled (ticket 05). */
+export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice" | "handoff" | "reported" | "cancelled";

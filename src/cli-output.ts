@@ -39,9 +39,10 @@ export function cliText(event: RunnerEvent): CliText {
       if (event.inner) return out(`\n[${event.inner} via use_tool] ${JSON.stringify((event.arguments as { arguments?: unknown } | undefined)?.arguments)}\n`);
       return out(`\n[${event.name}] ${JSON.stringify(event.arguments)}\n`);
     case "permission_asked":
-      return out(`${event.description}\nAllow? [y]es · [n]o · [a]lways `);
+      // A worker's prompt, routed to its chief (milestone ten, ticket 03), says whose it is.
+      return out(`${asks(event.worker)}${event.description}\nAllow? [y]es · [n]o · [a]lways `);
     case "permission_prefix_asked":
-      return out(`${event.problem ? `That prefix ${event.problem}.\n` : ""}Always allow commands starting with (Enter for "${event.proposal}"): `);
+      return out(`${asks(event.worker)}${event.problem ? `That prefix ${event.problem}.\n` : ""}Always allow commands starting with (Enter for "${event.proposal}"): `);
     case "permission_decided":
       // Blocked by an extension's `tool_call` handler (ticket 03): the model is told why, and so is the developer.
       if (event.how === "access") return out(`(read-only job: ${event.inner ?? event.name} refused)\n`);
@@ -51,6 +52,10 @@ export function cliText(event: RunnerEvent): CliText {
       if (event.saved) return out(`(always allowed from now on: ${describeRule(event.saved)}, saved in ${event.saved.file})\n`);
       if (event.notSaved) return out(`(allowed, but the rule was not saved: ${event.notSaved})\n`);
       return out("");
+    case "worker_started":
+      return err(`qm: worker ${event.job} started (${event.workerId}, ${event.provider}/${event.model}${event.worktree ? `, in its worktree ${event.worktree.path} on ${event.worktree.branch}` : ", read-only"}).\n`);
+    case "worker_ended":
+      return err(`qm: worker ${event.job} ${workerEndWords(event.outcome, event.stopped)} (${event.workerId}).\n`);
     case "tool_result":
       // The command line shows the call, not its result.
       return out("");
@@ -112,6 +117,19 @@ export function cliText(event: RunnerEvent): CliText {
       if (event.checks.length === 0) return out("");
       return err(event.verified ? "qm: verified.\n" : `qm: not verified: ${event.whyNot.join("; ")}.\n`);
   }
+}
+
+/** "Worker 2 asks: ": the label on a routed prompt; nothing for the chief's own. */
+export function asks(worker: { job: number } | undefined): string {
+  return worker ? `Worker ${worker.job} asks: ` : "";
+}
+
+/** How a worker ended, in a few words. */
+function workerEndWords(outcome: "reported" | "stopped" | "cancelled" | "failed", stopped?: string): string {
+  if (outcome === "stopped") return `was stopped at its ${stopped === "context" ? "Handoff threshold" : `${stopped} limit`} and reported`;
+  if (outcome === "cancelled") return "was cancelled; its worktree and record are kept";
+  if (outcome === "failed") return "ended without a full report";
+  return "reported";
 }
 
 /** The queued lines a turn never took, said back so nothing typed is lost (ticket 05). */
