@@ -19,6 +19,11 @@ test("workers nest under their chief, in the order they started; other sessions 
   expect(shape(sessionTree(sessions))).toEqual([{ c: ["w1", "w2", "w3"] }, "other"]);
 });
 
+test("a later job whose worktree opens first precedes the slower job in the tree", () => {
+  const sessions = [s("chief"), s("first", "chief", 1, "2026-12-12T10:00:00.015Z"), s("second", "chief", 2, "2026-12-12T10:00:00.014Z")];
+  expect(shape(sessionTree(sessions))).toEqual([{ chief: ["second", "first"] }]);
+});
+
 test("a worker's own workers nest again; flatten is depth first and counts every worker", () => {
   const tree = sessionTree([s("c"), s("w", "c"), s("ww", "w")]);
   expect(shape(tree)).toEqual([{ c: [{ w: ["ww"] }] }]);

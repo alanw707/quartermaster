@@ -251,11 +251,14 @@ test("three workers at once: two finish independent parts and are accepted into 
   // The tree: the chief and its three workers, each costed, and their total.
   const tree = await core.json(`/api/sessions/${id}/tree`);
   expect(tree.root).toBe(id);
-  expect(tree.sessions.map((s: any) => [s.session.id, s.depth])).toEqual([
-    [id, 0],
-    [alpha!.id, 1],
-    [bravo!.id, 1],
-    [charlie!.id, 1],
+  // Parallel worktree creation can finish out of job order. The tree follows
+  // session_start time, breaking ties by job. The review above stays in job order.
+  const chronological = [alpha!, bravo!, charlie!]
+    .map((w, index) => ({ id: w.id, job: index + 1, time: recordOf(w.id).find((e) => e.type === "session_start")!.time }))
+    .sort((a, b) => a.time.localeCompare(b.time) || a.job - b.job);
+  expect(tree.sessions.map((s: any) => [s.session.id, s.depth, s.brief?.job])).toEqual([
+    [id, 0, undefined],
+    ...chronological.map((w) => [w.id, 1, w.job]),
   ]);
   // Each worker's cost in the Combined view is the tree's figure for it.
   for (const w of view.workers) {
