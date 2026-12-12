@@ -13,7 +13,7 @@ import type { Context } from "../state/working-line.ts";
 
 /** The context at the last request, while no turn runs; undefined before any request, or while one runs. */
 export function useLastContext(session: LiveSession): Context | undefined {
-  const busy = session.busy.value;
+  const busy = session.busy.value || session.awaitingSnapshot.value;
   const limit = session.modelChoice.value?.contextLimit?.tokens;
   const [context, setContext] = useState<Context | undefined>(undefined);
   useEffect(() => {

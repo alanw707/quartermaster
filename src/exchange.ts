@@ -195,6 +195,8 @@ export function userLabel(event: SessionEvent): string | undefined {
 
 export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
   const items: ExchangeItem[] = [];
+  // Keep the first preceding call for each ID, including calls without an inner name.
+  const innerById = new Map<string, string | undefined>();
   const handoff = handoffMessage(events);
   for (const event of events) {
     const time = event.time;
@@ -236,7 +238,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         });
         break;
       }
-      case "tool_call":
+      case "tool_call": {
+        const id = String(event.toolCallId);
+        if (!innerById.has(id)) innerById.set(id, str(event.inner));
         items.push({
           time,
           kind: "tool_call",
@@ -247,6 +251,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
         });
         break;
+      }
       case "permission":
         items.push({
           time,
@@ -264,8 +269,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         break;
       case "tool_result": {
         // A `use_tool` result names the tool its call called, as the call's own item does.
-        const call = items.find((item) => item.kind === "tool_call" && item.toolCallId === String(message.toolCallId));
-        const inner = call?.kind === "tool_call" ? call.inner : undefined;
+        const inner = innerById.get(String(message.toolCallId));
         items.push({
           time,
           kind: "tool_result",

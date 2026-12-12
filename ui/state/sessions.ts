@@ -120,6 +120,25 @@ function decodeLiveEvent(value: unknown): LiveWireEvent {
   return value as LiveWireEvent;
 }
 
+/**
+ * The detail fetch and the opening stream snapshot usually contain the same
+ * recorded exchange. Reuse its identical prefix so the view keeps the keys
+ * of already mounted turns. A changed, removed or live-only row ends reuse.
+ * Both sources are decoded JSON, never component or provider objects.
+ */
+function reconcileExchange(previous: LiveEntry[], items: readonly unknown[]): LiveEntry[] {
+  let common = 0;
+  while (common < previous.length && common < items.length) {
+    const entry = previous[common]!;
+    if (entry.kind !== "exchange" || JSON.stringify(entry.item) !== JSON.stringify(items[common])) break;
+    common++;
+  }
+  if (common === items.length && common === previous.length) return previous;
+  const entries = previous.slice(0, common);
+  for (let i = common; i < items.length; i++) entries.push({ kind: "exchange", item: items[i] });
+  return entries;
+}
+
 export class LiveSession {
   /** The record's facts as the session was opened (provider, model, cwd, status), the model kept up to date as it switches (ADR-0018). */
   private readonly facts: Signal<any>;
@@ -133,6 +152,8 @@ export class LiveSession {
   readonly entries: Signal<LiveEntry[]>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
+  /** Wait for the opening snapshot before fetching reports that depend on it. */
+  readonly awaitingSnapshot = signal(false);
   /** What each tool call still running has printed lately, by call id; gone once its result is in. */
   readonly outputs = signal<ReadonlyMap<string, string>>(new Map());
   /** Why the session ended, once it has (while open or before). */
@@ -230,7 +251,17 @@ export class LiveSession {
 
   /** Follow the session's events until closed. */
   follow(): void {
-    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).catch((error) => this.say(error));
+    this.awaitingSnapshot.value = true;
+    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).then(() => {
+      if (this.awaitingSnapshot.peek()) throw new Error("The session stream closed before its first update.");
+    }).catch((error) => {
+      if (this.stop.signal.aborted) return;
+      if (this.awaitingSnapshot.peek()) {
+        this.awaitingSnapshot.value = false;
+        this.loadVerdict(0);
+      }
+      this.say(error);
+    });
   }
 
   close(): void {
@@ -346,10 +377,11 @@ export class LiveSession {
     }
     switch (event.type) {
       case "stream_opened":
+        this.awaitingSnapshot.value = false;
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
         this.asking.value = false;
-        this.entries.value = event.exchange.map((item): LiveEntry => ({ kind: "exchange", item }));
+        this.entries.value = reconcileExchange(this.entries.peek(), event.exchange);
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
@@ -948,7 +980,7 @@ export async function openSession(id: string): Promise<LiveSession> {
   const session = new LiveSession(id, body);
   openSessions.value = new Map(openSessions.value).set(id, session);
   if (session.session.status === "running") session.follow();
-  session.loadVerdict(0);
+  else session.loadVerdict(0);
   return session;
 }
 

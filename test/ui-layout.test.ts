@@ -671,3 +671,42 @@ test("refresh with three running sessions keeps tabs, streams and drafts", async
     expect(asked.filter(req => req === "GET /api/sessions/" + id + "/events")).toHaveLength(1);
   }
 }, 45000);
+
+test("opening a session keeps an expanded turn, catches up and fetches each report once", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const id = await startByApi();
+  const base = "/api/sessions/" + id;
+  const finished = async (reply: string) => {
+    const sent = fake.requests.length;
+    fake.script({ chunks: [reply], holdLast: true, usage: { input: 80, output: 8 } });
+    expect((await post(base + "/messages", { text: "send " + reply })).status).toBe(202);
+    await item(id).locator(".status", { hasText: "running" }).waitFor();
+    while (fake.requests.length === sent) await Bun.sleep(10);
+    fake.release();
+    await item(id).locator(".status", { hasText: "idle" }).waitFor();
+  };
+  await finished("one");
+  const gate = Promise.withResolvers<void>();
+  await page.route("**" + base + "/events", async route => {
+    await gate.promise;
+    await route.continue();
+  });
+  const context = page.waitForResponse(r => r.url().endsWith(base + "/context"));
+  const verdict = page.waitForResponse(r => r.url().endsWith(base + "/verdict"));
+  const first = page.locator("#live details.worked").first();
+  try {
+    await item(id).getByRole("link").click();
+    await first.locator("> summary").click();
+    await finished("two");
+  } finally {
+    gate.resolve();
+  }
+  await Promise.all([context, verdict]);
+  await page.locator("#live .reply").getByText("two", { exact: true }).waitFor();
+  expect(await page.locator("#live .turn").count()).toBe(2);
+  expect(await first.getAttribute("open")).not.toBeNull();
+  for (const path of ["/context", "/verdict"]) {
+    expect(asked.filter(request => request === "GET " + base + path)).toHaveLength(1);
+  }
+}, 45_000);

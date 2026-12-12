@@ -3,7 +3,7 @@
  * (held by the open session in state/sessions.ts), with the composer to send
  * a message, interrupt the running turn, hand off or end the session.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
@@ -345,7 +345,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     scrollTo(Math.ceil(element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2));
   }, [sent]);
 
-  const { results, runs, pending } = callsOf(session);
+  const { results, runs, pending } = useCalls(session);
   const rows = entries.map((entry, n) => {
     const row = rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} running={runs(entry, n)} />);
     const waits = pending(entry, n);
@@ -399,13 +399,21 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
  * what the turn waits on at an entry. A call with no result yet is running, unless its permission
  * prompt is still unanswered. Only the last turn counts: an older call left without a result never ran.
  */
-function callsOf(session: LiveSession) {
-  const entries = session.entries.value;
-  const busy = session.busy.value;
+function indexCalls(entries: readonly LiveEntry[]) {
   // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
   const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
-  const asking = new Set(entries.flatMap((entry) => (entry.kind === "prompt" && entry.waiting.value ? [entry.prompt.toolCallId] : [])));
   const turnStart = entries.findLastIndex((entry) => rowOf(entry, null).role === "developer");
+  const prompts = entries.filter(entry => entry.kind === "prompt");
+  return { results, turnStart, prompts };
+}
+
+// A streamed delta only changes signals inside the same entries. Do not scan
+// the whole transcript for each token or timer tick. Prompts remain reactive.
+function useCalls(session: LiveSession) {
+  const entries = session.entries.value;
+  const busy = session.busy.value;
+  const { results, turnStart, prompts } = useMemo(() => indexCalls(entries), [entries]);
+  const asking = new Set(prompts.flatMap(entry => entry.waiting.value ? [entry.prompt.toolCallId] : []));
   const callOf = (entry: LiveEntry) =>
     entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item?.kind === "tool_call" ? (entry.item as { toolCallId: string; name: string }) : undefined;
   const runs = (entry: LiveEntry, n: number) => {
@@ -432,7 +440,7 @@ function WorkingLine({ session }: { session: LiveSession }) {
   const entries = session.entries.value;
   const progress = session.progress.value;
   const lastMs = session.lastTurnMs.value;
-  const { pending, turnStart } = callsOf(session);
+  const { pending, turnStart } = useCalls(session);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!busy) return;

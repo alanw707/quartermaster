@@ -94,19 +94,29 @@ export type TurnMark = (rows: readonly Row[]) => ComponentChildren;
 /** The log: finished turns folded, the last one open while `running`. */
 export function Turns({ rows, running, mark }: { rows: readonly Row[]; running: boolean; mark?: TurnMark }) {
   const turns = groupTurns(rows);
+  // Keep the two latest turns ready for immediate inspection. Older summaries
+  // and replies still participate in layout, so scrolling needs no height estimates.
+  let recent = turns.length;
+  let count = 0;
+  while (recent > 0 && count < 2) {
+    recent--;
+    if (!turns[recent]!.apart) count++;
+  }
   return (
     <>
       {turns.map((turn, n) => {
         if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
         const last = n === turns.length - 1;
         const finished = !last || !running || turn.rows.some((row) => row.ends);
-        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} mark={mark} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
+        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} mark={mark} recent={n >= recent} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
       })}
     </>
   );
 }
 
-function FinishedTurn({ rows, mark }: { rows: Row[]; mark?: TurnMark }) {
+function FinishedTurn({ rows, mark, recent }: { rows: Row[]; mark?: TurnMark; recent: boolean }) {
+  // Keep mounted after first expansion so nested cards and selections survive a fold.
+  const [mounted, setMounted] = useState(recent);
   const finalReply = rows.findLast((row) => row.role === "reply");
   const shown = (row: Row) => row.role === "developer" || row.role === "keep" || row === finalReply;
   const folded = rows.filter((row) => !shown(row));
@@ -119,13 +129,15 @@ function FinishedTurn({ rows, mark }: { rows: Row[]; mark?: TurnMark }) {
     <section class="turn">
       {rows.filter((row) => row.role === "developer").map((row) => row.node)}
       {folded.length > 0 && (
-        <details class="worked">
+        <details class="worked" onToggle={mounted ? undefined : event => {
+          if (event.currentTarget.open) setMounted(true);
+        }}>
           <summary>
             {took}
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
-          <div class="worked-items">{grouped(folded).map((row) => row.node)}</div>
+          {mounted && <div class="worked-items">{grouped(folded).map((row) => row.node)}</div>}
         </details>
       )}
       {rows.filter((row) => row.role === "keep").map((row) => row.node)}

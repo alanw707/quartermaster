@@ -153,6 +153,29 @@ test("scrolling from top to bottom has no frame over 50 ms", async () => {
   expect(worst).toBeLessThan(FRAME_MS);
 }, 60_000);
 
+test("older turns mount work on demand and retain the open diff when folded again", async () => {
+  const turns = page.locator("#live .turn");
+  expect(await turns.count()).toBe(TURNS);
+  const first = turns.first();
+  await first.getByText("Step 0: carry on with the next part.").waitFor();
+  expect(await first.locator(".worked-items").count()).toBe(0);
+  expect(await turns.locator(".worked-items").count()).toBe(2);
+  const summary = first.locator("details.worked > summary");
+  await summary.press("Enter");
+  const edit = first.locator('.card[data-tool="edit"]');
+  await edit.locator("details > summary").first().press("Enter");
+  const diff = edit.locator("table.diff");
+  await diff.waitFor();
+  expect(await diff.textContent()).toContain("line 2");
+  await summary.press("Space");
+  await diff.waitFor({ state: "hidden" });
+  await summary.press("Enter");
+  await diff.waitFor();
+  expect(await first.locator(".worked-items").count()).toBe(1);
+  expect(await turns.locator(".worked-items").count()).toBe(3);
+  await summary.press("Space");
+}, 30_000);
+
 test("a keypress in the composer paints within 50 ms while a reply streams 100 deltas a second", async () => {
   const deltas = Array.from({ length: 400 }, (_, i) => `word${i} `);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
