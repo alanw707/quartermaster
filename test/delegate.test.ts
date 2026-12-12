@@ -12,7 +12,7 @@ import { newSessionId, readEvents, type SessionEvent } from "../src/record.ts";
 import { sha256 } from "../src/requests.ts";
 import { Session } from "../src/runner.ts";
 import { loadSettings } from "../src/settings.ts";
-import { combineReports, readJobs } from "../src/workers/jobs.ts";
+import { combineReports, parseModelSpec, readJobs } from "../src/workers/jobs.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { checkRecords } from "./harness.ts";
 
@@ -145,6 +145,80 @@ test("a read-only job's worker cannot write, even under yolo; the refusal is rec
   expect((result.message as any).content[0].text).toContain("read-only job");
 });
 
+test("three jobs run at the same time, each worker on its own model with its own record and usage; the replies are labelled per job", async () => {
+  fake.script(
+    {
+      chunks: [],
+      toolUse: {
+        id: "call_d3",
+        name: "delegate",
+        input: {
+          jobs: [
+            { brief: "JOB-ONE: look at a." },
+            { brief: "JOB-TWO: look at b.", model: "anthropic/claude-haiku-4-5" },
+            { brief: "JOB-THREE: look at c." },
+          ],
+        },
+      },
+    },
+    // Each worker's reply is held until all three requests have arrived: run one after another, they never would.
+    { chunks: ["One ", "done."], match: "JOB-ONE", holdLast: true, usage: { input: 11, output: 1 } },
+    { chunks: ["Two ", "done."], match: "JOB-TWO", holdLast: true, usage: { input: 22, output: 2 } },
+    { chunks: ["Three ", "done."], match: "JOB-THREE", holdLast: true, usage: { input: 33, output: 3 } },
+    { chunks: ["All three reported."] },
+  );
+  const { s, events } = await chief();
+  const turn = s.turn("split it");
+  const deadline = Date.now() + 10_000;
+  while (fake.requests.length < 4) {
+    if (Date.now() > deadline) throw new Error(`only ${fake.requests.length} requests arrived: the workers did not run at the same time`);
+    await Bun.sleep(10);
+  }
+  fake.release();
+  expect(await turn).toBe(true);
+  s.end("user_exit");
+
+  const found = workers();
+  expect(found).toHaveLength(3);
+  const byJob = new Map(found.map((events) => [Number(events[1]!.job), events]));
+  expect([...byJob.keys()].sort()).toEqual([1, 2, 3]);
+  expect(startOf(byJob.get(1)!).model).toBe("claude-sonnet-4-5");
+  expect(startOf(byJob.get(2)!).model).toBe("claude-haiku-4-5");
+  expect(startOf(byJob.get(3)!).model).toBe("claude-sonnet-4-5");
+  for (const [job, input] of [[1, 11], [2, 22], [3, 33]] as const) {
+    expect(byJob.get(job)!.find((e) => e.type === "turn_usage")).toMatchObject({ tokens: { input } });
+  }
+  const ids = [1, 2, 3].map((job) => String(startOf(byJob.get(job)!).sessionId));
+  expect(new Set(ids).size).toBe(3);
+  expect(delegateResult(events).text).toBe(
+    [
+      `## Job 1 of 3 (worker ${ids[0]}, anthropic/claude-sonnet-4-5)\n\nOne done.`,
+      `## Job 2 of 3 (worker ${ids[1]}, anthropic/claude-haiku-4-5)\n\nTwo done.`,
+      `## Job 3 of 3 (worker ${ids[2]}, anthropic/claude-sonnet-4-5)\n\nThree done.`,
+    ].join("\n\n"),
+  );
+});
+
+test("an unknown model is refused as an error result, and no worker starts", async () => {
+  fake.script(
+    {
+      chunks: [],
+      toolUse: { id: "call_d4", name: "delegate", input: { jobs: [{ brief: "a" }, { brief: "b", model: "anthropic/claude-no-such-model" }] } },
+    },
+    { chunks: ["I will pick another model."] },
+  );
+  const { s, events } = await chief();
+  await s.turn("go");
+  s.end("user_exit");
+
+  const result = delegateResult(events);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("No worker was started.");
+  expect(result.text).toContain("Job 2: anthropic/claude-no-such-model is not a model anthropic offers here.");
+  expect(workers()).toHaveLength(0);
+  expect(recordFiles()).toHaveLength(1);
+});
+
 test("a continued chief whose record lacks delegate does not get it (ADR-0006)", async () => {
   // Started while workers were off: its tool set has no delegate.
   writeFileSync(join(root, "home", "config.json"), JSON.stringify({ workers: { enabled: false } }));
@@ -193,6 +267,12 @@ test("jobs are read and checked: 1 to 4, each with a brief, read-only", () => {
   expect(() => readJobs({ jobs: Array(5).fill({ brief: "x" }) })).toThrow("1 to 4 jobs");
   expect(() => readJobs({ jobs: [{ brief: " " }] })).toThrow("Job 1 has no brief.");
   expect(() => readJobs({ jobs: [{ brief: "x", access: "write" }] })).toThrow('access "write"');
+});
+
+test("a model is provider/model, the model id after the first slash", () => {
+  expect(parseModelSpec("copilot/openai/gpt-5")).toEqual({ provider: "copilot", model: "openai/gpt-5" });
+  expect(parseModelSpec("claude-sonnet-4-5")).toEqual({ problem: '"claude-sonnet-4-5" is not provider/model, such as anthropic/claude-sonnet-4-5' });
+  expect("problem" in parseModelSpec("openai/gpt-5")).toBe(true);
 });
 
 test("reports combine under one heading per job, a job without a reply saying why", () => {
