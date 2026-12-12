@@ -6,4 +6,4 @@
 
 **Covers stories:** 14
 
-**Status:** not started
+**Status:** done (`src/eval/compare.ts`, `qm eval compare` in `src/eval/cli.ts`, `src/serve/eval-api.ts`, `ui/views/eval-runs.tsx` under Suggestions; tests `test/eval-compare.test.ts`, `test/serve-eval-runs.test.ts`, `test/ui-eval-runs.test.ts`, fixture `test/eval-fixture.ts`)

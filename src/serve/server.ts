@@ -20,6 +20,7 @@ import { addChangesRoutes } from "./changes-api.ts";
 import { addStartRoutes } from "./start-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
 import { addSuggestionRoutes } from "./suggestions-api.ts";
+import { addEvalRoutes } from "./eval-api.ts";
 import { addUpdateRoutes, Updates } from "./update-api.ts";
 import { json, Router } from "./router.ts";
 
@@ -94,6 +95,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addRepriceRoutes(router, live);
   addContextRoutes(router, live);
   addSuggestionRoutes(router);
+  addEvalRoutes(router);
   addNetworkRoutes(router);
   addSettingsRoutes(router);
   addUpdateRoutes(router, updates);

@@ -9,6 +9,7 @@ import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { go } from "../state/route.ts";
 import { Link, useLoad } from "../components/common.tsx";
+import { EvalRuns } from "./eval-runs.tsx";
 
 /** Ratios and shares are shown as percentages; whole numbers with separators; text as it is. */
 function figureText(name: string, value: unknown): string {
@@ -113,6 +114,7 @@ export function SuggestionsView() {
           <Suggestions body={shown.body} />
         )}
       </div>
+      <EvalRuns />
     </>
   );
 }

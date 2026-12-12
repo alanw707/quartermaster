@@ -84,6 +84,10 @@ const USAGE = `qm, the Quartermaster command line
       [--out <folder>]                     false-claim, regression, timeout or error. Writes run.json under QM_HOME's
                                            evals/runs (--out: elsewhere). --keep keeps the worktrees. A paid provider's
                                            run prints an estimate and asks first (--yes: not asked)
+  qm eval compare <baseline> <candidate>   compare two evaluation runs (each a run id, its folder or its run.json) as
+      [--out <file.md>] [--any]            Markdown, per task and in total: outcomes, completion rate, time, tokens
+                                           and cost, each trial linked to its session record. Tasks are matched by
+                                           their task.json; runs of different suites are refused unless --any
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
   qm update                                update Quartermaster when it was installed with npm install -g (the app
                                            must be closed); --check only says whether a newer version is out

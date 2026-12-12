@@ -763,3 +763,13 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .item.check-run { font-size: var(--text-xs); color: var(--muted); }
 .item.check-run.failed > summary { color: var(--warn); }
 .item.check-run > pre { text-align: left; white-space: pre-wrap; }
+
+/* Milestone nine, ticket 08: evaluation runs under Suggestions, a list to open one or choose two, and the comparison's Markdown. */
+#eval-runs { margin-top: var(--s-5); }
+.eval-runs { list-style: none; padding: 0; margin: var(--s-2) 0 var(--s-3); }
+.eval-run { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); padding: var(--s-1) 0; }
+.eval-run .muted { font-size: var(--text-sm); }
+.eval-outcomes { font-size: var(--text-sm); }
+#eval-shown { margin-top: var(--s-4); }
+.eval-trials { padding-left: 1.2em; font-size: var(--text-sm); }
+.eval-compare .markdown table { font-size: var(--text-sm); }
