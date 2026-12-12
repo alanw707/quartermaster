@@ -21,3 +21,5 @@
 **Covers stories:** 52, and the milestone as a whole
 
 ## Comments
+
+2026-12-12 · On 9223807 the extracted app passed sign-in, permissions, restart, restore and sign-out for local Anthropic, Copilot and Codex servers. Each session passed offline reconstruction. The check found no fixture secrets in the captured UI, JSON responses or sessions. See `scripts/check-desktop-providers.ts`. The live integration walkthrough is still open.

@@ -11,4 +11,4 @@
 
 **Covers stories:** all
 
-**Status** — Partial. Real Codex edit, shell, moved HEAD and Restore exercised. After the LF fix the built Windows app restored exact bytes with a local provider. Other real providers remain open.
+**Status** — Partial. Real Codex edit, shell, moved HEAD and Restore exercised. On 9223807 the packaged app restored exact bytes after restart for all three simulated providers. A separate keyboard test preserved a developer commit, an existing file exposed by an ignore change and a file with uncertain original line endings. The other real providers remain open.
