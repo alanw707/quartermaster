@@ -31,3 +31,7 @@ A session may switch its provider, model, thinking level or context window from 
 - The new-session form and the Handoff panel offer the same choice at the start: the picked model's thinking levels and context windows, checked by the core as at a switch (`withStartChoice`).
 - The first request after a switch pays full input price for the whole history at the new rates.
 - `POST /api/sessions/:id/model` is the only way to change a running session's model. A message carrying a model is refused, with a pointer to it.
+
+## Amendment (milestone twelve)
+
+ADR-0026: every `model_changed` records its `reason` (`developer`, `role`, `fallback`, `budget`). A **Fallback** is the one switch made within a turn: after a rate limit or overload that outlasted the retries, recorded before the request it applies to.

@@ -148,13 +148,43 @@ function Item({ checked, label, id, detail, onPick }: { checked: boolean; label:
   );
 }
 
-/** Every model of every provider logged in to, grouped by provider. */
+/**
+ * The roles the session's settings map (milestone twelve, ADR-0026), first: each names its model, through the
+ * pin when there is one. Picking one switches to its model, recorded as chosen for the role.
+ */
+function Roles({ choice, pick }: RowProps) {
+  const roles = choice.roles ?? [];
+  if (roles.length === 0) return null;
+  return (
+    <div role="group" aria-label="Roles" class="model-group model-roles">
+      <div class="model-group-name" aria-hidden="true">
+        Roles{choice.pin ? ` (pinned to ${choice.pin})` : ""}
+      </div>
+      {roles.map(({ role, provider, model }) => {
+        const current = choice.role === role && choice.provider === provider && choice.model === model;
+        return (
+          <Item
+            checked={current}
+            label={role}
+            id={`role:${role}`}
+            detail={`${provider}/${model}`}
+            onPick={() => (current ? undefined : pick({ role }))}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** Every model of every provider logged in to, grouped by provider, after the roles. */
 function Models({ choice, pick }: RowProps) {
   const providers = catalogue.value;
   if (!providers) return <p class="model-note">Listing the models…</p>;
   if (providers.length === 0) return <p class="model-note">No provider is logged in.</p>;
   return (
     <>
+      <Roles choice={choice} pick={pick} />
+      {/* One item is checked: the role in effect when the menu lists it, else the model itself. */}
       {providers.map((group) => (
         <div role="group" aria-label={PROVIDER_LABEL[group.provider] ?? group.provider} class="model-group">
           <div class="model-group-name" aria-hidden="true">
@@ -162,7 +192,8 @@ function Models({ choice, pick }: RowProps) {
           </div>
           {group.problem && <p class="model-note">{group.problem}</p>}
           {group.models.map((model) => {
-            const current = group.provider === choice.provider && model.id === choice.model;
+            const onRole = (choice.roles ?? []).some((each) => each.role === choice.role);
+            const current = !onRole && group.provider === choice.provider && model.id === choice.model;
             const top = model.contextWindows.at(-1);
             return (
               <Item

@@ -26,6 +26,7 @@ import { CannotContinue } from "../continue.ts";
 import { SwitchRefused } from "../runner.ts";
 import { ChoiceRefused, withStartChoice } from "../model-switch.ts";
 import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
+import { resolveModel, type SwitchReason } from "../model-roles.ts";
 
 /**
  * Running sessions (ticket 04):
@@ -92,7 +93,9 @@ import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../set
  *
  * Switching model mid-session (ADR-0018):
  *
- *   POST /api/sessions/:id/model         { provider, model, thinking?, contextWindow? } → 200 { session }, the session as
+ *   POST /api/sessions/:id/model         { provider, model, thinking?, contextWindow? } or { role, thinking?, contextWindow? }
+ *                                        (milestone twelve: a role the session's settings map, through the pin; recorded
+ *                                        with `reason: { kind: "role", role }`, else `{ kind: "developer" }`) → 200 { session }, the session as
  *                                        `liveEntry` gives it, `modelChoice` the new one. From the next message on, requests
  *                                        go to that model, with that thinking level (one of the model's `thinkingLevels`;
  *                                        left out, the current level as near as the model allows) and measured against
@@ -326,14 +329,26 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   router.post("/api/sessions/:id/model", async ({ request, params }) => {
     const live = running(params.id!);
     const fields = await body(request);
-    // Both are required; `checkSettings` says what is wrong with either.
-    const { provider, model } = checkSettings({ provider: fields.provider ?? null, model: fields.model ?? null }, false);
+    // A role (milestone twelve) or both provider and model; `checkSettings` says what is wrong with either.
+    let provider: ProviderName | undefined;
+    let model: string | undefined;
+    let reason: SwitchReason = { kind: "developer" };
+    if (fields.role !== undefined) {
+      if (typeof fields.role !== "string" || !fields.role) throw new ApiError(400, "name a role");
+      if (fields.provider !== undefined || fields.model !== undefined) throw new ApiError(400, "name a role, or a provider and model, not both");
+      const resolved = resolveModel(fields.role, live.models);
+      if ("problem" in resolved) throw new ApiError(400, resolved.problem);
+      ({ provider, model } = resolved);
+      reason = { kind: "role", role: resolved.role ?? fields.role };
+    } else {
+      ({ provider, model } = checkSettings({ provider: fields.provider ?? null, model: fields.model ?? null }, false));
+    }
     const { thinking, contextWindow } = checkChoice(fields);
     // Refused before the provider is reached, so a refusal costs nothing.
     if (live.busy) throw new ApiError(409, `a turn is running in session ${live.id}; switch the model once it has ended`);
     const connection = await reachProvider(() => connect(provider!, model!));
     try {
-      live.switchModel(connection, { ...(thinking !== undefined ? { thinking } : {}), ...(contextWindow !== undefined ? { contextTokens: contextWindow } : {}) });
+      live.switchModel(connection, { ...(thinking !== undefined ? { thinking } : {}), ...(contextWindow !== undefined ? { contextTokens: contextWindow } : {}) }, reason);
     } catch (error) {
       if (error instanceof SwitchRefused) throw new ApiError(400, error.message);
       if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);

@@ -1,11 +1,12 @@
 import { dirname } from "node:path";
-import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
+import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
+import { roleList, type SwitchReason } from "./model-roles.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
@@ -125,6 +126,11 @@ export type SessionOptions = {
    * one prompt at a time to the chief's client, which has one place to answer.
    */
   promptGate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  /**
+   * The role a new session's model was chosen for (milestone twelve), recorded as `session_start.role`:
+   * a fallback listed for the role applies to it.
+   */
+  role?: string;
 };
 
 /** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
@@ -174,6 +180,8 @@ export class Session {
   private contextLimit: ContextLimit | undefined;
   /** How hard the model thinks (ADR-0017): the settings' level for a new session, the recorded one for a continued session. */
   private thinking: ThinkingSetting;
+  /** The role the model is in effect for (milestone twelve): undefined after the developer's own pick. */
+  private role: string | undefined;
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
@@ -332,6 +340,10 @@ export class Session {
       contextLimit: this.contextLimit ?? (this.meter.contextLimit ? { tokens: this.meter.contextLimit, source: "price table" } : null),
       thinkingLevels: this.connection.thinkingLevels,
       contextWindows: this.connection.contextWindows,
+      // Milestone twelve: the role in effect, and every role the settings map (through the pin), for the model menu.
+      ...(this.role !== undefined ? { role: this.role } : {}),
+      roles: roleList(this.settings.settings.models).map(({ role, provider, model }) => ({ role, provider, model })),
+      pin: this.settings.settings.models.pin,
     };
   }
 
@@ -343,7 +355,11 @@ export class Session {
    * system prompt and conversation stay as they are (ADR-0006). Refused while a turn runs
    * (`TurnRunningError`) and once the session has ended.
    */
-  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number } = {}): ModelChoice {
+  switchModel(
+    connection: Connection,
+    choice: { thinking?: ThinkingSetting; contextTokens?: number } = {},
+    reason: SwitchReason = { kind: "developer" },
+  ): ModelChoice {
     if (this.ended) throw new Error("the session has ended");
     if (this.current) throw new TurnRunningError("a turn is running; switch the model once it has ended");
     const levels = connection.thinkingLevels;
@@ -358,7 +374,16 @@ export class Session {
         throw new SwitchRefused(`${connection.model.id} has no context window of ${choice.contextTokens} tokens${offered ? ` (it has ${offered})` : ""}`);
       }
     }
-    const thinking = choice.thinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
+    this.applySwitch(connection, contextLimit, choice.thinking, reason);
+    return this.modelChoice;
+  }
+
+  /**
+   * Record `model_changed` with its reason and send the next request to `connection`: `switchModel`'s between turns,
+   * a fallback's within one (ADR-0026). Throws only when the new model's price table cannot be read; nothing is recorded then.
+   */
+  private applySwitch(connection: Connection, contextLimit: ContextLimit | undefined, chosenThinking: ThinkingSetting | undefined, reason: SwitchReason): void {
+    const thinking = chosenThinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
     // The new price table first: one that cannot be read changes nothing.
     this.meter.switchTo({ provider: connection.provider, model: connection.model.id, ...(contextLimit ? { contextLimit: contextLimit.tokens } : {}) });
     const fields = {
@@ -367,6 +392,7 @@ export class Session {
       wire: connection.model.api,
       thinking,
       ...(contextLimit ? { contextLimit } : {}),
+      reason,
     };
     // Recorded before any request goes to the new model (ADR-0003).
     this.record.append("model_changed", fields);
@@ -374,10 +400,10 @@ export class Session {
     this.model = connection.model;
     this.thinking = thinking;
     this.contextLimit = contextLimit;
+    this.role = reason.kind === "role" ? reason.role : reason.kind === "fallback" ? reason.role : undefined;
     this.responses = this.watchConnection(connection);
     this.warnings.modelChanged();
     this.emit({ type: "model_changed", ...fields, thinkingLevels: connection.thinkingLevels, contextWindows: connection.contextWindows });
-    return this.modelChoice;
   }
 
   constructor(private readonly options: SessionOptions) {
@@ -396,6 +422,7 @@ export class Session {
     this.model = connection.model;
     this.contextLimit = connection.contextLimit;
     this.thinking = recorded ? recorded.thinking : (options.thinking ?? this.settings.settings.thinking);
+    this.role = earlier ? modelInEffect(earlier).role : options.role;
     this.cwd = recorded?.cwd ?? options.cwd;
     this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
     const { settings } = this.settings;
@@ -604,6 +631,8 @@ export class Session {
         // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
         wire: connection.model.api,
         ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
+        // The role its model was chosen for (milestone twelve), when one was.
+        ...(options.role !== undefined ? { role: options.role } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
@@ -1033,7 +1062,8 @@ export class Session {
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
-    const newMessages = await this.responses.within(() => runAgentLoop(messages, context, {
+    // Read afresh for each run of the loop.
+    const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
       model: this.model,
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
       ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
@@ -1067,7 +1097,8 @@ export class Session {
         if (taken.length === 0) this.queue.close();
         return taken;
       },
-    }, emit, controller.signal, this.connection.stream));
+    });
+    const newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, this.connection.stream));
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
@@ -1598,4 +1629,10 @@ export type ModelChoice = {
   contextLimit: ContextLimit | null;
   thinkingLevels: string[];
   contextWindows: ContextLimit[];
+  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
+  role?: string;
+  /** Every role the settings map, resolved through the pin when there is one (ADR-0026). */
+  roles: { role: string; provider: string; model: string }[];
+  /** The pinned model, "provider/model", or null. */
+  pin: string | null;
 };

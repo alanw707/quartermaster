@@ -1,4 +1,5 @@
 import type { Tokens, TurnUsage } from "./cost.ts";
+import { readReason, type SwitchReason } from "./model-roles.ts";
 import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
 import { costRow } from "./sessions.ts";
@@ -76,7 +77,7 @@ export type ExchangeItem = { time: string } & (
   /** A tool source's tools joined the lookup when a search listed them (`lookup_added`, ticket 08): an MCP server's, by name. */
   | { kind: "lookup_added"; source: string; tools: string[] }
   /** The session switched model, thinking level or context window (`model_changed`, ADR-0018), from the next request on; `text` says to what. */
-  | { kind: "model_changed"; text: string; provider: string; model: string; thinking?: string; contextLimit?: { tokens: number; source: string } }
+  | { kind: "model_changed"; text: string; provider: string; model: string; thinking?: string; contextLimit?: { tokens: number; source: string }; reason?: SwitchReason }
   /**
    * HEAD moved since the model was last told (`head_moved`, milestone eight ticket 04): `text` is the notice it was sent,
    * which stands for the `user_message` that carried it (that message is not an item of its own).
@@ -314,7 +315,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(str(event.thinking) !== undefined ? { thinking: str(event.thinking)! } : {}),
           ...(typeof (event.contextLimit as { tokens?: unknown } | undefined)?.tokens === "number" ? { contextLimit: event.contextLimit as { tokens: number; source: string } } : {}),
         };
-        items.push({ time, kind: "model_changed", text: switchedText(change), ...change });
+        // Why (milestone twelve): a role, a fallback after a rate limit; the developer's own pick says nothing more.
+        const reason = readReason(event.reason);
+        items.push({ time, kind: "model_changed", text: switchedText({ ...change, reason }), ...change, ...(reason ? { reason } : {}) });
         break;
       }
       case "session_resumed":

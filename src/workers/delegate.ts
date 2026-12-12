@@ -16,7 +16,8 @@ import { worktreeDiff } from "./evidence.ts";
 import type { RunningWorkers } from "./running.ts";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { BriefStart, SessionOptions } from "../runner.ts";
-import { accessText, briefText, combineReports, MAX_JOBS, parseModelSpec, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
+import { resolveModel, type ResolvedModel } from "../model-roles.ts";
+import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
 
 /**
  * `delegate` (milestone ten, tickets 01 to 05; ADR-0023): the chief's resident tool. One call
@@ -40,7 +41,7 @@ export const DELEGATE_PARAMETERS = Type.Object({
   jobs: Type.Array(
     Type.Object({
       brief: Type.String({ description: "Everything the worker needs; it sees nothing else." }),
-      model: Type.Optional(Type.String({ description: "provider/model; default yours." })),
+      model: Type.Optional(Type.String({ description: "A role (explore, implement, review) or provider/model; default yours." })),
       access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Default read." })),
       files: Type.Optional(Type.Array(Type.String(), { description: "Files in scope." })),
       timeLimitMinutes: Type.Optional(Type.Number({ description: "Default 30." })),
@@ -107,13 +108,14 @@ export function delegateTool(chief: () => Chief): UndescribedTool<typeof DELEGAT
       const jobs = readJobs(args);
       const host = chief();
       // Every job's model is checked before any worker starts: one wrong name starts none.
-      const specs: ModelSpec[] = [];
+      // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
+      const specs: ResolvedModel[] = [];
       const problems: string[] = [];
       for (const [i, job] of jobs.entries()) {
-        const parsed = job.model ? parseModelSpec(job.model) : host.model;
+        const parsed = job.model ? resolveModel(job.model, host.settings.settings.models) : host.model;
         const problem = "problem" in parsed ? parsed.problem : await modelProblem(parsed, host.model);
         if (problem) problems.push(`Job ${i + 1}: ${problem}`);
-        else specs.push(parsed as ModelSpec);
+        else specs.push(parsed as ResolvedModel);
       }
       if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
       // Resolved once for the call, so every worker of it is framed by the same text.
@@ -162,7 +164,7 @@ type JobRun = {
   job: Job;
   number: number;
   of: number;
-  spec: ModelSpec;
+  spec: ResolvedModel;
   framing: { name: string; text: string; source: string };
   gate: <T>(ask: () => Promise<T>) => Promise<T>;
   signal?: AbortSignal;
@@ -233,6 +235,8 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       promptGate: run.gate,
       rulesFolder: host.cwd,
       ...(worktree ? { worktree } : {}),
+      // The role the job named, recorded as `session_start.role`: a fallback listed for it applies (ADR-0026).
+      ...(spec.role !== undefined ? { role: spec.role } : {}),
       onEvent: (event: RunnerEvent) => {
         if (event.type === "failure") failure = event.text.replace(/^qm: /, "");
         if (event.type === "permission_asked" || event.type === "permission_prefix_asked") {

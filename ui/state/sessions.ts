@@ -88,10 +88,17 @@ export type ModelChoice = {
   contextLimit: ContextWindow | null;
   thinkingLevels: string[];
   contextWindows: ContextWindow[];
+  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
+  role?: string;
+  /** Every role the session's settings map, through the pin when there is one (absent from an older core). */
+  roles?: { role: string; provider: string; model: string }[];
+  pin?: string | null;
 };
 
-/** A model switch as the app asks for it (`POST /api/sessions/:id/model`). */
-export type ModelSwitch = { provider: string; model: string; thinking?: string; contextWindow?: number };
+/** A model switch as the app asks for it (`POST /api/sessions/:id/model`): a model, or a role (milestone twelve). */
+export type ModelSwitch =
+  | { provider: string; model: string; role?: undefined; thinking?: string; contextWindow?: number }
+  | { role: string; provider?: undefined; model?: undefined; thinking?: string; contextWindow?: number };
 
 function decodeLiveEvent(value: unknown): LiveWireEvent {
   if (!value || typeof value !== "object" || !("type" in value) || typeof value.type !== "string") {
@@ -331,8 +338,17 @@ export class LiveSession {
         const { provider, model, wire, thinking, thinkingLevels, contextWindows } = event;
         const contextLimit = event.contextLimit ?? null;
         this.facts.value = { ...this.facts.value, provider, model };
-        this.modelChoice.value = { provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows };
-        return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit } });
+        // The roles and pin are the session's settings, fixed at its start: kept. The role follows the reason.
+        const kept = this.modelChoice.value;
+        const reason = event.reason as { kind?: string; role?: string } | undefined;
+        const role = reason?.kind === "role" || reason?.kind === "fallback" ? reason.role : undefined;
+        this.modelChoice.value = {
+          provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows,
+          ...(role !== undefined ? { role } : {}),
+          ...(kept?.roles ? { roles: kept.roles } : {}),
+          ...(kept?.pin !== undefined ? { pin: kept.pin } : {}),
+        };
+        return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit, ...(event.reason ? { reason: event.reason } : {}) } });
       }
       case "thinking_start":
         this.thinking = { kind: "thinking", text: signal(""), ms: signal(undefined), since: Date.now() };

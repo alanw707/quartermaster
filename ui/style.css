@@ -852,3 +852,6 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .combined-file.conflict .warn { font-weight: 600; }
 .combined-actions, .discard-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .discard-confirm p { flex-basis: 100%; margin: 0; }
+
+/* Milestone twelve, model routing (ADR-0026): the model menu's roles, set apart from the providers' models. */
+.model-roles { border-bottom: 1px solid var(--line); padding-bottom: var(--s-1); margin-bottom: var(--s-1); }
