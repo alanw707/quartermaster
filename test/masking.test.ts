@@ -54,6 +54,7 @@ test("the line names the tool, what it was about, the size of the whole and wher
   expect(maskText("read", { path: "src/big.ts" }, stored)).toBe("[Output of read src/big.ts, 57,000 characters, not resent: C:/home/sessions/s.outputs/abc.txt]");
   expect(maskText("shell", { command: "bun test\necho done" }, stored)).toContain("[Output of shell bun test, ");
   expect(maskText("use_tool", { name: "grep", arguments: { pattern: "TODO" } }, stored)).toContain("[Output of grep TODO, ");
+  expect(maskText("browser", { url: "http://localhost:3000/", action: "screenshot" }, stored)).toContain("[Output of browser http://localhost:3000/, ");
   expect(maskText("tasks", {}, stored)).toContain("[Output of tasks, 57,000 characters");
 });
 
