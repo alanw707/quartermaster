@@ -444,6 +444,28 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   expect(await focused()).not.toBe("model-button");
 }, 60_000);
 
+test("only the panes scroll: the page stays put with a long conversation scrolled back to its start", async () => {
+  const long = (end: string) => ({ chunks: ["Every memory should include:\n\n" + Array.from({ length: 40 }, (_, i) => `- Point ${i}.`).join("\n") + "\n\n" + end], usage: { input: 10, output: 2 } });
+  fake.script(long("End one."), long("End two."));
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const id = await startByApi();
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  for (const [text, end] of [["one", "End one."], ["two", "End two."]]) {
+    await page.getByLabel("Message").fill(text!);
+    await page.getByLabel("Message").press("Enter");
+    await page.locator("#live").getByText(end!).waitFor();
+  }
+  // Read from the start: the later messages are below the view's fold.
+  await page.evaluate("document.getElementById('view').scrollTop = 0");
+  // The hidden "you" and "model" labels stay inside the view, so the page has nothing to scroll (0.4.7).
+  expect(await page.evaluate("document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight")).toBe(0);
+  await page.mouse.move(100, 500);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate("window.scrollY")).toBe(0);
+});
+
 test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, a context meter after a request; none switch while a turn runs", async () => {
   fake.script({ chunks: ["Hello."], usage: { input: 1200, output: 20, cacheRead: 3000 } }, { chunks: ["Still going", " on."], holdLast: true });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
