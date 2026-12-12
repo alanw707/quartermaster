@@ -6,4 +6,4 @@
 
 **Covers stories:** 4, 5, 6
 
-**Status:** not started
+**Status:** done (`test/verification.test.ts`: pre-existing failure, regression through `qm run`, stale pass after an edit; a real `bun test` suite in a temp git repo)
