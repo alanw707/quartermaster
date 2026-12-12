@@ -49,11 +49,12 @@ const call = (id: string, name: string, input: unknown) => ({ chunks: [], toolUs
 const numbered = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}\n`).join("");
 
 /** A session that edited line 3 of `a.txt` and wrote `new.txt` in turn 1, then ended; the Changes tab open on it. */
-async function changesTab(before?: () => void) {
+async function changesTab(before?: () => void, two = false) {
   writeFileSync(join(box.work, "a.txt"), numbered(20));
   fake.script(
     call("r1", "read", { path: "a.txt" }),
     call("e1", "edit", { path: "a.txt", oldText: "line 3\n", newText: "line three\n" }),
+    ...(two ? [call("e2", "edit", { path: "a.txt", oldText: "line 18\n", newText: "eighteen\n" })] : []),
     call("w1", "write", { path: "new.txt", content: "made by the session\n" }),
     { chunks: ["Done."] },
   );
@@ -161,3 +162,25 @@ test("the tab's words", () => {
     { kind: "add", text: "c" },
   ]);
 });
+
+test("the developer can review and restore a matching hunk while leaving a conflict untouched", async () => {
+  const path = join(box.work, "a.txt");
+  const mixed = numbered(20).replace("line 3\n", "developer edit\n").replace("line 18\n", "eighteen\n");
+  const drawer = await changesTab(() => writeFileSync(path, mixed), true);
+  await drawer.locator('[data-path="a.txt"]').getByRole("button", { name: "Restore file" }).click();
+  const preview = drawer.getByRole("region", { name: "Restore preview" });
+  const choice = preview.getByRole("checkbox", { name: "Restore matching changes only" });
+  await choice.waitFor();
+  expect(await choice.isChecked()).toBe(false);
+  expect(await preview.locator(".restore-matching .add .code").textContent()).toBe("line 18");
+  expect(await preview.locator(".conflict-hunk pre.file-now").textContent()).toContain("developer edit");
+  await choice.press("Space");
+  const confirm = preview.getByRole("button", { name: "Restore 1 file" });
+  await confirm.waitFor();
+  expect(readFileSync(path, "utf8")).toBe(mixed);
+  await confirm.click();
+  await drawer.getByText(/1 partially restored with conflicts remaining/).waitFor();
+  expect(readFileSync(path, "utf8")).toBe(numbered(20).replace("line 3\n", "developer edit\n"));
+  expect(existsSync(join(box.work, "new.txt"))).toBe(true);
+  expect(box.records()[0]!.find(event => event.type === "restored")?.files).toMatchObject([{ path: "a.txt", result: "applied", partial: true }]);
+}, 60_000);

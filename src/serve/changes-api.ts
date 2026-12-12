@@ -1,3 +1,6 @@
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { openCommand } from "./settings-api.ts";
 import { randomBytes } from "node:crypto";
 import { appendToIdleRecord, RecordBusy, type SessionEvent } from "../record.ts";
 import { sessionHasGit, sessionStore } from "../checkpoints/session-store.ts";
@@ -6,6 +9,7 @@ import {
   applyRestore,
   changesOf,
   planRestore,
+  selectPartial,
   readIn,
   type ChangeFilter,
   type ChangeToUndo,
@@ -32,7 +36,7 @@ import { findRecord } from "../reprint.ts";
  *                                         after), conflict (its hunks) or skipped
  *                                         (why); nothing written. Its `planToken`
  *                                         carries it out.
- *   POST /api/sessions/:id/restore        { planToken } → writes the applied files
+ *   POST /api/sessions/:id/restore        { planToken, partialFiles? } → writes the applied files
  *                                         (each re-checked against its hash), records
  *                                         `restored` in the session, says what happened.
  *                                         409 while the session's turn runs.
@@ -59,7 +63,7 @@ export type ChangedFile = {
 export type ChangedTurn = { turn: number; files: ChangedFile[] };
 
 /** A `restored` event, counted: which turn or file it undid, and how many files each way. */
-export type RestoreSummary = { turn?: number; file?: string; applied: number; conflict: number; skipped: number; changed: number };
+export type RestoreSummary = { turn?: number; file?: string; applied: number; partial?: number; conflict: number; skipped: number; changed: number };
 
 export type ChangesView = { git: boolean; turns: ChangedTurn[]; restores: RestoreSummary[] };
 
@@ -111,8 +115,40 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
     return json({ planToken, ...filter, files } satisfies PlanView);
   });
 
+  // An editor request can only name an existing conflict from this preview.
+  // Never use file associations for arbitrary project files (e.g. .cmd).
+  router.post("/api/sessions/:id/restore/editor", async ({ params, request }) => {
+    const body = await request.json().catch(() => null) as { planToken?: unknown; file?: unknown } | null;
+    const held = typeof body?.planToken === "string" ? plans.get(body.planToken) : undefined;
+    if (!held || held.sessionId !== params.id || Date.now() - held.made > PLAN_LIFETIME_MS) {
+      throw new ApiError(409, "This preview is out of date. Preview the restore again.");
+    }
+    const file = held.plan.files.find(f => f.path === body?.file && f.result === "conflict" && f.current !== null);
+    if (!file) throw new ApiError(400, "Choose an existing file in conflict from this preview.");
+    const cwd = cwdOf((await openRecord(held.sessionId, live)).events);
+    let full: string;
+    try {
+      const root = realpathSync(cwd);
+      full = realpathSync(resolve(cwd, file.path));
+      const rel = relative(root, full);
+      if (!rel || rel.split(sep)[0] === ".." || isAbsolute(rel) || !statSync(full).isFile()) throw Error();
+    } catch {
+      throw new ApiError(409, "The conflict must still be a file in this project.");
+    }
+    const custom = process.env.QM_OPEN_COMMAND?.trim();
+    if (!custom && process.platform !== "win32") throw new ApiError(400, "Set QM_OPEN_COMMAND to a text editor.");
+    const command = custom ? openCommand(full, process.platform, custom)
+      : [resolve(process.env.SystemRoot || "C:\\Windows", "System32", "notepad.exe"), full];
+    try {
+      Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+    } catch {
+      throw new ApiError(500, "Could not start the editor. Check QM_OPEN_COMMAND.");
+    }
+    return json({ opened: file.path });
+  });
+
   router.post("/api/sessions/:id/restore", async ({ params, request }) => {
-    const body = (await request.json().catch(() => ({}))) as { planToken?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { planToken?: unknown; partialFiles?: unknown };
     const record = await openRecord(params.id!, live);
     const token = typeof body.planToken === "string" ? body.planToken : "";
     const held = plans.get(token);
@@ -121,10 +157,20 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
     }
     const cwd = cwdOf(record.events);
     const store = sessionStore(record.events, cwd);
+    const partial = body.partialFiles === undefined ? [] : body.partialFiles;
+    if (!Array.isArray(partial) || partial.some(file => typeof file !== "string")) {
+      throw new ApiError(400, "partialFiles must be a list of paths in this preview.");
+    }
+    let plan: RestorePlan;
+    try {
+      plan = selectPartial(held.plan, partial);
+    } catch {
+      throw new ApiError(400, "Select only files with matching hunks in this preview.");
+    }
     let files: RestoredFile[] = [];
     // Called only once the event can be recorded: the files are written under the same check.
     const fields = (): Restored => {
-      files = applyRestore(held.plan, cwd, store);
+      files = applyRestore(plan, cwd, store);
       return { ...held.filter, toolCallIds: held.toolCallIds, files };
     };
     const running = live.get(record.session.id);
@@ -216,6 +262,7 @@ export function changesView(events: readonly SessionEvent[], store: CheckpointSt
         ...(typeof event.turn === "number" ? { turn: event.turn } : {}),
         ...(typeof event.file === "string" ? { file: event.file } : {}),
         applied: count("applied"),
+        ...(files.some(f => f.partial) ? { partial: files.filter(f => f.partial).length } : {}),
         conflict: count("conflict"),
         skipped: count("skipped"),
         changed: count("changed"),

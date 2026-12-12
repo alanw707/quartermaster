@@ -202,3 +202,26 @@ test("a running session: refused while its turn runs; between turns recorded thr
   expect(events.map((event) => event.seq)).toEqual(events.map((_, i) => i));
   expect(events.at(-1)!.type).toBe("session_end");
 }, 60_000);
+
+test("only the preview's existing conflict can open in an editor and invalid choices write nothing", async () => {
+  const id = await endedSession();
+  await core!.stop();
+  const log = join(box.home, "..", "opened.jsonl");
+  const opener = `"${process.execPath}" run "${join(import.meta.dir, "fake-editor.ts")}"`;
+  core = await serve(box, { QM_OPEN_COMMAND: opener, QM_TEST_EDITOR_LOG: log });
+  const path = join(box.work, "a.txt");
+  const developer = numbered(20).replace("line 3\n", "new work\n");
+  writeFileSync(path, developer);
+  const url = "/api/sessions/" + id + "/restore";
+  const { planToken } = await (await post(url + "/plan", { turn: 1 })).json() as { planToken: string };
+  expect((await post(url, { planToken, partialFiles: ["a.txt"] })).status).toBe(400);
+  expect((await post(url, { planToken, partialFiles: true })).status).toBe(400);
+  expect((await post(url + "/editor", { planToken, file: "new.txt" })).status).toBe(400);
+  expect((await post(url + "/editor", { planToken, file: "../outside.txt" })).status).toBe(400);
+  expect((await post(url + "/editor", { planToken: "expired", file: "a.txt" })).status).toBe(409);
+  expect((await post(url + "/editor", { planToken, file: "a.txt" })).status).toBe(200);
+  for (let i = 0; i < 200 && !existsSync(log); i++) await Bun.sleep(25);
+  expect(JSON.parse(readFileSync(log, "utf8").trim())).toEqual({ path, before: developer });
+  expect(existsSync(join(box.work, "new.txt"))).toBe(true);
+  expect(restoredOf()).toHaveLength(0);
+}, 60_000);

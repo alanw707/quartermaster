@@ -17,6 +17,7 @@ export function restoreScope({ turn, file }: { turn?: number; file?: string }): 
 /** The quiet line a restore leaves: "Restored turn 2: 3 files, 1 left in conflict". */
 export function restoreLine(summary: RestoreSummary): string {
   const parts = [plural(summary.applied, "file")];
+  if (summary.partial) parts.push(`${summary.partial} partially restored with conflicts remaining`);
   if (summary.conflict > 0) parts.push(`${summary.conflict} left in conflict`);
   if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
   if (summary.changed > 0) parts.push(`${summary.changed} changed meanwhile and left as ${summary.changed === 1 ? "it is" : "they are"}`);
@@ -37,8 +38,8 @@ export function plannedWords(file: PlannedFile): string {
 }
 
 /** The confirm's label: "Restore 3 files". */
-export function confirmLabel(files: readonly PlannedFile[]): string {
-  return `Restore ${plural(files.filter((file) => file.result === "applied").length, "file")}`;
+export function confirmLabel(files: readonly PlannedFile[], partial = 0): string {
+  return `Restore ${plural(partial + files.filter((file) => file.result === "applied").length, "file")}`;
 }
 
 export type HunkRow = { kind: "add" | "del" | "same" | "head"; text: string };

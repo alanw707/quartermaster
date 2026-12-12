@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyRestore, changesOf, planRestore, readIn, type ChangeToUndo, type FilePlan } from "../src/checkpoints/restore.ts";
+import { applyRestore, changesOf, planRestore, readIn, selectPartial, type ChangeToUndo, type FilePlan } from "../src/checkpoints/restore.ts";
 import { sha256 } from "../src/checkpoints/store.ts";
 import { appendToIdleRecord, newSessionId, readEvents, RecordBusy, SessionRecord, type SessionEvent } from "../src/record.ts";
 import { markRunning, unmarkRunning } from "../src/running-mark.ts";
@@ -254,4 +254,40 @@ test("appendToIdleRecord appends to an ended record, numbered on, and refuses a 
     else process.env.QM_HOME = saved;
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("matching hunks require explicit selection and cannot overwrite a later save", () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-matching-"));
+  try {
+    const path = join(dir, "x.txt");
+    const before = lines(...ten(24));
+    const first = before.replace("line 3\n", "three\n");
+    const last = first.replace("line 20\n", "twenty\n");
+    const current = last.replace("three\n", "developer\n");
+    writeFileSync(path, current);
+    const changes = [change("a", "x.txt", before, first), change("b", "x.txt", first, last)];
+    const plan = planRestore(changes, readIn(dir), blobs(before, first, last));
+    expect(only(plan)).toMatchObject({ result: "conflict", partial: { content: current.replace("twenty\n", "line 20\n") } });
+    expect(applyRestore(plan, dir)[0]?.result).toBe("conflict");
+    expect(readFileSync(path, "utf8")).toBe(current);
+    expect(() => selectPartial(plan, ["other.txt"])).toThrow();
+    const selected = selectPartial(plan, ["x.txt"]);
+    expect(only(plan).result).toBe("conflict");
+    appendFileSync(path, "later save\n");
+    expect(applyRestore(selected, dir)[0]?.result).toBe("changed");
+    expect(readFileSync(path, "utf8")).toBe(current + "later save\n");
+    const separate = [change("a", "x.txt", before, first), change("b", "x.txt", first + "extra\n", last)];
+    expect(only(planRestore(separate, folder({"x.txt": current}), blobs(before, first, first + "extra\n", last)))).not.toHaveProperty("partial");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restore avoids lossy text conversion and ambiguous matching blocks", () => {
+  const before = lines(...ten(24));
+  const after = before.replace("line 3\n", "three\n").replace("line 20\n", "twenty\n");
+  const changes = [change("edit", "a", before, after)];
+  const current = after.replace("three\n", "developer\n") + after.split("\n").slice(15).join("\n");
+  expect(only(planRestore(changes, folder({ a: current }), blobs(before, after)))).not.toHaveProperty("partial");
+  expect(only(planRestore(changes, () => Buffer.from([255]), blobs(before, after))).result).toBe("skipped");
 });

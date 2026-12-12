@@ -3,7 +3,7 @@ import { appendToIdleRecord, readEvents, RecordBusy, type SessionEvent } from ".
 import { findRecord, ReprintError } from "./reprint.ts";
 import { sessionStore } from "./checkpoints/session-store.ts";
 import type { CheckpointStore } from "./checkpoints/store.ts";
-import { applyRestore, changesOf, planRestore, readIn, unifiedDiff, type ChangeToUndo, type FilePlan, type Restored, type RestoredFile } from "./checkpoints/restore.ts";
+import { applyRestore, changesOf, planRestore, readIn, selectPartial, unifiedDiff, type ChangeToUndo, type FilePlan, type Restored, type RestoredFile } from "./checkpoints/restore.ts";
 
 /**
  * `qm changes` and `qm restore` (milestone eight, ticket 05): a session's
@@ -73,14 +73,15 @@ function turnNumber(text: string): number {
 }
 
 /** One file of a plan as `qm restore` prints it. */
-export function describePlan(file: FilePlan): string {
+export function describePlan(file: FilePlan, partial = false): string {
   if (file.result === "applied") {
-    const what = file.content === null ? "restored (deleted)" : file.current === null ? "restored (recreated)" : "restored";
+    const what = file.partial ? "restore matching hunks only" : file.content === null ? "restored (deleted)" : file.current === null ? "restored (recreated)" : "restored";
     return `${file.path}: ${what}\n${file.diff}`;
   }
   if (file.result === "skipped") return `${file.path}: skipped, ${file.reason}`;
   const hunks = file.conflicts.map((hunk) => `The change (${hunk.toolCallId}) did:\n${hunk.changeDid}\nThe file has there now:\n${hunk.fileNow}`);
-  return `${file.path}: conflict, left alone: changed since in the same lines\n${hunks.join("\n\n")}`;
+  const label = partial ? "conflicting hunks left alone" : "conflict, left alone";
+  return `${file.path}: ${label}: changed since in the same lines\n${hunks.join("\n\n")}`;
 }
 
 /** What `qm restore` needs from the terminal. */
@@ -91,7 +92,7 @@ export type RestoreIo = {
 };
 
 /**
- * `qm restore <session> --turn N [--file path] [--yes]`: print the plan, ask,
+ * `qm restore <session> --turn N [--file path [--partial]] [--yes]`: print the plan, ask,
  * restore the files that apply, record `restored` in the session's record.
  * Returns the exit code: 0 when every file was restored, 2 when any was left
  * alone (a conflict, skipped, or changed meanwhile), 1 when the developer said no.
@@ -99,10 +100,10 @@ export type RestoreIo = {
 export async function restoreCommand(args: string[], io: RestoreIo): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
-    options: { turn: { type: "string" }, file: { type: "string" }, yes: { type: "boolean" } },
+    options: { turn: { type: "string" }, file: { type: "string" }, yes: { type: "boolean" }, partial: { type: "boolean" } },
     allowPositionals: true,
   });
-  const usage = "usage: qm restore <session> --turn N [--file path] [--yes]";
+  const usage = "usage: qm restore <session> --turn N [--file path [--partial]] [--yes]";
   if (positionals.length !== 1 || (values.turn === undefined && values.file === undefined)) throw new RestoreError(usage);
   const turn = values.turn === undefined ? undefined : turnNumber(values.turn);
   const session = sessionFiles(positionals[0]!);
@@ -113,8 +114,16 @@ export async function restoreCommand(args: string[], io: RestoreIo): Promise<num
     io.out(`Session ${session.id} recorded no file changes in ${scope}; nothing to restore.\n`);
     return 0;
   }
-  const plan = planRestore(changes, readIn(session.cwd), (sha) => session.store.get(sha));
-  io.out(plan.files.map(describePlan).join("\n\n") + "\n\n");
+  let plan = planRestore(changes, readIn(session.cwd), (sha) => session.store.get(sha));
+  if (values.partial) {
+    if (!values.file) throw new RestoreError("--partial needs --file path");
+    const file = plan.files[0]!;
+    if (file.result === "conflict" && file.partial) {
+      io.out(describePlan(file, true) + "\n\n");
+      plan = selectPartial(plan, [file.path]);
+    }
+  }
+  io.out(plan.files.map(file => describePlan(file)).join("\n\n") + "\n\n");
   const applying = plan.files.filter((file) => file.result === "applied").length;
   const leftAlone = plan.files.length - applying;
   if (applying === 0) {
@@ -142,6 +151,10 @@ export async function restoreCommand(args: string[], io: RestoreIo): Promise<num
     if (changed.length > 0) io.out(`Changed while restoring, so left alone: ${changed.join(", ")}.\n`);
     const conflicts = plan.files.filter((file) => file.result !== "applied").map((file) => file.path);
     if (conflicts.length > 0) io.out(`Left alone: ${conflicts.join(", ")}.\n`);
+    if (files.some(file => file.partial)) {
+      io.out("Only matching hunks were restored. Conflicts remain.\n");
+      return 2;
+    }
     return changed.length + conflicts.length > 0 ? 2 : 0;
   } catch (error) {
     if (error instanceof RecordBusy) throw new RestoreError(error.message);

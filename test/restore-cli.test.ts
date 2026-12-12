@@ -23,7 +23,7 @@ const call = (id: string, name: string, input: unknown) => ({ chunks: [], toolUs
 const numbered = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}\n`).join("");
 
 /** A session that, in turn 1, edits line 3 of the developer's `a.txt` and writes `new.txt`; its id. */
-async function sessionThatChangesFiles(): Promise<string> {
+async function sessionThatChangesFiles(two = false): Promise<string> {
   box = sandbox();
   fake = startFakeProvider();
   await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
@@ -31,6 +31,7 @@ async function sessionThatChangesFiles(): Promise<string> {
   fake.script(
     call("r1", "read", { path: "a.txt" }),
     call("e1", "edit", { path: "a.txt", oldText: "line 3\n", newText: "line three\n" }),
+    ...(two ? [call("e2", "edit", { path: "a.txt", oldText: "line 18\n", newText: "eighteen\n" })] : []),
     call("w1", "write", { path: "new.txt", content: "made by the session\n" }),
     { chunks: ["Done."] },
   );
@@ -38,7 +39,7 @@ async function sessionThatChangesFiles(): Promise<string> {
     QM_ANTHROPIC_BASE_URL: fake.url,
   });
   expect(run.code).toBe(0);
-  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(numbered(20).replace("line 3\n", "line three\n"));
+  if (!two) expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(numbered(20).replace("line 3\n", "line three\n"));
   return String(box.records()[0]![0]!.sessionId);
 }
 
@@ -118,4 +119,21 @@ test("qm restore asks first; no is nothing written and nothing recorded", async 
   expect(readFileSync(join(box!.work, "a.txt"), "utf8")).toBe(numbered(20));
   expect(existsSync(join(box!.work, "new.txt"))).toBe(true);
   expect(restoredOf()[0]).toMatchObject({ turn: 1, file: "a.txt", toolCallIds: ["e1"] });
+}, 60_000);
+
+test("qm restore --partial previews one file, requires a decision and reports residual conflicts", async () => {
+  const id = await sessionThatChangesFiles(true);
+  const path = join(box!.work, "a.txt");
+  const mixed = numbered(20).replace("line 3\n", "developer edit\n").replace("line 18\n", "eighteen\n");
+  writeFileSync(path, mixed);
+  const args = ["restore", id, "--turn", "1", "--file", "a.txt", "--partial"];
+  const declined = await box!.run(args, "n\n");
+  expect(declined.code).toBe(1);
+  expect(declined.stdout).toContain("-eighteen");
+  expect(readFileSync(path, "utf8")).toBe(mixed);
+  const accepted = await box!.run(args, "yes\n");
+  expect(accepted.code).toBe(2);
+  expect(accepted.stdout).toContain("Conflicts remain.");
+  expect(readFileSync(path, "utf8")).toBe(numbered(20).replace("line 3\n", "developer edit\n"));
+  expect(restoredOf()[0]!.files).toMatchObject([{ result: "applied", partial: true }]);
 }, 60_000);

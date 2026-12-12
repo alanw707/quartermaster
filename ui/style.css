@@ -757,6 +757,8 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .changes-file.planned.conflict { border-color: var(--warn-line); }
 .conflict-hunk p { font-size: var(--text-xs); margin: var(--s-2) 0 0; }
 .conflict-hunk pre.file-now { font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; padding: var(--s-1) var(--s-2); background: var(--warn-bg); border-radius: 4px; }
+.restore-matching { margin-top: var(--s-3); border-top: 1px solid var(--line); padding-top: var(--s-2); }
+.restore-matching label { display: flex; gap: var(--s-2); align-items: center; cursor: pointer; font-size: var(--text-sm); font-weight: 600; }
 .restore-preview > p.muted { font-size: var(--text-sm); }
 .restore-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
 .restore-actions button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { applyPatch, structuredPatch, type StructuredPatchHunk } from "diff";
@@ -99,8 +100,9 @@ export type FilePlan =
       content: string | null;
       /** A unified diff of the file now → after the restore. */
       diff: string;
+      partial?: true;
     }
-  | { path: string; result: "conflict"; toolCallIds: string[]; current: string | null; conflicts: ConflictHunk[] }
+  | { path: string; result: "conflict"; toolCallIds: string[]; current: string | null; conflicts: ConflictHunk[]; partial?: { content: string; diff: string } }
   | { path: string; result: "skipped"; toolCallIds: string[]; current: string | null; reason: string };
 
 export type RestorePlan = { files: FilePlan[] };
@@ -142,6 +144,7 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
   const current = bytes === null ? null : sha256(bytes);
   const skipped = (reason: string): FilePlan => ({ path, result: "skipped", toolCallIds, current, reason });
   if (bytes !== null && !storable(bytes)) return skipped("the file is now binary or over 10 MB");
+  if (bytes && !isUtf8(bytes)) return skipped("the file is not UTF-8 text");
   /** The contents a change names, or why they cannot be had. */
   const contents = (change: ChangeToUndo): { before: string | null; after: string | null } | string => {
     if (!change.stored) return "its contents were not stored (a binary file, or over 10 MB)";
@@ -149,6 +152,7 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
     const before = get(change.before);
     const after = get(change.after);
     if (before === undefined || after === undefined) return "its contents are missing from the checkpoint store";
+    if ((before && !isUtf8(before)) || (after && !isUtf8(after))) return "the stored change is not UTF-8 text";
     return { before: before === null ? null : text(before), after: after === null ? null : text(after) };
   };
   const now = bytes === null ? null : text(bytes);
@@ -164,15 +168,29 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
       state = got.before;
       continue;
     }
-    const conflict = (conflicts: ConflictHunk[]): FilePlan => ({ path, result: "conflict", toolCallIds, current, conflicts });
+    const conflict = (conflicts: ConflictHunk[]): FilePlan => {
+      const file: FilePlan = { path, result: "conflict", toolCallIds, current, conflicts };
+      // Only combine a continuous chain of text edits. A create/delete,
+      // missing checkpoint or intervening external edit has no safe net diff.
+      if (now === null || ordered.some((c, i) => !c.stored || !c.before || !c.after ||
+        (i > 0 && c.before !== ordered[i - 1]!.after))) return file;
+      const first = contents(ordered[0]!);
+      const last = contents(ordered.at(-1)!);
+      if (typeof first === "string" || typeof last === "string" || first.before === null || last.after === null) return file;
+      const candidate = reverseApply(first.before, last.after, now, change.toolCallId, true);
+      if (candidate.content !== now && candidate.conflicts.length && storable(Buffer.from(candidate.content))) {
+        file.partial = { content: candidate.content, diff: unifiedDiff(path, now, candidate.content) };
+      }
+      return file;
+    };
     // Created, then changed since, or deleted, then created again, or edited, then deleted: someone else's work is there now.
     if (got.before === null || got.after === null || state === null) {
       const did = structuredPatch(path, path, got.before ?? "", got.after ?? "", "", "", { context: 3 });
       return conflict([{ toolCallId: change.toolCallId, changeDid: did.hunks.map(hunkText).join("\n"), fileNow: state ?? "" }]);
     }
     const reversed = reverseApply(got.before, got.after, state, change.toolCallId);
-    if (typeof reversed !== "string") return conflict(reversed);
-    state = reversed;
+    if (reversed.conflicts.length) return conflict(reversed.conflicts);
+    state = reversed.content;
   }
   if (state === now) return skipped("its changes are undone already");
   return { path, result: "applied", toolCallIds, current, content: state, diff: unifiedDiff(path, now, state) };
@@ -185,11 +203,19 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
  * nearest place `applyPatch` finds them). Every hunk that does not apply is
  * returned as a conflict.
  */
-function reverseApply(before: string, after: string, current: string, toolCallId: string): string | ConflictHunk[] {
+function reverseApply(before: string, after: string, current: string, toolCallId: string, requireUnique = false): { content: string; conflicts: ConflictHunk[] } {
   const patch = structuredPatch("a", "b", before, after, "", "", { context: 3 });
   const conflicts: ConflictHunk[] = [];
   let content = current;
   for (const hunk of patch.hunks.toReversed()) {
+    // Partial restores must not silently undo an identical block elsewhere.
+    // A full context that occurs twice has no unique target.
+    if (requireUnique) {
+      const context = hunk.lines.filter(line => line.startsWith(" ") || line.startsWith("+")).map(line => line.slice(1)).join("\n");
+      if (!context || [after, current].some(source => source.indexOf(context) !== source.lastIndexOf(context))) {
+        return { content: current, conflicts: [] };
+      }
+    }
     const applied = applyPatch(content, { oldFileName: "b", newFileName: "a", oldHeader: "", newHeader: "", hunks: [reverseHunk(hunk)] });
     if (applied === false) {
       const lines = content.split("\n");
@@ -199,7 +225,20 @@ function reverseApply(before: string, after: string, current: string, toolCallId
     }
     content = applied;
   }
-  return conflicts.length > 0 ? conflicts : content;
+  return { conflicts, content };
+}
+
+/** Promote only explicit selections from a held preview. The original hash is
+ * still checked under the file lock. The client never supplies file bytes. */
+export function selectPartial(plan: RestorePlan, paths: readonly string[]): RestorePlan {
+  const selected = new Set(paths);
+  const files = plan.files.map((file): FilePlan => {
+    if (file.result !== "conflict" || !file.partial || !selected.delete(file.path)) return file;
+    const { path, current, toolCallIds } = file;
+    return { path, current, toolCallIds, result: "applied", partial: true, ...file.partial };
+  });
+  if (selected.size) throw new Error("Select only files with matching hunks in this preview.");
+  return { files };
 }
 
 /** A hunk turned around: what it added is removed, what it removed added back. */
@@ -230,6 +269,7 @@ export type RestoredFile = {
   path: string;
   /** `changed`: an applied file that changed between the plan and the write, so it was left alone. */
   result: "applied" | "conflict" | "skipped" | "changed";
+  partial?: true;
   before: string | null;
   after: string | null;
 };
@@ -261,7 +301,7 @@ export function applyRestore(plan: RestorePlan, cwd: string, store?: CheckpointS
       const after = store ? store.keep(content).sha256 : sha256(content);
       mkdirSync(dirname(full), { recursive: true });
       replaceFile(full, content, 0o666);
-      return { path: file.path, result: "applied", before: now, after };
+      return { path: file.path, result: "applied", before: now, after, ...(file.partial ? { partial: true } : {}) };
     });
   });
 }

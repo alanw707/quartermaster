@@ -80,9 +80,9 @@ const USAGE = `qm, the Quartermaster command line
                                            tree's totals per unit, notional apart from billed
   qm changes <session> [--turn N]          print the files a past session changed, turn by turn, with each change's diff
   qm restore <session> --turn N            undo a turn's changes to the files (or, with --file <path>, one file's),
-      [--file <path>] [--yes]              reverse-applying them onto the files as they are now: the plan is printed
+      [--file <path> [--partial]] [--yes]  reverse-applying them onto the files as they are now: the plan is printed
                                            and asked about (--yes: not asked); a file changed since in the same
-                                           lines is a conflict and left alone. Recorded as restored in the session.
+                                           lines stays untouched. --partial also restores matching hunks in one conflicted file.
                                            Exits 2 when any file was left alone
   qm verify <session> [--status]           run an ended session's checks in its folder, record each result in the
                                            session and print the verdict, beside each check's baseline (--status: print

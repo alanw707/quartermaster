@@ -116,12 +116,22 @@ function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView
   const [problem, setProblem] = useState<string>();
   const [writing, setWriting] = useState(false);
   const busy = openSessions.value.get(id)?.busy.value ?? false;
-  const applying = plan.files.some((file) => file.result === "applied");
+  const [partialFiles, setPartialFiles] = useState<string[]>([]);
+  const openEditor = async (file: string) => {
+    setProblem(undefined);
+    try {
+      await post(path(id, "restore/editor"), { planToken: plan.planToken, file });
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+  };
+  const canSelect = plan.files.some(file => file.result === "conflict" && file.partial);
+  const applying = partialFiles.length > 0 || plan.files.some((file) => file.result === "applied");
   const confirm = async () => {
     setWriting(true);
     setProblem(undefined);
     try {
-      await post(path(id, "restore"), { planToken: plan.planToken });
+      await post(path(id, "restore"), { planToken: plan.planToken, partialFiles });
       done();
     } catch (error) {
       setProblem(messageOf(error));
@@ -131,23 +141,26 @@ function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView
   return (
     <section class="restore-preview" aria-label="Restore preview">
       <h3>Restore {restoreScope(plan)}</h3>
-      <p class="muted">Nothing is written until you confirm. Files in conflict are left as they are.</p>
+      <p class="muted">Nothing is written until you confirm. Conflicting lines stay untouched.{canSelect && " Select matching changes to include them."}</p>
       {plan.files.map((file) => (
-        <PlannedFileView file={file} />
+        <PlannedFileView key={file.path} file={file} writing={writing}
+          selected={partialFiles.includes(file.path)}
+          toggle={checked => setPartialFiles(files => checked ? [...files, file.path] : files.filter(path => path !== file.path))}
+          openEditor={() => void openEditor(file.path)} />
       ))}
       {problem && (
         <p class="error" role="alert">
           {problem}
         </p>
       )}
-      {!applying && <p class="muted">Nothing here can be restored.</p>}
+      {!applying && !canSelect && <p class="muted">Nothing here can be restored.</p>}
       <div class="restore-actions">
-        {applying && (
-          <button type="button" class="primary" disabled={writing || busy} title={busy ? "Available when the turn ends" : undefined} onClick={() => void confirm()}>
-            {confirmLabel(plan.files)}
+        {(applying || canSelect) && (
+          <button type="button" class="primary" disabled={!applying || writing || busy} title={busy ? "Available when the turn ends" : undefined} onClick={() => void confirm()}>
+            {applying ? confirmLabel(plan.files, partialFiles.length) : "Select changes to restore"}
           </button>
         )}
-        <button type="button" onClick={cancel}>
+        <button type="button" disabled={writing} onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -155,38 +168,59 @@ function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView
   );
 }
 
-function PlannedFileView({ file }: { file: PlannedFile }) {
+function HunkDiff({ patch }: { patch: string }) {
+  return (
+    <table class="diff">
+      <tbody>
+        {hunkRows(patch).map(row => row.kind === "head" ? (
+          <tr class="fold"><td colSpan={2}>{row.text}</td></tr>
+        ) : (
+          <tr class={row.kind}>
+            <td class="mark">{row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "}</td>
+            <td class="code">{row.text}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function PlannedFileView({ file, selected, toggle, openEditor, writing }: {
+  file: PlannedFile;
+  selected: boolean;
+  toggle: (checked: boolean) => void;
+  openEditor: () => void;
+  writing: boolean;
+}) {
   return (
     <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
       <div class="changes-file-head">
         <code>{file.path}</code>
-        <span class={file.result === "applied" ? "muted" : "warn"}>{plannedWords(file)}</span>
+        <span class={file.result === "applied" ? "muted" : "warn"}>
+          {selected ? "Only the matching changes below will be restored." : plannedWords(file)}
+        </span>
+        {file.result === "conflict" && file.current !== null &&
+          <button type="button" disabled={writing} onClick={openEditor}>Open in editor</button>}
       </div>
       {file.result === "applied" && <LineDiff before={file.now ?? ""} after={file.content ?? ""} numbered />}
-      {file.result === "conflict" &&
-        file.conflicts.map((hunk) => (
-          <div class="conflict-hunk">
-            <p class="muted">What the change did</p>
-            <table class="diff">
-              <tbody>
-                {hunkRows(hunk.changeDid).map((row) =>
-                  row.kind === "head" ? (
-                    <tr class="fold">
-                      <td colSpan={2}>{row.text}</td>
-                    </tr>
-                  ) : (
-                    <tr class={row.kind}>
-                      <td class="mark">{row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "}</td>
-                      <td class="code">{row.text}</td>
-                    </tr>
-                  ),
-                )}
-              </tbody>
-            </table>
-            <p class="muted">The file there now</p>
-            <pre class="file-now">{hunk.fileNow === "" ? "(no file)" : hunk.fileNow}</pre>
-          </div>
-        ))}
+      {file.result === "conflict" && file.conflicts.map(hunk => (
+        <div class="conflict-hunk">
+          <p class="muted">What the change did</p>
+          <HunkDiff patch={hunk.changeDid} />
+          <p class="muted">The file there now</p>
+          <pre class="file-now">{hunk.fileNow === "" ? "(no file)" : hunk.fileNow}</pre>
+        </div>
+      ))}
+      {file.result === "conflict" && file.partial && (
+        <div class="restore-matching">
+          <label>
+            <input type="checkbox" disabled={writing} checked={selected}
+              onChange={event => toggle(event.currentTarget.checked)} />
+            Restore matching changes only
+          </label>
+          <HunkDiff patch={file.partial.diff.split("\n").slice(2).join("\n")} />
+        </div>
+      )}
     </div>
   );
 }
