@@ -20,6 +20,7 @@ import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { newSessionId } from "../record.ts";
+import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
 
@@ -68,11 +69,19 @@ export type StreamListener = (event: StreamEvent) => void;
  * Everything `LiveSessions.start` needs: the settings for `cwd` and its
  * extensions, loaded (asynchronously) before the session is made. Throws a
  * `ConfigError` (an `ExtensionError` is one) naming the file that stops the start.
+ * `made`: the session's id when it was chosen beforehand, and the worktree
+ * made for it to work in (ticket 07), `cwd` being in it.
  */
-export async function startOptions(connection: Connection, cwd: string, permissionLevel: PermissionLevel, thinking?: ThinkingSetting): Promise<StartOptions> {
+export async function startOptions(
+  connection: Connection,
+  cwd: string,
+  permissionLevel: PermissionLevel,
+  thinking?: ThinkingSetting,
+  made: { sessionId?: string; worktree?: SessionWorktree } = {},
+): Promise<StartOptions> {
   const settings = loadSettings(cwd);
-  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
-  return { connection, cwd, permissionLevel, settings, extensions, ...(thinking ? { thinking } : {}) };
+  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: made.sessionId ?? newSessionId() });
+  return { connection, cwd, permissionLevel, settings, extensions, ...(thinking ? { thinking } : {}), ...(made.worktree ? { worktree: made.worktree } : {}) };
 }
 
 export type StartOptions = {
@@ -84,6 +93,8 @@ export type StartOptions = {
   extensions: SessionExtensions;
   /** A thinking level chosen at start, in place of the settings' (ADR-0018). */
   thinking?: ThinkingSetting;
+  /** The worktree made for the session (ticket 07), recorded in its `session_start`. */
+  worktree?: SessionWorktree;
 };
 
 /** What a start from a Handoff is given; each setting left out is the old session's. */
@@ -618,10 +629,10 @@ export class LiveSessions {
   }
 
   start(options: StartOptions): LiveSession {
-    const { connection, cwd, permissionLevel, settings, extensions, thinking } = options;
+    const { connection, cwd, permissionLevel, settings, extensions, thinking, worktree } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}) }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,

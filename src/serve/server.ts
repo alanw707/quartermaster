@@ -5,6 +5,7 @@ import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
 import { addHandoffRoutes } from "./handoff-api.ts";
 import { addLiveRoutes } from "./live-api.ts";
+import { addWorkspaceRoutes } from "./workspace-api.ts";
 import { addNetworkRoutes } from "./network-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
 import { Logins } from "./logins.ts";
@@ -84,6 +85,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addStartRoutes(router);
   addInspectorRoutes(router);
   addLiveRoutes(router, live);
+  addWorkspaceRoutes(router, live);
   addHandoffRoutes(router, live);
   addComposerRoutes(router, live);
   addQueueRoutes(router, live);

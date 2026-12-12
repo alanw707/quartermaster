@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { qmHome } from "./paths.ts";
+import type { SessionEvent } from "./record.ts";
 
 /**
  * Git facts about a folder, and the worktrees Quartermaster makes for its
@@ -33,6 +34,13 @@ export type SessionWorktree = {
   /** The commit it started from: what its leftovers are counted beyond. */
   startHead: string;
 };
+
+/** The worktree a record's `session_start` names, if it was started in one. */
+export function recordedWorktree(events: readonly SessionEvent[]): SessionWorktree | undefined {
+  const w = events.find((event) => event.type === "session_start")?.worktree as Partial<SessionWorktree> | undefined;
+  if (!w || typeof w.path !== "string" || typeof w.branch !== "string" || typeof w.repo !== "string" || typeof w.startHead !== "string") return undefined;
+  return { path: w.path, branch: w.branch, repo: w.repo, startHead: w.startHead };
+}
 
 /** What a worktree holds that its start did not: commits on its branch beyond the start, and files not committed. */
 export type Leftovers = { commits: number; uncommitted: number };

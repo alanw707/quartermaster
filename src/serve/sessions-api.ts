@@ -6,6 +6,7 @@ import { findRecord, ReprintError } from "../reprint.ts";
 import { costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
 
 /**
  * Past sessions:
@@ -71,9 +72,10 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  * What the session's header shows from its `session_start`: the permission
  * level (yolo said so, story 22) and the project files that applied
  * (story 13), and the extensions it loaded (milestone five, ticket 01).
- * `permissionLevel` is null for a record without one.
+ * `permissionLevel` is null for a record without one. `worktree`: the worktree
+ * made for the session to work in, with its branch (milestone eight, ticket 07).
  */
-export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[] };
+export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree };
 
 export type SessionDetail = { session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
@@ -81,6 +83,7 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");
   const level = start?.permissionLevel;
   const files = start?.projectFiles;
+  const worktree = recordedWorktree(events);
   return {
     permissionLevel: typeof level === "string" ? level : null,
     projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],
@@ -89,6 +92,7 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
           .filter((e): e is { name: string; layer: string } => typeof (e as any)?.name === "string" && typeof (e as any)?.layer === "string")
           .map(({ name, layer }) => ({ name, layer }))
       : [],
+    ...(worktree ? { worktree } : {}),
   };
 }
 

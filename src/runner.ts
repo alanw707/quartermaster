@@ -30,6 +30,7 @@ import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNo
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
+import type { SessionWorktree } from "./workspace.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -92,6 +93,8 @@ export type SessionOptions = {
   startTurn?: (run: () => Promise<boolean>) => void;
   /** A new session's thinking level, chosen at start in place of the settings' (ADR-0018); recorded as its `settings.thinking`. */
   thinking?: ThinkingSetting;
+  /** The worktree made for a new session to work in (milestone eight, ticket 07): `cwd` is in it. Recorded in `session_start`. */
+  worktree?: SessionWorktree;
 };
 
 /** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
@@ -493,6 +496,8 @@ export class Session {
         memory: memoryStart!.recorded,
         // Which code ran (ADR-0013): each extension's name, file, layer and hash.
         extensions: options.extensions.sources,
+        // The worktree made for it, with the commit it started from, so its leftovers can be told at its end (ticket 07).
+        ...(options.worktree ? { worktree: options.worktree } : {}),
       });
     }
     // The tool set and commands are fixed from here on (ADR-0006).

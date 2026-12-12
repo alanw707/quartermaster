@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * A worktree per writing session through `qm serve` (milestone eight, ticket 07): the start's
+ * `workIn`, its default, the session's facts, and the removal offered at its end.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+const SONNET = { provider: "anthropic", model: "claude-sonnet-4-5" };
+
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+function git(cwd: string, ...args: string[]): string {
+  const run = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
+  return run.stdout.toString().trim();
+}
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  git(box.work, "init", "-q", "-b", "main");
+  writeFileSync(join(box.work, "a.txt"), "a\n");
+  git(box.work, "add", "a.txt");
+  git(box.work, "commit", "-q", "-m", "first");
+});
+
+afterEach(async () => {
+  fake.release();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+const startCore = async () => (core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0" }));
+const post = (path: string, body: unknown) => core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const get = async (path: string) => (await core!.api(path)).json() as Promise<any>;
+
+async function start(fields: Record<string, unknown> = {}): Promise<{ id: string; session: any }> {
+  const response = await post("/api/sessions", { ...SONNET, cwd: box.work, permissionLevel: "allow-edits", ...fields });
+  const body: any = await response.json();
+  if (response.status !== 201) throw new Error(`start: ${response.status} ${JSON.stringify(body)}`);
+  return body;
+}
+
+const recordOf = (id: string) => readFileSync(join(box.home, "sessions", `${id}.jsonl`), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+
+/** Send a message and wait for its turn to be recorded as over. */
+async function turn(id: string, text: string) {
+  expect((await post(`/api/sessions/${id}/messages`, { text })).status).toBe(202);
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) {
+    if (recordOf(id).some((e) => e.type === "turn_usage")) return;
+  }
+  throw new Error(`turn of ${id} did not end: ${JSON.stringify(recordOf(id).map((e) => e.type))}`);
+}
+
+test("a session started with workIn worktree works in a new worktree on its own branch, the default once another session here writes", async () => {
+  await startCore();
+  const workIn = (cwd: string) => get(`/api/work-in?cwd=${encodeURIComponent(cwd)}`);
+
+  // A git folder with no session running: the folder is the default.
+  const first = await workIn(box.work);
+  expect(first.git).toMatchObject({ branch: "main" });
+  expect(first.workIn).toBe("folder");
+  expect(first.reason).toContain("No other running session");
+
+  // A session in the folder that has written a file makes a worktree the default, and says why.
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "one.txt", content: "one\n" } } },
+    { chunks: ["Done."] },
+  );
+  const writer = await start();
+  // Not before it has changed anything.
+  expect((await workIn(box.work)).workIn).toBe("folder");
+  await turn(writer.id, "write one");
+  const second = await workIn(box.work);
+  expect(second.workIn).toBe("worktree");
+  expect(second.writers).toEqual([writer.id]);
+  expect(second.reason).toContain(`Session ${writer.id} is running here and has changed files`);
+
+  // The session in the worktree: its folder is the worktree, named by its short id, on qm/<short id>.
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_w2", name: "write", input: { path: "two.txt", content: "two\n" } } },
+    { chunks: ["Done."] },
+  );
+  const head = git(box.work, "rev-parse", "HEAD");
+  const inTree = await start({ workIn: "worktree" });
+  const short = inTree.id.split("-").at(-1)!;
+  const path = join(box.home, "worktrees", `work-${short}`);
+  expect(inTree.session.cwd).toBe(path);
+  const startEvent = recordOf(inTree.id)[0];
+  expect(startEvent).toMatchObject({ type: "session_start", cwd: path, worktree: { path, branch: `qm/${short}`, startHead: head } });
+  expect(git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(`qm/${short}`);
+
+  await turn(inTree.id, "write two");
+  expect(readFileSync(join(path, "two.txt"), "utf8")).toBe("two\n");
+  expect(existsSync(join(box.work, "two.txt"))).toBe(false);
+
+  // Its facts name the worktree and branch.
+  expect((await get(`/api/sessions/${inTree.id}`)).start.worktree).toMatchObject({ path, branch: `qm/${short}` });
+  // A session in the folder has none.
+  expect((await get(`/api/sessions/${writer.id}`)).start.worktree).toBeUndefined();
+  expect(await get(`/api/sessions/${writer.id}/worktree`)).toEqual({ worktree: null });
+
+  // What is left in it; not removed while it runs, nor once it ends with work left.
+  const left = await get(`/api/sessions/${inTree.id}/worktree`);
+  expect(left.worktree).toMatchObject({ path, exists: true, leftovers: { commits: 0, uncommitted: 1 }, left: "1 uncommitted file" });
+  expect((await post(`/api/sessions/${inTree.id}/worktree/remove`, {})).status).toBe(409);
+  expect((await post(`/api/sessions/${inTree.id}/end`, {})).status).toBe(200);
+  git(path, "add", "-A");
+  git(path, "commit", "-q", "-m", "two");
+  const kept = await post(`/api/sessions/${inTree.id}/worktree/remove`, {});
+  expect(kept.status).toBe(409);
+  expect(((await kept.json()) as any).error).toContain(`1 commit on qm/${short}`);
+  expect(existsSync(join(path, "two.txt"))).toBe(true);
+  await post(`/api/sessions/${writer.id}/end`, {});
+}, 60_000);
+
+test("a worktree session that ends with nothing left has its worktree removed on the developer's yes", async () => {
+  await startCore();
+  const { id, session } = await start({ workIn: "worktree", permissionLevel: "ask" });
+  const path = session.cwd as string;
+  expect(existsSync(path)).toBe(true);
+  expect((await post(`/api/sessions/${id}/end`, {})).status).toBe(200);
+  // Nothing is removed without the yes.
+  expect((await get(`/api/sessions/${id}/worktree`)).worktree).toMatchObject({ exists: true, leftovers: { commits: 0, uncommitted: 0 }, left: "nothing" });
+  expect(existsSync(path)).toBe(true);
+
+  const removed = await post(`/api/sessions/${id}/worktree/remove`, {});
+  expect(removed.status).toBe(200);
+  expect(await removed.json()).toEqual({ removed: path, branchRemoved: true });
+  expect(existsSync(path)).toBe(false);
+  expect(git(box.work, "branch", "--list", "qm/*")).toBe("");
+  expect((await get(`/api/sessions/${id}/worktree`)).worktree).toMatchObject({ exists: false, leftovers: null });
+}, 60_000);
+
+test("a folder inside the repository works in the same folder of the worktree; a worktree outside git is refused", async () => {
+  await startCore();
+  mkdirSync(join(box.work, "sub"));
+  writeFileSync(join(box.work, "sub", "b.txt"), "b\n");
+  git(box.work, "add", "-A");
+  git(box.work, "commit", "-q", "-m", "sub");
+  const { id, session } = await start({ cwd: join(box.work, "sub"), workIn: "worktree", permissionLevel: "ask" });
+  const short = id.split("-").at(-1)!;
+  expect(session.cwd).toBe(join(box.home, "worktrees", `work-${short}`, "sub"));
+  expect(recordOf(id)[0].worktree.path).toBe(join(box.home, "worktrees", `work-${short}`));
+  await post(`/api/sessions/${id}/end`, {});
+
+  const plain = join(box.home, "plain");
+  mkdirSync(plain, { recursive: true });
+  const refused = await post("/api/sessions", { ...SONNET, cwd: plain, permissionLevel: "ask", workIn: "worktree" });
+  expect(refused.status).toBe(400);
+  expect(((await refused.json()) as any).error).toContain("not in a git repository");
+  expect((await post("/api/sessions", { ...SONNET, cwd: box.work, permissionLevel: "ask", workIn: "elsewhere" })).status).toBe(400);
+  expect((await get(`/api/work-in?cwd=${encodeURIComponent(plain)}`)).git).toBeNull();
+}, 60_000);

@@ -2,7 +2,9 @@ import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
 import { exchange } from "../exchange.ts";
-import { readEvents } from "../record.ts";
+import { newSessionId, readEvents } from "../record.ts";
+import { removeWorktree } from "../workspace.ts";
+import { prepareWorkIn } from "./workspace-api.ts";
 import type { EndReason, RunnerEvent } from "../events.ts";
 import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
@@ -28,8 +30,11 @@ import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../set
 /**
  * Running sessions (ticket 04):
  *
- *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel, thinking?, contextWindow? } → 201 { id, record, session };
- *                                        `thinking` and `contextWindow` as for a switch (below), checked the same way
+ *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel, thinking?, contextWindow?, workIn? } → 201 { id, record, session };
+ *                                        `thinking` and `contextWindow` as for a switch (below), checked the same way;
+ *                                        `workIn` "folder" (the default) or "worktree": a new worktree of cwd's repository,
+ *                                        on a branch of its own, that the session works in (ticket 07, workspace-api.ts);
+ *                                        400 for a worktree outside git
  *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange, replying }`
  *                                        (the exchange so far, from the record),
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
@@ -222,13 +227,24 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   const running = (id: string) => runningSession(sessions, id);
 
   router.post("/api/sessions", async ({ request }) => {
-    const { provider, model, cwd, permissionLevel, ...rest } = await body(request);
+    const { provider, model, cwd, permissionLevel, workIn = "folder", ...rest } = await body(request);
     const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
     const { thinking, contextWindow } = checkChoice(rest);
+    if (workIn !== "folder" && workIn !== "worktree") throw new ApiError(400, 'work in "folder" or "worktree"');
     const reached = await reachProvider(() => connect(settings.provider!, settings.model!));
     // A thinking level and context window chosen at start (ADR-0018), as a switch would choose them.
     const connection = refusedAs400(() => withStartChoice(reached, { thinking, contextWindow }));
-    const live = sessions.start(await startOptions(connection, settings.cwd!, settings.permissionLevel!, thinking));
+    // The worktree (ticket 07) is made once the provider is reached, named by the session's id.
+    const sessionId = newSessionId();
+    const place = await prepareWorkIn(settings.cwd!, workIn, sessionId);
+    let live: LiveSession;
+    try {
+      live = sessions.start(await startOptions(connection, place.cwd, settings.permissionLevel!, thinking, { sessionId, ...(place.worktree ? { worktree: place.worktree } : {}) }));
+    } catch (error) {
+      // A start that failed leaves no empty worktree behind: nothing has worked in it yet.
+      if (place.worktree) await removeWorktree(place.worktree.path, place.worktree.branch).catch(() => {});
+      throw error;
+    }
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 
