@@ -378,7 +378,7 @@ test("a prompt takes the focus on Allow; Enter in the composer goes to it, not a
   );
   await liveSession("write it again", "ask");
   const live = page.locator("#live");
-  const focused = () => page.evaluate(() => document.activeElement?.textContent ?? "");
+  const focused = () => page.evaluate(`document.activeElement?.textContent ?? ""`);
 
   // A write of what the file holds: said in words, no diff of unchanged lines; Allow has the focus.
   const write = live.locator(".prompt[data-tool='write']");
