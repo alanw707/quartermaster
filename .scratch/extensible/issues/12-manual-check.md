@@ -23,3 +23,5 @@
 ## Comments
 
 2026-12-12 · On 9223807 the extracted app passed sign-in, permissions, restart, restore and sign-out for local Anthropic, Copilot and Codex servers. Each session passed offline reconstruction. The check found no fixture secrets in the captured UI, JSON responses or sessions. See `scripts/check-desktop-providers.ts`. The live integration walkthrough is still open.
+
+2026-12-12 · The extracted 59f9609 desktop passed the extension command, tool, dialog, skill, lazy stdio MCP, approval, steering and follow-up checks in `scripts/check-desktop-extensible.ts`. A held queue response preserved a second draft and the record rebuilt. The provider was scripted locally. Live services, the installed copy and the complete flow through Handoff and recall are still open.
