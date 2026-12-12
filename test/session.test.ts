@@ -70,6 +70,8 @@ test("the session writes one append-only record with every event in order", asyn
   const exchanged = events.filter((e) => e.type !== "block" && e.type !== "request" && e.type !== "warning");
   expect(exchanged.map((e) => e.type)).toEqual([
     "session_start",
+    // The folder as the session found it (milestone eight): right after session_start, a new session not started from a Handoff.
+    "workspace",
     "user_message",
     "assistant_message",
     "turn_usage",
@@ -85,7 +87,7 @@ test("the session writes one append-only record with every event in order", asyn
   expect(start.model).toBe("claude-sonnet-4-5");
   expect(start.cwd.toLowerCase()).toContain("work");
 
-  const reply = exchanged[2] as any;
+  const reply = exchanged[3] as any;
   expect(reply.message.content[0].text).toBe("One.");
   expect(reply.message.usage.input).toBe(42);
   expect(reply.message.usage.output).toBe(7);
