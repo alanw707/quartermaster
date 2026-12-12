@@ -200,7 +200,7 @@ test("in the app, a killed session says it can be continued, and Continue reopen
     await item.getByText("interrupted, can be continued").waitFor();
     await item.getByRole("link").click();
     await page.getByText("Quartermaster stopped without ending it").waitFor();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Continue this session", exact: true }).click();
 
     // Reopened live: the cut-off call shows its result, the break says why, and the next message goes through.
     await page.getByLabel("Message").waitFor();

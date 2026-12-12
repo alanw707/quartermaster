@@ -1,13 +1,15 @@
 /**
- * A past session: its facts, cost per turn, the Session Chain it belongs to,
- * its Handoff, links to the reprice and context views, its requests, and the
- * exchange as recorded.
+ * A past session: the exchange as recorded under a one-line head of its
+ * facts, then its Handoff, cost per turn (with the way to reprice it and to
+ * its usage), the Session Chain it belongs to, and its requests.
  */
 import { api } from "../api.ts";
-import { count, when } from "../format.ts";
+import { count, money, when } from "../format.ts";
+import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
 import { go } from "../state/route.ts";
-import { Link, Notes, SessionLink, StartFacts, Table, useLoad } from "../components/common.tsx";
+import { Link, Notes, SessionLink, StartFacts, Table, useLoad, type StartFactsBody } from "../components/common.tsx";
+import { shortFolder } from "./live.tsx";
 import { ExchangeList } from "../components/exchange.tsx";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { RequestsSection, requestsPath, type RequestList } from "./inspector.tsx";
@@ -31,20 +33,23 @@ async function load(id: string): Promise<Loaded> {
   return { body, cost, chain, handoff, requests };
 }
 
+/**
+ * The page reads as the conversation first (critique past-session#1): a one-line head
+ * (`Session <id> · <model> · <folder> · <status> · <cost>`, the rest of the facts behind More,
+ * as the live view's head has them), the way on (Continue), the Exchange, then the session's
+ * Handoff, Cost, Session Chain and Requests below it. The Requests are left out while the
+ * drawer shows the same table on its Inspector tab.
+ */
 export function SessionView({ id }: { id: string }) {
   useDetailsKey();
   const loaded = useLoad(() => load(id));
   if (!loaded) return null;
   const { body, cost, chain, handoff, requests } = loaded;
   const s = body.session;
+  const inDrawer = drawerOpen.value && drawerTab.value === "inspector";
   return (
-    <>
-      <p>
-        <Link action={() => go({ view: "sessions" })}>All sessions</Link>
-      </p>
-      <h2>{`Session ${s.id}`}</h2>
-      <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"}, started ${when(s.started)} UTC in ${s.cwd ?? "?"}, ${s.status}`}</p>
-      <StartFacts start={body.start} />
+    <div class="past-session">
+      <PastHead session={s} start={body.start} total={cost.total} />
       {body.notice && (
         <p class="notice" role="status">
           {body.notice}
@@ -52,24 +57,68 @@ export function SessionView({ id }: { id: string }) {
       )}
       {s.status === "ended" && <ContinueOffer id={s.id} endReason={s.endReason} />}
       {s.status === "interrupted" && (s.recoverable ? <ContinueOffer id={s.id} endReason={undefined} recover /> : <p class="continue-offer">Another qm is still running this session, so it cannot be continued here.</p>)}
+      <section id="exchange" aria-label="Exchange">
+        <ExchangeList items={body.exchange} />
+      </section>
+      {/* After the Exchange, as in the live view: the session's Handoff, with a start when none has started from it. */}
+      {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
       <Notes notes={cost.notes} />
-      <h3>Cost</h3>
-      <p>
-        <Link action={() => go({ view: "reprice", id: s.id })}>Reprice</Link>
-      </p>
+      <div class="section-head">
+        <h3>Cost</h3>
+        <Link action={() => go({ view: "reprice", id: s.id })}>Reprice on another model</Link>
+        <button
+          type="button"
+          class="small"
+          title="Open Usage in the drawer: the context, tokens and cost of each turn"
+          onClick={() => {
+            drawerTab.value = "usage";
+            drawerOpen.value = true;
+          }}
+        >
+          Usage by turn
+        </button>
+      </div>
       <CostTable cost={cost} id="cost" />
       <ChainSection chain={chain} />
-      {/* Beside the chain: the session's Handoff, with a start when none has started from it. */}
-      {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
-      <p>
-        <Link action={() => go({ view: "context", id: s.id })}>Usage</Link>
-      </p>
-      <RequestsSection id={s.id} list={requests} />
-      <h3>Exchange</h3>
-      <div id="exchange">
-        <ExchangeList items={body.exchange} />
+      {inDrawer ? (
+        <p class="muted" id="requests-in-drawer">
+          This session's requests are in the drawer, on Inspector.
+        </p>
+      ) : (
+        <RequestsSection id={s.id} list={requests} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * A past session's head, one line, like the live view's: the id, model, folder, status and
+ * what it cost; the provider, the start time and the start's facts (permission level, project
+ * files, extensions) behind More. A yolo session says so on the line.
+ */
+function PastHead({ session: s, start, total }: { session: any; start?: StartFactsBody; total: any }) {
+  const folder = s.cwd ?? "?";
+  const status = s.status === "ended" && s.endReason ? `ended (${s.endReason})` : s.status;
+  return (
+    <div class="session-head past-head">
+      <div class="head-line">
+        <h2>{`Session ${s.id}`}</h2>
+        <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
+          {` · ${s.model ?? "?"} · `}
+          <span class="folder">{shortFolder(folder)}</span>
+          {` · ${status}`}
+          {total?.cost ? ` · ${money(total.cost)}` : ""}
+        </span>
+        {start?.permissionLevel === "yolo" && <span class="yolo-badge">yolo</span>}
+        <details class="head-details">
+          <summary>More</summary>
+          <div class="head-details-body">
+            <p class="start-facts" id="session-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"}, started ${when(s.started)} UTC in ${folder}, ${status}`}</p>
+            <StartFacts start={start} />
+          </div>
+        </details>
       </div>
-    </>
+    </div>
   );
 }
 

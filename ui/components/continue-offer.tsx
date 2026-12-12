@@ -19,8 +19,10 @@ export function ContinueOffer({ id, endReason, recover = false }: { id: string; 
   return (
     <div class="continue-offer">
       <p>
+        {/* The page's one action, so primary; named in full, not glued to the sentence after it. */}
         <button
           type="button"
+          class="primary"
           onClick={async () => {
             problem.value = undefined;
             try {
@@ -30,11 +32,13 @@ export function ContinueOffer({ id, endReason, recover = false }: { id: string; 
             }
           }}
         >
-          Continue
+          Continue this session
         </button>{" "}
-        {recover
-          ? "this session: Quartermaster stopped without ending it. It goes on in its own record; a tool call that was cut off is marked so, and the model is told."
-          : "this session in its own record, on the same model, prompt and tools."}
+        <span class="muted">
+          {recover
+            ? "Quartermaster stopped without ending it. It goes on in its own record; a tool call that was cut off is marked so, and the model is told."
+            : "It goes on in its own record, on the same model, prompt and tools."}
+        </span>
       </p>
       <ProblemLine problem={problem} />
     </div>
