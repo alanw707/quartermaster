@@ -110,6 +110,21 @@ test("sessions linked by a Handoff show where each came from, and a past session
   expect(await page.locator("#chain-links").getByRole("link", { name: next }).count()).toBe(1);
 }, 30_000);
 
+test("the inspector says why a request read less from cache than the one before it", async () => {
+  fake.script({ chunks: ["One."], usage: { input: 100, output: 5, cacheRead: 900 } }, { chunks: ["Two."], usage: { input: 1100, output: 5, cacheRead: 0 } });
+  const id = await session("alpha\nbeta\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
+
+  await page.locator("#parts tbody tr").first().waitFor();
+  const line = await page.locator("#cache").textContent();
+  expect(line).toContain("the cache broke here. Nothing in the prefix changed against request 1, so the provider's cache expired or was evicted.");
+  expect(await page.locator("#cache").getAttribute("class")).toBe("warning");
+}, 30_000);
+
 test("the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes", async () => {
   await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
   fake.script(

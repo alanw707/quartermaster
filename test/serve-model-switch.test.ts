@@ -108,6 +108,24 @@ test("a switch is validated: provider, model, thinking level and context window,
   expect(recordOf(id).some((e) => e.type === "model_changed")).toBe(false);
 }, 30_000);
 
+test("the Inspector names the switch as the cause of the cache miss on the request after it", async () => {
+  fake.script({ chunks: ["Sonnet."], usage: { input: 100, output: 5, cacheRead: 900 } }, { chunks: ["Haiku."], usage: { input: 1100, output: 5, cacheRead: 0 } });
+  const id = await start();
+  const events = await stream(id);
+  await events.until((e) => e.type === "stream_opened");
+  expect((await post(`/api/sessions/${id}/messages`, { text: "one" })).status).toBe(202);
+  await events.until((e) => e.type === "turn_ended" && e.turn === 1);
+  expect((await post(`/api/sessions/${id}/model`, { provider: "anthropic", model: "claude-haiku-4-5" })).status).toBe(200);
+  expect((await post(`/api/sessions/${id}/messages`, { text: "two" })).status).toBe(202);
+  await events.until((e) => e.type === "turn_ended" && e.turn === 2);
+  events.cancel();
+
+  const second: any = await core!.json(`/api/sessions/${id}/requests/2`);
+  expect(second.cacheMiss).toBe(true);
+  expect(second.cache.cause).toMatchObject({ against: 1, what: "model" });
+  expect(second.cache.cause.text).toContain("What changed first against request 1: the model.");
+}, 30_000);
+
 test("a switch is refused while a turn runs", async () => {
   fake.script({ chunks: ["Wait", "ing."], holdLast: true });
   const id = await start();
