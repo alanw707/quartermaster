@@ -142,6 +142,8 @@ SQLite, semantic ranking, Jev and model-generated summaries are outside mileston
 
 ## Milestone 7B: Token efficiency across a whole task
 
+Spec and tickets: `.scratch/token-efficiency/` (grilled 2026-12-12 with every default taken).
+
 Start measuring before the Lean context changes. A small request is not a win if it takes more requests to finish. Optimise for cost per verified task, including retries and Handoffs.
 
 1. **Find the expensive parts.** Extend the Inspector from the last successful request of each turn to every recorded request with available data. Rank tool results by tool and call, showing size when first sent, number of repeats and cumulative estimated input tokens. Separate definitions, prior replies and other input from newly generated output. Show provider-reported cache reads, writes and uncached usage separately; flag missing data rather than counting it as zero.
@@ -194,11 +196,15 @@ Moved after workspace isolation and verification: parallel work should be revers
 
 ## Milestone eleven: Semantic code intelligence
 
+Spec and tickets: `.scratch/code-intelligence/` (grilled 2026-12-12 with every default taken).
+
 Start with TypeScript. Use language services for definitions, references, diagnostics and safe renames. Fall back to text search when a language service is unavailable. Add languages based on real project demand.
 
 **Done when:** a cross-file rename passes the project's checks, and the evaluation suite compares tokens, time and correctness against text search alone.
 
 ## Milestone twelve: Model routing and budgets
+
+Spec and tickets: `.scratch/routing-budgets/` (grilled 2026-12-12 with every default taken).
 
 Let the developer choose models for exploration, implementation and review, or pin one model. Make fallback providers opt-in. Record why a model changed, and apply limits across the whole Session Tree, not separately to every worker.
 
@@ -206,11 +212,15 @@ Let the developer choose models for exploration, implementation and review, or p
 
 ## Milestone thirteen: Project memory and reusable workflows
 
+Spec and tickets: `.scratch/memory-workflows/` (grilled 2026-12-12 with every default taken).
+
 Extend Memory with source sessions, approval and last verification. Surface stale or conflicting decisions. Build workflows from explicit stages, checks and approval gates; a Skill supplies instructions, not permission to bypass a gate.
 
 **Done when:** a feature workflow resumes after a Handoff with its pending approval intact, and the developer can trace and correct an outdated project decision.
 
 ## Milestone fourteen: Browser integration and visual verification
+
+Spec and tickets: `.scratch/browser-verification/` (grilled 2026-12-12 with every default taken).
 
 Let a session exercise a local app in an isolated browser, capture screenshots and console errors, and attach evidence to acceptance criteria. Keep browser actions within the developer-approved scope.
 
