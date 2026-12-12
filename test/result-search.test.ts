@@ -308,3 +308,14 @@ test("a session started with result_search off does not get it when continued wi
     box.cleanup();
   }
 }, 60_000);
+
+test("a store that is never closed leaves its folder free to remove: the index is open only while it is used", async () => {
+  // A session that ends without closing its store (a crash, a test that never ends it) must not keep the
+  // folder locked: on Windows an open file cannot be removed, and the trash moves the whole folder.
+  const store = new FileOutputStore(join(mkdtempSync(join(tmpdir(), "qm-index-")), "s.outputs"));
+  const stored = store.put(LONG, { toolCallId: "toolu_1", toolName: "shell" });
+  expect(store.find(stored.sha256.slice(0, 12))?.from).toEqual([expect.objectContaining({ toolCallId: "toolu_1", toolName: "shell" })]);
+  expect(existsSync(join(store.dir, INDEX_FILE))).toBe(true);
+  rmSync(store.dir, { recursive: true });
+  expect(existsSync(store.dir)).toBe(false);
+});
