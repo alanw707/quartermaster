@@ -315,7 +315,14 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
   const interrupted = timedOut || session.lastTurnInterrupted;
   const sessionMs = Date.now() - sessionStarted;
   try {
-    if (!session.ended) verdict = await session.runChecks();
+    if (!session.ended) {
+      // A turn that changed files ran the checks at its end (ticket 03): when every check's latest run is
+      // that run, on the files as they are now, it is the verdict; otherwise (the baseline alone, a check
+      // stale, skipped or never run) the checks run here.
+      const now = session.verdict();
+      const current = now.checks.every((c) => c.latest !== undefined && !c.latest.baseline && c.outcome !== "stale" && c.outcome !== "skipped");
+      verdict = current ? now : await session.runChecks();
+    }
   } catch (e) {
     error ??= `the checks failed to run: ${e instanceof Error ? e.message : String(e)}`;
   }

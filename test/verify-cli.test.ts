@@ -47,14 +47,20 @@ test("qm run ends with the verdict; qm verify --status prints it, qm verify runs
   );
   const run = await runSession("yolo", "break it\n");
   expect(run.code).toBe(0);
-  // The baseline ran before the turn; the edit made it stale.
-  expect(run.stderr).toContain("qm: Not verified: status stale.\n");
+  // The baseline ran before the turn; the checks ran again after it (ticket 03), and the edit broke status.
+  expect(run.stderr).toEndWith("qm: Not verified: status failed (new).\n");
   const id = String(box!.records()[0]![0]!.sessionId);
+  expect(checkRuns().map((r) => [r.name, r.exitCode, r.baseline ?? false])).toEqual([
+    ["status", 0, true],
+    ["status", 1, false],
+    ["lint", 0, false],
+  ]);
 
+  // --status prints the verdict as recorded, running nothing.
   const status = await box!.run(["verify", id, "--status"]);
   expect(status.code).toBe(2);
-  expect(status.stdout).toMatch(/^ {2}status: stale · \S+ · baseline passed\n {2}lint: not run \(optional\) · no baseline\nNot verified: status stale\.\n$/);
-  expect(checkRuns()).toHaveLength(1);
+  expect(status.stdout).toMatch(/^ {2}status: failed \(new\) · \S+ · baseline passed\n {2}lint: passed \(optional\) · \S+ · no baseline\nNot verified: status failed \(new\)\.\n$/);
+  expect(checkRuns()).toHaveLength(3);
 
   const verify = await box!.run(["verify", id]);
   expect(verify.code).toBe(2);
@@ -67,11 +73,13 @@ test("qm run ends with the verdict; qm verify --status prints it, qm verify runs
     ["status", 0, true],
     ["status", 1, false],
     ["lint", 0, false],
+    ["status", 1, false],
+    ["lint", 0, false],
   ]);
-  expect(runs[1]).toMatchObject({ tail: "checking", permission: { decision: "allowed", how: "yolo" } });
+  expect(runs[3]).toMatchObject({ tail: "checking", permission: { decision: "allowed", how: "yolo" } });
   // Recorded after the session's end, numbered on from it.
   const record = box!.records()[0]!;
-  expect(record.findIndex((e) => e.type === "check_run" && e.seq === runs[1]!.seq)).toBeGreaterThan(record.findIndex((e) => e.type === "session_end"));
+  expect(record.findIndex((e) => e.type === "check_run" && e.seq === runs[3]!.seq)).toBeGreaterThan(record.findIndex((e) => e.type === "session_end"));
 
   // Fixed (outside the session, so the file state is the same): verified.
   rmSync(join(box!.work, "broken.txt"));
