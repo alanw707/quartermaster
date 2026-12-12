@@ -13,4 +13,4 @@
 
 **Covers stories:** 1, 2, 3, 5 (write/edit)
 
-**Status:** not started
+**Status:** done (milestone-eight-core): store, write/edit checkpoints, `file_changed`, `workspace`, ADR-0021, GLOSSARY Checkpoint.

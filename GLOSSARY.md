@@ -138,3 +138,7 @@ _Avoid_: Rules file, memory, context file
 **Network Log**:
 The append-only list, kept on this machine, of every call to a provider that is not a model request: logins, token exchange and renewal, model listings. Each line has the time, method, address with secrets masked, status, duration and size, never headers or bodies. Model requests are in **Session Records**, not here.
 _Avoid_: Request log, traffic log
+
+**Checkpoint**:
+The recorded before and after of every change a turn made to the files in its session's folder: each change a `file_changed` event naming the tool call, with both contents kept by their SHA-256 in a store outside the project and away from git (ADR-0021). A session's starting state (HEAD and the dirty files) is recorded beside them.
+_Avoid_: Snapshot, backup, stash

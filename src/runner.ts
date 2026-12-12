@@ -30,6 +30,9 @@ import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNo
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
+import { CheckpointStore } from "./checkpoints/store.ts";
+import { gitRepo, workspaceState, type GitRepo } from "./checkpoints/git.ts";
+import type { FileChange } from "./checkpoints/change.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -121,6 +124,10 @@ export class Session {
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
+  /** The git repository the folder is in, read once at start; undefined outside git (milestone eight). */
+  private readonly repo: GitRepo | undefined;
+  /** Where the session checkpoints the contents of the files it changes (ADR-0021). */
+  readonly checkpoints: CheckpointStore;
   /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
   private readonly systemPrompt: string;
   /**
@@ -341,8 +348,11 @@ export class Session {
     // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
     // one may have recorded them, and only its recorded definitions are sent.
     const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
+    // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
+    this.repo = gitRepo(this.cwd);
+    this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
     const available = undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints } },
       { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
@@ -459,6 +469,7 @@ export class Session {
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
       this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
+      this.recordWorkspace();
       markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
@@ -514,6 +525,8 @@ export class Session {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
     }
+    // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
+    if (!earlier) this.recordWorkspace();
     // The last request before the break, so the first one after it is judged against it for the cache warning;
     // unless the model changed after it, when the cache starts over anyway (ADR-0018).
     const last = earlier ? lastRequest(earlier) : undefined;
@@ -535,6 +548,15 @@ export class Session {
     this.responses = this.watchConnection(connection);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
+  }
+
+  /**
+   * The folder as the session finds it (milestone eight), right after `session_start` or `session_resumed`:
+   * in git, HEAD, the branch and every dirty file, whose contents are stored first. Not a message: it changes
+   * nothing sent (ADR-0013).
+   */
+  private recordWorkspace(): void {
+    this.record.append("workspace", workspaceState(this.cwd, this.repo, this.checkpoints));
   }
 
   private emit(event: RunnerEvent): void {
@@ -755,6 +777,9 @@ export class Session {
         // Recorded before the loop sends it back to the model in the next request; with the extensions that changed it.
         const changedBy = this.changedResults.get(message.toolCallId);
         this.changedResults.delete(message.toolCallId);
+        // A file the call changed (`write`, `edit`), recorded right before its result (milestone eight).
+        const change = (message.details as { change?: FileChange } | undefined)?.change;
+        if (change) this.record.append("file_changed", { toolCallId: message.toolCallId, ...change });
         this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
         const inner = this.innerNames.get(message.toolCallId);
         this.innerNames.delete(message.toolCallId);
