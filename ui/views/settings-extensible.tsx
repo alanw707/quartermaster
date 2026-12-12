@@ -108,7 +108,7 @@ export function Extensions({ cwd }: { cwd: string }) {
               </div>
               {e.error && <ErrorLine message={e.error} />}
               {e.tools.length > 0 && (
-                <table class="settings-tools">
+                <table class="settings-data settings-tools">
                   <thead>
                     <tr>
                       <th>Tool</th>
@@ -124,9 +124,9 @@ export function Extensions({ cwd }: { cwd: string }) {
                           <code>{t.name}</code>
                           <div class="muted">{t.description}</div>
                         </td>
-                        <td class="sent">{t.core ? "in full (core)" : `behind the lookup (${t.source})`}</td>
-                        <td>{t.readOnly ? "no" : "yes"}</td>
-                        <td>
+                        <td data-caption="Sent" class="sent">{t.core ? "in full (core)" : `behind the lookup (${t.source})`}</td>
+                        <td data-caption="Asks first">{t.readOnly ? "no" : "yes"}</td>
+                        <td data-caption="Send in full">
                           <Switch on={t.core} label={`Send ${t.name} in full`} onChange={(on) => write("tools.core", t.name, on)} />
                         </td>
                       </tr>
@@ -177,7 +177,7 @@ export function Skills({ cwd }: { cwd: string }) {
       {v.skills.length === 0 ? (
         <p role="status">No skills.</p>
       ) : (
-        <table id="skills-table">
+        <table id="skills-table" class="settings-data">
           <thead>
             <tr>
               <th>On</th>
@@ -200,10 +200,10 @@ export function Skills({ cwd }: { cwd: string }) {
                   <div class="muted">{s.description}</div>
                   <FilePath path={s.path} />
                 </td>
-                <td>
+                <td data-caption="Source">
                   <Source layer={s.layer} />
                 </td>
-                <td>{s.commandOnly ? "command only" : "command, and listed for the model"}</td>
+                <td data-caption="Use">{s.commandOnly ? "command only" : "command, and listed for the model"}</td>
               </tr>
             ))}
           </tbody>
@@ -276,7 +276,7 @@ export function Mcp({ cwd }: { cwd: string }) {
               {refreshing === "*" ? "Refreshing…" : "Refresh all"}
             </button>
           </p>
-          <table id="mcp-table">
+          <table id="mcp-table" class="settings-data">
             <thead>
               <tr>
                 <th>On</th>
@@ -300,10 +300,10 @@ export function Mcp({ cwd }: { cwd: string }) {
                         <code>{s.transport.kind === "stdio" ? s.transport.command : s.transport.url}</code>
                       </div>
                     </td>
-                    <td>
+                    <td data-caption="Source">
                       <Source layer={s.layer} />
                     </td>
-                    <td class="catalogue">
+                    <td data-caption="Catalogue" class="catalogue">
                       {s.catalogue ? (
                         <>
                           {s.catalogue.tools} {s.catalogue.tools === 1 ? "tool" : "tools"}, built <time dateTime={s.catalogue.builtAt}>{age(s.catalogue.builtAt)}</time>

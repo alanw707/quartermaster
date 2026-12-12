@@ -110,10 +110,10 @@ export function SettingsView() {
           ))}
         </datalist>{" "}
         <button type="submit">Load</button>
-        <span class="muted"> {cwd ? "The project's .quartermaster settings apply over your own." : "None: your own settings only."}</span>
+        <span class="muted"> {cwd ? "Project loaded" : "User settings only"}</span>
       </form>
       <p class="facts">
-        Anything from the project is marked <Source layer="project" />. Changes are written to the files Quartermaster reads and apply to sessions started afterwards.
+        Values marked <Source layer="project" /> override your settings for new sessions in this folder.
       </p>
       <div class="settings-sections" role="group" aria-label="Settings sections">
         {SETTINGS_SECTIONS.map(({ id, label }) => (
@@ -145,10 +145,19 @@ type SettingRow = {
 };
 
 function General({ cwd }: { cwd: string }) {
+  const [search, setSearch] = useState("");
   const config = useFresh<any>(`/api/config${query(cwd)}`);
   if (config.error) return <ErrorLine message={config.error} />;
   if (!config.data) return <p class="muted">Loading…</p>;
   const view = config.data;
+  const rows = view.settings as SettingRow[];
+  const words = search.toLowerCase().trim().split(/\s+/);
+  // Keep hidden rows mounted so filtering never drops an unfinished edit.
+  const matches = new Set(rows.filter(row => {
+    const name = (row.key + (row.key === "desktop.graphics" ? " rendering smooth streaming system default" : "")).toLowerCase();
+    return words.every(word => name.includes(word));
+  }));
+  const count = matches.size;
   return (
     <section id="settings-general" aria-label="General">
       <p class="settings-file">
@@ -162,7 +171,14 @@ function General({ cwd }: { cwd: string }) {
       {view.notices.map((notice: string) => (
         <p class="notice">{notice}</p>
       ))}
-      <table id="settings-table">
+      <div class="settings-search">
+        <input type="search" aria-label="Search settings" placeholder="Search settings" value={search}
+          onInput={event => setSearch(event.currentTarget.value)}
+          onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
+        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}</span>
+      </div>
+      {count === 0 && <p>No matching settings. Try “graphics” or “budget”.</p>}
+      <table id="settings-table" aria-label="General settings" hidden={count === 0}>
         <thead>
           <tr>
             <th>Setting</th>
@@ -172,8 +188,8 @@ function General({ cwd }: { cwd: string }) {
           </tr>
         </thead>
         <tbody>
-          {view.settings.map((row: SettingRow) => (
-            <Row row={row} cwd={cwd} onSaved={config.set} />
+          {rows.map(row => (
+            <Row key={row.key} row={row} cwd={cwd} onSaved={config.set} hidden={!matches.has(row)} active={view.windowGraphics} />
           ))}
         </tbody>
       </table>
@@ -181,84 +197,108 @@ function General({ cwd }: { cwd: string }) {
   );
 }
 
-function Row({ row, cwd, onSaved }: { row: SettingRow; cwd: string; onSaved: (view: any) => void }) {
-  const initial = row.input.kind === "choice" ? JSON.stringify(row.value) : row.input.kind === "text" ? (row.value === null ? "" : String(row.value)) : JSON.stringify(row.value);
-  const [draft, setDraft] = useState(initial);
+function optionName(key: string, value: unknown): string {
+  if (key === "desktop.graphics") return value === "smooth" ? "Smooth streaming" : "System default";
+  return shown(value);
+}
+
+function draftOf(row: SettingRow) {
+  if (row.input.kind === "text") return row.value === null ? "" : String(row.value);
+  return JSON.stringify(row.value);
+}
+
+function Row({ row, cwd, onSaved, hidden, active }: {
+  row: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
+}) {
+  const personal = row.key === "models.auto" || row.key === "desktop.graphics";
+  const [draft, setDraft] = useState(() => draftOf(row));
   const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
   const [problem, setProblem] = useState<string>();
-  const send = (body: Record<string, unknown>) =>
-    post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}), ...body }).then(
-      (view) => {
-        setProblem(undefined);
-        onSaved(view);
-      },
-      (error) => setProblem(messageOf(error)),
-    );
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const send = async (body: Record<string, unknown>) => {
+    if (saving) return;
+    setSaving(true);
+    setProblem(undefined);
+    setNotice("");
+    try {
+      const view = await post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}), ...body });
+      const updated = (view.settings as SettingRow[]).find(item => item.key === row.key)!;
+      if (body.clear) setDraft(draftOf(updated));
+      setNotice(body.clear ? "Cleared" : layer === "user" && updated.source === "project" ? "Saved. Project value takes precedence." : "Saved");
+      onSaved(view);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const changeDraft = (value: string) => { setDraft(value); setProblem(undefined); setNotice(""); };
   const set = () => {
+    if (saving) return;
     let value: unknown;
     if (row.input.kind === "text") value = draft.trim() === "" ? null : draft.trim();
     else {
       try {
         value = JSON.parse(draft);
       } catch {
-        setProblem(`${draft} is not a JSON value, such as 0.8, true, "text" or {"USD": 1}`);
+        setProblem('Use valid JSON, such as 0.8, true, "text" or {"USD": 1}.');
         return;
       }
     }
     void send({ value });
   };
-  const clear = (from: "user" | "project") =>
-    post("/api/config", { key: row.key, layer: from, ...(cwd ? { cwd } : {}), clear: true }).then(
-      (view) => {
-        setProblem(undefined);
-        onSaved(view);
-      },
-      (error) => setProblem(messageOf(error)),
-    );
+  const clear = (from: "user" | "project") => void send({ layer: from, clear: true });
   const label = `Value for ${row.key}`;
   return (
-    <tr data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
+    <tr hidden={hidden} data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
       <td>
         <code>{row.key}</code>
-        {row.key === "contextPolicy" && <p class="muted">Full uses only the output limit. Balanced uses configured previews. Maximum adds local summaries and reversible masking by default. Applies to new sessions.</p>}
       </td>
-      <td class="value">{shown(row.value)}</td>
+      <td class="value">{optionName(row.key, row.value)}</td>
       <td>
         <Source layer={row.source} />
       </td>
       <td class="change">
-        {row.input.kind === "choice" ? (
-          <select class="change-value" aria-label={label} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}>
-            {row.input.choices.map((choice) => (
-              <option value={JSON.stringify(choice)}>{shown(choice)}</option>
-            ))}
-          </select>
-        ) : (
-          <input class="change-value" aria-label={label} value={draft} onInput={(event) => setDraft(event.currentTarget.value)} />
-        )}{" "}
-        <select class="change-layer" aria-label={`Layer for ${row.key}`} value={layer} onChange={(event) => setLayer(event.currentTarget.value as "user" | "project")}>
-          <option value="user">in your file</option>
-          {cwd && <option value="project">in the project's file</option>}
-        </select>{" "}
-        <button type="button" onClick={set}>
-          Set
-        </button>
-        {row.layers.user !== undefined && (
-          <>
-            {" "}
-            <button type="button" onClick={() => clear("user")} title={`Yours: ${shown(row.layers.user)}`}>
-              Clear yours
-            </button>
-          </>
+        <div class="setting-editor">
+          {row.input.kind === "choice" ? (
+            <select class="change-value" disabled={saving} aria-describedby={row.key === "desktop.graphics" ? "graphics-hint" : undefined}
+              aria-label={label} value={draft} onChange={(event) => changeDraft(event.currentTarget.value)}>
+              {row.input.choices.map((choice) => (
+                <option value={JSON.stringify(choice)}>{optionName(row.key, choice)}</option>
+              ))}
+            </select>
+          ) : (
+            <input class="change-value" disabled={saving} aria-label={label} value={draft} onInput={(event) => changeDraft(event.currentTarget.value)} />
+          )}
+          {cwd && !personal && (
+            <select disabled={saving} class="change-layer" aria-label={`Layer for ${row.key}`} value={layer}
+              onChange={(event) => { setLayer(event.currentTarget.value as "user" | "project"); setNotice(""); }}>
+              <option value="user">in your file</option>
+              <option value="project">in the project's file</option>
+            </select>
+          )}
+          <button type="button" aria-disabled={saving} onClick={set}>Set</button>
+        </div>
+        <div class="setting-actions">
+          {row.layers.user !== undefined && (
+            <button type="button" aria-disabled={saving} onClick={() => clear("user")} title={`Yours · ${shown(row.layers.user)}`}>Clear yours</button>
+          )}
+          {row.layers.project !== undefined && (
+            <button type="button" aria-disabled={saving} onClick={() => clear("project")} title={`Project · ${shown(row.layers.project)}`}>Clear the project's</button>
+          )}
+          {notice && <span role="status" class="muted">{notice}</span>}
+        </div>
+        {row.key === "desktop.graphics" && (
+          <p id="graphics-hint" class="setting-help">
+            {active === "external" ? "WebView2 launch options control this window." :
+              active && active !== row.value ? "Close and reopen Quartermaster to apply this change." :
+              "Applies on desktop restart."}
+            {" "}Try System default if text or scrolling looks wrong.
+          </p>
         )}
-        {row.layers.project !== undefined && (
-          <>
-            {" "}
-            <button type="button" onClick={() => clear("project")} title={`The project's: ${shown(row.layers.project)}`}>
-              Clear the project's
-            </button>
-          </>
-        )}
+        {row.key === "models.auto" && <p class="setting-help">Approve models and matching evaluation IDs here. Turn on Auto from the model menu for each session.</p>}
+        {row.key === "contextPolicy" && <p class="setting-help">Full keeps the output limit. Balanced uses configured previews. Maximum adds local summaries and reversible masking by default.</p>}
         {problem && (
           <p class="error" role="alert">
             {problem}
@@ -338,7 +378,7 @@ function Prompts({ cwd }: { cwd: string }) {
       <h3>Prompt files</h3>
       <p class="facts">A built-in file is changed by copying it to your prompts folder or the project's and editing the copy.</p>
       {problem && <ErrorLine message={problem} />}
-      <table id="prompt-files">
+      <table id="prompt-files" class="settings-data">
         <thead>
           <tr>
             <th>File</th>
@@ -352,10 +392,10 @@ function Prompts({ cwd }: { cwd: string }) {
               <td>
                 <code>{file.name}</code>
               </td>
-              <td>
+              <td data-caption="Source">
                 <PromptSource source={file} />
               </td>
-              <td>
+              <td data-caption="Copy built-in file">
                 <button type="button" disabled={file.user.exists} title={file.user.path} onClick={() => copy(file.name, "user")}>
                   To yours
                 </button>{" "}
@@ -481,7 +521,7 @@ function Permissions({ cwd }: { cwd: string }) {
       {view.rules.length === 0 ? (
         <p role="status">No "always allow" rules.</p>
       ) : (
-        <table id="permission-rules">
+        <table id="permission-rules" class="settings-data">
           <thead>
             <tr>
               <th>Tool</th>
@@ -494,8 +534,8 @@ function Permissions({ cwd }: { cwd: string }) {
             {view.rules.map((rule: any) => (
               <tr class={rule.source === "project" ? "from-project" : undefined} data-tool={rule.tool}>
                 <td>{rule.tool}</td>
-                <td>{rule.prefix === undefined ? <span class="muted">any</span> : <code>{rule.prefix}</code>}</td>
-                <td>
+                <td data-caption="Commands starting with">{rule.prefix === undefined ? <span class="muted">any</span> : <code>{rule.prefix}</code>}</td>
+                <td data-caption="Source">
                   <Source layer={rule.source} />
                 </td>
                 <td>
@@ -534,7 +574,7 @@ function Network() {
       {entries.length === 0 ? (
         <p role="status">No calls logged yet.</p>
       ) : (
-        <table id="network-log">
+        <table id="network-log" class="settings-data">
           <thead>
             <tr>
               <th>When</th>
@@ -549,15 +589,15 @@ function Network() {
           <tbody>
             {entries.map((entry) => (
               <tr data-id={entry.id} class={entry.error ? "failed" : undefined}>
-                <td>{entry.time.slice(0, 19).replace("T", " ")}</td>
-                <td>{entry.provider}</td>
-                <td>{entry.feature}</td>
-                <td class="call">
+                <td data-caption="When">{entry.time.slice(0, 19).replace("T", " ")}</td>
+                <td data-caption="Provider">{entry.provider}</td>
+                <td data-caption="Purpose">{entry.feature}</td>
+                <td data-caption="Call" class="call">
                   {entry.method} {entry.url}
                 </td>
-                <td>{entry.error ? `${entry.status ?? ""} ${entry.error}`.trim() : entry.status}</td>
-                <td class="num">{entry.durationMs} ms</td>
-                <td class="num">{entry.bytes ?? ""}</td>
+                <td data-caption="Response">{entry.error ? `${entry.status ?? ""} ${entry.error}`.trim() : entry.status}</td>
+                <td data-caption="Time" class="num">{entry.durationMs} ms</td>
+                <td data-caption="Bytes" class="num">{entry.bytes ?? ""}</td>
               </tr>
             ))}
           </tbody>

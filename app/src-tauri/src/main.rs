@@ -13,6 +13,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod graphics;
+
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -66,12 +69,14 @@ fn show_failure(window: &WebviewWindow, detail: &str) {
 }
 
 fn main() {
+    #[cfg(windows)]
+    let graphics = graphics::Startup::prepare();
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         // The folder dialog. The page (the core's origin) may call only its `open`:
         // capabilities/folder-picker.json grants `dialog:allow-open` and nothing else.
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let refresh_handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Quartermaster")
@@ -92,12 +97,20 @@ fn main() {
                 })
                 .build()?;
 
+            #[cfg(windows)]
+            let selected = graphics.selected;
+            #[cfg(windows)]
+            drop(graphics);
+            #[cfg(not(windows))]
+            let selected = "system";
+
             // Raw output: stdout arrives in whatever pieces the pipe gives, and is
             // buffered here until the address line is whole.
             let (mut events, child) = app
                 .shell()
                 .sidecar("qm")?
                 .args(["serve"])
+                .env("QM_WINDOW_GRAPHICS", selected)
                 .env("QM_APP_PID", std::process::id().to_string())
                 .set_raw_out(true)
                 .spawn()?;

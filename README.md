@@ -199,6 +199,14 @@ To compare pixels, add `"baseline": "saved.png"` to the check and put the review
 
 Configuring origins or a visual check enables the browser tool in new sessions. With visual checks alone, the default origins are HTTP localhost and 127.0.0.1 on any port. Prefer an explicit origin. Edge runs with a separate profile. Page text and console output can reach your selected model, and screenshots are kept locally with the session. Use test accounts and sample data.
 
+### Desktop graphics and settings
+
+Open **Settings → General** and search for a setting by name. A search keeps unsaved values in the other rows until you leave the section. The source beside each value tells you whether the project overrides your file.
+
+**Smooth streaming** is the Windows default. It asks the app's WebView2 window to use the GPU renderer without Skia Graphite. On the tested machine this reduced the first-reply typing stall while keeping GPU rasterisation and compositing. If you see text or scrolling problems, find **desktop.graphics**, choose **System default**, press **Set**, then close and reopen the app. Finish running work and save drafts before closing. You can also launch `quartermaster.exe --system-graphics` for one run.
+
+Only your user file can set `"desktop": { "graphics": "system" }` or `"smooth"`. A launch with existing WebView2 GPU or disabled-feature switches leaves them in control. The browser tool and ordinary browser tabs keep their own rendering settings.
+
 ### Choosing a model automatically
 
 Manual selection is the default. To try Auto, put approved models and matching evaluation IDs in your **user** `config.json`. Replace the sample IDs with completed runs from your own `evals/runs` folder. Project settings cannot approve these models.

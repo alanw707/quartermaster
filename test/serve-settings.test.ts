@@ -310,3 +310,17 @@ test("with extensions, skills, memory and MCP, the preview still equals the firs
   expect(JSON.stringify(start.tools)).toBe(JSON.stringify(preview.tools));
   expect(start.projectFiles).toEqual(expect.arrayContaining(preview.projectFiles));
 }, 30_000);
+
+test("graphics accepts only two user choices and ignores project overrides", async () => {
+  write(projectConfig(), JSON.stringify({ desktop: { graphics: "system" } }));
+  core = await serve(box);
+  const body = { key: "desktop.graphics", cwd: box.work, value: "system" };
+  const view = await core.json("/api/config" + q(box.work));
+  expect(setting(view, body.key)).toMatchObject({ value: "smooth", source: "default" });
+  expect(view.windowGraphics).toBeUndefined();
+  expect((await send("/api/config", "POST", { ...body, layer: "project" })).status).toBe(400);
+  expect((await send("/api/config", "POST", { ...body, layer: "user", value: "--custom-switch" })).status).toBe(400);
+  expect(existsSync(userConfig())).toBe(false);
+  expect((await send("/api/config", "POST", { ...body, layer: "user" })).status).toBe(200);
+  expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ desktop: { graphics: "system" } });
+});
