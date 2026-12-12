@@ -333,7 +333,7 @@ Use an isolated browser against approved local apps. Attach screenshots, interac
 
 ## Milestone sixteen: A fluid desktop experience
 
-**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. On the extracted `33f7a2e` build, five isolated runs opened the 2,000-entry session in 582, 506, 511, 516 and 383 ms. Each run’s slowest scroll frame measured 7 ms. Worst keypress-to-paint times were 12, 12, 13, 11 and 13 ms. All 25 checks passed. The earlier build missed budgets under load. Cold graphics stalls remain visible in a separate heavy fixture. Assistive technology, physical touch and the developer's real-use walkthrough remain open.
+**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. On the extracted `8f31219` build, five isolated runs opened the 2,000-entry session in 449, 380, 523, 465 and 480 ms. Each run’s slowest scroll frame measured 7 ms. Worst keypress-to-paint times were 13, 12, 13, 13 and 11 ms. All 25 checks passed. The earlier build missed budgets under load. Cold graphics stalls remain visible in a separate heavy fixture. Assistive technology, physical touch and the developer's real-use walkthrough remain open.
 
 Critique the entire app, not just the Exchange. Keep what works. Use Claude Desktop and Codex as references for perceived responsiveness, visual rhythm and streaming, not as evidence of how they render. Carry forward six's reading position and long-session budget, nine's performance baselines and fifteen's visual checks. Record the reported uneven streaming as a symptom; establish its cause before choosing a fix.
 
