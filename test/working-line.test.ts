@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { contextWarns, contextWords, tokenWords, turnTokens } from "../ui/state/working-line.ts";
+import { contextWarns, contextWords, costOfText, tokenWords, turnTokens, usageWords } from "../ui/state/working-line.ts";
 
 /** Milestone six, spec section 6: the Working Line's figures from usage_progress plus a local count. */
 
@@ -19,4 +19,14 @@ test("the context is a percentage of the limit, or tokens with no limit known; i
   expect(contextWarns({ tokens: 159_000, limit: 200_000 })).toBe(false);
   expect(contextWarns({ tokens: 160_000, limit: 200_000 })).toBe(true);
   expect(contextWarns({ tokens: 900_000, limit: null })).toBe(false);
+});
+
+test("a turn's usage reads as one quiet line: its tokens and its cost in short", () => {
+  const tokens = { input: 17_900, output: 540, cacheRead: 0, cacheWrite: 0 };
+  expect(usageWords(tokens, costOfText("$0.061800 (anthropic, USD)"))).toBe("18.4k tokens · $0.062");
+  expect(usageWords(tokens, costOfText("1.500000 (copilot, credits, notional)"))).toBe("18.4k tokens · 1.5 credits (notional)");
+  // No price known: the tokens alone.
+  expect(costOfText("price unknown for some-model (anthropic)")).toBeUndefined();
+  expect(costOfText("none (no response)")).toBeUndefined();
+  expect(usageWords(tokens)).toBe("18.4k tokens");
 });

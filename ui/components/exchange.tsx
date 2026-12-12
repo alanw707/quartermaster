@@ -4,6 +4,7 @@ import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row } from "./turns.tsx";
+import { costOfText, usageWords } from "../state/working-line.ts";
 
 /**
  * The results to show inside their call's card, by tool call id: every
@@ -59,10 +60,16 @@ export function itemRow(item: any, key: string | number, node: preact.ComponentC
     ...(item?.kind === "thinking" ? { thought: true } : {}),
     // Shown in its card, or saying nothing its card does not: it renders nothing (milestone six's Explored runs pass over it).
     ...(item?.kind === "tool_result" && !item.changedBy ? { silent: true } : {}),
-    ...(item?.kind === "permission" && item.how === "read_only" ? { silent: true } : {}),
+    ...(item?.kind === "permission" && quietDecision(item.how) ? { silent: true } : {}),
     ...(time !== undefined && !Number.isNaN(time) ? { time } : {}),
   };
 }
+
+/**
+ * A permission decision that says nothing worth a row: a read-only tool's (ticket 04), and yolo's,
+ * which the session's head says once, loudly, for every call (critique live#10).
+ */
+export const quietDecision = (how: string | undefined) => how === "read_only" || how === "yolo";
 
 /** A tool call's row facts: the tool it shows and what it worked on. */
 export function callRow(call: { name: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
@@ -100,14 +107,13 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     case "tool_call":
       return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} />;
     case "permission":
-      // A read-only tool's decision (ticket 04) says nothing its card does not.
-      if (item.how === "read_only") return null;
+      if (quietDecision(item.how)) return null;
       return (
         <div class={`item meta${item.how === "extension" ? " blocked" : ""}`}>
           {/* Blocked by an extension's `tool_call` handler (ticket 03), with the reason the model was given. */}
           {item.how === "extension"
             ? `${item.inner ?? item.name}: blocked by the extension ${item.by}: ${item.reason ?? "no reason given"}`
-            : `${item.inner ?? item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
+            : `${item.inner ?? item.name}: ${item.decision} (by ${item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}
@@ -128,9 +134,10 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     case "turn_usage": {
       const t = item.tokens;
       return (
-        <div class="item meta">
-          {`turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`}
-        </div>
+        <UsageRow
+          words={usageWords(t, costOfText(item.costText))}
+          full={`turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`}
+        />
       );
     }
     case "dialog":
@@ -154,6 +161,19 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
   }
+}
+
+/**
+ * A turn's usage among its work (critique live#10): one quiet line, "18.4k tokens · $0.062",
+ * that opens to the full account the record or the core gave.
+ */
+export function UsageRow({ words, full }: { words: string; full: string }) {
+  return (
+    <details class="item meta usage">
+      <summary>{words}</summary>
+      <pre>{full}</pre>
+    </details>
+  );
 }
 
 /**

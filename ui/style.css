@@ -201,13 +201,17 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
  * the head (one line), the Exchange (`#live`, all the height left) and the footer (the Working
  * Line, the composer); the view itself stops scrolling. Each row keeps the chat's centred column.
  */
+/* Dimmer than muted and still AA on the page (4.7:1 light, 5.2:1 dark): the live view's quiet text (live#2). */
+:root { --faint: light-dark(#6e747d, #848a93); }
 #view:has(> .live-layout) { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
 #view:has(> .live-layout)::after { display: none; }
 .live-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .live-layout > :is(.session-head, .live-foot) { flex: none; padding-inline: var(--s-5); }
 .session-head > *, .live-foot > * { max-width: var(--column); }
-.session-head { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
-.session-head .head-line { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); margin-inline: auto; }
+.session-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--column)) minmax(max-content, 1fr); align-items: center; column-gap: var(--s-4); padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
+/* The head line in the Exchange's column (live#4); Hand off and End session in the gutter to its right. */
+.session-head .head-line { grid-column: 2; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); }
+.session-head .session-actions { grid-column: 3; justify-self: end; }
 .session-head h2 { flex: none; font-size: var(--text-md); margin: 0; letter-spacing: -0.01em; }
 /* The facts: one line, cut short with the rest on hover. */
 .session-head .facts { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--muted); }
@@ -223,12 +227,27 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .session-actions button { background: none; border-color: transparent; color: var(--muted); padding: var(--s-1) var(--s-2); }
 .session-actions button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
 .session-actions button.danger:hover:not(:disabled) { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
+/* End session, asked in place (live#7): the question and its Yes in the danger colour. */
+.end-confirm { display: inline-flex; align-items: baseline; gap: var(--s-1); font-size: var(--text-sm); color: var(--bad); }
+.session-actions .end-confirm button.danger { color: var(--bad); }
 /* The Exchange: it scrolls, and only the developer moves it (no scroll anchoring either). */
 .exchange-pane { flex: 1; min-height: 0; position: relative; display: flex; }
 #live { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
 .exchange-content { display: flex; flex-direction: column; gap: var(--s-3); max-width: var(--column); margin-inline: auto; }
-.jump-latest { position: absolute; bottom: var(--s-3); left: 50%; transform: translateX(-50%); border-radius: 999px; padding: var(--s-1) var(--s-4); font-size: var(--text-sm); background: var(--bg-raised); border: 1px solid var(--raised-line); box-shadow: var(--shadow-raised); }
-.live-foot { max-height: 60%; overflow-y: auto; }
+/* More below than shows: a short fade at the Exchange's foot, so it does not end flat mid-line (live#12). */
+.exchange-pane.more-below::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--s-5); background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
+/* Jump to latest sits in the footer's first line, never over the Exchange's text (live#3). */
+/* Its height within the line's, so showing it never moves the footer or resizes the Exchange. */
+.foot-line .jump-latest { flex: none; margin: 0 0 0 auto; border-radius: 999px; padding: 0 var(--s-3); font-size: var(--text-xs); line-height: 1.4; background: var(--bg-raised); border: 1px solid var(--raised-line); }
+.foot-line .jump-latest + .foot-hint { margin-left: 0; }
+/*
+ * The footer never takes more than 60% of the view, but it does not clip either: the model menu opens
+ * upward out of it (live#1). Only the Handoff panel, the one part that can be long, scrolls in it.
+ */
+.live-foot { max-height: 60%; display: flex; flex-direction: column; }
+/* A flex column would shrink each part to its content with auto margins: each takes the whole column. */
+.live-foot > * { flex: none; width: 100%; box-sizing: border-box; }
+.live-foot > #handoff { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .live-foot > * { margin-inline: auto; }
 .working-line { padding-top: var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* The past session's exchange, and the live log, read as one conversation. */
@@ -480,8 +499,6 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .composer-row .buttons { display: flex; gap: var(--s-1); flex: none; }
 .composer-row .buttons button:not([type="submit"]) { background: none; border-color: transparent; color: var(--muted); }
 .composer-row .buttons button:not([type="submit"]):hover:not(:disabled) { background: var(--surface); color: var(--text); }
-/* Interrupt waits, faint, until a turn runs. */
-.composer-row .buttons button:disabled { background: none; border-color: transparent; opacity: 0.45; }
 .composer-row button[type="submit"] { border-radius: 999px; padding-inline: var(--s-4); }
 #completions { list-style: none; margin: var(--s-1) 0 0; padding: var(--s-1) 0; max-width: 60rem; max-height: 14rem; overflow-y: auto; border: 1px solid var(--raised-line); border-radius: var(--radius); background: var(--bg-raised); box-shadow: var(--shadow-raised); }
 #completions li { padding: 0.125rem var(--s-2); cursor: pointer; font-family: var(--font-mono); font-size: var(--text-sm); }
@@ -588,13 +605,13 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 @media (prefers-reduced-motion: reduce) { details.worked > summary::after { transition: none; } }
 
 /* The composer's model controls (ADR-0018): the model button and its menu of models, the thinking level and
-   the context window as segmented controls, and the context meter. Quiet until hovered; the picked segment is raised. */
+   the context window as segmented controls. Quiet until hovered; the picked segment is raised. */
 .model-menu { position: relative; flex: none; }
 .model-button { background: none; border: 0; border-radius: 999px; padding: var(--s-1) var(--s-3); font-size: var(--text-sm); font-weight: 600; color: inherit; white-space: nowrap; }
 .model-button .caret { color: var(--muted); font-weight: normal; }
 .model-button:hover:not(:disabled) { background: var(--surface); }
 .model-button:disabled { background: none; color: var(--muted); font-weight: 500; }
-.model-popover { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; z-index: 20; min-width: 20rem; max-height: 22rem; overflow-y: auto; padding: var(--s-1); border: 1px solid var(--raised-line); border-radius: 12px; background: var(--bg-raised); box-shadow: var(--shadow-raised); font-size: var(--text-sm); }
+.model-popover { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; z-index: 20; min-width: 20rem; max-height: min(22rem, 50vh); overflow-y: auto; padding: var(--s-1); border: 1px solid var(--raised-line); border-radius: 12px; background: var(--bg-raised); box-shadow: var(--shadow-raised); font-size: var(--text-sm); }
 .model-group + .model-group { border-top: 1px solid var(--line); margin-top: var(--s-1); padding-top: var(--s-1); }
 .model-group-name { color: var(--muted); font-size: var(--text-xs); padding: var(--s-2) var(--s-3) var(--s-1); }
 .model-item { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: 8px; cursor: pointer; }
@@ -613,13 +630,6 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .segment:hover span { color: var(--text); }
 .segment input:checked + span { background: light-dark(var(--bg-raised), var(--surface-active)); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px light-dark(#0002, #0008), inset 0 0 0 1px var(--raised-line); }
 .segment input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
-.context-meter { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; background: none; border: 0; border-radius: 999px; padding: var(--s-1) var(--s-2); font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-.context-meter:hover:not(:disabled) { background: var(--surface); color: var(--text); }
-.context-meter .ring { --tone: var(--accent); width: 0.875rem; height: 0.875rem; border-radius: 50%; background: conic-gradient(var(--tone) calc(var(--share) * 1turn), var(--surface-active) 0); mask: radial-gradient(circle, transparent 45%, #000 48%); }
-.context-meter.high .ring { --tone: var(--warn); }
-.context-meter.full .ring { --tone: var(--bad); }
-.context-meter.high, .context-meter.full { color: var(--warn); }
-.context-meter.full { color: var(--bad); }
 .item.model-changed { color: var(--muted); font-size: var(--text-xs); }
 
 /* The start form's choices (thinking level, context window): radio buttons drawn as one segmented control. */
@@ -635,18 +645,21 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .pill input:checked + span { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .pill input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
 .field.choice .hint { grid-column: 2 / -1; color: var(--muted); font-size: var(--text-sm); }
-.card.dim, .explored.dim { opacity: 0.6; }
+/* Dimmed by a colour, not opacity, so it still reads at 4.5:1 (live#2): a search that found nothing. */
+.card.dim, .explored.dim { color: var(--faint); }
 /* The footer's first line: the Working Line, and the key that shows every card's details. */
 .foot-line { display: flex; align-items: baseline; gap: var(--s-3); min-height: 1.5rem; }
 .foot-line .working-line { flex: 1; min-width: 0; }
 .foot-hint { margin-left: auto; padding-top: var(--s-2); color: var(--muted); font-size: var(--text-xs); }
-.foot-hint kbd { font-size: 0.6875rem; }
+/* The 12px floor, and the UI font: in Cascadia Mono at this size the O of Ctrl+O read as a zero (live#9). */
+.foot-hint kbd { font-size: var(--text-xs); font-family: var(--font-ui); }
 /* The Working Line's context figure: a short bar and the share, warning from 80%; it opens Usage in the drawer. */
-.working-line.last { opacity: 0.75; }
-.context-figure { display: inline-flex; align-items: center; gap: var(--s-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.working-line.last { color: var(--faint); }
+.context-figure { display: inline-flex; align-items: baseline; gap: var(--s-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .context-figure:hover { color: var(--text); }
-.context-figure .bar { width: 2.5rem; height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor calc(var(--share) * 100%), color-mix(in srgb, currentColor 25%, transparent) 0); }
-.context-figure.warn { color: var(--bad); }
+.context-figure .bar { align-self: center; width: 2.5rem; height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor calc(var(--share) * 100%), color-mix(in srgb, currentColor 25%, transparent) 0); }
+/* One warning colour for the context, from 80% (live#5). */
+.context-figure.warn { color: var(--warn); }
 
 /*
  * A past session (critique past-session#1, #5–#7): one centred column, as the live view's, so the
@@ -709,3 +722,9 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .rules-checked { color: var(--muted); font-size: var(--text-sm); }
 .rules-checked p { margin: var(--s-3) 0 var(--s-1); }
 .rules-checked ul { margin: 0; padding-left: 1.2em; }
+
+/* Live view (critique live#10): a turn's usage among its work is one quiet line; its full account opens under it. */
+.item.meta.usage > summary { width: fit-content; cursor: pointer; list-style: none; font-variant-numeric: tabular-nums; }
+.item.meta.usage > summary::-webkit-details-marker { display: none; }
+.item.meta.usage > summary:hover { color: var(--text); }
+.item.meta.usage > pre { margin: var(--s-1) 0 0; white-space: pre-wrap; }

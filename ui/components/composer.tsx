@@ -21,7 +21,6 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
-import { ContextMeter } from "./context-meter.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
@@ -248,7 +247,6 @@ export function Composer({ session }: { session: LiveSession }) {
             <ThinkingControl session={session} />
             <ContextControl session={session} />
           </span>
-          <ContextMeter session={session} />
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">
             {asking ? (
@@ -266,9 +264,12 @@ export function Composer({ session }: { session: LiveSession }) {
             )}
           </span>
           <span class="buttons">
-            <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-              Interrupt
-            </button>
+            {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
+            {busy && (
+              <button type="button" onClick={() => void session.interrupt()}>
+                Interrupt
+              </button>
+            )}
             {busy && (
               <button type="button" onClick={() => void session.submit(true)}>
                 Follow up

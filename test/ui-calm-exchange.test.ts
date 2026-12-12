@@ -108,12 +108,24 @@ test("reads and a search fold into one Explored row; a search with no matches is
   await write.locator("summary").click();
   await write.locator(".diff, pre").first().waitFor();
   expect(await failed.locator("details").getAttribute("open")).toBeNull();
+
+  // No log lines between the cards (critique live#10): yolo's decisions are the head's to say, and the
+  // turn's usage is one quiet line, its full account folded under it.
+  expect(await live.textContent()).not.toContain("(by yolo)");
+  const usage = live.locator("details.item.usage");
+  expect(await usage.count()).toBe(1);
+  expect(await usage.locator("summary").textContent()).toMatch(/^[\d.]+k? tokens · \$[\d.]+$/);
+  expect(await usage.getAttribute("open")).toBeNull();
+  expect(await usage.locator("pre").textContent()).toContain("turn 1 cost: $");
 }, 30_000);
 
 test("Ctrl+O shows every card's details and hides them again, from the composer too; a click still opens one", async () => {
   await Bun.write(`${box.work}/a.txt`, "alpha\n");
   await Bun.write(`${box.work}/b.txt`, "beta\n");
   const id = await open();
+  // No card yet: nothing for Ctrl+O to open, so no hint.
+  await page.getByLabel("Message").waitFor();
+  expect(await page.locator(".foot-hint").count()).toBe(0);
   scriptTheWork();
   expect((await post(`/api/sessions/${id}/messages`, { text: "look around" })).status).toBe(202);
   const live = page.locator("#live");
@@ -158,6 +170,8 @@ test("the Working Line in the footer counts the turn's tokens and the context as
   await page.locator("#live").getByText("and more.").waitFor();
   // After the turn: the turn's own figures, as the last turn's.
   await line.getByText(/^Last turn \d+s · 71\.1k tokens · context 20%$/).waitFor();
+  // The footer's one context figure: no second meter in the composer (critique live#5).
+  expect(await page.locator(".live-foot .context-figure").count()).toBe(1);
 }, 30_000);
 
 test("a table streamed a piece at a time never shows its pipes as text, and the finished reply is a table", async () => {
@@ -206,3 +220,34 @@ test("queued chips sit in the composer's column, no wider than it, and show thei
   expect(await chip.locator(".chip-text").getAttribute("title")).toBe(long);
   fake.release();
 });
+
+test("the model menu opens over the Exchange, whole: the footer does not clip it", async () => {
+  await open();
+  await page.locator(".model-button").click();
+  const menu = page.getByRole("menu", { name: "Model" });
+  await menu.getByRole("menuitemradio").nth(2).waitFor();
+  // Every model shown within the menu's own scroll box is the one the page draws at its place: nothing covers or cuts it.
+  const hidden = await page.evaluate(`(() => {
+    const menu = document.getElementById("model-menu");
+    const box = menu.getBoundingClientRect();
+    const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
+    return items.flatMap((item) => {
+      const r = item.getBoundingClientRect();
+      if (r.bottom > box.bottom || r.top < box.top) return [];
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return item.contains(at) ? [] : [item.textContent];
+    });
+  })()`);
+  expect(hidden).toEqual([]);
+  // More than a row and a half of it shows.
+  expect((await menu.boundingBox())!.height).toBeGreaterThan(150);
+}, 30_000);
+
+test("the head line, the Exchange and the footer share one column", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open();
+  const left = (selector: string) => page.locator(selector).first().evaluate((element: any) => element.getBoundingClientRect().left as number);
+  const exchange = await left(".exchange-content");
+  // Within a scrollbar's half-width: the Exchange's column is centred in the scroll box, beside its scrollbar.
+  for (const selector of [".session-head h2", ".foot-line", ".composer-box"]) expect(Math.abs((await left(selector)) - exchange)).toBeLessThan(10);
+}, 30_000);

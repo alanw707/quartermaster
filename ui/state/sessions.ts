@@ -15,7 +15,7 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
-import { messageOf, shownCall } from "../format.ts";
+import { messageOf, shownCall, type Money } from "../format.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
@@ -23,7 +23,7 @@ import type { Prompt } from "../components/permission-prompt.tsx";
 import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
-import type { TurnProgress } from "./working-line.ts";
+import type { TurnProgress, TurnTokens } from "./working-line.ts";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -36,7 +36,7 @@ export type LiveEntry =
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
   | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
-  | { kind: "line"; cls: string; text: string }
+  | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money } }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
   | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
@@ -320,10 +320,10 @@ export class LiveSession {
         }
         return this.add({ kind: "exchange", item: { ...event, kind: "tool_result", ...(event.inner ? { name: event.inner } : {}) } });
       case "permission_decided":
-        // A read-only tool's decision (ticket 04) says nothing the card does not.
-        if (event.how === "read_only") return;
+        // A read-only tool's decision (ticket 04) says nothing the card does not; yolo's, nothing the head does not (live#10).
+        if (event.how === "read_only" || event.how === "yolo") return;
         // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
+        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.by})`);
       case "retry":
         return this.line("meta", cliLine(event));
       case "usage_progress":
@@ -332,7 +332,7 @@ export class LiveSession {
       case "turn_usage":
         // The turn's own account wins over what was counted as it ran.
         this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
-        return this.line("meta usage", cliLine(event));
+        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : {}) } });
       case "warning":
         return this.line("warning", cliLine(event));
       case "interrupted":

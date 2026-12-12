@@ -189,6 +189,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
 
   // Ended again in its tab, it offers Continue there, and continues in the same tab.
   await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // The live line, not the first ending's, which the history shows above it.
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.locator(".item.meta pre", { hasText: "session ended (user_exit)" }).waitFor();
@@ -400,12 +401,14 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   const menu = page.getByRole("menu", { name: "Model" });
   const focused = () => page.evaluate("document.activeElement?.querySelector('.label')?.textContent ?? document.activeElement?.className");
   const names = async () => menu.getByRole("group", { name: "Anthropic" }).locator(".label").allTextContents();
+  const ids = async () => menu.getByRole("group", { name: "Anthropic" }).getByRole("menuitemradio").evaluateAll((items) => items.map((item) => (item as any).dataset.model as string));
 
   // The arrow keys open it from the button, with the session's own model in focus.
   await button.focus();
   await page.keyboard.press("ArrowDown");
   const current = await menu.getByRole("group", { name: "Anthropic" }).getByRole("menuitemradio", { checked: true }).locator(".label").textContent();
   const models = await names();
+  const modelIds = await ids();
   // The focus moves to it once the models are listed.
   await page.waitForFunction("document.activeElement?.closest('.model-group') !== null");
   expect(await focused()).toBe(current);
@@ -429,7 +432,7 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   expect(await focused()).toBe("model-button");
   expect(box.records()[0]!.some((event) => event.type === "model_changed")).toBe(false);
 
-  // Enter picks the model in focus: the session switches, and the button says so.
+  // Enter picks the model in focus: the session switches, and the button says so, by its id as the head and the tab do.
   await page.keyboard.press("ArrowUp");
   await menu.waitFor();
   await page.keyboard.press("Home");
@@ -438,7 +441,7 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   const target = 0;
   await page.keyboard.press("Enter");
   await menu.waitFor({ state: "detached" });
-  await button.filter({ hasText: models[target]! }).waitFor();
+  await button.filter({ hasText: modelIds[target]! }).waitFor();
   expect(box.records()[0]!.filter((event) => event.type === "model_changed")).toHaveLength(1);
   expect(await focused()).toBe("model-button");
 
@@ -448,7 +451,7 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Space");
   await menu.waitFor({ state: "detached" });
-  await button.filter({ hasText: models[1]! }).waitFor();
+  await button.filter({ hasText: modelIds[1]! }).waitFor();
   expect(box.records()[0]!.filter((event) => event.type === "model_changed")).toHaveLength(2);
   await page.keyboard.press("ArrowDown");
   await menu.waitFor();
@@ -479,7 +482,7 @@ test("only the panes scroll: the page stays put with a long conversation scrolle
   expect(await page.evaluate("window.scrollY")).toBe(0);
 });
 
-test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, a context meter after a request; none switch while a turn runs", async () => {
+test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, the footer's one context figure after a request; none switch while a turn runs", async () => {
   fake.script({ chunks: ["Hello."], usage: { input: 1200, output: 20, cacheRead: 3000 } }, { chunks: ["Still going", " on."], holdLast: true });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   const id = await startByApi();
@@ -490,9 +493,9 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   // The model button names the model alone; the level is its own control, the session's level checked.
   const thinking = page.getByRole("radiogroup", { name: "Thinking level" });
   expect(await page.locator(".model-button").textContent()).not.toContain("·");
-  // One context window: nothing to choose, so no control. No request yet: no meter.
+  // One context window: nothing to choose, so no control. No request yet: no context figure.
   expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
-  expect(await page.locator(".context-meter").count()).toBe(0);
+  expect(await page.locator(".context-figure").count()).toBe(0);
 
   // A click picks a level: the session switches from the next message, and the control says so.
   await thinking.getByRole("radio", { name: "High" }).check();
@@ -515,11 +518,14 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   expect(await thinking.count()).toBe(0);
   fake.release();
   await thinking.waitFor();
-  const meter = page.locator(".context-meter");
-  await meter.waitFor();
-  expect(await meter.getAttribute("aria-label")).toMatch(/^Context used: [\d.]+[kM]? \/ 200k, \d+%$/);
+  // The context once in the footer (critique live#5): the Working Line's figure, not a second meter in the composer.
+  const figure = page.locator(".live-foot .context-figure");
+  await figure.waitFor();
+  expect(await figure.count()).toBe(1);
+  expect(await figure.textContent()).toMatch(/^context \d+%$/);
+  expect(await figure.getAttribute("title")).toMatch(/ of 200,000\. Opens Usage\.$/);
   // A click opens the drawer on Usage, where the turns and their parts are.
-  await meter.click();
+  await figure.click();
   await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
 }, 60_000);
 
@@ -572,6 +578,7 @@ test("a session's header shows its project files and its permission level; yolo 
 
   // The past view of the ended session says the same; an "ask" session says its level plainly, and a folder with no project files lists none.
   await page.getByRole("button", { name: "End session", exact: true }).click();
+  await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.getByText("session ended").first().waitFor();
   const yolo = basename(box.recordFiles().at(-1)!, ".jsonl");

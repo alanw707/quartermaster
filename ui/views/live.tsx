@@ -4,12 +4,13 @@
  * a message, interrupt the running turn, hand off or end the session.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
-import { callRow, ExchangeItem, itemRow, resultsInCards, Who } from "../components/exchange.tsx";
+import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, groupTurns, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -17,7 +18,8 @@ import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-car
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
-import { contextShare, contextWarns, contextWords, tokenWords } from "../state/working-line.ts";
+import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
+import { useLastContext } from "../components/context-meter.tsx";
 
 /**
  * The tab of session `id`: the session is opened (its tab added) the first
@@ -49,16 +51,22 @@ export function Live({ session }: { session: LiveSession }) {
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
   const dialog = session.dialogs.value[0];
   useDetailsKey();
+  /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). A signal, so only the button redraws. */
+  const jump = useSignal<(() => void) | undefined>(undefined);
   return (
     <div class="live-layout">
       <SessionHead session={session} ended={ended} />
-      <Log session={session} />
+      <Log session={session} jump={jump} />
       <div class="live-foot">
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
-          <span class="foot-hint">
-            <kbd>Ctrl</kbd>+<kbd>O</kbd> details
-          </span>
+          <JumpLatest jump={jump} busy={session.busy.value} />
+          {/* Only once there is a card to open. */}
+          {hasCards(session.entries.value) && (
+            <span class="foot-hint">
+              <kbd>Ctrl</kbd>+<kbd>O</kbd> details
+            </span>
+          )}
         </div>
         {session.running && <Composer session={session} />}
         {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
@@ -71,6 +79,20 @@ export function Live({ session }: { session: LiveSession }) {
   );
 }
 
+/** Jump to latest, in the footer: not over the Exchange, where it covered the text under it (critique live#3). */
+function JumpLatest({ jump, busy }: { jump: Signal<(() => void) | undefined>; busy: boolean }) {
+  const go = jump.value;
+  if (!go) return null;
+  return (
+    <button type="button" class="jump-latest" onClick={go}>
+      {busy ? "Jump to latest · running" : "Jump to latest"}
+    </button>
+  );
+}
+
+/** Whether the Exchange holds a tool card (live or recorded): what Ctrl+O opens. */
+const hasCards = (entries: readonly LiveEntry[]) => entries.some((entry) => entry.kind === "tool" || (entry.kind === "exchange" && entry.item?.kind === "tool_call"));
+
 /** A folder cut from the left when long, so its last parts, the ones that tell it apart, stay. */
 export function shortFolder(path: string, max = 40): string {
   return path.length <= max ? path : `…${path.slice(path.length - max + 1)}`;
@@ -79,7 +101,7 @@ export function shortFolder(path: string, max = 40): string {
 /**
  * The session's head, one line: `Session <id> · <model> · <folder>`, with Hand off and End
  * session at its right. The start's facts (project files, permission level, extensions) are
- * behind Details; yolo stays said on the line, as it must be said loudly.
+ * behind Session details; yolo stays said on the line, as it must be said loudly.
  */
 function SessionHead({ session, ended }: { session: LiveSession; ended: string | undefined }) {
   const s = session.session;
@@ -99,7 +121,8 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
         {yolo && <span class="yolo-badge">yolo</span>}
         {session.start && (
           <details class="head-details">
-            <summary>Details</summary>
+            {/* Not "Details": the tab bar's Details opens the drawer, a different thing. */}
+            <summary>Session details</summary>
             <div class="head-details-body">
               <p class="start-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}</p>
               <StartFacts start={session.start} />
@@ -118,12 +141,54 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
           >
             Hand off
           </button>
-          <button type="button" class="danger" onClick={() => void session.end()}>
-            End session
-          </button>
+          <EndSession session={session} />
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * End session, asked in place: the first press turns it into "End session? Yes No" (no browser
+ * confirm: the app runs in a webview), as the sidebar's Delete does. The focus follows the control.
+ */
+function EndSession({ session }: { session: LiveSession }) {
+  const [asking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const yes = useRef<HTMLButtonElement>(null);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (pressed.current) (asking ? yes : button).current?.focus();
+  }, [asking]);
+  const ask = (now: boolean) => {
+    pressed.current = true;
+    setAsking(now);
+  };
+  if (!asking) {
+    return (
+      <button ref={button} type="button" class="danger" onClick={() => ask(true)}>
+        End session
+      </button>
+    );
+  }
+  return (
+    <span class="end-confirm" role="group" aria-label="End session?" onKeyDown={(event) => event.key === "Escape" && ask(false)}>
+      End session?
+      <button
+        ref={yes}
+        type="button"
+        class="danger"
+        onClick={() => {
+          setAsking(false);
+          void session.end();
+        }}
+      >
+        Yes
+      </button>
+      <button type="button" onClick={() => ask(false)}>
+        No
+      </button>
+    </span>
   );
 }
 
@@ -161,13 +226,31 @@ const lastTurn = (content: HTMLElement) => content.querySelector<HTMLElement>(":
  * exceptions made once each: a message sent from this page goes to the top; a session
  * opened shows its end; Jump to latest goes to the end. Output arriving never moves it.
  */
-function Log({ session }: { session: LiveSession }) {
+function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void) | undefined> }) {
   const entries = session.entries.value;
   const busy = session.busy.value;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
-  const [below, setBelow] = useState(false);
+  const pane = useRef<HTMLDivElement>(null);
+  /**
+   * Whether there is more below than shows: the Exchange's foot fades (live#12) and Jump to latest is
+   * offered in the footer. Set on the element and the signal, not as state: the Exchange is not redrawn for it.
+   */
+  const below = useRef(false);
+  const setBelow = (now: boolean) => {
+    if (below.current === now) return;
+    below.current = now;
+    pane.current?.classList.toggle("more-below", now);
+    jump.value = now ? toEnd : undefined;
+  };
+  // Jump to latest: the end, once, smoothly.
+  const toEnd = () => {
+    const element = scroller.current;
+    const inner = content.current;
+    if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
+  };
+  useEffect(() => () => void (jump.value = undefined), []);
   /** When the page last scrolled the Exchange itself: scroll events until then are not the developer's. */
   const ours = useRef(0);
 
@@ -287,26 +370,13 @@ function Log({ session }: { session: LiveSession }) {
   }, [lastFinished]);
 
   return (
-    <div class="exchange-pane">
+    <div class="exchange-pane" ref={pane}>
       <div id="live" ref={scroller}>
         <div class="exchange-content" ref={content}>
           <Turns rows={rows} running={busy} />
         </div>
         <div class="exchange-spacer" ref={spacer} aria-hidden="true" />
       </div>
-      {below && (
-        <button
-          type="button"
-          class="jump-latest"
-          onClick={() => {
-            const element = scroller.current;
-            const inner = content.current;
-            if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
-          }}
-        >
-          {busy ? "Jump to latest · running" : "Jump to latest"}
-        </button>
-      )}
     </div>
   );
 }
@@ -341,6 +411,8 @@ function callsOf(session: LiveSession) {
  * The Working Line (milestone six), in the footer: while a turn runs, how long it has run, what it
  * waits on, its tokens so far and how full the context is (`Working 3m 12s · running shell for 42s ·
  * 18.4k tokens · context 41%`); after it, the same for the last turn, dimmed. The context opens Usage.
+ * It is the footer's one context figure (critique live#5): a session opened after its last turn,
+ * with no turn's figures on this page, shows the context alone, from the session's report.
  */
 function WorkingLine({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
@@ -354,25 +426,37 @@ function WorkingLine({ session }: { session: LiveSession }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy]);
-  if (!busy && (lastMs === undefined || !progress)) return null;
+  const reported = useLastContext(session);
+  // With no turn running, against the window the next message goes with (a switch applies from it).
+  const limit = session.modelChoice.value?.contextLimit?.tokens;
+  const context: Context | undefined = busy ? progress?.context : progress?.context ? { ...progress.context, ...(limit ? { limit } : {}) } : reported;
+  const contextButton = (words: string) =>
+    context && (
+      <button
+        type="button"
+        class={`context-figure${contextWarns(context) ? " warn" : ""}`}
+        title={`Context: ${context.tokens.toLocaleString()} tokens${context.limit ? ` of ${context.limit.toLocaleString()}` : ""}. Opens Usage.`}
+        onClick={() => {
+          drawerTab.value = "usage";
+          drawerOpen.value = true;
+        }}
+      >
+        {contextShare(context) !== null && <span class="bar" style={{ "--share": contextShare(context) }} aria-hidden="true" />}
+        {words}
+      </button>
+    );
+  if (!busy && (lastMs === undefined || !progress)) {
+    if (!context) return null;
+    const words = contextWords(context);
+    return <div class="working-line last">{contextButton(words.charAt(0).toUpperCase() + words.slice(1))}</div>;
+  }
   const figures = progress && (
     <>
       {` · ${tokenWords(progress)}`}
-      {progress.context && (
+      {context && (
         <>
           {" · "}
-          <button
-            type="button"
-            class={`context-figure${contextWarns(progress.context) ? " warn" : ""}`}
-            title={`Context: ${progress.context.tokens.toLocaleString()} tokens${progress.context.limit ? ` of ${progress.context.limit.toLocaleString()}` : ""}. Opens Usage.`}
-            onClick={() => {
-              drawerTab.value = "usage";
-              drawerOpen.value = true;
-            }}
-          >
-            {contextShare(progress.context) !== null && <span class="bar" style={{ "--share": contextShare(progress.context) }} aria-hidden="true" />}
-            {contextWords(progress.context)}
-          </button>
+          {contextButton(contextWords(context))}
         </>
       )}
     </>
@@ -442,6 +526,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
     case "tool":
       return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} />;
     case "line":
+      if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
         <div class={`item ${entry.cls}`}>
           <pre>{entry.text}</pre>
