@@ -133,7 +133,8 @@ test("Cancel answers none, and a dialog waiting when the page opens shows at onc
   await reopen(id, "waiting for an answer to ask's dialog");
   const modal = page.getByRole("dialog");
   await modal.getByRole("heading", { name: "Go ahead?" }).waitFor();
-  await modal.getByRole("button", { name: "Cancel" }).click();
+  // A confirm's no-answer is Skip, so it is not taken for No.
+  await modal.getByRole("button", { name: "Skip" }).click();
   await modal.getByRole("heading", { name: "Pick a colour" }).waitFor();
   // Escape cancels too, wherever the focus is: off the dialog here, as on a slow machine before its focus moves in.
   await page.evaluate("document.activeElement?.blur()");
@@ -164,7 +165,66 @@ test("Escape pressed the moment a dialog shows cancels it: the key is listened f
   await page.getByLabel("Message").press("Enter");
   const modal = page.getByRole("dialog");
   await modal.getByRole("heading", { name: "Go ahead?" }).waitFor();
-  await modal.getByRole("button", { name: "Cancel" }).click();
+  await modal.getByRole("button", { name: "Skip" }).click();
   // The select dialog was cancelled by that Escape, so the input dialog is next.
   await modal.getByRole("heading", { name: "Your name" }).waitFor({ timeout: 10_000 });
+}, 60_000);
+
+test("the dialog is modal over the whole page: the page behind is inert, Tab stays in it, and the focus comes back once it closes", async () => {
+  const id = await openLive();
+  // While the dialog waits, the sidebar says so in the dialog's words, from the list's stream (prompts-dialogs#4).
+  await page.getByLabel("Message").fill("/ask");
+  await page.getByLabel("Message").press("Enter");
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("heading", { name: "Go ahead?" }).waitFor();
+  await page.locator(`#sidebar [data-session="${id}"] .status`, { hasText: "waiting for an answer to ask's dialog" }).waitFor();
+  expect(await modal.locator(".who").textContent()).toBe("From the ask extension");
+
+  // Modal in the top layer: the sidebar, tabs and drawer behind it take no clicks or focus.
+  expect(await page.evaluate(`document.querySelector("dialog.dialog").matches(":modal")`)).toBe(true);
+  await expect(page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click({ trial: true, timeout: 1000 })).rejects.toThrow();
+  // Yes has the focus; Tab walks its buttons and never leaves it.
+  const inDialog = () => page.evaluate(`document.activeElement?.closest("dialog.dialog") !== null`);
+  expect(await page.evaluate(`document.activeElement?.textContent`)).toBe("Yes");
+  for (let n = 0; n < 6; n++) {
+    await page.keyboard.press("Tab");
+    expect(await inDialog()).toBe(true);
+  }
+  await modal.getByRole("button", { name: "Yes" }).click();
+  await modal.getByRole("heading", { name: "Pick a colour" }).waitFor();
+  // A select's first option has the focus.
+  expect(await page.evaluate(`document.activeElement?.textContent`)).toBe("red");
+  await modal.getByRole("button", { name: "green" }).click();
+  await modal.getByRole("heading", { name: "Your name" }).waitFor();
+  await modal.getByRole("textbox", { name: "Your name" }).press("Escape");
+  await modal.waitFor({ state: "detached" });
+  // Closed: the focus is back in the composer, where it was.
+  await page.waitForFunction(`document.activeElement?.getAttribute("name") === "text"`);
+}, 60_000);
+
+test("a toast has a ×, and an info toast goes by itself after a few seconds", async () => {
+  await openLive();
+  await page.getByLabel("Message").fill("/ask");
+  await page.getByLabel("Message").press("Enter");
+  const toast = page.locator(".toast", { hasText: "Three questions follow." });
+  await toast.waitFor();
+  // Answer the dialogs; the toast is still there, and its × takes it away.
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("heading", { name: "Go ahead?" }).waitFor();
+  await page.keyboard.press("Escape");
+  await modal.getByRole("heading", { name: "Pick a colour" }).waitFor();
+  await page.keyboard.press("Escape");
+  await modal.getByRole("heading", { name: "Your name" }).waitFor();
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "detached" });
+  if (await toast.count()) {
+    await toast.getByRole("button", { name: "Dismiss: Three questions follow." }).click();
+    await toast.waitFor({ state: "detached" });
+  }
+
+  // Again: left alone, the info toast goes by itself.
+  await page.getByLabel("Message").fill("/ask");
+  await page.getByLabel("Message").press("Enter");
+  await toast.waitFor();
+  await toast.waitFor({ state: "detached", timeout: 10_000 });
 }, 60_000);

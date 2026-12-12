@@ -505,18 +505,26 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .task.in_progress .task-status { color: var(--running); font-weight: 600; }
 .task.in_progress .task-content { font-weight: 600; }
 .task.done .task-content { color: var(--muted); text-decoration: line-through; }
-/* Dialogs (milestone five, ticket 04): a modal over the middle pane, and notifications as toasts. */
-.dialog-backdrop { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6)); }
+/* Dialogs (milestone five, ticket 04): a native modal <dialog> over the whole page (its ::backdrop dims the rest), and notifications as toasts. */
+dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6)); }
 .dialog { background: var(--bg-raised); color: var(--text); border: 1px solid var(--raised-line); border-radius: 8px; padding: var(--s-4) var(--s-5); min-width: 20rem; max-width: 40rem; box-shadow: var(--shadow-raised); }
 .dialog .answer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-4) 0 0; }
 .dialog .answer input { flex: 1; min-width: 12rem; }
-.dialog .options button { width: 100%; text-align: left; }
+/* A select's options: a list of choices, not boxes that look like fields; a chevron says each one answers. */
+.dialog .options button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); text-align: left; background: none; border-color: transparent; padding: var(--s-2) var(--s-3); }
+.dialog .options button::after { content: "›"; color: var(--muted); }
+.dialog .options button:hover, .dialog .options button:focus-visible { background: var(--surface-hover); }
+.dialog .options button:focus-visible { outline-offset: -2px; }
 .dialog h3 { margin: var(--s-1) 0 var(--s-2); font-size: var(--text-lg); }
 .dialog .who { color: var(--muted); font-size: var(--text-xs); }
-.dialog .options { list-style: none; padding: 0; margin: var(--s-3) 0 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.dialog .options { list-style: none; padding: 0; margin: var(--s-3) calc(-1 * var(--s-3)) 0; display: flex; flex-direction: column; gap: 2px; }
 /* Toasts sit at the top right, clear of the docked composer. */
 .toasts { position: absolute; right: var(--s-4); top: 3rem; z-index: 11; display: flex; flex-direction: column; gap: var(--s-2); max-width: 24rem; }
-.toast { background: var(--bg-raised); color: var(--text); border: 1px solid var(--raised-line); border-radius: var(--radius); padding: var(--s-2) var(--s-3); box-shadow: var(--shadow-raised); cursor: pointer; }
+.toast { display: flex; align-items: baseline; gap: var(--s-1); background: var(--bg-raised); color: var(--text); border: 1px solid var(--raised-line); border-radius: var(--radius); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); box-shadow: var(--shadow-raised); }
+.toast .message { flex: 1; }
+/* Its ×: every toast has one; an info or a warning also goes by itself. */
+.toast .toast-close { align-self: flex-start; background: none; border-color: transparent; color: var(--muted); padding: 0 var(--s-1); line-height: 1.2; }
+.toast .toast-close:hover { color: var(--text); background: var(--surface-hover); }
 .toast .who { color: var(--muted); font-size: var(--text-xs); margin-right: var(--s-1); }
 .toast.warning { border-color: var(--warn-line); background: var(--warn-bg); }
 .toast.error { border-color: var(--bad); background: var(--bad-bg); }
