@@ -105,8 +105,16 @@ Added 2026-12-11, from a grilling the same day. The goal: you read the model's m
 - The impeccable skill (installed by the developer) critiques every view: first the ones this milestone does not rebuild (sidebar, session list, Inspector, settings, providers, suggestions, prompts and dialogs) while the Exchange is rebuilt, then the new Exchange.
 - Each critique gives a ranked list. Everything rated high is fixed here, and so is anything under an hour; the rest goes to Later, rank kept.
 
+**Messages render cleanly, streaming too:** added 2026-12-11, from a screenshot of a running GPT-6.3 turn.
+- **No raw Markdown while a reply streams.** A table's header row showed as `| Behaviour | Economy | … |` until the row under it arrived, because markdown-it only knows it is a table once the `|---|` line exists. The unfinished last block (a table, a list, an open code fence) is held back or drawn as plain prose until it can be parsed. A finished reply never shows a stray pipe or fence.
+- **Fences inside fences.** A ```` ```text ```` written inside a code block showed as literal text, and the lines around it turned bold monospace. A fence of three backticks inside one of four (or a `~~~` fence) renders as the model meant it.
+- **The pending steer chip sits in the composer's column**, the same width, not hanging off to its left. Its full text shows on hover.
+- **A test per symptom.** Each is a rendering test that feeds the fake provider the screenshot's text, split into stream chunks, and checks the DOM after every chunk.
+- More issues of this kind join this list as they turn up, rather than waiting for the impeccable critique.
+
 **Done when:**
 - In a real 30-minute session you scroll by hand only to read back.
+- No streamed or finished reply shows raw Markdown syntax.
 - The performance budget is met by test.
 - Every high-rated critique item is closed.
 - Each adopted research idea has its measurement recorded.
@@ -123,6 +131,18 @@ Added 2026-12-11 from the research into other harnesses (`.scratch/calm-exchange
 6. **The Inspector says why the prompt cache missed**, naming the likely cause of each miss (Claude Code).
 
 Each is measured by the tokens it saves on a recorded session replayed before and after.
+
+## Milestone 7B: Token efficiency across a whole task
+
+Start measuring before the Lean context changes. A small request is not a win if it takes more requests to finish. Optimise for cost per verified task, including retries and Handoffs.
+
+1. **Find the expensive parts.** Extend the Inspector from the last successful request of each turn to every recorded request with available data. Rank tool results by tool and call, showing size when first sent, number of repeats and cumulative estimated input tokens. Separate definitions, prior replies and other input from newly generated output. Show provider-reported cache reads, writes and uncached usage separately; flag missing data rather than counting it as zero.
+2. **Return evidence, not logs.** Compare the existing cap with short, command-specific results: exit status, test counts, failures and a reference to the full output. Collapse repeated lines and unchanged reads only when the original is still accessible. Preserve unknown formats and make truncation explicit. Let the model retrieve a range or search the result without loading it all.
+3. **Keep exact data outside the prompt.** Store immutable outputs once by content hash, indexed locally in SQLite by session, call and source version. Scope retrieval to authorised sessions, apply retention limits and distinguish past snapshots from current files. Use project Memory for durable decisions with sources, not raw logs. Measure retrieval tokens and extra calls too.
+4. **Compare tool interfaces.** Benchmark today's separate tools, shorter descriptions, and a single `file` tool with `op: read | edit | write` and operation-specific arguments. Route to the same native handlers and permission checks; keep `shell` separate. Freeze the schema for each run (ADR-0006). Compare definition size, cache reuse, argument tokens, errors and retries.
+5. **Test compaction without changing history.** Compare full history, deterministic result references, Handoffs and an experimental summary of older messages. Preserve user constraints, decisions, pending work and recent evidence. Record the exact summary and source range for replay. Count summary generation and cache misses. No default conversation compaction without revisiting ADR-0002 and proving request reconstruction (ADR-0003).
+
+**Done when:** publish a before/after report on fixed tasks covering noisy tests, repeated reads, edits and long conversations. Use replay to estimate payload savings, then repeated live runs on the same model and revision to measure completion, cost, latency and retries. Adopt only changes that reduce cost per verified task without lowering the pass rate, losing evidence or changing permissions. Report unknown and notional costs separately.
 
 ## Milestone eight: Checkpoints and workspace isolation
 
