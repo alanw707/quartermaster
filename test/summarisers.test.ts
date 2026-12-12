@@ -377,3 +377,16 @@ test("a session recorded without summarisers, replayed with bun-test on, sends f
     box.cleanup();
   }
 }, 60_000);
+
+test("bun-test: a final recap may repeat the exact failures, but cannot introduce or replace evidence", () => {
+  const log = fixture("bun-test-fail-noisy");
+  const names = failLines(log);
+  const recap = (lines: string[]) => log.replace(" 48 pass", "6 tests failed:\n" + lines.join("\n") + "\n\n 48 pass");
+  const shown = show("bun-test-fail-noisy", ["bun-test"], { text: recap(names) });
+  expect(shown.rule).toBe("bun-test");
+  expect(failLines(shown.text)).toEqual(names);
+  expect(shown.text).toContain("Expected: -6");
+  for (const lines of [names.slice(1), [...names.slice(1), "(fail) new failure"], [...names, ...names]]) {
+    expect(show("bun-test-fail-noisy", ["bun-test"], { text: recap(lines) }).rule).toBe("whole");
+  }
+});

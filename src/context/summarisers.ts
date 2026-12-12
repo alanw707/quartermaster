@@ -186,6 +186,14 @@ export const bunTestRule: PreviewRule = {
     let blockStart = 0;
     for (let i = 0; i < countsAt; i++) {
       const line = lines[i]!;
+      // Bun sometimes repeats the failure names just before its counts. Only skip
+      // a complete, exact recap of failures whose error blocks we already saw.
+      if (/^\d+ tests? failed:$/.test(line)) {
+        const recap = lines.slice(i + 1, countsAt).filter(Boolean);
+        if (Number.parseInt(line, 10) !== failed || failures.length !== failed ||
+            recap.length !== failed || recap.some((name, j) => name !== failures[j]!.name)) return undefined;
+        break;
+      }
       if (FILE_HEADING.test(line)) {
         file = line;
         blockStart = i + 1;
