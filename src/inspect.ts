@@ -228,10 +228,10 @@ export type ToolResultCosts = { tools: ToolResultCostsByTool[]; estimatedTokens:
 
 const SUBJECT_CHARACTERS = 80;
 
-/** What a call was about, from its arguments: the path, command, pattern or query, on one line. */
+/** What a call was about, from its arguments: the path, URL, command, pattern or query, on one line. */
 function subjectOf(args: unknown): string {
   const a = isObject(args) ? args : {};
-  const value = [a.path, a.command, a.pattern, a.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
+  const value = [a.path, a.url, a.command, a.pattern, a.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
   const line = (value ?? "").split(/\r?\n/)[0]!.trim();
   return line.length <= SUBJECT_CHARACTERS ? line : `${line.slice(0, SUBJECT_CHARACTERS)}…`;
 }

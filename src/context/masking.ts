@@ -47,11 +47,11 @@ export function recordedMasking(start: SessionEvent | undefined): Masking | null
 const estimate = (chars: number) => Math.ceil(chars / 4);
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** What a call was about, in a few words: the path it read, the command it ran, what it searched for. */
+/** What a call was about, in a few words: the path it read, the page it opened, the command it ran, what it searched for. */
 function subjectOf(toolName: string, args: any): { tool: string; subject: string } {
   // A call through the lookup is named by the tool it used.
   if (toolName === "use_tool" && typeof args?.name === "string") return subjectOf(args.name, args.arguments);
-  const value = [args?.path, args?.command, args?.pattern, args?.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
+  const value = [args?.path, args?.url, args?.command, args?.pattern, args?.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
   const line = (value ?? "").split(/\r?\n/)[0]!.trim();
   return { tool: toolName, subject: line.length <= 80 ? line : `${line.slice(0, 80)}...` };
 }
