@@ -10,7 +10,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { thoughtLine } from "../format.ts";
+import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
+import { useOpen } from "./tool-card.tsx";
 
 /**
  * What an entry is to its turn:
@@ -21,9 +23,40 @@ import { Markdown } from "./markdown.tsx";
  * - `apart`: between turns, never grouped: the session's end, a continuation.
  * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line.
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
+ * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
+ * `silent`: renders nothing (a result shown in its card, a read-only permission decision); it does not end an Explored run.
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; node: ComponentChildren };
+
+/** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
+export const grouped = (rows: readonly Row[]): Row[] =>
+  groupExploration(rows, (run) => {
+    const calls = run.filter((row) => row.toolName !== undefined);
+    const pending = run.findLast((row) => row.pending !== undefined);
+    return { key: run[0]!.key, role: "work", tool: true, time: run[0]!.time, ...(pending ? { pending: pending.pending, time: pending.time } : {}), node: <Explored key={run[0]!.key} rows={run} calls={calls} /> };
+  });
+
+/** "Explored: a.ts, b.ts, /pattern/ in src", running or how many calls; opened, each call's card. */
+function Explored({ rows, calls }: { rows: Row[]; calls: Row[] }) {
+  const [open, onToggle] = useOpen();
+  const subjects = calls.map((row) => row.subject ?? row.toolName!);
+  const running = rows.some((row) => row.pending !== undefined);
+  return (
+    <div class="item tool card explored" data-tool="explored">
+      <details open={open} onToggle={onToggle}>
+        <summary>
+          <span class="tool-name">Explored</span>
+          <code class="subject" title={subjects.join("\n")}>
+            {exploredLine(subjects)}
+          </code>
+          <span class="status">{running ? "running" : `${calls.length} calls`}</span>
+        </summary>
+        {open && <div class="explored-calls">{rows.map((row) => row.node)}</div>}
+      </details>
+    </div>
+  );
+}
 
 type Turn = { rows: Row[]; apart?: boolean };
 
@@ -85,7 +118,7 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
-          <div class="worked-items">{folded.map((row) => row.node)}</div>
+          <div class="worked-items">{grouped(folded).map((row) => row.node)}</div>
         </details>
       )}
       {rows.filter((row) => row.role === "keep").map((row) => row.node)}
@@ -94,16 +127,9 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
   );
 }
 
+/** The running turn: everything as it comes. Its time and what it waits on are the footer's Working Line (live.tsx). */
 function RunningTurn({ rows }: { rows: Row[] }) {
-  const start = rows.find((row) => row.time !== undefined)?.time;
-  // What the turn waits on right now: the last entry still pending, timed from when it came.
-  const pending = rows.findLast((row) => row.pending !== undefined);
-  return (
-    <section class="turn running">
-      {rows.map((row) => row.node)}
-      {start !== undefined && <Ticker since={start} label="Working" doing={pending?.pending} doingSince={pending?.time} />}
-    </section>
-  );
+  return <section class="turn running">{grouped(rows).map((row) => row.node)}</section>;
 }
 
 /** "Working 12s", counting up each second; with `doing`, "Working 3m 0s · running shell for 42s". */

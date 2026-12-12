@@ -1,4 +1,4 @@
-import type { SessionTotal, TurnUsage } from "./cost.ts";
+import type { SessionTotal, Tokens, TurnUsage } from "./cost.ts";
 import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
@@ -46,6 +46,12 @@ export type RunnerEvent =
   | { type: "tool_output"; toolCallId: string; text: string }
   /** A failed request is being sent again. `text` is the line the command line prints. */
   | { type: "retry"; text: string }
+  /**
+   * The running turn's tokens so far and how full the context is, after each response the
+   * meter has read (milestone six, the Working Line). Not in the record: the record's
+   * `turn_usage` stays what the turn used. The command line prints nothing for it.
+   */
+  | { type: "usage_progress"; turn: Tokens; context: { tokens: number; limit: number | null; countedLocally?: boolean } }
   /** The turn's tokens and cost (the record's `turn_usage`), and the session's total so far. */
   | { type: "turn_usage"; usage: TurnUsage; total: SessionTotal }
   /** A warning about the turn, as written to the record; `warning.text` is the line printed. */

@@ -4,7 +4,7 @@ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
- * A running session's log follows its end only while the view is at the
+ * A running session's Exchange moves only when the developer moves it (milestone six),
  * bottom: a long reply streaming in is followed, and a developer who scrolled
  * up to read is left where they are. Driven in the installed Edge through
  * Playwright against the real `qm serve` and the fake provider.
@@ -49,16 +49,19 @@ const post = (path: string, body: unknown = {}) =>
 /** Many short paragraphs, `name 0.` to `name n-1.`, so a reply is taller than the view. */
 const lines = (name: string, n = 60) => Array.from({ length: n }, (_, i) => `${name} ${i}.`).join("\n\n") + "\n\n";
 
-/** How far the view is from its bottom, in pixels. */
-const fromBottom = () => page.locator("#view").evaluate((view: any) => view.scrollHeight - view.scrollTop - view.clientHeight);
-/** Scroll the view to `top` ("end" for its bottom). */
-const scrollTo = (top: number | "end") => page.locator("#view").evaluate((view: any, top) => void (view.scrollTop = top === "end" ? view.scrollHeight : top), top);
+/** The Exchange's scroll position. */
+const scrollTop = () => page.locator("#live").evaluate((live: any) => live.scrollTop as number);
+/** Scroll the Exchange to `top`. */
+const scrollTo = (top: number) => page.locator("#live").evaluate((live: any, top) => void (live.scrollTop = top), top);
+/** Where an element's top is, in px below the Exchange's visible top. */
+const topInExchange = (selector: string) =>
+  page.evaluate((selector) => {
+    const live = (globalThis as any).document.querySelector("#live")!.getBoundingClientRect();
+    const all = (globalThis as any).document.querySelectorAll(selector);
+    return all[all.length - 1]!.getBoundingClientRect().top - live.top;
+  }, selector);
 
-async function untilAtBottom(): Promise<void> {
-  for (let i = 0; i < 100 && (await fromBottom()) > 80; i++) await Bun.sleep(50);
-}
-
-test("a long reply streaming in is followed at the bottom; scrolled up to read, the view stays put as more arrives", async () => {
+test("only the Exchange scrolls; a message sent moves to the top once, and the reply streaming under it never moves the view", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
@@ -66,35 +69,58 @@ test("a long reply streaming in is followed at the bottom; scrolled up to read, 
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
   const live = page.locator("#live");
+  const head = page.locator(".session-head");
+  const composer = page.getByLabel("Message");
 
-  // At the bottom, the reply is followed as it streams, its last piece held back.
-  fake.script({ chunks: [lines("First"), lines("More")], holdLast: true }, { chunks: [lines("Second")] });
-  expect((await post(`/api/sessions/${id}/messages`, { text: "go" })).status).toBe(202);
+  // A first turn taller than the view.
+  fake.script({ chunks: [lines("First")] });
+  await composer.fill("go");
+  await composer.press("Enter");
   await live.getByText("First 59.").waitFor();
-  await untilAtBottom();
-  expect(await fromBottom()).toBeLessThanOrEqual(80);
+  await page.locator(".working-line.last").waitFor();
+
+  // Sent from the page: the message's turn starts at the Exchange's top, and stays there while the reply streams.
+  const headAt = await head.boundingBox();
+  const composerAt = await composer.boundingBox();
+  fake.script({ chunks: [lines("Second", 20), lines("More", 30)], holdLast: true });
+  await composer.fill("again");
+  await composer.press("Enter");
+  await live.getByText("Second 19.").waitFor();
+  const at = await scrollTop();
+  expect(Math.abs(await topInExchange(".turn"))).toBeLessThanOrEqual(13);
   fake.release();
-  await live.getByText("More 59.").waitFor();
+  await live.getByText("More 29.").waitFor();
   await Bun.sleep(300);
-  expect(await fromBottom()).toBeLessThanOrEqual(80);
+  expect(await scrollTop()).toBe(at);
+  // The head and the composer never moved: only the Exchange scrolls.
+  expect(await head.boundingBox()).toEqual(headAt);
+  expect((await composer.boundingBox())!.y).toBe(composerAt!.y);
+  expect(await page.locator("#view").evaluate((view: any) => view.scrollHeight - view.clientHeight)).toBe(0);
 
-  // Scrolled up to read: the next turn's message and reply do not pull the view down.
+  // The reply ran past the bottom edge: Jump to latest says so, and takes the view to the end.
+  const jump = page.getByRole("button", { name: /Jump to latest/ });
+  await jump.waitFor();
+  await jump.click();
+  await jump.waitFor({ state: "detached" });
+  expect(await live.getByText("More 29.").isVisible()).toBe(true);
+
+  // Scrolled up to read: a turn started elsewhere does not move the view.
   await scrollTo(0);
-  await Bun.sleep(200);
-  expect((await post(`/api/sessions/${id}/messages`, { text: "again" })).status).toBe(202);
-  await live.getByText("Second 59.").waitFor();
-  await Bun.sleep(300);
-  expect(await page.locator("#view").evaluate((view: any) => view.scrollTop)).toBe(0);
-
-  // Back at the bottom, it follows again.
-  await scrollTo("end");
   await Bun.sleep(200);
   fake.script({ chunks: [lines("Third")] });
   expect((await post(`/api/sessions/${id}/messages`, { text: "once more" })).status).toBe(202);
   await live.getByText("Third 59.").waitFor();
   await Bun.sleep(300);
-  expect(await fromBottom()).toBeLessThanOrEqual(80);
-}, 30_000);
+  expect(await scrollTop()).toBe(0);
+
+  // Switching away and back keeps where the Exchange was.
+  await scrollTo(400);
+  await Bun.sleep(100);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await live.getByText("Third 59.").waitFor();
+  expect(await scrollTop()).toBe(400);
+}, 40_000);
 
 test("a turn started outside the page's composer shows as working there too", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
@@ -107,10 +133,10 @@ test("a turn started outside the page's composer shows as working there too", as
 
   fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "Start-Sleep 3; 'slept'" } } }, { chunks: ["Done."] });
   expect((await post(`/api/sessions/${id}/messages`, { text: "go" })).status).toBe(202);
-  await live.locator(".ticker", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
+  await page.locator(".working-line", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
   expect(await page.getByRole("button", { name: "Interrupt" }).isEnabled()).toBe(true);
   await live.getByText("Done.").waitFor();
-  expect(await live.locator(".ticker").count()).toBe(0);
+  await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });
 
 test("a running command's card shows what it has printed so far, and its result replaces that", async () => {
@@ -132,6 +158,7 @@ test("a running command's card shows what it has printed so far, and its result 
 
   await page.locator("#live").getByText("Done.").waitFor();
   expect(await card.locator("pre.output.live").count()).toBe(0);
+  await page.keyboard.press("Control+o");
   expect(await card.locator("pre.output").first().textContent()).toContain("second line");
 });
 
@@ -189,14 +216,14 @@ test("while a command runs, its card says running and the turn's line says what 
   // Asked first: the call has not run, and the turn waits for the developer.
   await page.getByRole("button", { name: "Allow", exact: true }).waitFor();
   expect(await card.locator(".status").textContent()).toBe("not run yet");
-  await live.locator(".ticker", { hasText: "waiting for your answer" }).waitFor();
+  await page.locator(".working-line", { hasText: "waiting for your answer" }).waitFor();
 
   // Allowed: it is running, and the line names it with its own time.
   await page.getByRole("button", { name: "Allow", exact: true }).click();
-  await live.locator(".ticker", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
+  await page.locator(".working-line", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
   expect(await card.locator(".status").textContent()).toBe("running");
 
   await live.getByText("Done.").waitFor();
   expect(await card.locator(".status").textContent()).toBe("exit 0");
-  expect(await live.locator(".ticker").count()).toBe(0);
+  await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });

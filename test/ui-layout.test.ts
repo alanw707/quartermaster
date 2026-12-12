@@ -302,7 +302,7 @@ test("the new-session form preselects the settings' provider and model, lists re
 
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator(".facts").textContent()).toContain(`anthropic, claude-sonnet-4-5 in ${box.work}`);
+  expect(await page.locator(".session-head .facts").getAttribute("title")).toContain(`anthropic, claude-sonnet-4-5 in ${box.work}`);
 }, 30_000);
 
 test("in a plain browser the folder is typed: no dialog button is offered", async () => {
@@ -457,7 +457,7 @@ test("only the panes scroll: the page stays put with a long conversation scrolle
     await page.locator("#live").getByText(end!).waitFor();
   }
   // Read from the start: the later messages are below the view's fold.
-  await page.evaluate("document.getElementById('view').scrollTop = 0");
+  await page.evaluate("document.getElementById('live').scrollTop = 0");
   // The hidden "you" and "model" labels stay inside the view, so the page has nothing to scroll (0.4.7).
   expect(await page.evaluate("document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight")).toBe(0);
   await page.mouse.move(100, 500);
@@ -540,6 +540,7 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.getByLabel("Message").press("Enter");
   const live = page.locator("#live");
   await live.getByText("Ran it unasked.").waitFor();
+  await page.keyboard.press("Control+o");
   expect(await live.locator(".card[data-tool='shell'] pre.output").textContent()).toBe("unasked");
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   const record = readFileSync(box.recordFiles().at(-1)!, "utf8");
