@@ -40,6 +40,7 @@ import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { worktreesListing } from "./worktrees-cli.ts";
 import { changesCommand, restoreCommand, RestoreError } from "./restore-cli.ts";
+import { evalCommand, EvalUsageError } from "./eval/cli.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -77,6 +78,12 @@ const USAGE = `qm, the Quartermaster command line
                                            Exits 2 when any file was left alone
   qm worktrees                             list the worktrees sessions were started in (QM_HOME's worktrees folder):
                                            branch, repository, session, and the commits and files left in each
+  qm eval run <suite> [--model <[provider/]id>] run an evaluation suite (a folder of task folders, each with task.json):
+      [--provider <name>] [--trials N]     each task's trials in clean worktrees at its revision, a headless session
+      [--label <text>] [--keep] [--yes]    (yolo) sent its prompt, then its checks; each trial completed, failed,
+      [--out <folder>]                     false-claim, regression, timeout or error. Writes run.json under QM_HOME's
+                                           evals/runs (--out: elsewhere). --keep keeps the worktrees. A paid provider's
+                                           run prints an estimate and asks first (--yes: not asked)
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
   qm update                                update Quartermaster when it was installed with npm install -g (the app
                                            must be closed); --check only says whether a newer version is out
@@ -568,6 +575,21 @@ switch (command) {
       }));
     } catch (error) {
       if (error instanceof RestoreError) fail(error.message);
+      throw error;
+    }
+  case "eval":
+    try {
+      process.exit(await evalCommand(rest, {
+        say: (line) => console.error(line),
+        // Asked whether or not stdin is a terminal, as qm restore asks.
+        ask: async (question) => {
+          process.stderr.write(question);
+          for await (const line of console) return line;
+          return undefined;
+        },
+      }));
+    } catch (error) {
+      if (error instanceof EvalUsageError) fail(error.message);
       throw error;
     }
   case "worktrees":

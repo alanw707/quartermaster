@@ -6,4 +6,4 @@
 
 **Covers stories:** 11, 12, 13, 15
 
-**Status:** not started
+**Status:** done (`src/eval/`: task.ts, run.ts, outcome.ts, estimate.ts, worktree.ts, cli.ts; tests `test/eval-task.test.ts`, `test/eval-run.test.ts`)

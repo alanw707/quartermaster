@@ -166,3 +166,11 @@ _Avoid_: Status, test result, score
 **Verified**:
 Said of a change only when there is a required **Check** and every required check passes on the current file state, a known failure excepted. A failure already there at the start still stops it until the developer marks it known.
 _Avoid_: Done, green, passing
+
+**Evaluation**:
+A suite of coding tasks, each a folder with `task.json` (a repository and the revision to start from, the prompt, the checks, a time limit, an optional setup command), run by `qm eval run` on a chosen model: each task's **Trial**s in clean worktrees, recorded in `run.json` with the model, settings, harness version, outcomes, time, tokens and cost.
+_Avoid_: Benchmark, test run
+
+**Trial**:
+One run of one evaluation task: a clean worktree at the task's revision, its setup, one headless session sent the prompt (yolo, in the worktree), then the checks. Its outcome is `completed` (**Verified**), `regression` (a required check passing at the revision fails now), `false-claim` (the model changed files and ended its turn, unverified), `failed` (unverified, no claim), `timeout` or `error` (the harness could not run it). Linked to its session's record by id.
+_Avoid_: Attempt, sample
