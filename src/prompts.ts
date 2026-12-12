@@ -16,6 +16,7 @@ import builtinShell from "../prompts/tools/shell.md" with { type: "text" };
 import builtinGrep from "../prompts/tools/grep.md" with { type: "text" };
 import builtinFind from "../prompts/tools/find.md" with { type: "text" };
 import builtinLs from "../prompts/tools/ls.md" with { type: "text" };
+import builtinJob from "../prompts/tools/job.md" with { type: "text" };
 import builtinMemorySearch from "../prompts/tools/memory_search.md" with { type: "text" };
 import builtinMemoryGet from "../prompts/tools/memory_get.md" with { type: "text" };
 import builtinToolSearch from "../prompts/tools/tool_search.md" with { type: "text" };
@@ -55,6 +56,7 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/grep.md": builtinGrep,
   "tools/find.md": builtinFind,
   "tools/ls.md": builtinLs,
+  "tools/job.md": builtinJob,
   "tools/memory_search.md": builtinMemorySearch,
   "tools/memory_get.md": builtinMemoryGet,
   "tools/tool_search.md": builtinToolSearch,
