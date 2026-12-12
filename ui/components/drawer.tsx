@@ -1,7 +1,8 @@
 /**
  * The drawer: the current session's analysis views, one click from the
  * conversation. Its tabs are the existing views: Usage (per turn, the context
- * against the limit, the tokens and the cost), Inspector (the requests, each taken
+ * against the limit, the tokens and the cost), Changes (milestone eight: the files each
+ * turn changed, and restoring them), Inspector (the requests, each taken
  * apart in place) and Handoff (the session's Handoff, to start or as
  * started), and Proposals (ticket 10: every ended session's Improvement
  * Proposals waiting for a decision, open or not). Each view reloads when the session changes (a turn ends, a
@@ -23,6 +24,7 @@ import { changesOf } from "../state/session-list.ts";
 import { openSessions } from "../state/sessions.ts";
 import { InspectorScreen, RequestsSection, requestsPath, type RequestList } from "../views/inspector.tsx";
 import { UsageView } from "../views/usage.tsx";
+import { ChangesPanel } from "./changes.tsx";
 import { Link, LoadFailure, useLoad } from "./common.tsx";
 import { HandoffPanel, HandoffStarted } from "./handoff.tsx";
 import { ProposalsPanel } from "./proposals.tsx";
@@ -72,6 +74,7 @@ function Panel({ id, tab }: { id: string; tab: DrawerTab }) {
   return (
     <LoadFailure.Provider value={(error) => (problem.value = messageOf(error))}>
       {tab === "usage" && <UsageView id={id} embedded />}
+      {tab === "changes" && <ChangesPanel id={id} />}
       {tab === "inspector" && <InspectorPanel id={id} />}
       {tab === "handoff" && <HandoffPanelOf id={id} />}
     </LoadFailure.Provider>

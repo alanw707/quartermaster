@@ -1,0 +1,163 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { confirmLabel, hunkRows, restoreLine, type PlannedFile } from "../ui/state/changes.ts";
+
+/**
+ * The drawer's Changes tab (milestone eight, ticket 06), driven in the
+ * installed Edge through Playwright against the real `qm serve` with the fake
+ * provider: a session edits the developer's file and writes a new one; the
+ * tab lists them with their hunks, previews a restore, and writes only what
+ * applies; a conflict is shown and its file left untouched.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+});
+
+afterEach(async () => {
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+const call = (id: string, name: string, input: unknown) => ({ chunks: [], toolUse: { id, name, input } });
+const numbered = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}\n`).join("");
+
+/** A session that edited line 3 of `a.txt` and wrote `new.txt` in turn 1, then ended; the Changes tab open on it. */
+async function changesTab(before?: () => void) {
+  writeFileSync(join(box.work, "a.txt"), numbered(20));
+  fake.script(
+    call("r1", "read", { path: "a.txt" }),
+    call("e1", "edit", { path: "a.txt", oldText: "line 3\n", newText: "line three\n" }),
+    call("w1", "write", { path: "new.txt", content: "made by the session\n" }),
+    { chunks: ["Done."] },
+  );
+  const records = new Set(box.recordFiles());
+  const run = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "yolo"], "change the files\n", {
+    QM_ANTHROPIC_BASE_URL: fake.url,
+  });
+  expect(run.code).toBe(0);
+  const id = basename(box.recordFiles().find((f) => !records.has(f))!, ".jsonl");
+  before?.();
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("#exchange").getByText("Done.").waitFor();
+  await page.getByRole("button", { name: "Details" }).click();
+  const drawer = page.locator("#drawer");
+  await drawer.getByRole("tab", { name: "Changes" }).click();
+  return drawer;
+}
+
+test("the tab lists the turn's files with their hunks; Restore file previews the diff and writes the file", async () => {
+  const drawer = await changesTab();
+  // Not a git repository here: said so.
+  await drawer.getByText("Shell changes are not tracked here (not a git repository).").waitFor();
+  const turn = drawer.locator(".changes-turn[data-turn='1']");
+  await turn.locator("h3", { hasText: "Turn 1" }).waitFor();
+  const a = turn.locator(".changes-file[data-path='a.txt']");
+  expect(await a.locator(".changes-file-head").textContent()).toContain("changed by edit");
+  expect(await a.locator("tr.del .code").textContent()).toBe("line 3");
+  expect(await a.locator("tr.add .code").textContent()).toBe("line three");
+  const made = turn.locator(".changes-file[data-path='new.txt']");
+  expect(await made.locator(".changes-file-head").textContent()).toContain("created by write");
+  expect(await made.locator("tr.add .code").textContent()).toBe("made by the session");
+
+  // Restore file: the preview first; nothing written yet.
+  await a.getByRole("button", { name: "Restore file" }).click();
+  const preview = drawer.getByRole("region", { name: "Restore preview" });
+  await preview.locator("h3", { hasText: "Restore a.txt in turn 1" }).waitFor();
+  const planned = preview.locator(".changes-file[data-path='a.txt']");
+  expect(await planned.getAttribute("data-result")).toBe("applied");
+  expect(await planned.locator("tr.del .code").textContent()).toBe("line three");
+  expect(await planned.locator("tr.add .code").textContent()).toBe("line 3");
+  expect(await preview.locator(".changes-file").count()).toBe(1);
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toContain("line three\n");
+
+  await preview.getByRole("button", { name: "Restore 1 file" }).click();
+  await drawer.getByText("Restored a.txt in turn 1: 1 file").waitFor();
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(numbered(20));
+  expect(existsSync(join(box.work, "new.txt"))).toBe(true);
+  // The list is back, refreshed.
+  await drawer.locator(".changes-turn[data-turn='1']").waitFor();
+}, 60_000);
+
+test("a conflict is shown with what the change did and the file now, and the file is left as it is", async () => {
+  const developers = numbered(20).replace("line 3\n", "line three, and the developer's\n");
+  const drawer = await changesTab(() => writeFileSync(join(box.work, "a.txt"), developers));
+  await drawer.getByRole("button", { name: "Restore turn" }).click();
+  const preview = drawer.getByRole("region", { name: "Restore preview" });
+  const conflict = preview.locator(".changes-file[data-path='a.txt']");
+  await conflict.waitFor();
+  expect(await conflict.getAttribute("data-result")).toBe("conflict");
+  expect(await conflict.textContent()).toContain("Left as it is.");
+  expect(await conflict.locator(".conflict-hunk tr.add .code").textContent()).toBe("line three");
+  expect(await conflict.locator(".conflict-hunk pre.file-now").textContent()).toContain("line three, and the developer's");
+  const deleted = preview.locator(".changes-file[data-path='new.txt']");
+  expect(await deleted.textContent()).toContain("Will be deleted");
+
+  // Cancel writes nothing.
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await drawer.getByRole("button", { name: "Restore turn" }).waitFor();
+  expect(existsSync(join(box.work, "new.txt"))).toBe(true);
+
+  await drawer.getByRole("button", { name: "Restore turn" }).click();
+  await drawer.getByRole("button", { name: "Restore 1 file" }).click();
+  await drawer.getByText("Restored turn 1: 1 file, 1 left in conflict").waitFor();
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(developers);
+  expect(existsSync(join(box.work, "new.txt"))).toBe(false);
+}, 60_000);
+
+test("a session that changed no files says so", async () => {
+  fake.script({ chunks: ["Hello."] });
+  const records = new Set(box.recordFiles());
+  expect((await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "hi\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
+  const id = basename(box.recordFiles().find((f) => !records.has(f))!, ".jsonl");
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.getByRole("button", { name: "Details" }).click();
+  await page.locator("#drawer").getByRole("tab", { name: "Changes" }).click();
+  await page.locator("#drawer").getByText("No file changes in this session yet.").waitFor();
+}, 60_000);
+
+test("the tab's words", () => {
+  expect(restoreLine({ turn: 2, applied: 3, conflict: 1, skipped: 0, changed: 0 })).toBe("Restored turn 2: 3 files, 1 left in conflict");
+  expect(restoreLine({ turn: 1, file: "a.txt", applied: 1, conflict: 0, skipped: 0, changed: 0 })).toBe("Restored a.txt in turn 1: 1 file");
+  expect(restoreLine({ file: "b.txt", applied: 0, conflict: 0, skipped: 1, changed: 0 })).toBe("Restored b.txt: 0 files, 1 skipped");
+  const applied: PlannedFile = { path: "a", result: "applied", toolCallIds: [], current: null, content: "x", diff: "", now: null };
+  const skipped: PlannedFile = { path: "b", result: "skipped", toolCallIds: [], current: null, reason: "why" };
+  expect(confirmLabel([applied, skipped])).toBe("Restore 1 file");
+  expect(confirmLabel([applied, applied])).toBe("Restore 2 files");
+  expect(hunkRows("@@ -1,2 +1,2 @@\n a\n-b\n+c")).toEqual([
+    { kind: "head", text: "@@ -1,2 +1,2 @@" },
+    { kind: "same", text: "a" },
+    { kind: "del", text: "b" },
+    { kind: "add", text: "c" },
+  ]);
+});

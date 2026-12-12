@@ -1,8 +1,8 @@
 import { parseArgs } from "node:util";
 import { appendToIdleRecord, readEvents, RecordBusy, type SessionEvent } from "./record.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
-import { gitRepo } from "./checkpoints/git.ts";
-import { CheckpointStore } from "./checkpoints/store.ts";
+import { sessionStore } from "./checkpoints/session-store.ts";
+import type { CheckpointStore } from "./checkpoints/store.ts";
 import { applyRestore, changesOf, planRestore, readIn, unifiedDiff, type ChangeToUndo, type FilePlan, type Restored, type RestoredFile } from "./checkpoints/restore.ts";
 
 /**
@@ -28,12 +28,6 @@ function sessionFiles(session: string): SessionFiles {
   if (!start) throw new RestoreError(`the record ${path} has no session_start`);
   const cwd = String(start.cwd);
   return { path, id: String(start.sessionId), cwd, events, store: sessionStore(events, cwd) };
-}
-
-/** The checkpoint store a session's changes are in: its folder's project's, as the runner chose it. */
-export function sessionStore(events: readonly SessionEvent[], cwd: string): CheckpointStore {
-  const workspace = events.find((event) => event.type === "workspace") as { git?: { worktreeOf?: string } } | undefined;
-  return CheckpointStore.forFolder(cwd, gitRepo(cwd)?.main ?? workspace?.git?.worktreeOf);
 }
 
 const blobText = (store: CheckpointStore, sha: string | null): string | null | undefined => {

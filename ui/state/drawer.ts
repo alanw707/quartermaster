@@ -1,6 +1,6 @@
 /**
  * The drawer beside the conversation: whether it is open, and which of its
- * tabs (Usage, Inspector, Handoff, Proposals) it shows. It shows the current
+ * tabs (Usage, Changes, Inspector, Handoff, Proposals) it shows. It shows the current
  * session (`currentSessionId` in route.ts). Kept in the page's local storage,
  * so it stays as the developer left it.
  */
@@ -8,6 +8,8 @@ import { effect, signal } from "@preact/signals";
 
 export const DRAWER_TABS = [
   ["usage", "Usage"],
+  // The session's file changes, and restoring them (milestone eight, ticket 06).
+  ["changes", "Changes"],
   ["inspector", "Inspector"],
   ["handoff", "Handoff"],
   // Across sessions, not of the current one (ticket 10): shown with no session open too.
