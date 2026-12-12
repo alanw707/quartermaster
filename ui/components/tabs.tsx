@@ -5,7 +5,7 @@
  * session list's stream.
  */
 import { drawerOpen } from "../state/drawer.ts";
-import { go, route } from "../state/route.ts";
+import { currentSessionId, go, route } from "../state/route.ts";
 import { entryOf, statusWords } from "../state/session-list.ts";
 import { closeTab, openSessions, type LiveSession } from "../state/sessions.ts";
 
@@ -20,14 +20,24 @@ export function TabBar() {
           <Tab session={session} selected={session.id === shown} />
         ))}
       </div>
+      {/*
+       * A toggle, not a fifth tab (critique inspector#1): a panel icon and a raised look when
+       * open, no underline. With no session shown, the drawer has only Proposals to show, and
+       * the toggle says so (sessions#6).
+       */}
       <button
         type="button"
         id="drawer-toggle"
         aria-expanded={drawerOpen.value}
         aria-controls="drawer"
-        title="Cost, context, requests and Handoff"
+        title={`${drawerOpen.value ? "Hide" : "Show"} the drawer: ${currentSessionId.value === undefined ? "the Improvement Proposals waiting for a decision" : "this session's usage, requests and Handoff, and the proposals"}`}
         onClick={() => (drawerOpen.value = !drawerOpen.value)}
       >
+        <svg class="panel-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" />
+          <path d="M10 2.5v11" stroke="currentColor" />
+          {drawerOpen.value && <rect x="10" y="2.5" width="4.5" height="11" fill="currentColor" opacity="0.35" />}
+        </svg>
         Details
       </button>
     </div>

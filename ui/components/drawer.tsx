@@ -6,15 +6,21 @@
  * started), and Proposals (ticket 10: every ended session's Improvement
  * Proposals waiting for a decision, open or not). Each view reloads when the session changes (a turn ends, a
  * prompt is asked, it ends), from the session list's stream.
+ *
+ * The selected tab names the panel: no panel repeats it as a heading, so every panel starts
+ * at the same height (critique handoff-proposals#2). With no session shown, only Proposals
+ * has anything to show: the other tabs are disabled and the drawer shows Proposals, never an
+ * empty panel (sessions#6, inspector#7).
  */
 import { useSignal } from "@preact/signals";
 import { useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { DRAWER_TABS, drawerTab, type DrawerTab } from "../state/drawer.ts";
+import { DRAWER_TABS, drawerTab, shownTab, type DrawerTab } from "../state/drawer.ts";
 import { readyHandoff } from "../state/handoff.ts";
 import { currentSessionId } from "../state/route.ts";
 import { changesOf } from "../state/session-list.ts";
+import { openSessions } from "../state/sessions.ts";
 import { InspectorScreen, RequestsSection, requestsPath, type RequestList } from "../views/inspector.tsx";
 import { UsageView } from "../views/usage.tsx";
 import { Link, LoadFailure, useLoad } from "./common.tsx";
@@ -23,25 +29,32 @@ import { ProposalsPanel } from "./proposals.tsx";
 
 export function Drawer() {
   const id = currentSessionId.value;
-  const tab = drawerTab.value;
+  const tab = shownTab(drawerTab.value, id);
   const version = id === undefined ? 0 : (changesOf.value.get(id) ?? 0);
   return (
     <aside id="drawer" aria-label="Session analysis">
       <div role="tablist" class="drawer-tabs">
-        {DRAWER_TABS.map(([key, label]) => (
-          <button type="button" role="tab" aria-selected={tab === key} class={tab === key ? "current" : undefined} onClick={() => (drawerTab.value = key)}>
-            {label}
-          </button>
-        ))}
+        {DRAWER_TABS.map(([key, label]) => {
+          const off = id === undefined && key !== "proposals";
+          return (
+            <button
+              type="button"
+              role="tab"
+              id={`drawer-tab-${key}`}
+              aria-selected={tab === key}
+              aria-controls="drawer-panel"
+              disabled={off}
+              title={off ? "Open a session to see this" : undefined}
+              class={tab === key ? "current" : undefined}
+              onClick={() => (drawerTab.value = key)}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
-      <div role="tabpanel" class="drawer-panel">
-        {tab === "proposals" ? (
-          <ProposalsPanel key={`proposals ${version}`} />
-        ) : id === undefined ? (
-          <p class="muted">Open a session to see its cost, context, requests and Handoff here.</p>
-        ) : (
-          <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />
-        )}
+      <div role="tabpanel" id="drawer-panel" class="drawer-panel" aria-labelledby={`drawer-tab-${tab}`}>
+        {tab === "proposals" || id === undefined ? <ProposalsPanel key={`proposals ${version}`} /> : <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />}
       </div>
     </aside>
   );
@@ -79,7 +92,7 @@ function InspectorPanel({ id }: { id: string }) {
         <InspectorScreen id={id} n={picked} embedded />
       </>
     );
-  return list.requests.length === 0 ? <p class="muted">No requests yet.</p> : <RequestsSection id={id} list={list} open={setPicked} />;
+  return list.requests.length === 0 ? <p class="muted">No requests yet.</p> : <RequestsSection id={id} list={list} open={setPicked} heading={false} />;
 }
 
 /** The session's Handoff: its panel when not yet started, what it started when it has, or none yet. */
@@ -90,6 +103,28 @@ function HandoffPanelOf({ id }: { id: string }) {
     ),
   );
   if (!loaded) return null;
-  if ("none" in loaded) return <p class="muted">No Handoff in this session yet.</p>;
+  if ("none" in loaded) return <NoHandoff id={id} />;
   return "started" in loaded ? <HandoffStarted handoff={loaded.started} /> : <HandoffPanel ready={loaded.ready} />;
+}
+
+/**
+ * No Handoff yet, and the way to one (critique handoff-proposals#1): Hand off now for a
+ * session running in this page, else where a Handoff comes from.
+ */
+function NoHandoff({ id }: { id: string }) {
+  const live = openSessions.value.get(id);
+  if (live?.running) {
+    const busy = live.busy.value;
+    return (
+      <>
+        <p class="muted">No Handoff in this session yet. A Handoff drafts what the next session needs and starts it, on this model or another.</p>
+        <p>
+          <button type="button" disabled={busy} title={busy ? "Available when the turn ends" : undefined} onClick={() => void live.handOff()}>
+            Hand off now
+          </button>
+        </p>
+      </>
+    );
+  }
+  return <p class="muted">No Handoff in this session. A Handoff is drafted from a running session: continue this one, then use Hand off.</p>;
 }

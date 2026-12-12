@@ -10,6 +10,7 @@ import { approxTokens, count, percent, tokens, took } from "../format.ts";
 import { fail, go } from "../state/route.ts";
 import { Link, useLoad } from "../components/common.tsx";
 import { callLine } from "../components/tool-card.tsx";
+import { fillPercent } from "../state/bars.ts";
 
 export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
 
@@ -40,32 +41,44 @@ function didWhat(r: any): { line: string; all: string[] } {
   return { line: r.stop === null ? "No reply" : (ended[r.stop] ?? r.stop), all };
 }
 
-/** A thin bar: `share` of the context limit, warm past four fifths. */
-function Meter({ share }: { share: number }) {
-  const width = Math.min(100, Math.max(0, share * 100));
+/**
+ * A thin bar of what a request sent against the largest request of the session, so the
+ * requests can be told apart (critique inspector#3); never thinner than a visible tick. Its
+ * share of the context limit is on hover, and warms it past four fifths.
+ */
+function Meter({ sent, peak, limit }: { sent: number; peak: number; limit: number | null }) {
+  const share = limit ? sent / limit : null;
   return (
-    <span class={`meter${share > 0.8 ? " full" : ""}`} title={`${percent(share)} of the context limit`}>
-      <span style={`width:${width}%`} />
+    <span class={`meter${share !== null && share > 0.8 ? " full" : ""}`} title={share === null ? `${count(sent)} tokens sent` : `${percent(share)} of the ${tokens(limit!)} context limit`}>
+      <span style={`width:${fillPercent(sent, peak, 6)}%`} />
     </span>
   );
 }
 
 /** One request's row: what its reply did, and its reported tokens. */
-function RequestRow({ r, scale, open }: { r: any; scale: number | null; open: () => void }) {
+/**
+ * One request's row: what its reply did, and its reported tokens. The whole row opens the
+ * request (critique inspector#4); what the model did is its link, for the keyboard.
+ */
+function RequestRow({ r, peak, limit, open }: { r: any; peak: number; limit: number | null; open: () => void }) {
   const did = didWhat(r);
   const t = r.tokens;
   return (
-    <tr class={r.failed ? "failed" : undefined}>
-      <td class="num">
-        <Link action={open}>{String(r.index)}</Link>
-      </td>
+    <tr
+      class={`opens${r.failed ? " failed" : ""}`}
+      onClick={(event) => {
+        // The link opens it itself; a click elsewhere in the row does the same.
+        if (!(event.target as Element).closest("a")) open();
+      }}
+    >
+      <td class="num">{String(r.index)}</td>
       <td class="did" title={did.all.join("\n") || undefined}>
-        {did.line}
+        <Link action={open}>{did.line}</Link>
         {r.retry && <span class="tag">retry</span>}
       </td>
       <td class="num" title={t ? `${count(t.sent)} tokens sent` : undefined}>
         {t ? tokens(t.sent) : ""}
-        {t && scale ? <Meter share={t.sent / scale} /> : null}
+        {t && peak > 0 ? <Meter sent={t.sent} peak={peak} limit={limit} /> : null}
       </td>
       <td class={`num${r.cacheMiss ? " warning" : ""}`} title={t ? `${count(t.cached)} read from cache${r.cacheMiss ? "; less than the request before read: the cache broke here" : ""}` : undefined}>
         {t && t.sent > 0 ? `${r.cacheMiss ? "⚠ " : ""}${Math.round((100 * t.cached) / t.sent)}%` : ""}
@@ -82,19 +95,19 @@ function RequestRow({ r, scale, open }: { r: any; scale: number | null; open: ()
  * The session's requests, grouped under the turn they belong to. Only the
  * latest turn starts open, so a long session is a short list of turns.
  * Each request links to the inspector: its view, or `open(n)` where given (the drawer).
+ * Without `heading` (the drawer, whose Inspector tab names it) no "Requests" heading.
+ * What each column counts is on its heading's hover, not in a paragraph before it (inspector#5).
  */
-export function RequestsSection({ id, list, open }: { id: string; list: RequestList; open?: (n: number) => void }) {
+export function RequestsSection({ id, list, open, heading = true }: { id: string; list: RequestList; open?: (n: number) => void; heading?: boolean }) {
   const { requests, turns } = list;
   const limit = list.limit?.tokens ?? null;
-  const scale = limit ?? Math.max(0, ...requests.map((r) => r.tokens?.sent ?? 0));
+  const peak = Math.max(0, ...requests.map((r) => r.tokens?.sent ?? 0));
   const numbers = [...new Set(requests.map((r) => r.turn as number))];
   const show = (n: number) => (open ? open(n) : go({ view: "inspector", id, n }));
   return (
     <>
-      <h3>Requests</h3>
-      <p class="key muted">
-        {`In tokens, as the provider reported them. sent: the whole context sent${limit ? `, the bar against the ${tokens(limit)} limit` : ""}; cached: the share of it read from cache; out: what the model wrote.`}
-      </p>
+      {heading && <h3>Requests</h3>}
+      <p class="key muted">In tokens, as the provider reported them. Pick a request to take it apart.</p>
       <div id="requests">
         {numbers.map((turn, i) => {
           const rows = requests.filter((r) => r.turn === turn);
@@ -114,17 +127,19 @@ export function RequestsSection({ id, list, open }: { id: string; list: RequestL
               <table class="requests">
                 <thead>
                   <tr>
-                    <th class="num">#</th>
-                    <th>what the model did</th>
-                    <th class="num">sent</th>
-                    <th class="num">cached</th>
-                    <th class="num">out</th>
-                    <th class="num">took</th>
+                    <th class="num" title="The request's number in the session">#</th>
+                    <th title="What the model's reply did: the tools it called, or how it ended">what the model did</th>
+                    <th class="num" title={`The whole context sent; the bar compares it with the largest request of the session${limit ? `, its share of the ${tokens(limit)} limit on hover` : ""}`}>
+                      sent
+                    </th>
+                    <th class="num" title="The share of what was sent that was read from cache">cached</th>
+                    <th class="num" title="What the model wrote">out</th>
+                    <th class="num" title="How long the request took">took</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => (
-                    <RequestRow r={r} scale={scale > 0 ? scale : null} open={() => show(r.index)} />
+                    <RequestRow r={r} peak={peak} limit={limit} open={() => show(r.index)} />
                   ))}
                 </tbody>
               </table>
