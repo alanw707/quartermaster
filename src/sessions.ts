@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { textOf } from "./message-text.ts";
 import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
@@ -40,7 +41,29 @@ export type SessionSummary = {
   handoff: boolean;
   /** How many times the session was continued after it ended (`session_resumed`, ticket 06); absent when never. */
   continued?: number;
+  /** The session's title: the first line of the developer's first message (`titleOf`); absent before one is sent. */
+  title?: string;
 };
+
+/** The longest title kept; the app cuts it shorter to fit its row. */
+const TITLE_LENGTH = 80;
+
+/**
+ * A session's title: the first non-blank line of the developer's first
+ * message, as typed (before a skill expanded it), cut to `TITLE_LENGTH`.
+ * Messages an extension, a recall note or Quartermaster put there are passed
+ * over. Undefined when the developer has sent nothing yet.
+ */
+export function titleOf(events: readonly SessionEvent[]): string | undefined {
+  for (const event of events) {
+    if (event.type !== "user_message" || event.by !== undefined || event.writtenBy !== undefined) continue;
+    const text = typeof event.typed === "string" ? event.typed : textOf((event.message as { content?: unknown } | undefined)?.content);
+    const line = text.split("\n").map((l) => l.trim()).find((l) => l !== "");
+    if (line === undefined) continue;
+    return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : line;
+  }
+  return undefined;
+}
 
 /** Read a record, skipping lines that are not valid JSON instead of failing on them. */
 function readRecordTolerant(path: string): { events: SessionEvent[]; unreadableLines: number } {
@@ -82,8 +105,11 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     ...(from ? { from } : {}),
     handoff: events.some((e) => e.type === "handoff"),
     ...(continued > 0 ? { continued } : {}),
+    ...withTitle(titleOf(events)),
   };
 }
+
+const withTitle = (title: string | undefined) => (title !== undefined ? { title } : {});
 
 /** A session's summary from its record file, read tolerantly (as the session list reads it). */
 export function summariseFile(path: string): SessionSummary {
@@ -126,6 +152,8 @@ export type SessionListEntry = {
   from?: string;
   /** How many times the session was continued after it ended (ticket 06); absent when never. */
   continued?: number;
+  /** The first line of the developer's first message (`titleOf`); absent before one is sent. */
+  title?: string;
   /**
    * True when the session drafted a Handoff that no session was started from.
    * Only in the session list, which scans every record; absent elsewhere.
@@ -227,6 +255,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     cacheUnreported: s.total.cacheUnreported,
     ...(s.from ? { from: s.from } : {}),
     ...(s.continued ? { continued: s.continued } : {}),
+    ...withTitle(s.title),
   };
 }
 

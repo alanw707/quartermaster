@@ -12,7 +12,7 @@ import type { UpdateState, Updates } from "./update-api.ts";
  *     { type: "snapshot", sessions }        first, the list as GET /api/sessions gives its `sessions` (newest first)
  *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
  *     { type: "status", id, status, busy }  where a running session stands: "running" | "waiting" (for permission); `busy` while a turn runs
- *     { type: "changed", session }          a running session switched model (ADR-0018): its list entry, read from its record
+ *     { type: "changed", session }          a running session switched model (ADR-0018), or got its title (its first message): its list entry, read from its record
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
  *     { type: "deleted", id }               a session deleted through this core (DELETE /api/sessions/:id): drop it from the list
  *     { type: "update", update }          self-update (update-api.ts): after the snapshot, and on every change; only when an `Updates` is given
@@ -66,17 +66,27 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
             }
           });
         }
+        // Running sessions known to have their title (the first line of the first message), so their records are read for it no more.
+        const titled = new Set(list.sessions.flatMap((entry) => (entry.title !== undefined ? [entry.id] : [])));
         stop = sessions.watch((change) => {
-          let event: SessionListEvent;
+          const events: SessionListEvent[] = [];
           try {
-            event = eventOf(change, sessions);
+            events.push(eventOf(change, sessions));
+            // A session's title comes with its first message, which is recorded as its turn runs: looked for at each change in where it stands until found.
+            if (change.type === "status" && !titled.has(change.live.id)) {
+              const entry = listEntry(summariseFile(change.live.record));
+              if (entry.title !== undefined) events.push({ type: "changed", session: withStatus(entry, sessions) });
+            }
           } catch (error) {
             // A record unreadable for a moment must not break the session that changed.
             console.error(`qm serve: the session list stream could not tell a change: ${(error as Error).message ?? error}`);
-            return;
+            if (events.length === 0) return;
           }
           try {
-            send(event);
+            for (const event of events) {
+              send(event);
+              if ("session" in event && event.session.title !== undefined) titled.add(event.session.id);
+            }
           } catch {
             // The stream has closed under us (the core is stopping): stop listening.
             stop();

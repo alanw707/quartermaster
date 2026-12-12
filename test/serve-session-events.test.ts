@@ -82,12 +82,14 @@ test("the list's stream opens with the list, then tells each session started, ea
   const list = await listStream();
   const snapshot = await list.until((e) => e.type === "snapshot");
   expect(snapshot.sessions).toHaveLength(1);
-  expect(snapshot.sessions[0]).toMatchObject({ status: "ended", endReason: "user_exit", turns: 1 });
+  expect(snapshot.sessions[0]).toMatchObject({ status: "ended", endReason: "user_exit", turns: 1, title: "hi" });
   expect(snapshot.sessions[0].live).toBeUndefined();
 
   const id = await start();
   const started = await list.until((e) => e.type === "started");
   expect(started.session).toMatchObject({ id, status: "running", cwd: box.work, model: "claude-sonnet-4-5", live: { status: "running", busy: false } });
+  // Untitled until its first message.
+  expect(started.session.title).toBeUndefined();
 
   // A write asks first: running, then waiting for permission, then running again once allowed, then idle.
   fake.script(
@@ -103,6 +105,10 @@ test("the list's stream opens with the list, then tells each session started, ea
   await list.until((e) => e.type === "status" && e.id === id && e.status === "running" && !e.busy);
   const statuses = list.events.filter((e) => e.type === "status").map((e) => `${e.status}${e.busy ? " busy" : ""}`);
   expect(statuses).toEqual(["running busy", "waiting busy", "running busy", "running"]);
+  // Its first message titles it, once.
+  const titled = list.events.filter((e) => e.type === "changed" && e.session.id === id);
+  expect(titled).toHaveLength(1);
+  expect(titled[0].session).toMatchObject({ title: "write it", status: "running" });
 
   expect((await post(`/api/sessions/${id}/end`)).status).toBe(200);
   const ended = await list.until((e) => e.type === "ended");
