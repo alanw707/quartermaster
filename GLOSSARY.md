@@ -99,6 +99,14 @@ _Avoid_: Summary, compaction, checkpoint
 A change of a live session's provider, model, thinking level or context window between turns, recorded as `model_changed` and applied from the next request (ADR-0018). The session, its record and its tools stay the same; a **Handoff** starts a new session instead.
 _Avoid_: Model change, re-model, rerouting
 
+**Role**:
+A kind of work (such as `explore`, `implement` or `review`) mapped to a model in the settings (`models.roles`), or answered by one pinned model for all (`models.pin`). The composer and a worker job may choose a model by role; the switch records the role as its reason (ADR-0026).
+_Avoid_: Profile, tier, alias
+
+**Fallback**:
+A model the developer listed (`models.fallbacks`) to take a turn on when a request to another still fails with a rate limit or an overload after the gateway's retries. Recorded as a **Model Switch** with its reason and the error; never taken on any other failure, nor to a provider that is not logged in (ADR-0026).
+_Avoid_: Failover, retry model, backup model
+
 **Session Chain**:
 Sessions linked by **Handoffs**, each started from the one before. Cost is reported per session and per chain. Not a **Session Tree**, which is a chief and its workers.
 _Avoid_: Lineage, thread, continuation

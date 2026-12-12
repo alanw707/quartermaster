@@ -1,4 +1,5 @@
 import type { SessionTotal, Tokens, TurnUsage } from "./cost.ts";
+import type { SwitchReason } from "./model-roles.ts";
 import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
@@ -95,6 +96,8 @@ export type RunnerEvent =
       wire: string;
       thinking: string;
       contextLimit?: { tokens: number; source: string };
+      /** Why (milestone twelve, ADR-0026): the developer's pick, a role, a fallback after a rate limit or overload. */
+      reason: SwitchReason;
       /** Not recorded: what the new model offers to switch to, for the app's menu. */
       thinkingLevels: string[];
       contextWindows: { tokens: number; source: string }[];

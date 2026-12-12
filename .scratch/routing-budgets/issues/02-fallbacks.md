@@ -6,4 +6,4 @@
 
 **Covers stories:** 2, 3
 
-**Status:** not started
+**Status:** done (2026-12-12): `RateLimited`/`Overloaded` (src/retry.ts), `models.fallbacks`, the runner's fallback within the turn recorded as `model_changed { reason: fallback }`, shown as a quiet line; `test/fallback.test.ts`.

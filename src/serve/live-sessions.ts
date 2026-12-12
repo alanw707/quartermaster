@@ -17,6 +17,7 @@ import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
 import type { ThinkingSetting } from "../settings.ts";
+import type { ModelsSettings, SwitchReason } from "../model-roles.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
@@ -218,6 +219,11 @@ export class LiveSession {
     return this.session.runsOn.model;
   }
 
+  /** The session's model settings (milestone twelve): its roles, pin and fallbacks, as read at its start. */
+  get models(): ModelsSettings {
+    return this.session.settings.settings.models;
+  }
+
   /** The model, thinking level and context limit in effect, and what the model offers to switch to (ADR-0018). */
   get modelChoice(): ModelChoice {
     return this.session.modelChoice;
@@ -229,9 +235,9 @@ export class LiveSession {
    * `TurnRunning` while a turn runs and `SessionEnded` once it has ended; the runner's
    * `SwitchRefused` for a thinking level or context window the model does not offer.
    */
-  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number }): ModelChoice {
+  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number }, reason?: SwitchReason): ModelChoice {
     this.refuseUnlessIdle();
-    const chosen = this.session.switchModel(connection, choice);
+    const chosen = this.session.switchModel(connection, choice, reason);
     this.owner.modelChanged(this);
     return chosen;
   }
