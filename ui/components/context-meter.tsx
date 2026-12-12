@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api.ts";
-import { meterOf, type Meter } from "../state/context-meter.ts";
+import { levelOf, meterOf, type Meter } from "../state/context-meter.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { shortTokens } from "../state/model-menu.ts";
 import type { LiveSession } from "../state/sessions.ts";
@@ -26,7 +26,19 @@ export function ContextMeter({ session }: { session: LiveSession }) {
       current = false;
     };
   }, [session.id, busy, limit]);
-  if (!meter) return null;
+  // While a turn runs, the context after each response (milestone six's usage_progress), not the last turn's.
+  const running = session.progress.value?.context;
+  const live: Meter | undefined = busy && running ? { used: running.tokens, limit: limit ?? running.limit, share: null, level: "ok" } : undefined;
+  if (live) {
+    live.share = live.limit ? Math.min(1, live.used / live.limit) : null;
+    live.level = levelOf(live.share);
+  }
+  const shown = live ?? meter;
+  if (!shown) return null;
+  return <MeterButton meter={shown} />;
+}
+
+function MeterButton({ meter }: { meter: Meter }) {
   const words = meter.limit ? `${shortTokens(meter.used)} / ${shortTokens(meter.limit)}` : shortTokens(meter.used);
   const percent = meter.share === null ? undefined : Math.round(meter.share * 100);
   return (

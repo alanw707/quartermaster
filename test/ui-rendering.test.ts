@@ -210,6 +210,9 @@ test("edit and write cards are one line, opened with a click to show the file's 
   expect(await edit.locator("summary").first().textContent()).toContain("widget.ts");
   expect(await edit.locator(".status").textContent()).toBe("+2 -1");
   expect(await edit.locator(".tool-name").textContent()).toBe("Edited");
+  // Closed, a card has only its line in the page (milestone six); Ctrl+O shows every card's details.
+  expect(await edit.locator("table.diff").count()).toBe(0);
+  await page.keyboard.press("Control+o");
   expect(await edit.locator("tr.del").allTextContents()).toEqual(["-export const widget = 1;"]);
   expect(await edit.locator("tr.add").allTextContents()).toEqual(["+export const gadget = 1;", "+export const extra = 3;"]);
 
@@ -227,11 +230,12 @@ test("edit and write cards are one line, opened with a click to show the file's 
   expect(await fresh.locator("tr.del, tr.same").count()).toBe(0);
 
   // The card is one line (milestone six); a click opens it (the turn's work opened first: ADR-0017).
+  await page.keyboard.press("Control+o");
   await openTurns(page);
   expect(await edit.locator("summary").first().isVisible()).toBe(true);
   expect(await edit.locator("table.diff").isVisible()).toBe(false);
   await edit.locator("summary").first().click();
-  expect(await edit.locator("table.diff").isVisible()).toBe(true);
+  await edit.locator("table.diff").waitFor();
 
   // The full output: folded, then shown with a click.
   const output = edit.locator(".result pre");
@@ -269,14 +273,24 @@ test("a shell card shows the command, its exit code and its output; read and unk
   expect(await shell.locator("summary .tool-name").textContent()).toBe("Ran");
   expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'");
   expect(await shell.locator("summary .subject").getAttribute("title")).toBe("Write-Output 'hello from the shell'; exit 3");
-  expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
-  expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
-  // A non-zero exit marks the card; like every card, it starts closed.
+  // A non-zero exit marks the card; like every card, it starts closed, with only its line in the page.
   expect(await shell.getAttribute("class")).toContain("failed");
   expect(await shell.locator("> details").getAttribute("open")).toBeNull();
+  expect(await shell.locator("pre.command").count()).toBe(0);
+  // Ctrl+O shows every card's details (milestone six), and hides them again.
+  await page.keyboard.press("Control+o");
+  expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
+  expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
   expect(await shell.locator(".result pre").textContent()).toStartWith("Exit code: 3\n");
+  await page.keyboard.press("Control+o");
+  await shell.locator("pre.command").waitFor({ state: "detached" });
 
   await live.getByText("Ran it.").waitFor();
+  // The read and the search after it fold into one Explored row (milestone six), opened to see each call.
+  const explored = live.locator(".card.explored");
+  expect(await explored.locator(".subject").textContent()).toBe("notes.txt, /sec.nd/ in *.txt");
+  await openTurns(page);
+  await explored.locator("summary").first().click();
   const read = live.locator(".card[data-tool='read']");
   expect(await read.locator(".tool-name").textContent()).toBe("Read");
   expect(await read.locator(".subject").textContent()).toBe("notes.txt");
@@ -288,11 +302,13 @@ test("a shell card shows the command, its exit code and its output; read and unk
   expect(await grep.locator(".tool-name").textContent()).toBe("Searched");
   expect(await grep.locator(".subject").textContent()).toBe("/sec.nd/ in *.txt");
   expect(await grep.getAttribute("class")).not.toContain("failed");
+  await grep.locator("summary").click();
   expect(await grep.locator(".result pre").textContent()).toContain("second");
   // Read-only calls are decided without asking (ticket 04); the log shows no line for that.
   expect(await live.textContent()).not.toContain("by read_only");
   // A tool Quartermaster does not know: its arguments as formatted JSON.
   const unknown = live.locator(".card[data-tool='frobnicate']");
+  await unknown.locator("summary").click();
   expect(JSON.parse((await unknown.locator("pre.arguments").textContent())!)).toEqual({ level: 3, targets: ["a", "b"] });
   expect(await unknown.locator("pre.arguments").textContent()).toContain('\n  "level": 3');
 }, 60_000);
@@ -394,5 +410,6 @@ test("'always allow' on a prompt saves a rule, shown after it, and the next such
   expect(text).toContain("shell: allowed (by rule)");
   expect(JSON.parse(readFileSync(rulesFile, "utf8")).rules).toEqual([{ tool: "write" }, { tool: "shell", prefix: "Write-Output" }]);
   expect(readFileSync(join(box.work, "b.txt"), "utf8")).toBe("b\n");
+  await page.keyboard.press("Control+o");
   expect(await live.locator(".card[data-tool='shell'] pre.output").allTextContents()).toEqual(["one", "two"]);
 }, 60_000);

@@ -723,6 +723,11 @@ export class Session {
       if (event.type !== "message_end") return;
       const message = event.message as Message;
       this.meter.observe(message);
+      // The Working Line's figures, after each response (milestone six): sent, never recorded.
+      if (message.role === "assistant") {
+        const progress = this.meter.progress();
+        if (progress) this.emit({ type: "usage_progress", ...progress });
+      }
       const delivery = this.delivering.get(event.message);
       if (message.role === "user" && delivery) {
         // A queued message the loop has taken: recorded now, as it goes to the model, never when queued (ticket 05),

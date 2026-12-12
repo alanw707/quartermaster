@@ -53,6 +53,7 @@ export function cliText(event: RunnerEvent): CliText {
       return out("");
     case "turn_started":
     case "tool_output":
+    case "usage_progress":
       return out("");
     case "retry":
       return err(event.text + "\n");

@@ -489,6 +489,19 @@ export class UsageMeter {
     this.context = { tokens: tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output, countedLocally };
   }
 
+  /**
+   * The running turn's figures so far: its tokens over every response read, and the
+   * context the next request will carry. Undefined outside a turn (milestone six).
+   */
+  progress(): { turn: Tokens; context: { tokens: number; limit: number | null; countedLocally?: boolean } } | undefined {
+    const turn = this.current;
+    if (!turn) return undefined;
+    return {
+      turn: { ...turn.tokens },
+      context: { tokens: this.context.tokens, limit: this.contextLimit, ...(this.context.countedLocally ? { countedLocally: true } : {}) },
+    };
+  }
+
   /** Close the turn and return its figures, ready to be recorded and printed. */
   endTurn(): TurnUsage {
     const turn = this.current ?? { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };

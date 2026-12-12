@@ -12,7 +12,10 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
+import { useEffect, useState } from "preact/hooks";
 import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
+import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
+import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 
@@ -29,14 +32,34 @@ const argsOf = (args: unknown): Args => (typeof args === "object" && args !== nu
 
 /** Lines of a shell's output shown in its opened card before the full output. */
 const OUTPUT_LINES = 20;
-/** Lines of a running command's latest output shown under its card's line. */
-const LIVE_LINES = 3;
+/** Lines of a running command's latest output shown under its card's line, in a box that does not grow (milestone six). */
+const LIVE_LINES = 5;
 
-/** A shell result's text, split into its exit code and the output after it (src/tools/shell.ts writes "Exit code: N" first). */
-export function shellOutput(text: string): { exitCode?: number; output: string } {
-  const match = /^Exit code: (-?\d+)\n\n?/.exec(text);
-  if (!match) return { output: text };
-  return { exitCode: Number(match[1]), output: text.slice(match[0].length) };
+export { shellOutput };
+
+/** Ctrl+O in a session view: every card shown or hidden; the view opens with them hidden. The browser's Open File is prevented. */
+export function useDetailsKey(): void {
+  useEffect(() => {
+    resetDetails();
+    const onKey = (event: KeyboardEvent) => {
+      if (!isDetailsKey(event)) return;
+      event.preventDefault();
+      toggleDetails();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+/**
+ * Whether a card (or an Explored row) is open: closed at first, unless Ctrl+O has every
+ * card shown; each Ctrl+O sets it again, and a click changes this one only (milestone six).
+ */
+export function useOpen(): [boolean, (event: Event) => void] {
+  const { shown, seq } = details.value;
+  const [open, setOpen] = useState(shown);
+  useEffect(() => setOpen(details.peek().shown), [seq]);
+  return [open, (event) => setOpen((event.currentTarget as HTMLDetailsElement).open)];
 }
 
 /** The diff a write or an edit makes, for its card and its permission prompt. */
@@ -130,6 +153,9 @@ function subject(name: string, args: Args): string | undefined {
   }
 }
 
+/** What a call worked on, as its card's line says it (the Explored row lists these). */
+export const callSubject = (name: string, args: unknown) => subject(name, argsOf(args));
+
 /**
  * A finished call in a few words, as its card's line reads: "Read notes.txt",
  * "Ran bun test". The Inspector says with it what a reply asked for.
@@ -183,6 +209,7 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
 function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean): string | undefined {
   if (!result) return running ? "running" : "not run yet";
   if (result.isError) return "error";
+  if (foundNothing(name, args, result)) return "no matches";
   if (name === "shell") {
     const { exitCode } = shellOutput(result.text);
     return exitCode === undefined ? undefined : `exit ${exitCode}`;
@@ -190,7 +217,6 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (name === "write" || name === "edit") return changeCounts(name, args, previous);
   // The heading already says how far along the list is.
   if (name === "tasks") return undefined;
-  if (name === "grep" && result.text.startsWith("No matches")) return "no matches";
   const lines = result.text.split("\n").filter((line) => line !== "").length;
   return `${count(lines)} line${lines === 1 ? "" : "s"}`;
 }
@@ -220,13 +246,15 @@ export function ToolCard({ name, args, previous, result, running = false, live }
   const command = name === "shell" ? str(a.command) : undefined;
   const more = command !== undefined ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running);
-  const failed = result?.isError || (name === "shell" && result && (shellOutput(result.text).exitCode ?? 0) !== 0);
+  const failed = failedCall(name, a, result);
+  const dim = foundNothing(name, a, result);
+  const [open, onToggle] = useOpen();
   // A command with no result that is running, or has printed something, shows its latest lines.
   const tail = name === "shell" && !result && (running || live !== undefined);
   return (
-    <div class={`item tool card${failed ? " failed" : ""}`} data-tool={name}>
-      {/* Closed: one line, until a click opens it. */}
-      <details>
+    <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name}>
+      {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
+      <details open={open} onToggle={onToggle}>
         <summary>
           <span class="tool-name">{verb(name, previous, Boolean(result))}</span>
           {about !== undefined && (
@@ -237,8 +265,8 @@ export function ToolCard({ name, args, previous, result, running = false, live }
           {more > 0 && <span class="more">{`+${more} more`}</span>}
           {state && <span class="status">{state}</span>}
         </summary>
-        <Body name={name} args={a} previous={previous} result={result} />
-        {result && <FullOutput result={result} />}
+        {open && <Body name={name} args={a} previous={previous} result={result} />}
+        {open && result && <FullOutput result={result} />}
       </details>
       {tail && <LiveTail command={str(a.command) ?? ""} live={live} />}
     </div>

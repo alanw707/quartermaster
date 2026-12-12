@@ -134,7 +134,7 @@ test("a Handoff requested in a running session is drafted as its last turn, labe
   expect("sha256:" + createHash("sha256").update(drafting.text).digest("hex")).toBe(BUILTIN_HANDOFF_INSTRUCTION.hash);
   const after = events.events.slice(events.events.indexOf(drafting));
   // (Warnings, such as no cache, may come after the usage.)
-  expect(after.map((e) => e.type).filter((t) => t !== "text_delta" && t !== "warning")).toEqual(["handoff_drafting", "turn_started", "turn_usage", "turn_ended", "handoff_ready", "session_ended"]);
+  expect(after.map((e) => e.type).filter((t) => t !== "text_delta" && t !== "warning")).toEqual(["handoff_drafting", "turn_started", "usage_progress", "turn_usage", "turn_ended", "handoff_ready", "session_ended"]);
   expect(ready.handoff).toEqual({
     sessionId: id,
     text: HANDOFF,

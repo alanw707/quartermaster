@@ -12,6 +12,7 @@ import { ExchangeList } from "../components/exchange.tsx";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { RequestsSection, requestsPath, type RequestList } from "./inspector.tsx";
 import { ContinueOffer } from "../components/continue-offer.tsx";
+import { useDetailsKey } from "../components/tool-card.tsx";
 
 type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: RequestList };
 
@@ -31,6 +32,7 @@ async function load(id: string): Promise<Loaded> {
 }
 
 export function SessionView({ id }: { id: string }) {
+  useDetailsKey();
   const loaded = useLoad(() => load(id));
   if (!loaded) return null;
   const { body, cost, chain, handoff, requests } = loaded;
