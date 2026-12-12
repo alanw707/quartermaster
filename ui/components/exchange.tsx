@@ -1,3 +1,4 @@
+import { endStatus } from "../state/session-words.ts";
 import { BrowserEvidence } from "./evidence.tsx";
 /** One item of a session's exchange, as the record holds it. */
 import { count, shownCall } from "../format.ts";
@@ -152,7 +153,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       // An extension's dialog or notification (milestone five, ticket 04).
       return <DialogLine item={item} />;
     case "session_end":
-      return <div class="item meta">{`session ended (${item.reason})`}</div>;
+      return <div class="item meta">{`Session ${endStatus(item.reason)}`}</div>;
     case "continued":
       // Ticket 06: the session was continued after the end above it.
       return (

@@ -1074,3 +1074,95 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 }
 details.largest { overflow-x: auto; }
 #largest-parts { min-width: 32rem; }
+
+/* A past session can share the window with a sidebar and an open drawer.
+ * Lay out the counters by pane width, preserving the native table headers. */
+.past-session { container: archive / inline-size; }
+.past-session .section-head { flex-wrap: wrap; }
+.past-session #cost { width: 100%; }
+.past-session #cost td { white-space: normal; overflow-wrap: anywhere; }
+#requests { container: requests / inline-size; }
+
+@container archive (max-width: 40rem) {
+  #cost, #cost tbody { display: block; }
+  #cost thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #cost tbody tr {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s-2); padding-block: var(--s-3); border-top: 1px solid var(--line);
+  }
+  #cost tbody td {
+    min-width: 0; border: 0; padding: 0; text-align: right;
+    font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+  }
+  #cost tbody td:first-child { grid-column: 1 / 3; text-align: left; font-weight: 600; }
+  #cost tbody tr:not(:last-child) td:first-child::before { content: "Turn "; }
+  #cost tbody tr:last-child td:first-child { text-transform: capitalize; }
+  #cost tbody td:last-child { grid-row: 1; grid-column: 3 / 5; font-weight: 600; }
+  #cost tbody td:nth-child(2) { text-align: left; }
+  #cost tbody td:nth-child(n+2):not(:last-child)::before {
+    display: block; font-size: var(--text-xs); color: var(--muted);
+  }
+  #cost td:nth-child(2)::before { content: "Input"; }
+  #cost td:nth-child(3)::before { content: "Output"; }
+  #cost td:nth-child(4)::before { content: "Cache read"; }
+  #cost td:nth-child(5)::before { content: "Cache write"; }
+}
+
+@container requests (max-width: 43rem) {
+  #requests details.turn > summary { flex-wrap: wrap; row-gap: var(--s-1); }
+  #requests .turn-facts { flex-basis: 100%; white-space: normal; }
+  #requests table, #requests tbody { display: block; }
+  #requests thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #requests tbody tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s-2); padding-block: var(--s-3); border-bottom: 1px solid var(--line);
+  }
+  #requests tbody tr:focus-within { background: var(--surface); }
+  #requests tbody tr td {
+    border: 0; min-width: 0; padding: 0; white-space: normal; overflow-wrap: anywhere;
+    text-align: left; font-size: var(--text-sm);
+  }
+  #requests td:first-child { font-weight: 600; }
+  #requests td:first-child::before { content: "Request "; }
+  #requests td.did { grid-column: 2 / -1; overflow: visible; }
+  #requests td.did a { color: var(--accent); }
+  #requests td:nth-child(n+3)::before {
+    display: block; font-size: var(--text-xs); color: var(--muted);
+  }
+  #requests td:nth-child(3)::before { content: "Sent"; }
+  #requests td:nth-child(4)::before { content: "Uncached"; }
+  #requests td:nth-child(5)::before { content: "Cache read"; }
+  #requests td:nth-child(6)::before { content: "Cache write"; }
+  #requests td:nth-child(7)::before { content: "Output"; }
+  #requests td:nth-child(8)::before { content: "Time"; }
+  #requests .meter { width: min(2.5rem, 40%); }
+}
+
+/* Each call stays under its own tool when expanded. */
+.tool-costs { container: tool-costs / inline-size; }
+.tool-costs select { max-width: 100%; }
+#requests th:nth-child(4) { width: 5rem; }
+#requests th:nth-child(5), #requests th:nth-child(6) { width: 5.6rem; }
+#requests table th, #tool-results th { white-space: normal; overflow-wrap: anywhere; }
+#requests td.num, #tool-results td.num { white-space: normal; overflow-wrap: anywhere; }
+
+@container tool-costs (max-width: 35rem) {
+  #tool-results, #tool-results tbody { display: block; }
+  #tool-results thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #tool-results tbody tr {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s-2); padding-block: var(--s-3); border-bottom: 1px solid var(--line);
+  }
+  #tool-results tbody tr td {
+    min-width: 0; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere;
+    text-align: left; font-size: var(--text-sm);
+  }
+  #tool-results td:first-child { grid-column: 1 / -1; }
+  #tool-results tr.call { padding-inline-start: var(--s-3); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #tool-results tr.call td:nth-child(2) { display: none; }
+  #tool-results td.num::before { display: block; color: var(--muted); font-size: var(--text-xs); }
+  #tool-results td:nth-child(2)::before { content: "Calls"; }
+  #tool-results td:nth-child(3)::before { content: "First sent"; }
+  #tool-results td:nth-child(4)::before { content: "Times sent"; }
+  #tool-results td:nth-child(5)::before { content: "≈ tokens"; }
+}

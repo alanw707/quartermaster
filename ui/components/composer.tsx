@@ -243,7 +243,7 @@ export function Composer({ session }: { session: LiveSession }) {
         {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
         <div class="composer-row">
           {/* The model, thinking level and context window the next message goes with (ADR-0018), and how full the context is. */}
-          <span class="controls">
+          <span class="controls" aria-busy={session.switching.value}>
             <ModelMenu session={session} />
             <ThinkingControl session={session} />
             <ContextControl session={session} />
@@ -277,7 +277,7 @@ export function Composer({ session }: { session: LiveSession }) {
                 Follow up
               </button>
             )}
-            <button type="submit" onClick={event => {
+            <button type="submit" disabled={session.switching.value} title={session.switching.value ? "Waiting for the model change" : undefined} onClick={event => {
               // A second pointer click at Stop must not send a draft as the controls move.
               if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
             }}>{busy ? "Steer" : "Send"}</button>

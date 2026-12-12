@@ -1,3 +1,4 @@
+import { endStatus } from "./session-words.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 /**
  * The open sessions and their event streams: the page's one place for a
@@ -627,7 +628,7 @@ export class LiveSession {
         this.dialogs.value = [];
         this.gate.value = undefined;
         this.ended.value = event.reason;
-        return this.line("meta ended", `session ended (${event.reason})`);
+        return this.line("meta ended", `Session ${endStatus(event.reason)}`);
     }
   }
 
@@ -671,7 +672,7 @@ export class LiveSession {
    */
   private submitting = false;
   async submit(followUp = false): Promise<void> {
-    if (this.switching.peek()) { this.problem.value = "Choosing a model. Your draft is still here."; return; }
+    if (this.switching.peek()) { this.problem.value = "Message not sent. Send your draft after the model change finishes."; return; }
     if (this.submitting || this.stopping.peek()) return;
     this.submitting = true;
     try {

@@ -4,6 +4,7 @@
  * session's stream. Each tab carries where its session stands, from the
  * session list's stream.
  */
+import { endStatus } from "../state/session-words.ts";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
 import { entryOf, statusWords } from "../state/session-list.ts";
@@ -54,7 +55,7 @@ function Tab({ session, selected }: { session: LiveSession; selected: boolean })
   const s = session.session;
   const entry = entryOf(session.id);
   const ended = session.endReason;
-  const state = ended !== undefined ? `ended (${ended})` : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
+  const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.
   const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : session.busy.value ? "busy" : "idle";
   return (

@@ -244,7 +244,7 @@ function ToolResultsSection({ id }: { id: string }) {
   })).sort((a: any, b: any) => b[sort] - a[sort]);
   const repeats = ranked.reduce((sum: number, t: any) => sum + t.repeats, 0);
   return (
-    <>
+    <section class="tool-costs">
       <h3>Tool results</h3>
       <p class="key muted">
         {`First sent counts characters. Times sent counts requests carrying each result, including masked copies. Token counts are local estimates. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
@@ -303,7 +303,7 @@ function ToolResultsSection({ id }: { id: string }) {
           })}
         </tbody>
       </table>
-    </>
+    </section>
   );
 }
 

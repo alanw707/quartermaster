@@ -10,6 +10,15 @@ export function endWords(reason: string | undefined, handoffNotStarted?: boolean
   return handoffNotStarted ? `${words}, Handoff not started` : words;
 }
 
+/** The reason in the session itself. A draft alone does not prove a successor started. */
+export function endStatus(reason: string): string {
+  if (reason === "user_exit") return "ended by user";
+  if (reason === "handoff") return "ended with a Handoff";
+  if (reason === "cancelled") return "cancelled";
+  if (reason === "reported") return "ended after reporting";
+  return endWords(reason);
+}
+
 const segments = (path: string) => path.split(/[\\/]/).filter(Boolean);
 
 /**

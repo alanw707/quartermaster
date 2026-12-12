@@ -1,3 +1,4 @@
+import { endStatus } from "../state/session-words.ts";
 import { Coverage } from "../components/coverage.tsx";
 /**
  * A past session: the exchange as recorded under a one-line head of its
@@ -106,7 +107,7 @@ export function SessionView({ id }: { id: string }) {
  */
 function PastHead({ session: s, start, total }: { session: any; start?: StartFactsBody; total: any }) {
   const folder = s.cwd ?? "?";
-  const status = s.status === "ended" && s.endReason ? `ended (${s.endReason})` : s.status;
+  const status = s.status === "ended" && s.endReason ? endStatus(s.endReason) : s.status;
   return (
     <div class="session-head past-head">
       <div class="head-line">

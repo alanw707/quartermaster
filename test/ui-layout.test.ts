@@ -195,7 +195,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
   await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // The live line, not the first ending's, which the history shows above it.
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await live.locator(".item.meta pre", { hasText: "session ended (user_exit)" }).waitFor();
+  await live.locator(".item.meta pre", { hasText: "Session ended by user" }).waitFor();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Message").waitFor();
   expect(await page.locator("#tabs [role=tab]").count()).toBe(1);
@@ -247,6 +247,25 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await page.locator("#exchange").getByText("Read it.").waitFor();
   const order = await page.locator(".past-session").evaluate((view) => [...view.querySelectorAll("#exchange, #cost, #requests")].map((e) => e.id));
   expect(order).toEqual(["exchange", "cost", "requests"]);
+  // The archive and the drawer can be side by side. The center pane, rather
+  // than the window width, determines whether all counters fit on one line.
+  const viewport = page.viewportSize()!;
+  await page.locator(".past-session #tool-results .tool a").first().click();
+  await page.locator(".past-session #tool-results tr.call").first().waitFor();
+  for (const width of [1133, 360, 410, 768, 960, 1400, 1920]) {
+    await page.setViewportSize({ width, height: 1650 });
+    const view = page.locator(".past-session");
+    if (width === 1133 && process.env.QM_ARCHIVE_SHOT) await view.screenshot({ path: process.env.QM_ARCHIVE_SHOT });
+    const overflow = await view.evaluate((root: any) => {
+      const cells = [...root.querySelectorAll("#cost tbody td, #requests tbody td, #tool-results tbody td:not(:empty)")];
+      const outside = [root, root.parentElement, ...cells].filter(el => el.scrollWidth > el.clientWidth + 1 || el.clientWidth === 0);
+      return outside.map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth]);
+    });
+    expect(overflow).toEqual([]);
+    expect(await view.locator("#cost tbody td").count()).toBe(12);
+    expect(await view.locator("#requests .did a").count()).toBe(2);
+  }
+  await page.setViewportSize(viewport);
   // Usage: one row per turn, and the total; the context by kind.
   await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();
   expect(await drawer.locator("#context-turns tbody tr").count()).toBe(2);
@@ -501,6 +520,44 @@ test("only the panes scroll: the page stays put with a long conversation scrolle
   expect(await page.evaluate("window.scrollY")).toBe(0);
 });
 
+test("a delayed model acknowledgement keeps Send disabled and preserves the draft until an explicit send", async () => {
+  fake.script({ chunks: ["Received."] });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const id = await startByApi();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const switching = page.waitForRequest(request => request.url().endsWith("/model") && request.method() === "POST");
+  await page.route("**/api/sessions/*/model", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const thinking = page.getByRole("radiogroup", { name: "Thinking level" });
+  await input.fill("keep this draft");
+  try {
+    await thinking.getByRole("radio", { name: "High" }).click();
+    await switching;
+    await page.locator(".model-button", { hasText: "Choosing" }).waitFor();
+    expect(await send.isDisabled()).toBe(true);
+    await input.press("Enter");
+    expect(await input.inputValue()).toBe("keep this draft");
+    expect(fake.requests.length).toBe(0);
+  } finally {
+    release();
+  }
+  await send.and(page.locator(":enabled")).waitFor();
+  expect(await input.inputValue()).toBe("keep this draft");
+  expect(fake.requests.length).toBe(0);
+  await input.press("Enter");
+  await page.locator("#live").getByText("Received.").waitFor();
+  expect(fake.requests.length).toBe(1);
+  expect(box.records()[0]!.filter(e => e.type === "model_changed").at(-1)).toMatchObject({ thinking: "high" });
+}, 30_000);
+
 test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, the footer's one context figure after a request; none switch while a turn runs", async () => {
   fake.script({ chunks: ["Hello."], usage: { input: 1200, output: 20, cacheRead: 3000 } }, { chunks: ["Still going", " on."], holdLast: true });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
@@ -516,14 +573,18 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
   expect(await page.locator(".context-figure").count()).toBe(0);
 
+  // The selected radio may update before the server confirms the switch.
+  const ready = page.getByRole("button", { name: "Send", exact: true }).and(page.locator(":enabled"));
   // A click picks a level: the session switches from the next message, and the control says so.
   await thinking.getByRole("radio", { name: "High" }).check();
   await page.waitForFunction("document.querySelector('.segments input:checked')?.value === 'high'");
+  await ready.waitFor();
   expect(box.records()[0]!.filter((event) => event.type === "model_changed").at(-1)).toMatchObject({ thinking: "high" });
   // The arrow keys move along the row, as along any radio group.
   await thinking.getByRole("radio", { name: "High" }).focus();
   await page.keyboard.press("ArrowLeft");
   await page.waitForFunction("document.querySelector('.segments input:checked')?.value === 'medium'");
+  await ready.waitFor();
 
   // A turn: the level steps aside while it runs, and the meter reads the request once it ends.
   await page.getByLabel("Message").fill("hello");

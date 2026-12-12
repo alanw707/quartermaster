@@ -300,9 +300,9 @@ test("a session started from the form streams its reply and shows the turn's usa
   await page.getByRole("button", { name: "End session" }).click();
   await ask.getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await page.locator("#live").getByText("session ended (user_exit)").waitFor();
+  await page.locator("#live").getByText("Session ended by user").waitFor();
   // The header says so too: it was written while the session ran.
-  expect(await page.locator(".facts").textContent()).toEndWith(" · ended (user_exit)");
+  expect(await page.locator(".facts").textContent()).toEndWith(" · ended by user");
 }, 30_000);
 
 test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
@@ -480,8 +480,8 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   await text.waitFor();
   expect(await text.inputValue()).toBe(HANDOFF);
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await live.getByText("session ended (handoff)").waitFor();
-  expect(await page.locator(".facts").first().textContent()).toEndWith(" · ended (handoff)");
+  await live.getByText("Session ended with a Handoff").waitFor();
+  expect(await page.locator(".facts").first().textContent()).toEndWith(" · ended with a Handoff");
   // The defaults are the old session's; another model is offered with its context limit.
   expect(await page.getByLabel("Model").inputValue()).toBe("claude-sonnet-4-5");
   expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);

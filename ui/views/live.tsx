@@ -3,6 +3,7 @@
  * (held by the open session in state/sessions.ts), with the composer to send
  * a message, interrupt the running turn, hand off or end the session.
  */
+import { endStatus } from "../state/session-words.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
@@ -119,7 +120,7 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
   const yolo = session.start?.permissionLevel === "yolo";
   const folder = s.cwd ?? "?";
   const worktree = session.start?.worktree;
-  const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : `ended (${ended})`;
+  const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : endStatus(ended);
   return (
     <div class="session-head">
       <div class="head-line">
