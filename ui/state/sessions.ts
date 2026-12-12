@@ -29,8 +29,8 @@ import type { TurnProgress } from "./working-line.ts";
 export type LiveEntry =
   /** An item as the record holds it, shown as the past-session view shows it. */
   | { kind: "exchange"; item: any }
-  /** A reply streaming: its text grows as pieces arrive. */
-  | { kind: "reply"; text: Signal<string> }
+  /** A reply: its text grows as pieces arrive, while `streaming`; its unfinished last block is held back till then. */
+  | { kind: "reply"; text: Signal<string>; streaming: Signal<boolean> }
   /** The model thinking (ADR-0017): its summary grows as pieces arrive; `ms` once it has ended. `since`: when it began. */
   | { kind: "thinking"; text: Signal<string>; ms: Signal<number | undefined>; since: number }
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
@@ -146,6 +146,7 @@ export class LiveSession {
   private readonly stop = new AbortController();
   /** The reply being streamed, if any. */
   private reply: Signal<string> | undefined;
+  private replyStreaming: Signal<boolean> | undefined;
   /** The thinking streaming now, until its end. */
   private thinking: Extract<LiveEntry, { kind: "thinking" }> | undefined;
   /** The prompts still waiting, by tool call id. */
@@ -211,7 +212,15 @@ export class LiveSession {
 
   private streamReply(text: string): void {
     this.reply = signal(text);
-    this.add({ kind: "reply", text: this.reply });
+    this.replyStreaming = signal(true);
+    this.add({ kind: "reply", text: this.reply, streaming: this.replyStreaming });
+  }
+
+  /** The reply streaming now, if any, has ended: it is drawn whole. */
+  private endReply(): void {
+    if (this.replyStreaming) this.replyStreaming.value = false;
+    this.reply = undefined;
+    this.replyStreaming = undefined;
   }
 
   private ask(prompt: Prompt): void {
@@ -241,7 +250,7 @@ export class LiveSession {
   }
 
   private applyNow(event: LiveWireEvent): void {
-    if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.reply = undefined;
+    if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.endReply();
     if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
     if (event.type === "tool_call") this.streamed(JSON.stringify(event.arguments ?? {}).length);
     if (event.type === "permission_decided") {
@@ -525,7 +534,7 @@ export class LiveSession {
       this.problem.value = undefined;
       if (command.startsTurn) this.busy.value = true;
       if (mine) {
-        this.reply = undefined;
+        this.endReply();
         this.add(mine);
         this.sent.value++;
       }
@@ -553,7 +562,7 @@ export class LiveSession {
     batch(() => {
       this.problem.value = undefined;
       this.busy.value = true;
-      this.reply = undefined;
+      this.endReply();
       this.add(mine);
       this.sent.value++;
     });

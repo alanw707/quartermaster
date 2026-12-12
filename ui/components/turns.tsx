@@ -153,7 +153,7 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
     return (
       <div class="item thinking">
         <Ticker since={since} label="Thinking" />
-        {text && <Markdown text={text} />}
+        {text && <Markdown text={text} streaming />}
       </div>
     );
   }

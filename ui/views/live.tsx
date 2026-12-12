@@ -434,7 +434,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
       return (
         <div class="item reply">
           <Who text="model" />
-          <Markdown text={entry.text.value} />
+          <Markdown text={entry.text.value} streaming={entry.streaming.value} />
         </div>
       );
     case "thinking":

@@ -10,6 +10,7 @@
 import MarkdownIt from "markdown-it";
 import { useMemo } from "preact/hooks";
 import { highlight, languagesLoaded } from "../highlight.ts";
+import { settledMarkdown } from "../state/streaming-markdown.ts";
 
 const md = new MarkdownIt({
   html: false,
@@ -32,10 +33,11 @@ export function renderMarkdown(text: string): string {
   return md.render(text);
 }
 
-export function Markdown({ text }: { text: string }) {
+/** `streaming`: the text is still arriving, so an unfinished last block is held back (streaming-markdown.ts). */
+export function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   // Read so that a language arriving renders the reply again, highlighted.
   const loaded = languagesLoaded.value;
-  const html = useMemo(() => renderMarkdown(text), [text, loaded]);
+  const html = useMemo(() => renderMarkdown(streaming ? settledMarkdown(text) : text), [text, streaming, loaded]);
   // Safe as inner HTML: markdown-it with `html: false` escapes every tag in the text.
   return <div class="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }

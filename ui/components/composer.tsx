@@ -293,7 +293,7 @@ function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessag
     <li class={`chip ${item.kind}`}>
       <span class="kind">{kind}</span>{" "}
       {editing === undefined ? (
-        <button type="button" class="chip-text" title="Edit" onClick={() => setEditing(item.text)}>
+        <button type="button" class="chip-text" title={item.text} onClick={() => setEditing(item.text)}>
           {item.text}
         </button>
       ) : (

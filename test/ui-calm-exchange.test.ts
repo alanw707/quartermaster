@@ -159,3 +159,50 @@ test("the Working Line in the footer counts the turn's tokens and the context as
   // After the turn: the turn's own figures, as the last turn's.
   await line.getByText(/^Last turn \d+s · 71\.1k tokens · context 20%$/).waitFor();
 }, 30_000);
+
+test("a table streamed a piece at a time never shows its pipes as text, and the finished reply is a table", async () => {
+  // The screenshot's reply: a table whose header row arrives well before the row under it.
+  const reply = "Compared:\n\n| Behaviour | Economy | Notes |\n|---|:---:|---|\n| Streams | Low | ok |\n| Waits | High | slow |\n\nThat is all.";
+  const pieces = reply.match(/[\s\S]{1,4}/g)!;
+  await open();
+  // Every render of the streaming reply, as the page drew it.
+  await page.evaluate(`window.qmDrawn = []; new MutationObserver(() => {
+    for (const reply of document.querySelectorAll("#live .item.reply .markdown")) window.qmDrawn.push(reply.innerHTML);
+  }).observe(document.getElementById("live"), { subtree: true, childList: true, characterData: true })`);
+  fake.script({ chunks: pieces, chunkDelayMs: 15 });
+  await page.getByLabel("Message").fill("compare them");
+  await page.getByLabel("Message").press("Enter");
+  await page.locator("#live .item.reply table").waitFor();
+  await page.locator("#live .item.reply", { hasText: "That is all." }).waitFor();
+  const drawn = (await page.evaluate("window.qmDrawn")) as string[];
+  expect(drawn.length).toBeGreaterThan(10);
+  for (const html of drawn) {
+    const prose = html.replace(/<pre>[\s\S]*?<\/pre>/g, "");
+    if (/<p>[^<]*\|/.test(prose)) throw new Error(`a table row was drawn as text:\n${html}`);
+  }
+  expect(await page.locator("#live .item.reply table tbody tr").count()).toBe(2);
+});
+
+test("queued chips sit in the composer's column, no wider than it, and show their whole text on hover", async () => {
+  // Wide, so the column is narrower than the footer and a chip list out of it would show.
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await open();
+  fake.script({ chunks: ["Working on it", " now."], holdLast: true }, { chunks: ["Steered."] });
+  await page.getByLabel("Message").fill("start");
+  await page.getByLabel("Message").press("Enter");
+  await page.locator("#live").getByText("Working on it").waitFor();
+  const long = "also check the README and every file it links to, then the changelog, then the docs folder from top to bottom";
+  await page.getByLabel("Message").fill(long);
+  await page.getByLabel("Message").press("Enter");
+  const chip = page.locator("#queue .chip.steer");
+  await chip.waitFor();
+  const box = (await page.locator(".composer-box").boundingBox())!;
+  const list = (await page.locator("#queue").boundingBox())!;
+  const shown = (await chip.boundingBox())!;
+  expect(Math.abs(list.x - box.x)).toBeLessThan(2);
+  expect(Math.abs(list.width - box.width)).toBeLessThan(2);
+  expect(shown.x).toBeGreaterThanOrEqual(box.x - 1);
+  expect(shown.x + shown.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  expect(await chip.locator(".chip-text").getAttribute("title")).toBe(long);
+  fake.release();
+});
