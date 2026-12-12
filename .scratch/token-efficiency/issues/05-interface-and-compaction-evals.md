@@ -6,4 +6,4 @@
 
 **Covers stories:** 5
 
-**Status:** not started
+**Status:** Implemented on the integration branch. The fake-provider suites cover three tool interfaces and four history configurations. The single-turn runner cannot measure across a Handoff.

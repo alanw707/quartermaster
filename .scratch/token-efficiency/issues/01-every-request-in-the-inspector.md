@@ -6,4 +6,4 @@
 
 **Covers stories:** 1
 
-**Status:** not started
+**Status:** Implemented in #31. The Inspector pages through recorded requests and distinguishes missing usage from zero.

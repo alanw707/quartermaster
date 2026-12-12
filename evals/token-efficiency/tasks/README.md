@@ -42,10 +42,10 @@ lost" means for it. A run is matched to its change by the settings it set (`sett
 | Summarisers | `--set 'summarisers=["bun-test","tsc","collapse"]'` | `qm replay <session> --on bun-test --on tsc --on collapse` |
 | Masking | `--set masking.on=true --set masking.contextShare=0.3 --set masking.keep=4 --set contextCap=0.1 --set handoff.contextShare=null` | `--mask 0.3 --keep 4`, the limit capped at 0.1 (see below) |
 | `result_search` | `--set tools.result_search=true` | none: it changes what the model can do; live runs only |
-| Tool interface: short (pending) | `--set tools.interface=short` | none: it changes the tool definitions; live runs only |
-| Tool interface: file (pending) | `--set tools.interface=file` | none |
-| History summary (pending) | `--set history.summarise=true` (with `history.contextShare`, `history.keep`) | `qm replay <session> --summarise <share> [--keep n]` |
-| Full history (pending) | `--set handoff.contextShare=null` | none: the history summary's other arm |
+| Tool interface: short | `--set tools.interface=short` | none: it changes the tool definitions; live runs only |
+| Tool interface: file | `--set tools.interface=file` | none |
+| History summary |  `--set history.summarise=true --set history.contextShare=0.3 --set history.keep=8 --set contextCap=0.1 --set handoff.contextShare=null` | `qm replay <session> --summarise 0.3 --keep 8` with the same cap as masking |
+| Full history | `--set handoff.contextShare=null` | none: the history summary's other arm |
 | Handoffs | not measurable by this runner: a Handoff is judged between turns, and the runner does not follow a Session Chain | |
 
 The pending rows come from ticket 05's two other halves (tool interfaces; the history summary), built on other
@@ -60,15 +60,18 @@ the whole limit and these tasks mask nothing.
 
 ## Running it
 
-From Quartermaster's folder, on one model, three or more trials of each task (a real run costs money: each run prints
-an estimate and asks first; `--yes` does not ask):
+From Quartermaster's folder, on one model, three or more trials of each task (remote runs can consume subscription quota or incur charges. Each prints an estimate and asks first unless you pass `--yes`):
 
 ```
 qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label baseline
 qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label summarisers --set 'summarisers=["bun-test","tsc","collapse"]'
 qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label masking --set masking.on=true --set masking.contextShare=0.3 --set masking.keep=4 --set contextCap=0.1 --set handoff.contextShare=null
 qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label result-search --set tools.result_search=true
-qm eval report <baseline run> <summarisers run> <masking run> <result-search run> --estimate --out .scratch/token-efficiency/report.md
+qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label interface-short --set tools.interface=short
+qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label interface-file --set tools.interface=file
+qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label history-summary --set history.summarise=true --set history.contextShare=0.3 --set history.keep=8 --set contextCap=0.1 --set handoff.contextShare=null
+qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label history-full --set handoff.contextShare=null
+qm eval report <baseline run> <summarisers run> <masking run> <result-search run> <short run> <file run> <summary run> <full run> --estimate --out .scratch/token-efficiency/report.md
 ```
 
 `qm eval estimate-changes <run>` prints the replay estimates alone. `qm eval report` takes the baseline first, then any

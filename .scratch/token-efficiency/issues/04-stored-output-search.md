@@ -6,4 +6,4 @@
 
 **Covers stories:** 4
 
-**Status:** not started
+**Status:** Implemented in #32 and #35 with narrower access than the original proposal. Enable tools.result_search to search the current session only. The index shares the session output folder’s lifetime.

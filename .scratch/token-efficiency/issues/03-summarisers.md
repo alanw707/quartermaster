@@ -6,4 +6,4 @@
 
 **Covers stories:** 3
 
-**Status:** not started
+**Status:** Implemented in #33. The follow-up parser fix recognises repeated Bun failure lists. Summarisers remain opt-in.

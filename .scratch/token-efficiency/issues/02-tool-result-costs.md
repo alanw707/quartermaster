@@ -6,4 +6,4 @@
 
 **Covers stories:** 2
 
-**Status:** not started
+**Status:** Implemented in #31. The Inspector groups calls by tool and ranks their cumulative estimated input tokens.
