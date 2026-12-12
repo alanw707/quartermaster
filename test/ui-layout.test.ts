@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { fillPercent, shownSegments } from "../ui/state/bars.ts";
 import { shownTab } from "../ui/state/drawer.ts";
@@ -249,6 +249,13 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   expect(await drawer.locator("#context-turns tbody tr").count()).toBe(2);
   const original = page.viewportSize()!;
   await page.setViewportSize({ width: 410, height: 780 });
+  const coverage = drawer.locator(".price-coverage").first();
+  expect(await coverage.locator("summary").textContent()).toBe("2 priced replies");
+  await coverage.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await coverage.getByText("2 requests", { exact: false }).waitFor();
+  expect(await coverage.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  if (process.env.QM_COVERAGE_SHOT) await drawer.screenshot({ path: process.env.QM_COVERAGE_SHOT });
   const row = drawer.locator("#context-turns tbody tr").first();
   await drawer.getByText("Tokens by turn · estimated breakdown").waitFor();
   expect(await row.locator(".turn-message").innerText()).toContain("read the notes");
@@ -709,4 +716,32 @@ test("opening a session keeps an expanded turn, catches up and fetches each repo
   for (const path of ["/context", "/verdict"]) {
     expect(asked.filter(request => request === "GET " + base + path)).toHaveLength(1);
   }
+}, 45_000);
+
+test("Usage distinguishes retry attempts from replies and preserves missing usage", async () => {
+  fake.script(
+    failure({ status: 529, errorType: "overloaded_error", errorMessage: "Try again" }),
+    { chunks: ["Recovered."], usage: { input: 500, output: 20, cacheRead: 120, cacheWrite: 40 } },
+  );
+  const result = await box.run(SONNET, "review the draft\n", { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "1" });
+  expect(result.code).toBe(0);
+  expect(fake.requests.length).toBe(2);
+  const id = basename(box.recordFiles()[0]!, ".jsonl");
+  core = await serve(box);
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("tab", { name: "Usage" }).click();
+  await page.setViewportSize({ width: 410, height: 800 });
+  const coverage = page.locator("#drawer .price-coverage.partial");
+  await coverage.locator("summary").click();
+  expect(await coverage.locator("summary").textContent()).toBe("1 priced reply · 1 failed request");
+  const text = await coverage.innerText();
+  expect(text).toContain("680 of 680 tokens");
+  expect(text).toContain("2 requests · 1 retry");
+  const bytes = fake.requests.reduce((total, request) => total + request.bytes.byteLength, 0);
+  expect(text).toContain(bytes.toLocaleString("en-US") + " bytes sent");
+  expect(text).toContain("No usage reported for 1 failed request");
+  expect(await coverage.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  if (process.env.QM_RETRY_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_RETRY_SHOT });
 }, 45_000);

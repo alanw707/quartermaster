@@ -1,3 +1,4 @@
+import { Coverage } from "../components/coverage.tsx";
 /**
  * A past session: the exchange as recorded under a one-line head of its
  * facts, then its Handoff, cost per turn (with the way to reprice it and to
@@ -174,6 +175,7 @@ function ChainSection({ chain }: { chain: any }) {
         {` (session ${chain.position} of ${chain.sessions.length})`}
       </p>
       <Notes notes={chain.notices} />
+      <Coverage value={chain.coverage} />
       <ul class="totals" id="chain-totals">
         {[...chain.totals, ...chain.unpriced].map((t: any) => (
           <li>{t.text}</li>

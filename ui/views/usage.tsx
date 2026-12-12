@@ -1,3 +1,4 @@
+import { Coverage } from "../components/coverage.tsx";
 /**
  * A session's usage, turn by turn: what each turn's context came to against
  * the model's limit (the Context Usage Report, src/context-report.ts), what
@@ -27,7 +28,7 @@ const LIMIT_SOURCES: Record<string, string> = { session_start: "the provider", m
 async function load(id: string) {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
   const [cost, context, requests] = await Promise.all([api(`${base}/cost`), api(`${base}/context`), api(requestsPath(id))]);
-  return { cost, context, heads: requests.turns as { turn: number; message: string | null }[] };
+  return { cost, context, requests: requests.requests, heads: requests.turns as { turn: number; message: string | null }[] };
 }
 
 type Unpriced = { provider: string; model: string };
@@ -203,6 +204,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
           </tbody>
         </table>
       </div>
+      <Coverage value={cost.coverage} requests={loaded.requests} />
       <UnpricedHint unpriced={unpriced} />
       {/* A chief or a worker: the Session Tree's total by unit (milestone ten, ticket 07). */}
       {hasTree(id) && <TreeTotal id={id} />}

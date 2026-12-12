@@ -886,9 +886,32 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 #sidebar li.workers-of > details > summary { font-weight: 400; padding: 0.125rem var(--s-1); }
 #sidebar li.workers-of > details > ul { margin: 0; }
 .session-item.worker .title { font-size: var(--text-xs); }
-#tree-total { margin: var(--s-3) 0; }
+.price-coverage { margin: var(--s-2) 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.price-coverage summary { width: fit-content; max-width: 100%; cursor: pointer; }
+.price-coverage.partial summary { color: var(--warn); }
+.price-coverage p { margin: var(--s-1) 0; }
+#tree-total { container: worker-costs / inline-size; margin: var(--s-3) 0; }
 #tree-total h3 { font-size: var(--text-sm); margin: 0 0 var(--s-1); }
 #tree-total .tree-sessions { font-size: var(--text-xs); }
+#tree-total .tree-sessions td { white-space: normal; overflow-wrap: anywhere; }
+#tree-total .tree-sessions td:first-child { padding-left: var(--tree-indent); }
+#tree-total .tree-sessions td:last-child { font-variant-numeric: tabular-nums; }
+@container worker-costs (max-width: 36rem) {
+  .tree-sessions, .tree-sessions tbody { display: block; }
+  .tree-sessions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tree-sessions tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: var(--s-1) var(--s-2);
+    padding: var(--s-2) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tree-sessions tbody td { min-width: 0; padding: 0; border: 0; }
+  #tree-total .tree-sessions tbody td:first-child { padding-left: 0; }
+  .tree-sessions tbody td:nth-child(2) { grid-area: 2 / 1; color: var(--muted); }
+  .tree-sessions tbody td:nth-child(3) { grid-area: 2 / 2; color: var(--muted); text-align: right; }
+  .tree-sessions tbody td:last-child { grid-area: 1 / 2; text-align: right; }
+}
 #tree-total .tree-totals { list-style: none; margin: var(--s-1) 0 0; padding: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 
 /* Milestone ten, tickets 03 and 05: a worker's prompt in its chief's Exchange, labelled; a delegate call's workers under its card, each cancellable while it runs. */

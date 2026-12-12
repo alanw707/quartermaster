@@ -1,3 +1,5 @@
+import { Coverage } from "./coverage.tsx";
+import type { PriceCoverage } from "../../src/coverage.ts";
 /**
  * The Usage tab's Session Tree total (milestone ten, ticket 07): for a session in a tree with
  * workers, the chief's and each worker's cost and the tree's totals, one per provider and unit,
@@ -11,7 +13,7 @@ import { Link, useLoad } from "./common.tsx";
 
 type TreeSession = { depth: number; brief?: { job: number }; session: ListEntry; total: { costText: string } };
 type Total = { text: string };
-type Tree = { root: string; sessions: TreeSession[]; totals: Total[]; unpriced: Total[] };
+type Tree = { coverage: PriceCoverage; root: string; sessions: TreeSession[]; totals: Total[]; unpriced: Total[] };
 
 /** Whether session `id` is in a tree with workers, by the session list: only then is the total shown. */
 export function hasTree(id: string): boolean {
@@ -38,7 +40,7 @@ export function TreeTotal({ id }: { id: string }) {
         <tbody>
           {tree.sessions.map((s) => (
             <tr key={s.session.id} data-session={s.session.id} class={s.session.id === id ? "current" : undefined}>
-              <td style={`padding-left:${s.depth * 1.25}em`}>
+              <td style={`--tree-indent:${s.depth * 1.25}em`}>
                 {s.session.id === id ? (
                   <strong>{s.depth === 0 ? "chief (this session)" : `job ${s.brief?.job ?? "?"} (this session)`}</strong>
                 ) : (
@@ -52,7 +54,8 @@ export function TreeTotal({ id }: { id: string }) {
           ))}
         </tbody>
       </table>
-      <p class="key muted">The tree's total, by provider and unit; notional and billed costs are never added together.</p>
+      <Coverage value={tree.coverage} />
+      <p class="key muted">Totals group costs by provider, unit and billing basis.</p>
       <ul class="tree-totals">
         {totals.length === 0 ? <li>no usage</li> : totals.map((t) => <li key={t.text}>{t.text}</li>)}
       </ul>

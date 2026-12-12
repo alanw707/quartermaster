@@ -91,6 +91,7 @@ test("totals over sessions say beside them which turns they leave out", () => {
 test("the Session Tree's totals (qm cost --tree, the Usage tab) count a worker's unknown turns", () => {
   const sessions = [summary("chief", [turn(1, KNOWN)]), summary("w1", [turn(1, null), turn(2, null)], { chief: "chief", job: 1 })];
   const report = treeReportOf(sessions, "chief");
+  expect(report.coverage).toMatchObject({ replies: 3, pricedReplies: 1, tokens: 330, pricedTokens: 110, notionalReplies: 0 });
   expect(report.sessions.map((s) => s.total.costText)).toEqual(["$0.420000 (anthropic, USD)", "unknown (2 turns at unknown prices, anthropic)"]);
   const text = treeCostText(report);
   expect(text).toContain("total: $0.420000 (anthropic, USD) over 1 session\n+ 2 turns at unknown prices (anthropic) over 1 session, in no total above\n");

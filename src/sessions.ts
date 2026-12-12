@@ -1,3 +1,4 @@
+import { priceCoverage, type PriceCoverage } from "./coverage.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { textOf } from "./message-text.ts";
@@ -237,6 +238,7 @@ export type CostRow = {
 };
 
 export type CostReport = {
+  coverage: PriceCoverage;
   session: SessionListEntry;
   turns: CostRow[];
   total: { tokens: Tokens; cost: Cost | null; costs?: Cost[]; unpriced?: string[]; unknownTurns?: UnknownTurns; costText: string };
@@ -441,6 +443,7 @@ export function costReport(s: SessionSummary): CostReport {
   }
   return {
     session: listEntry(s),
+    coverage: priceCoverage(s.turns),
     turns,
     total: {
       tokens: s.total.tokens,

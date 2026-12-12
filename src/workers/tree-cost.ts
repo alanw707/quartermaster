@@ -1,3 +1,4 @@
+import { priceCoverage, type PriceCoverage } from "../coverage.ts";
 import { findRecord } from "../reprint.ts";
 import { costReport, costTotals, plural, recordPaths, summariseFile, type CostReport, type SessionList, type SessionSummary } from "../sessions.ts";
 import { flatten, treeOf } from "./tree.ts";
@@ -19,6 +20,7 @@ export type TreeSessionReport = CostReport & {
 };
 
 export type TreeReport = {
+  coverage: PriceCoverage;
   /** The session asked about. */
   id: string;
   /** The tree's outermost chief. */
@@ -45,6 +47,7 @@ export function treeReportOf(summaries: readonly SessionSummary[], id: string): 
   return {
     id,
     root: tree.session.id,
+    coverage: priceCoverage(entries.flatMap(({ node }) => node.session.turns)),
     sessions: entries.map(({ node, depth }) => ({ ...costReport(node.session), depth, ...(node.session.brief ? { brief: node.session.brief } : {}) })),
     ...costTotals(entries.map(({ node }) => node.session)),
   };

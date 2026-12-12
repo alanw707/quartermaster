@@ -111,6 +111,18 @@ test("workers nest under their chief, collapsed, running while they run; the del
   const tree = await core.json(`/api/sessions/${chief}/tree`);
   expect(await total.locator(".tree-totals li").allTextContents()).toEqual(tree.totals.map((t: any) => t.text));
 
+  expect(await total.locator(".price-coverage summary").textContent()).toBe("4 priced replies");
+  await total.locator(".price-coverage summary").click();
+  expect(await total.locator(".price-coverage p").first().textContent()).toContain(tree.coverage.tokens.toLocaleString("en-US"));
+  const original = page.viewportSize()!;
+  for (const width of [360, 410, 768, 1400]) {
+    await page.setViewportSize({ width, height: 800 });
+    await total.scrollIntoViewIfNeeded();
+    if (width === 410 && process.env.QM_TREE_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_TREE_SHOT });
+    expect(await total.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    expect(await total.locator("td").evaluateAll((cells) => cells.every((c) => c.clientWidth > 0 && c.scrollWidth <= c.clientWidth + 1))).toBe(true);
+  }
+  await page.setViewportSize(original);
   // Open worker: the other worker's past-session view.
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
   await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
