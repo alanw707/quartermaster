@@ -6,6 +6,7 @@ import { approveMemory, editMemory, memoryFileText, readMemory, retireMemory, su
 import { parseMemory, withFrontmatter } from "../src/memory/files.ts";
 import { MemoryIndex } from "../src/memory/index.ts";
 import { MARKS_NOTE, memoryPromptText, recallText, SessionMemory } from "../src/memory/session.ts";
+import { memoryGetTool } from "../src/tools/memory.ts";
 import { applyProposal, draftProposals, type Proposal } from "../src/proposals.ts";
 import { sha256 } from "../src/requests.ts";
 
@@ -134,7 +135,7 @@ test("the Memory tab's writer keeps the provenance fields, and reads back what i
 
 // ------------------------------------------------------------ the index
 
-test("the index carries the provenance; a retired memory leaves the list, the search and memory_get but stays on disk", () => {
+test("the index carries the provenance; a retired memory leaves the list and the search, memory_get says it is retired, and it stays on disk", async () => {
   write(projectFile("bun-tests-111111"), '---\ndescription: Run the widget tests with bun\ntype: project\nsource: ["s1"]\napproved: 2026-12-01\nverified: 2026-12-05\nfiles: {"src/w.ts": "sha256:1"}\n---\nbun test\n');
   write(projectFile("old-widget-222222"), "---\ndescription: The widget tests use jest\ntype: project\nretired: true\n---\njest\n");
   const index = new MemoryIndex(home);
@@ -144,7 +145,10 @@ test("the index carries the provenance; a retired memory leaves the list, the se
     expect(listed.map((doc) => doc.id)).toEqual(["bun-tests-111111"]);
     expect(listed[0]).toMatchObject({ source: ["s1"], approved: "2026-12-01", verified: "2026-12-05", files: [{ path: "src/w.ts", hash: "sha256:1" }] });
     expect(index.search("widget tests", { cwd: work }).map((m) => m.id)).toEqual(["bun-tests-111111"]);
-    expect(index.get("old-widget-222222", work)).toBeUndefined();
+    // memory_get finds it, to say it is retired rather than missing.
+    expect(index.get("old-widget-222222", work)).toMatchObject({ why: "retired", gone: { id: "old-widget-222222" } });
+    const tool = memoryGetTool({ get: (id: string) => index.get(id, work) } as any);
+    await expect(tool.execute("t", { id: "old-widget-222222" } as any)).rejects.toThrow("Memory old-widget-222222 is retired: it is kept on disk but no longer recalled.");
   } finally {
     index.close();
   }

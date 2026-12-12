@@ -551,18 +551,20 @@ export class MemoryIndex {
    * project's memory first, then the user's, then a Handoff. A superseded or
    * expired memory is returned as `gone`, with what replaced it.
    */
-  get(id: string, cwd: string, now = new Date()): { doc: IndexedDoc } | { gone: IndexedDoc; why: "superseded" | "expired" } | undefined {
+  get(id: string, cwd: string, now = new Date()): { doc: IndexedDoc } | { gone: IndexedDoc; why: "superseded" | "expired" | "retired" } | undefined {
     const [user, project] = this.scopes(cwd, "memory");
     const handoffScope = pathKey(cwd);
     const rows = this.db
       .query(
-        `SELECT * FROM docs WHERE id = ? AND problem IS NULL AND retired = 0 AND ((kind = 'memory' AND scope IN (?, ?)) OR (kind = 'handoff' AND scope = ?))
+        `SELECT * FROM docs WHERE id = ? AND problem IS NULL AND ((kind = 'memory' AND scope IN (?, ?)) OR (kind = 'handoff' AND scope = ?))
          ORDER BY CASE WHEN scope = ? THEN 0 WHEN kind = 'memory' THEN 1 ELSE 2 END`,
       )
       .all(id, user, project, handoffScope, project) as DocRow[];
     const row = rows[0];
     if (!row) return undefined;
     const doc = this.toDoc(row, this.strengths(now));
+    // Retired stays on disk and in this table: found, so the model is told why it is not recalled.
+    if (row.retired) return { gone: doc, why: "retired" };
     if (doc.supersededBy) return { gone: doc, why: "superseded" };
     if (doc.expires && doc.expires < localDay(now)) return { gone: doc, why: "expired" };
     return { doc };
