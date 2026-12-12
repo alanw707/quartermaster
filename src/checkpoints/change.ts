@@ -10,8 +10,10 @@ import type { SeenFiles } from "./seen.ts";
  * file), the tool that made it, and whether both contents are in the store.
  * `write` and `edit` carry it in their result's `details.change`; the runner
  * records it as `file_changed`, with the call's id, before the call's `tool_result`.
+ * `job`: written by a background job (milestone seven) after its shell call
+ * returned, found by the scan of a later call or of the session's end.
  */
-export type FileChange = { path: string; before: string | null; after: string | null; by: "write" | "edit" | "shell"; stored: boolean };
+export type FileChange = { path: string; before: string | null; after: string | null; by: "write" | "edit" | "shell" | "job"; stored: boolean };
 
 /** What the file tools are given to checkpoint their changes (`ToolContext.checkpoints`). */
 export type SessionFiles = {
