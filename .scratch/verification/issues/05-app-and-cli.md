@@ -6,4 +6,4 @@
 
 **Covers stories:** 8, 9, 10
 
-**Status:** not started
+**Status:** done (2026-12-11): the footer Verification line, the drawer's Checks tab, the "Not verified" mark, `GET /api/sessions/:id/verdict` and `.../check-output/:ref`, `qm verify <session> [--status]`, `qm run`'s closing verdict line

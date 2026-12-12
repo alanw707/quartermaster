@@ -1,0 +1,113 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, type Sandbox } from "./harness.ts";
+
+// `qm verify` and `qm run`'s verdict line (milestone nine, ticket 05), over the fake provider. The
+// sandbox's cleanup runs the rebuild check (ADR-0013) over each record, `check_run`s appended included.
+
+let box: Sandbox | undefined;
+let fake: FakeProvider | undefined;
+
+afterEach(async () => {
+  await fake?.stop();
+  fake = undefined;
+  box?.cleanup();
+  box = undefined;
+});
+
+function writeProject(config: unknown) {
+  mkdirSync(join(box!.work, ".quartermaster"), { recursive: true });
+  writeFileSync(join(box!.work, ".quartermaster", "config.json"), JSON.stringify(config));
+}
+
+async function setUp(): Promise<void> {
+  box = sandbox();
+  fake = startFakeProvider();
+  await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+}
+
+const runSession = (permissions: string, text: string) =>
+  box!.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", permissions], text, { QM_ANTHROPIC_BASE_URL: fake!.url });
+
+const checkRuns = () => box!.records()[0]!.filter((event) => event.type === "check_run");
+
+test("qm run ends with the verdict; qm verify --status prints it, qm verify runs the checks, records them and prints it beside the baseline", async () => {
+  await setUp();
+  writeProject({
+    checks: [
+      { name: "status", command: "Write-Output 'checking'; if (Test-Path broken.txt) { exit 1 } else { exit 0 }" },
+      { name: "lint", command: "exit 0", required: false },
+    ],
+  });
+  fake!.script(
+    { chunks: ["Breaking it."], toolUse: { id: "toolu_w1", name: "write", input: { path: "broken.txt", content: "broken" } } },
+    { chunks: ["Done, all tests pass."] },
+  );
+  const run = await runSession("yolo", "break it\n");
+  expect(run.code).toBe(0);
+  // The baseline ran before the turn; the edit made it stale.
+  expect(run.stderr).toContain("qm: Not verified: status stale.\n");
+  const id = String(box!.records()[0]![0]!.sessionId);
+
+  const status = await box!.run(["verify", id, "--status"]);
+  expect(status.code).toBe(2);
+  expect(status.stdout).toMatch(/^ {2}status: stale · \S+ · baseline passed\n {2}lint: not run \(optional\) · no baseline\nNot verified: status stale\.\n$/);
+  expect(checkRuns()).toHaveLength(1);
+
+  const verify = await box!.run(["verify", id]);
+  expect(verify.code).toBe(2);
+  expect(verify.stderr).toContain("qm: running 2 checks in ");
+  expect(verify.stderr).toMatch(/qm: check status: failed, exit 1 \(/);
+  expect(verify.stderr).toMatch(/qm: check lint: passed \(/);
+  expect(verify.stdout).toMatch(/^ {2}status: failed \(new\) · \S+ · baseline passed\n {2}lint: passed \(optional\) · \S+ · no baseline\nNot verified: status failed \(new\)\.\n$/);
+  const runs = checkRuns();
+  expect(runs.map((r) => [r.name, r.exitCode, r.baseline ?? false])).toEqual([
+    ["status", 0, true],
+    ["status", 1, false],
+    ["lint", 0, false],
+  ]);
+  expect(runs[1]).toMatchObject({ tail: "checking", permission: { decision: "allowed", how: "yolo" } });
+  // Recorded after the session's end, numbered on from it.
+  const record = box!.records()[0]!;
+  expect(record.findIndex((e) => e.type === "check_run" && e.seq === runs[1]!.seq)).toBeGreaterThan(record.findIndex((e) => e.type === "session_end"));
+
+  // Fixed (outside the session, so the file state is the same): verified.
+  rmSync(join(box!.work, "broken.txt"));
+  const fixed = await box!.run(["verify", id]);
+  expect(fixed.code).toBe(0);
+  expect(fixed.stdout).toEndWith("Verified.\n");
+}, 90_000);
+
+test("qm verify asks as a shell call would at the session's level; a session that changed nothing ends without a verdict line", async () => {
+  await setUp();
+  writeProject({ checks: { baseline: false, list: [{ name: "first", command: "exit 0" }, { name: "second", command: "exit 0" }] } });
+  fake!.script({ chunks: ["Just talking."] });
+  const run = await runSession("ask", "hello\n");
+  expect(run.code).toBe(0);
+  expect(run.stderr).not.toContain("erified");
+  const id = String(box!.records()[0]![0]!.sessionId);
+
+  const verify = await box!.run(["verify", id], "n\ny\n");
+  expect(verify.stdout).toContain('(the check "first")\nAllow? [y]es · [n]o · [a]lways ');
+  expect(verify.stdout).toContain('(the check "second")');
+  expect(verify.stdout).toContain("  first: not run · no baseline\n");
+  expect(verify.stdout).toContain("Not verified: first not run.\n");
+  expect(verify.code).toBe(2);
+  expect(checkRuns().map((r) => [r.name, r.skipped, r.exitCode])).toEqual([
+    ["first", "denied", undefined],
+    ["second", undefined, 0],
+  ]);
+}, 60_000);
+
+test("qm verify is told what is wrong", async () => {
+  await setUp();
+  const usage = await box!.run(["verify"]);
+  expect(usage.code).toBe(1);
+  expect(usage.stderr).toContain("usage: qm verify <session> [--status]");
+  const missing = await box!.run(["verify", "no-such-session"]);
+  expect(missing.code).toBe(1);
+  expect(missing.stderr).toContain('no session "no-such-session"');
+  expect((await box!.run(["help"])).stdout).toContain("qm verify <session> [--status]");
+}, 60_000);

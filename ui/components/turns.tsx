@@ -25,9 +25,10 @@ import { useOpen } from "./tool-card.tsx";
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
  * `silent`: renders nothing (a result shown in its card, a read-only permission decision); it does not end an Explored run.
+ * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; node: ComponentChildren };
 
 /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
 export const grouped = (rows: readonly Row[]): Row[] =>
@@ -84,8 +85,14 @@ export function elapsed(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+/**
+ * What goes under a finished turn's final reply, given the turn's rows: the "Not verified" mark
+ * (milestone nine, ticket 05) for a turn that changed files and is not verified. Nothing by default.
+ */
+export type TurnMark = (rows: readonly Row[]) => ComponentChildren;
+
 /** The log: finished turns folded, the last one open while `running`. */
-export function Turns({ rows, running }: { rows: readonly Row[]; running: boolean }) {
+export function Turns({ rows, running, mark }: { rows: readonly Row[]; running: boolean; mark?: TurnMark }) {
   const turns = groupTurns(rows);
   return (
     <>
@@ -93,13 +100,13 @@ export function Turns({ rows, running }: { rows: readonly Row[]; running: boolea
         if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
         const last = n === turns.length - 1;
         const finished = !last || !running || turn.rows.some((row) => row.ends);
-        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
+        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} mark={mark} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
       })}
     </>
   );
 }
 
-function FinishedTurn({ rows }: { rows: Row[] }) {
+function FinishedTurn({ rows, mark }: { rows: Row[]; mark?: TurnMark }) {
   const finalReply = rows.findLast((row) => row.role === "reply");
   const shown = (row: Row) => row.role === "developer" || row.role === "keep" || row === finalReply;
   const folded = rows.filter((row) => !shown(row));
@@ -123,6 +130,7 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
       )}
       {rows.filter((row) => row.role === "keep").map((row) => row.node)}
       {finalReply?.node}
+      {mark?.(rows)}
     </section>
   );
 }

@@ -11,6 +11,7 @@ import {
   type StartFromHandoff,
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
+import type { Verdict } from "../checks/verdict.ts";
 import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
 import { Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
@@ -444,6 +445,11 @@ export class LiveSession {
   verify(): void {
     this.refuseUnlessIdle();
     this.track(this.session.runChecks());
+  }
+
+  /** The verdict now (milestone nine, ticket 05), judged on the session's own checks and its folder's HEAD. */
+  verdict(): Verdict {
+    return this.session.verdict();
   }
 
   /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */

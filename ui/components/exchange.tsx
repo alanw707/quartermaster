@@ -3,7 +3,7 @@ import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
-import { Thinking, Turns, type Role, type Row } from "./turns.tsx";
+import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
 import { costOfText, usageWords } from "../state/working-line.ts";
 
 /**
@@ -21,9 +21,9 @@ export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
 }
 
 /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
-export function ExchangeList({ items }: { items: readonly any[] }) {
+export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
   const results = resultsInCards(items);
-  return <Turns running={false} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
+  return <Turns running={false} mark={mark} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
 }
 
 /** What a recorded item is to its turn (turns.tsx). */
@@ -60,7 +60,7 @@ export function itemRow(item: any, key: string | number, node: preact.ComponentC
     role: itemRole(item),
     node,
     ...(item?.kind === "turn_usage" ? { ends: true } : {}),
-    ...(item?.kind === "tool_call" ? callRow(item) : {}),
+    ...(item?.kind === "tool_call" ? { ...callRow(item), callId: String(item.toolCallId) } : {}),
     ...(item?.kind === "thinking" ? { thought: true } : {}),
     // Shown in its card, or saying nothing its card does not: it renders nothing (milestone six's Explored runs pass over it).
     ...(item?.kind === "tool_result" && !item.changedBy ? { silent: true } : {}),

@@ -24,6 +24,7 @@ import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx"
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
 import type { TurnProgress, TurnTokens } from "./working-line.ts";
+import type { VerdictView } from "./verification.ts";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -139,6 +140,13 @@ export class LiveSession {
    * response, plus what has streamed since, counted locally. Kept after the turn, for its "Last turn" line.
    */
   readonly progress = signal<TurnProgress | undefined>(undefined);
+  /**
+   * The verdict (milestone nine, ticket 05), for the footer's Verification line, the Checks tab and the
+   * "Not verified" mark: loaded as the session opens, and again after checks, a tool's result and a turn.
+   */
+  readonly verdict = signal<VerdictView | undefined>(undefined);
+  private verdictTimer: ReturnType<typeof setTimeout> | undefined;
+  private verdictAsked = 0;
   /** When the running turn started (this page saw it), and how long the last one took. */
   turnStartedAt: number | undefined;
   readonly lastTurnMs = signal<number | undefined>(undefined);
@@ -193,6 +201,23 @@ export class LiveSession {
 
   close(): void {
     this.stop.abort();
+    clearTimeout(this.verdictTimer);
+  }
+
+  /** Load the verdict again, soon: several events close together load it once. */
+  loadVerdict(delayMs = 150): void {
+    clearTimeout(this.verdictTimer);
+    this.verdictTimer = setTimeout(() => {
+      const mine = ++this.verdictAsked;
+      api<VerdictView>(`${this.base}/verdict`, { signal: this.stop.signal }).then(
+        // The same verdict again is left as it is: the Exchange and the footer are not redrawn for it.
+        (view) => {
+          if (mine === this.verdictAsked && JSON.stringify(view) !== JSON.stringify(this.verdict.peek())) this.verdict.value = view;
+        },
+        // The line is quiet: a verdict that cannot be loaded leaves the last one shown.
+        () => {},
+      );
+    }, delayMs);
   }
 
   private say(error: unknown): void {
@@ -279,6 +304,7 @@ export class LiveSession {
         this.busy.value = event.session.busy;
         this.queue.value = event.session.queue ?? [];
         if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
+        this.loadVerdict(0);
         return;
       case "model_changed": {
         // ADR-0018: the header, the tab and the menu follow; the exchange says so, as the record does.
@@ -313,6 +339,8 @@ export class LiveSession {
         this.outputs.value = new Map(this.outputs.value).set(event.toolCallId, event.text);
         return;
       case "tool_result":
+        // A write, an edit or a command may have changed files: a result checked before is stale now.
+        this.loadVerdict();
         if (this.outputs.value.has(event.toolCallId)) {
           const left = new Map(this.outputs.value);
           left.delete(event.toolCallId);
@@ -366,6 +394,7 @@ export class LiveSession {
         return;
       case "turn_ended":
         this.busy.value = false;
+        this.loadVerdict();
         if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
         this.turnStartedAt = undefined;
         // Messages a failed turn never took come back too.
@@ -418,6 +447,7 @@ export class LiveSession {
         this.busy.value = true;
         return this.line("meta checks", cliLine(event));
       case "check_run": {
+        this.loadVerdict();
         const { type: _type, cli: _cli, ...run } = event;
         return this.add({
           kind: "exchange",
@@ -435,6 +465,7 @@ export class LiveSession {
       }
       case "checks_ended":
         this.busy.value = false;
+        this.loadVerdict(0);
         return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
       case "session_ended":
         this.dialogs.value = [];
@@ -738,6 +769,7 @@ export async function openSession(id: string): Promise<LiveSession> {
   const session = new LiveSession(id, body);
   openSessions.value = new Map(openSessions.value).set(id, session);
   if (session.session.status === "running") session.follow();
+  session.loadVerdict(0);
   return session;
 }
 
