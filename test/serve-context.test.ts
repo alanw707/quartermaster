@@ -98,7 +98,8 @@ test("each category grows across a multi-turn session with tool results, and a t
 }, 30_000);
 
 test("the largest parts of the session's last request are listed by size, the big tool result first, with turn, category and an excerpt", async () => {
-  await Bun.write(`${box.work}/big.txt`, "BIG FILE START\n" + "lorem ipsum dolor sit amet\n".repeat(2000));
+  // Under 2,000 lines and under the cap, so the file is returned whole, not as an outline (milestone seven).
+  await Bun.write(`${box.work}/big.txt`, "BIG FILE START\n" + "lorem ipsum dolor sit amet\n".repeat(1900));
   fake.script(
     { chunks: ["Reading."], ...read("toolu_r1", "notes.txt"), usage: { input: 1000, output: 20 } },
     { chunks: ["Read it."], usage: { input: 1200, output: 10 } },
@@ -109,7 +110,7 @@ test("the largest parts of the session's last request are listed by size, the bi
     { chunks: ["Three."], usage: { input: 20300, output: 5 } },
     { chunks: ["Four."], usage: { input: 20400, output: 5 } },
   );
-  const id = await session(SONNET, "read the notes\nread big.txt\none\ntwo\nthree\nfour\n");
+  const id = await session([...SONNET, "--tool-output-cap", "100000"], "read the notes\nread big.txt\none\ntwo\nthree\nfour\n");
 
   core = await serve(box);
   const report = await core.json(`/api/sessions/${id}/context`);

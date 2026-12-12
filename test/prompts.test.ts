@@ -126,6 +126,10 @@ test("with no prompt files, the first request is as before apart from the enviro
   expect(Object.keys(oldTools[3].input_schema.properties)).toEqual(["command", "timeout", "head", "tail"]);
   delete oldTools[3].input_schema.properties.head;
   delete oldTools[3].input_schema.properties.tail;
+  // And read a range (milestone seven, ticket 06).
+  expect(Object.keys(oldTools[0].input_schema.properties)).toEqual(["path", "offset", "limit"]);
+  delete oldTools[0].input_schema.properties.offset;
+  delete oldTools[0].input_schema.properties.limit;
   expect(oldTools[3].description).toContain("its timeout (120 seconds unless the call gives another)");
   delete oldTools[3].input_schema.properties.timeout;
   oldTools[3].description = "Run a command in PowerShell in the session's folder and return its output and exit code.";
