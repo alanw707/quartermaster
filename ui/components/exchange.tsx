@@ -109,7 +109,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} />;
+      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} callId={item.toolCallId} />;
     case "permission":
       if (quietDecision(item.how)) return null;
       return (

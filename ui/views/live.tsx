@@ -533,7 +533,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} />;
+      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} />;
     case "line":
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (

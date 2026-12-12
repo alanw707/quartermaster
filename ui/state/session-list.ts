@@ -7,10 +7,11 @@
  */
 import { batch, signal } from "@preact/signals";
 import { api, serverEvents } from "../api.ts";
-import { currentSessionId, go } from "./route.ts";
+import { currentSessionId, go, openSessionView } from "./route.ts";
 import { closeTab, openSessions } from "./sessions.ts";
 import { update, type UpdateState } from "./update.ts";
 import { endWords } from "./session-words.ts";
+import type { TreeNode } from "../../src/workers/tree.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = {
@@ -31,6 +32,8 @@ export type ListEntry = {
   from?: string;
   continued?: number;
   handoffNotStarted?: boolean;
+  /** A Worker's chief, `delegate` call and job (milestone ten, ticket 07); absent for any other session. */
+  brief?: { chief: string; toolCallId: string; job: number };
   /** `writing`: its current turn (or its last, until the next starts) changed files (milestone eight, ticket 08). */
   live?: { status: "running" | "waiting"; busy: boolean; waitingFor?: { kind: "permission" } | { kind: "dialog"; by: string }; writing?: true };
 };
@@ -170,15 +173,16 @@ export function statusWords(entry: ListEntry): string {
   return entry.status === "interrupted" && entry.recoverable ? "interrupted, can be continued" : entry.status;
 }
 
-/** The sessions grouped by folder: groups ordered by their newest session, sessions newest first. */
-export function byFolder(entries: readonly ListEntry[]): { folder: string; sessions: ListEntry[] }[] {
-  const groups = new Map<string, ListEntry[]>();
-  for (const entry of entries) {
-    const folder = entry.cwd ?? "(unknown folder)";
-    const key = folder.toLowerCase();
-    const group = groups.get(key);
-    if (group) group.push(entry);
-    else groups.set(key, [entry]);
-  }
-  return [...groups.values()].map((sessions) => ({ folder: sessions[0]!.cwd ?? "(unknown folder)", sessions }));
+// The sidebar's grouping and tree (milestone ten, ticket 07) are pure, in session-tree.ts, so a test reads them without a page.
+export { byFolder, isRunning, treeByFolder, workersOfCall, workersWords } from "./session-tree.ts";
+
+/** A session in the sidebar's tree: the session and its workers nested under it. */
+export type ListNode = TreeNode<ListEntry>;
+
+/**
+ * Open a listed session: its tab when this core runs it, else its past-session view. A worker always
+ * opens in the past-session view, read from its record: it runs inside its chief's turn, not as a tab.
+ */
+export function openListed(entry: Pick<ListEntry, "id" | "status" | "brief">): void {
+  openSessionView(entry.id, entry.brief ? undefined : entry.status);
 }

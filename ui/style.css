@@ -805,3 +805,17 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 #eval-shown { margin-top: var(--s-4); }
 .eval-trials { padding-left: 1.2em; font-size: var(--text-sm); }
 .eval-compare .markdown table { font-size: var(--text-sm); }
+/* Milestone ten, ticket 07: the Session Tree. Workers nest under their chief in the sidebar, behind a quiet
+   count; a delegate card lists its workers with links; the Usage tab shows the tree's total by unit. */
+#sidebar li.workers-of { margin: 0 0 var(--s-1) var(--s-3); border-left: 1px solid var(--line); padding-left: var(--s-1); }
+#sidebar li.workers-of > details > summary { font-weight: 400; padding: 0.125rem var(--s-1); }
+#sidebar li.workers-of > details > ul { margin: 0; }
+.session-item.worker .title { font-size: var(--text-xs); }
+.worker-links { list-style: none; margin: var(--s-1) 0 0; padding: 0 0 0 var(--s-3); font-size: var(--text-xs); }
+.worker-links li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); padding: 0.125rem 0; }
+.worker-links .worker-job { font-weight: 600; }
+.worker-links .worker-model, .worker-links .worker-status { color: var(--muted); }
+#tree-total { margin: var(--s-3) 0; }
+#tree-total h3 { font-size: var(--text-sm); margin: 0 0 var(--s-1); }
+#tree-total .tree-sessions { font-size: var(--text-xs); }
+#tree-total .tree-totals { list-style: none; margin: var(--s-1) 0 0; padding: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }

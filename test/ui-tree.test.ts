@@ -1,0 +1,120 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * The Session Tree in the app (milestone ten, ticket 07), in the installed Edge through Playwright
+ * against the real `qm serve`: a chief's workers nest under it in the sidebar, collapsed behind a
+ * count that says while they run; the delegate card links to each worker's session and Inspector;
+ * the Usage tab shows the tree's total by unit.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+let browser: Browser;
+let page: Page;
+let box: Sandbox;
+let fake: FakeProvider;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  box = sandbox();
+  fake = startFakeProvider();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+});
+
+afterEach(async () => {
+  fake.release();
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+const post = (path: string, body: unknown = {}) =>
+  core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("workers nest under their chief, collapsed, running while they run; the delegate card opens each worker and its Inspector; Usage shows the tree's total", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0", QM_NO_BROWSER: "1" });
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  expect(response.status).toBe(201);
+  const chief = ((await response.json()) as any).id as string;
+
+  fake.script(
+    { chunks: [], toolUse: { id: "call_ui", name: "delegate", input: { jobs: [{ brief: "UI-ONE: look at a." }, { brief: "UI-TWO: look at b." }] } } },
+    // Held until both have arrived: the workers run, and the sidebar says so, meanwhile.
+    { chunks: ["One ", "done."], match: "UI-ONE", holdLast: true, usage: { input: 2000, output: 100 } },
+    { chunks: ["Two ", "done."], match: "UI-TWO", holdLast: true, usage: { input: 3000, output: 100 } },
+    { chunks: ["Both reported."], usage: { input: 1000, output: 100 } },
+  );
+  expect((await post(`/api/sessions/${chief}/messages`, { text: "split it" })).status).toBeLessThan(300);
+
+  const workersOf = page.locator(`#sidebar li.workers-of[data-chief="${chief}"]`);
+  const count = workersOf.locator("summary");
+  await count.getByText("2 workers, 2 running").waitFor();
+  // Collapsed by default: the workers' items are there but not shown.
+  expect(await workersOf.locator("details").getAttribute("open")).toBeNull();
+  expect(await workersOf.locator(".session-item.worker").count()).toBe(2);
+  expect(await workersOf.locator(".session-item.worker").first().isVisible()).toBe(false);
+  // The chief's item comes right before its workers, in the same list.
+  expect(await page.evaluate(`document.querySelector('#sidebar li.workers-of[data-chief="${chief}"]').previousElementSibling.dataset.session`)).toBe(chief);
+
+  await count.click();
+  const workerItems = workersOf.locator(".session-item.worker");
+  await workerItems.first().waitFor();
+  expect(await workerItems.locator(".title").allTextContents()).toEqual(["UI-ONE: look at a.", "UI-TWO: look at b."]);
+  expect(await workerItems.locator(".status").allTextContents()).toEqual(["running", "running"]);
+
+  fake.release();
+  await count.getByText("2 workers", { exact: true }).waitFor();
+  await workerItems.locator(".status", { hasText: "reported" }).nth(1).waitFor();
+  const workers = [(await workerItems.nth(0).getAttribute("data-session"))!, (await workerItems.nth(1).getAttribute("data-session"))!];
+
+  // The chief's tab: its delegate card lists each job with its links, shown on the closed card.
+  await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
+  const card = page.locator('.tool.card[data-tool="delegate"]');
+  // The turn's work is folded under its reply (ADR-0017): opened, the card shows its workers on its closed line.
+  await card.locator(".worker-links li").nth(1).waitFor({ state: "attached" });
+  await page.locator("details.worked > summary").first().click();
+  await card.locator(".worker-links li").nth(1).waitFor();
+  expect(await card.locator(".worker-links .worker-job").allTextContents()).toEqual(["Job 1", "Job 2"]);
+  expect([await card.locator(".worker-links li").nth(0).getAttribute("data-worker"), await card.locator(".worker-links li").nth(1).getAttribute("data-worker")]).toEqual(workers);
+  expect(await card.locator(".worker-links .worker-status").allTextContents()).toEqual(["reported", "reported"]);
+
+  // Inspector: the worker's session, with the drawer open on its Inspector.
+  await card.locator(`.worker-links li[data-worker="${workers[1]}"] .worker-inspector`).click();
+  await page.getByRole("heading", { name: `Session ${workers[1]}` }).waitFor();
+  await page.locator("#drawer").waitFor();
+  expect(await page.locator("#drawer-tab-inspector").getAttribute("aria-selected")).toBe("true");
+  // The shown worker is marked current in the sidebar, its chief's workers open.
+  expect(await page.locator(`#sidebar [data-session="${workers[1]}"]`).getAttribute("aria-current")).toBe("true");
+
+  // Usage: the tree's total by unit, the same as `qm cost --tree` gives.
+  await page.locator("#drawer-tab-usage").click();
+  const total = page.locator("#tree-total");
+  await total.waitFor();
+  expect(await total.locator("h3").textContent()).toBe("Session Tree: the chief and 2 workers");
+  expect(await total.locator("tbody tr").count()).toBe(3);
+  const tree = await core.json(`/api/sessions/${chief}/tree`);
+  expect(await total.locator(".tree-totals li").allTextContents()).toEqual(tree.totals.map((t: any) => t.text));
+
+  // Open worker: the other worker's past-session view.
+  await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
+  await card.locator(".worker-links li").nth(1).waitFor({ state: "attached" });
+  await page.locator("details.worked > summary").first().click();
+  await card.locator(`.worker-links li[data-worker="${workers[0]}"] .worker-open`).click();
+  await page.getByRole("heading", { name: `Session ${workers[0]}` }).waitFor();
+}, 60_000);

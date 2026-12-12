@@ -19,6 +19,8 @@ import { failed as failedCall, foundNothing, shellOutput } from "../state/explor
 import { changesNothing, noChangeWords } from "../state/no-change.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
+import { currentSessionId } from "../state/route.ts";
+import { WorkerLinks } from "./worker-links.tsx";
 
 /** What a `write`'s file held before it, as the core carries it (src/tools/previous.ts). */
 export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
@@ -251,8 +253,27 @@ function LiveTail({ command, live }: { command: string; live?: string }) {
   return <p class="live-note">{redirectsOutput(command) ? "Its output goes to a file, so nothing shows until it ends." : "Nothing printed yet."}</p>;
 }
 
-/** `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately. */
-export function ToolCard({ name, args, previous, result, running = false, live }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean; live?: string }) {
+/**
+ * `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately.
+ * `callId`: the call's id, by which a `delegate` card finds its workers (milestone ten, ticket 07).
+ */
+export function ToolCard({
+  name,
+  args,
+  previous,
+  result,
+  running = false,
+  live,
+  callId,
+}: {
+  name: string;
+  args: unknown;
+  previous?: PreviousContent;
+  result?: ToolResult;
+  running?: boolean;
+  live?: string;
+  callId?: string;
+}) {
   const a = argsOf(args);
   const about = subject(name, a);
   const command = name === "shell" ? str(a.command) : undefined;
@@ -281,6 +302,7 @@ export function ToolCard({ name, args, previous, result, running = false, live }
         {open && result && <FullOutput result={result} />}
       </details>
       {tail && <LiveTail command={str(a.command) ?? ""} live={live} />}
+      {name === "delegate" && callId && currentSessionId.value && <WorkerLinks chief={currentSessionId.value} callId={callId} />}
     </div>
   );
 }

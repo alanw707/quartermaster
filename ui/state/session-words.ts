@@ -6,7 +6,7 @@
 /** Why a session ended, in plain words, from its record's end reason (`EndReason`), and whether its Handoff is still to be started. */
 export function endWords(reason: string | undefined, handoffNotStarted?: boolean): string {
   if (reason === "handoff") return handoffNotStarted ? "Handoff drafted, not started" : "handed off";
-  const words = reason === "app_closed" ? "ended when the app closed" : reason === "interrupt" || reason === "interrupted_twice" ? "ended by interrupt" : "ended";
+  const words = reason === "app_closed" ? "ended when the app closed" : reason === "interrupt" || reason === "interrupted_twice" ? "ended by interrupt" : reason === "reported" ? "reported" : "ended";
   return handoffNotStarted ? `${words}, Handoff not started` : words;
 }
 
