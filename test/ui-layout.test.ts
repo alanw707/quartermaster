@@ -540,6 +540,7 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.getByLabel("Message").press("Enter");
   const live = page.locator("#live");
   await live.getByText("Ran it unasked.").waitFor();
+  await page.keyboard.press("Control+o");
   expect(await live.locator(".card[data-tool='shell'] pre.output").textContent()).toBe("unasked");
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   const record = readFileSync(box.recordFiles().at(-1)!, "utf8");

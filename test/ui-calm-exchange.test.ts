@@ -1,0 +1,161 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * Milestone six, Calm Exchange: one-line cards whose bodies render only when
+ * open, Ctrl+O for every card, reads and searches grouped into one Explored
+ * row, a search that found nothing dimmed. Driven in the installed Edge
+ * through Playwright against the real `qm serve` and the fake provider.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+  await page.setViewportSize({ width: 1200, height: 900 });
+});
+
+afterEach(async () => {
+  fake.release();
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+const post = (path: string, body: unknown = {}) =>
+  core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+/** A yolo session, opened in the page. */
+async function open(): Promise<string> {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  return id;
+}
+
+/** Two reads and a search that finds nothing, then a write, a command that fails, and the answer. */
+function scriptTheWork(): void {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "a.txt" } } },
+    { chunks: [], toolUse: { id: "toolu_r2", name: "read", input: { path: "b.txt" } } },
+    { chunks: [], toolUse: { id: "toolu_g1", name: "grep", input: { pattern: "zzz-nowhere" } } },
+    { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "c.txt", content: "one\ntwo\n" } } },
+    { chunks: [], toolUse: { id: "toolu_s1", name: "shell", input: { command: "exit 2" } } },
+    { chunks: ["All done."] },
+  );
+}
+
+test("reads and a search fold into one Explored row; a search with no matches is dimmed; cards open with no body until opened, a failed one too", async () => {
+  await Bun.write(`${box.work}/a.txt`, "alpha\n");
+  await Bun.write(`${box.work}/b.txt`, "beta\n");
+  const id = await open();
+  scriptTheWork();
+  expect((await post(`/api/sessions/${id}/messages`, { text: "look around" })).status).toBe(202);
+  const live = page.locator("#live");
+  await live.getByText("All done.").waitFor();
+  await live.locator("details.worked > summary").click();
+
+  // One Explored row for the two reads and the search: named, counted, and closed.
+  const explored = live.locator(".card.explored");
+  await explored.waitFor();
+  expect(await explored.count()).toBe(1);
+  expect(await explored.locator("summary").textContent()).toBe("Exploreda.txt, b.txt, /zzz-nowhere/3 calls");
+  expect(await explored.locator(".card").count()).toBe(0);
+  // Opened, each call's card, closed; the search that found nothing is dimmed, not red.
+  await explored.locator("summary").first().click();
+  await explored.locator(".card").first().waitFor();
+  expect(await explored.locator(".card").count()).toBe(3);
+  const search = explored.locator(".card[data-tool='grep']");
+  expect(await search.getAttribute("class")).toContain("dim");
+  expect(await search.getAttribute("class")).not.toContain("failed");
+  expect(await search.locator(".status").textContent()).toBe("no matches");
+
+  // A closed card has nothing but its line in the page: no diff, no command, no output.
+  const write = live.locator(".card[data-tool='write']");
+  expect(await write.locator("details > :not(summary)").count()).toBe(0);
+  expect(await write.locator(".status").textContent()).toBe("+2 -0");
+  // A failed call is closed too, marked red with its status.
+  const failed = live.locator(".card[data-tool='shell']");
+  expect(await failed.getAttribute("class")).toContain("failed");
+  expect(await failed.locator(".status").textContent()).toBe("exit 2");
+  expect(await failed.locator("details").getAttribute("open")).toBeNull();
+
+  // A click opens one card, and its body is rendered then.
+  await write.locator("summary").click();
+  await write.locator(".diff, pre").first().waitFor();
+  expect(await failed.locator("details").getAttribute("open")).toBeNull();
+}, 30_000);
+
+test("Ctrl+O shows every card's details and hides them again, from the composer too; a click still opens one", async () => {
+  await Bun.write(`${box.work}/a.txt`, "alpha\n");
+  await Bun.write(`${box.work}/b.txt`, "beta\n");
+  const id = await open();
+  scriptTheWork();
+  expect((await post(`/api/sessions/${id}/messages`, { text: "look around" })).status).toBe(202);
+  const live = page.locator("#live");
+  await live.getByText("All done.").waitFor();
+  await live.locator("details.worked > summary").click();
+  const cards = live.locator(".card > details");
+  const openCount = () => live.locator(".card > details[open]").count();
+
+  expect(await openCount()).toBe(0);
+  await page.getByLabel("Message").focus();
+  await page.keyboard.press("Control+o");
+  // Every card: the Explored row, its three calls, the write and the failed command.
+  await live.locator(".card[data-tool='shell'] details[open]").waitFor();
+  expect(await openCount()).toBe(await cards.count());
+  expect(await cards.count()).toBe(6);
+  expect(await live.locator(".card[data-tool='shell'] pre.command").textContent()).toBe("exit 2");
+  await page.keyboard.press("Control+o");
+  await live.locator(".card[data-tool='shell'] details[open]").waitFor({ state: "detached" });
+  expect(await openCount()).toBe(0);
+
+  // A click changes one card only.
+  await live.locator(".card[data-tool='write'] summary").click();
+  expect(await openCount()).toBe(1);
+  // The hint says how.
+  expect(await page.locator(".foot-hint").textContent()).toBe("Ctrl+O details");
+}, 30_000);
+
+test("the Working Line in the footer counts the turn's tokens and the context as it runs, then says the last turn's", async () => {
+  const id = await open();
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_wl1", name: "ls", input: { path: "." } }, usage: { input: 30_000, output: 500 } },
+    { chunks: ["Thinking it over", " and more."], holdLast: true, usage: { input: 40_000, output: 600 } },
+  );
+  expect((await post(`/api/sessions/${id}/messages`, { text: "go" })).status).toBe(202);
+  const line = page.locator(".working-line");
+  // After the first response: its figures; the second response is streaming, counted locally.
+  await line.getByText(/Working \d+s · ~30\.\dk tokens · context 15%/).waitFor();
+  // The context opens Usage in the drawer.
+  await line.getByRole("button", { name: /context 15%/ }).click();
+  await page.locator("#drawer").waitFor();
+  fake.release();
+  await page.locator("#live").getByText("and more.").waitFor();
+  // After the turn: the turn's own figures, as the last turn's.
+  await line.getByText(/^Last turn \d+s · 71\.1k tokens · context 20%$/).waitFor();
+}, 30_000);

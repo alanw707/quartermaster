@@ -2,7 +2,7 @@
 import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
-import { FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
+import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row } from "./turns.tsx";
 
 /**
@@ -50,7 +50,24 @@ export function itemRole(item: any): Role {
 /** A recorded item as a row of its turn: timed by the record. */
 export function itemRow(item: any, key: string | number, node: preact.ComponentChildren): Row {
   const time = typeof item?.time === "string" ? Date.parse(item.time) : undefined;
-  return { key, role: itemRole(item), node, ...(item?.kind === "turn_usage" ? { ends: true } : {}), ...(item?.kind === "tool_call" ? { tool: true } : {}), ...(item?.kind === "thinking" ? { thought: true } : {}), ...(time !== undefined && !Number.isNaN(time) ? { time } : {}) };
+  return {
+    key,
+    role: itemRole(item),
+    node,
+    ...(item?.kind === "turn_usage" ? { ends: true } : {}),
+    ...(item?.kind === "tool_call" ? callRow(item) : {}),
+    ...(item?.kind === "thinking" ? { thought: true } : {}),
+    // Shown in its card, or saying nothing its card does not: it renders nothing (milestone six's Explored runs pass over it).
+    ...(item?.kind === "tool_result" && !item.changedBy ? { silent: true } : {}),
+    ...(item?.kind === "permission" && item.how === "read_only" ? { silent: true } : {}),
+    ...(time !== undefined && !Number.isNaN(time) ? { time } : {}),
+  };
+}
+
+/** A tool call's row facts: the tool it shows and what it worked on. */
+export function callRow(call: { name: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
+  const { name, args } = shownCall(call);
+  return { tool: true, toolName: name, subject: callSubject(name, args) };
 }
 
 /** How a queued message the loop took is named (milestone five, ticket 05). */

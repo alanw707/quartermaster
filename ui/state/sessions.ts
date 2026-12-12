@@ -21,6 +21,7 @@ import type { Prompt } from "../components/permission-prompt.tsx";
 import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
+import type { TurnProgress } from "./working-line.ts";
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -117,6 +118,14 @@ export class LiveSession {
    * follow-up delivered): each moves the view once, so the message sits at the top (milestone six).
    */
   readonly sent = signal(0);
+  /**
+   * The running turn's usage for the Working Line (milestone six): the core's figures after each
+   * response, plus what has streamed since, counted locally. Kept after the turn, for its "Last turn" line.
+   */
+  readonly progress = signal<TurnProgress | undefined>(undefined);
+  /** When the running turn started (this page saw it), and how long the last one took. */
+  turnStartedAt: number | undefined;
+  readonly lastTurnMs = signal<number | undefined>(undefined);
   /** Where the Exchange was scrolled when its tab was last shown; undefined until it has been shown. */
   scrollTop: number | undefined;
 
@@ -211,8 +220,16 @@ export class LiveSession {
     batch(() => this.applyNow(event));
   }
 
+  /** Characters streamed for the response arriving now: the Working Line counts them until the core's figures come. */
+  private streamed(characters: number): void {
+    const progress = this.progress.value;
+    if (progress && this.busy.value) this.progress.value = { ...progress, streamed: progress.streamed + characters };
+  }
+
   private applyNow(event: any): void {
     if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.reply = undefined;
+    if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
+    if (event.type === "tool_call") this.streamed(JSON.stringify(event.arguments ?? {}).length);
     if (event.type === "permission_decided") {
       const waiting = this.waiting.get(event.toolCallId);
       if (waiting) waiting.value = false;
@@ -281,7 +298,12 @@ export class LiveSession {
         return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
       case "retry":
         return this.line("meta", cliLine(event));
+      case "usage_progress":
+        this.progress.value = { turn: event.turn, context: event.context, streamed: 0 };
+        return;
       case "turn_usage":
+        // The turn's own account wins over what was counted as it ran.
+        this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
         return this.line("meta usage", cliLine(event));
       case "warning":
         return this.line("warning", cliLine(event));
@@ -308,9 +330,13 @@ export class LiveSession {
       case "turn_started":
         // A turn started from another page, the command line or an extension is shown as running here too.
         this.busy.value = true;
+        this.turnStartedAt = Date.now();
+        this.progress.value = { turn: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: this.progress.value?.context, streamed: 0 };
         return;
       case "turn_ended":
         this.busy.value = false;
+        if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
+        this.turnStartedAt = undefined;
         // Messages a failed turn never took come back too.
         if (event.returned) this.giveBack(event.returned);
         return;

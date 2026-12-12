@@ -9,13 +9,15 @@ import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } 
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
-import { ExchangeItem, itemRow, resultsInCards, Who } from "../components/exchange.tsx";
+import { callRow, ExchangeItem, itemRow, resultsInCards, Who } from "../components/exchange.tsx";
 import { elapsed, groupTurns, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
-import { ToolCard, type ToolResult } from "../components/tool-card.tsx";
+import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-card.tsx";
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
+import { drawerOpen, drawerTab } from "../state/drawer.ts";
+import { contextShare, contextWarns, contextWords, tokenWords } from "../state/working-line.ts";
 
 /**
  * The tab of session `id`: the session is opened (its tab added) the first
@@ -46,12 +48,18 @@ export function Live({ session }: { session: LiveSession }) {
   const ready = session.handoff.value;
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
   const dialog = session.dialogs.value[0];
+  useDetailsKey();
   return (
     <div class="live-layout">
       <SessionHead session={session} ended={ended} />
       <Log session={session} />
       <div class="live-foot">
-        {session.running && <WorkingLine session={session} />}
+        <div class="foot-line">
+          {session.running && <WorkingLine session={session} />}
+          <span class="foot-hint">
+            <kbd>Ctrl</kbd>+<kbd>O</kbd> details
+          </span>
+        </div>
         {session.running && <Composer session={session} />}
         {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
         {/* Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */}
@@ -330,12 +338,15 @@ function callsOf(session: LiveSession) {
 }
 
 /**
- * The Working Line (milestone six), in the footer while a turn runs: how long it has run and
- * what it waits on now: `Working 3m 12s · running shell for 42s`.
+ * The Working Line (milestone six), in the footer: while a turn runs, how long it has run, what it
+ * waits on, its tokens so far and how full the context is (`Working 3m 12s · running shell for 42s ·
+ * 18.4k tokens · context 41%`); after it, the same for the last turn, dimmed. The context opens Usage.
  */
 function WorkingLine({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
   const entries = session.entries.value;
+  const progress = session.progress.value;
+  const lastMs = session.lastTurnMs.value;
   const { pending, turnStart } = callsOf(session);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -343,9 +354,32 @@ function WorkingLine({ session }: { session: LiveSession }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy]);
-  if (!busy) return null;
+  if (!busy && (lastMs === undefined || !progress)) return null;
+  const figures = progress && (
+    <>
+      {` · ${tokenWords(progress)}`}
+      {progress.context && (
+        <>
+          {" · "}
+          <button
+            type="button"
+            class={`context-figure${contextWarns(progress.context) ? " warn" : ""}`}
+            title={`Context: ${progress.context.tokens.toLocaleString()} tokens${progress.context.limit ? ` of ${progress.context.limit.toLocaleString()}` : ""}. Opens Usage.`}
+            onClick={() => {
+              drawerTab.value = "usage";
+              drawerOpen.value = true;
+            }}
+          >
+            {contextShare(progress.context) !== null && <span class="bar" style={{ "--share": contextShare(progress.context) }} aria-hidden="true" />}
+            {contextWords(progress.context)}
+          </button>
+        </>
+      )}
+    </>
+  );
+  if (!busy) return <div class="working-line last">{`Last turn ${elapsed(lastMs!)}`}{figures}</div>;
   const timeOf = (entry: LiveEntry | undefined) => (entry ? rowOf(entry, null).time : undefined);
-  const start = timeOf(entries[turnStart]) ?? timeOf(entries.find((entry) => timeOf(entry) !== undefined));
+  const start = session.turnStartedAt ?? timeOf(entries[turnStart]) ?? timeOf(entries.find((entry) => timeOf(entry) !== undefined));
   let waits: { what: string; since?: number } | undefined;
   for (let n = entries.length - 1; n > turnStart && !waits; n--) {
     const what = pending(entries[n]!, n);
@@ -355,9 +389,12 @@ function WorkingLine({ session }: { session: LiveSession }) {
   return (
     <div class="working-line" aria-live="off">
       {`Working ${start === undefined ? "" : elapsed(now - start)}${doing}`}
+      {figures}
     </div>
   );
 }
+
+
 /** What a live entry is to its turn (turns.tsx): a recorded item as the record says, the rest by kind; timed as it arrived. */
 function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   const key = keyOf(entry);
@@ -371,7 +408,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
     case "reply":
       return { key, role: "reply", node, ...time };
     case "tool":
-      return { key, role: "work", tool: true, node, ...time };
+      return { key, role: "work", ...callRow({ name: entry.name, arguments: entry.arguments }), node, ...time };
     case "thinking":
       return { key, role: "work", thought: true, node, ...time };
     case "line":

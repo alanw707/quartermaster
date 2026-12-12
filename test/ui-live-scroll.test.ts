@@ -158,6 +158,7 @@ test("a running command's card shows what it has printed so far, and its result 
 
   await page.locator("#live").getByText("Done.").waitFor();
   expect(await card.locator("pre.output.live").count()).toBe(0);
+  await page.keyboard.press("Control+o");
   expect(await card.locator("pre.output").first().textContent()).toContain("second line");
 });
 
