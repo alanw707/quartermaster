@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
-import { lastEnd, readRecord, timesContinued, type SessionEvent } from "./record.ts";
+import { lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { runningIn } from "./running-mark.ts";
@@ -259,6 +259,15 @@ export type ReadSession = { events: SessionEvent[]; summary: SessionSummary; not
 export function readSession(path: string): ReadSession {
   let notice: string | undefined;
   const events = readRecord(path, (text) => {
+    notice = text.replace(/^qm: /, "");
+  });
+  return { events, summary: summarise(path, events, notice ? 1 : 0), ...(notice ? { notice } : {}) };
+}
+
+/** The server's version: disk reads do not block other requests. */
+export async function readSessionAsync(path: string): Promise<ReadSession> {
+  let notice: string | undefined;
+  const events = await readRecordAsync(path, (text) => {
     notice = text.replace(/^qm: /, "");
   });
   return { events, summary: summarise(path, events, notice ? 1 : 0), ...(notice ? { notice } : {}) };

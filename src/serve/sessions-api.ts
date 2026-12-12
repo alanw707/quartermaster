@@ -3,7 +3,7 @@ import { CannotDelete, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
-import { costReport, listEntry, readSession, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
+import { costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
@@ -28,8 +28,8 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     return json({ ...list, sessions: list.sessions.map((entry) => withStatus(entry, live)) });
   });
 
-  router.get("/api/sessions/:id", ({ params }) => {
-    const record = openRecord(params.id!, live);
+  router.get("/api/sessions/:id", async ({ params }) => {
+    const record = await openRecord(params.id!, live);
     return json({
       session: record.session,
       start: startFacts(record.events),
@@ -38,17 +38,17 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     });
   });
 
-  router.get("/api/sessions/:id/cost", ({ params }) => {
-    const record = openRecord(params.id!, live);
+  router.get("/api/sessions/:id/cost", async ({ params }) => {
+    const record = await openRecord(params.id!, live);
     const report = costReport(record.summary);
     // A session still running has no session_end yet, and that is no news.
     const notes = record.session.status === "running" ? report.notes.filter((note) => !note.includes("no session_end")) : report.notes;
     return json({ ...report, notes, session: record.session });
   });
 
-  router.get("/api/sessions/:id/chain", ({ params }) => {
+  router.get("/api/sessions/:id/chain", async ({ params }) => {
     // Opened strictly first, so a missing or damaged record answers as the other views do.
-    const record = openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live);
     const chain = chainReport(record.session.id);
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
@@ -74,6 +74,8 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  * `permissionLevel` is null for a record without one.
  */
 export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[] };
+
+export type SessionDetail = { session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
 export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");
@@ -112,7 +114,7 @@ export type OpenedRecord = ReadSession & { session: SessionListEntry };
  * record is shown. `session` is the one summary every per-session view
  * returns, `running` when `live` is running the session.
  */
-export function openRecord(id: string, live?: LiveSessions): OpenedRecord {
+export async function openRecord(id: string, live?: LiveSessions): Promise<OpenedRecord> {
   // A session id is letters, digits and dashes; anything else (a path) is no session.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
   let path: string;
@@ -123,7 +125,7 @@ export function openRecord(id: string, live?: LiveSessions): OpenedRecord {
     throw error;
   }
   try {
-    const record = readSession(path);
+    const record = await readSessionAsync(path);
     return { ...record, session: withStatus(listEntry(record.summary), live) };
   } catch (error) {
     if (error instanceof DamagedRecordError) throw new ApiError(422, error.message, { line: error.line });

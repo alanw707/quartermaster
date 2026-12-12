@@ -10,7 +10,7 @@ Quartermaster is my daily-driver coding agent. I work in the **desktop app**; `q
 
 Two conditions, both needed:
 
-1. Every item on the checklist below is done.
+1. The daily-driver checklist through milestone ten is done. Milestones eleven to fourteen are follow-on improvements, not prerequisites for daily use.
 2. I do a full week of real work in the app without falling back to another harness.
 
 The milestones so far were each written from a problem (seeing what was sent and what it cost, reading it comfortably, running into the context limit). None said what a usable product needs, so "all tickets done" never meant "I can use it". This file is that definition.
@@ -105,8 +105,16 @@ Added 2026-12-11, from a grilling the same day. The goal: you read the model's m
 - The impeccable skill (installed by the developer) critiques every view: first the ones this milestone does not rebuild (sidebar, session list, Inspector, settings, providers, suggestions, prompts and dialogs) while the Exchange is rebuilt, then the new Exchange.
 - Each critique gives a ranked list. Everything rated high is fixed here, and so is anything under an hour; the rest goes to Later, rank kept.
 
+**Messages render cleanly, streaming too:** added 2026-12-11, from a screenshot of a running GPT-6.3 turn.
+- **No raw Markdown while a reply streams.** A table's header row showed as `| Behaviour | Economy | … |` until the row under it arrived, because markdown-it only knows it is a table once the `|---|` line exists. The unfinished last block (a table, a list, an open code fence) is held back or drawn as plain prose until it can be parsed. A finished reply never shows a stray pipe or fence.
+- **Fences inside fences.** A ```` ```text ```` written inside a code block showed as literal text, and the lines around it turned bold monospace. A fence of three backticks inside one of four (or a `~~~` fence) renders as the model meant it.
+- **The pending steer chip sits in the composer's column**, the same width, not hanging off to its left. Its full text shows on hover.
+- **A test per symptom.** Each is a rendering test that feeds the fake provider the screenshot's text, split into stream chunks, and checks the DOM after every chunk.
+- More issues of this kind join this list as they turn up, rather than waiting for the impeccable critique.
+
 **Done when:**
 - In a real 30-minute session you scroll by hand only to read back.
+- No streamed or finished reply shows raw Markdown syntax.
 - The performance budget is met by test.
 - Every high-rated critique item is closed.
 - Each adopted research idea has its measurement recorded.
@@ -122,21 +130,89 @@ Added 2026-12-11 from the research into other harnesses (`.scratch/calm-exchange
 5. **Old tool outputs are masked** once the context fills, newest kept (Gemini). Needs an ADR: what is sent stops being everything recorded, though it is still rebuilt from the record by a fixed rule (ADR-0003).
 6. **The Inspector says why the prompt cache missed**, naming the likely cause of each miss (Claude Code).
 
-Each is measured by the tokens it saves on a recorded session replayed before and after.
+**Keep tool execution separate from context selection.** The six items above should leave room for a later Context Engine without requiring one now:
 
-## Milestone eight: Chief and workers
+- Tools execute once and report the result, call ID and status. Keep the full output available to the developer. Put saving and retrieving large outputs behind a small file-backed interface so another store can replace it later.
+- Use two independent steps: choose what the model sees from a new result (preview, slice or outline), then decide which older results to mask when assembling a request. Keep these rules deterministic, provider-independent and individually testable. Neither step changes permissions, reruns a tool or edits the original record.
+- Record which rule ran, why, and the exact content sent or an immutable reference sufficient for replay. Preserve tool-call/result pairs and leave the cached prefix unchanged unless a rule needs to change it. The Inspector reads these decisions rather than repeating them.
 
-Added 2026-12-10 as milestone six; moved to eight on 2026-12-11. To be grilled into a spec once milestone six is done.
+**Acceptance test:** replay the same recorded session with each rule enabled and disabled. Measure the token difference, verify the original output is unchanged and rebuild each sent request byte for byte without executing tools or contacting a provider. A new preview rule should require no changes to the shell runner, storage or provider adapters.
+
+SQLite, semantic ranking, Jev and model-generated summaries are outside milestone seven.
+
+## Milestone 7B: Token efficiency across a whole task
+
+Start measuring before the Lean context changes. A small request is not a win if it takes more requests to finish. Optimise for cost per verified task, including retries and Handoffs.
+
+1. **Find the expensive parts.** Extend the Inspector from the last successful request of each turn to every recorded request with available data. Rank tool results by tool and call, showing size when first sent, number of repeats and cumulative estimated input tokens. Separate definitions, prior replies and other input from newly generated output. Show provider-reported cache reads, writes and uncached usage separately; flag missing data rather than counting it as zero.
+2. **Return evidence, not logs.** Compare the existing cap with short, command-specific results: exit status, test counts, failures and a reference to the full output. Collapse repeated lines and unchanged reads only when the original is still accessible. Preserve unknown formats and make truncation explicit. Let the model retrieve a range or search the result without loading it all.
+3. **Keep exact data outside the prompt.** Store immutable outputs once by content hash, indexed locally in SQLite by session, call and source version. Scope retrieval to authorised sessions, apply retention limits and distinguish past snapshots from current files. Use project Memory for durable decisions with sources, not raw logs. Measure retrieval tokens and extra calls too.
+4. **Compare tool interfaces.** Benchmark today's separate tools, shorter descriptions, and a single `file` tool with `op: read | edit | write` and operation-specific arguments. Route to the same native handlers and permission checks; keep `shell` separate. Freeze the schema for each run (ADR-0006). Compare definition size, cache reuse, argument tokens, errors and retries.
+5. **Test compaction without changing history.** Compare full history, deterministic result references, Handoffs and an experimental summary of older messages. Preserve user constraints, decisions, pending work and recent evidence. Record the exact summary and source range for replay. Count summary generation and cache misses. No default conversation compaction without revisiting ADR-0002 and proving request reconstruction (ADR-0003).
+
+**Done when:** publish a before/after report on fixed tasks covering noisy tests, repeated reads, edits and long conversations. Use replay to estimate payload savings, then repeated live runs on the same model and revision to measure completion, cost, latency and retries. Adopt only changes that reduce cost per verified task without lowering the pass rate, losing evidence or changing permissions. Report unknown and notional costs separately.
+
+## Milestone eight: Checkpoints and workspace isolation
+
+Before two agents can write at once, I need to know whose changes I am looking at and be able to undo one agent's work without losing anyone else's.
+
+- Show the branch, worktree and active sessions for each project. Offer a separate Git worktree and branch for each writing session. Flag changes to HEAD or files since the agent read them.
+- Checkpoint the starting state, including uncommitted work, and each turn's changes independently of commits. Show a diff by file and hunk before restoring a file or a turn. Keep checkpoints available after a crash.
+- Never silently overwrite a later edit. When ownership is ambiguous, show the conflict and leave the file alone until the developer decides.
+
+**Done when:** two sessions edit the same project while the developer makes an overlapping change. After a restart, restoring one session preserves the other session's work and the developer's edits, or stops at a visible conflict. Test both paths.
+
+## Milestone nine: Verification and evaluations
+
+A model saying it is done and the harness verifying its work are two different things.
+
+- Let a project name its checks (typecheck, tests, build) and acceptance criteria. Run commands under the existing permission rules. Show the command, result and evidence in the app and session record.
+- Compare with the starting state. Distinguish new and pre-existing failures, skipped or missing checks, timeouts and results made stale by later edits. Only mark the change verified when all required checks pass on the current state.
+- Build a repeatable evaluation suite from coding tasks at fixed revisions, each in a clean workspace. Record model, settings, harness version and trial count. Compare completion rate, regressions, false completion claims, human interventions, elapsed time, tokens and cost per successful task. Keep notional and billed costs separate.
+
+**Done when:** a fixture with an existing failure, a regression and an edit after a passing check reports each correctly. A baseline and a candidate can run the same suite and produce a comparison linked to the underlying records.
+
+## Milestone ten: Chief and workers
+
+Moved after workspace isolation and verification: parallel work should be reversible and independently checked before it is integrated.
 
 - A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
 - Model routing: each worker can run on a different model and provider than its chief. A session can also switch its own model between turns (ADR-0018); workers are for running parts of one piece of work on different models at the same time, each with its own record and cost.
 - A worker's brief reuses the Handoff mechanism (ADR-0002).
 - Cost is reported per session and per **Session Tree** (a chief and every worker under it). The app shows the tree and lets you open any worker's session and Inspector.
 - Every worker request is recorded and verifiable like any other (ADR-0003).
+- Delegate only separable work. Reuse the Handoff for each brief: objective, acceptance criteria, dependencies, permitted tools, files in scope, time and token limits. Give writing workers isolated worktrees.
+- Each worker returns a diff, verification evidence and unresolved questions. The Chief surfaces conflicts, asks before integrating changes and verifies the combined result.
 
-## Milestone nine: The week
+**Done when:** two workers complete independent parts of a feature, a third can be cancelled without losing work, and the developer can inspect the combined diff, checks and total cost before accepting it.
 
-A week of real work in the app, with each friction noted and fixed as it comes up. Done when the week passes without falling back to another harness.
+## Milestone eleven: Semantic code intelligence
+
+Start with TypeScript. Use language services for definitions, references, diagnostics and safe renames. Fall back to text search when a language service is unavailable. Add languages based on real project demand.
+
+**Done when:** a cross-file rename passes the project's checks, and the evaluation suite compares tokens, time and correctness against text search alone.
+
+## Milestone twelve: Model routing and budgets
+
+Let the developer choose models for exploration, implementation and review, or pin one model. Make fallback providers opt-in. Record why a model changed, and apply limits across the whole Session Tree, not separately to every worker.
+
+**Done when:** a simulated rate limit uses only an approved fallback, and reaching a budget pauses new requests across the tree. Unknown prices are shown as unknown, not zero.
+
+## Milestone thirteen: Project memory and reusable workflows
+
+Extend Memory with source sessions, approval and last verification. Surface stale or conflicting decisions. Build workflows from explicit stages, checks and approval gates; a Skill supplies instructions, not permission to bypass a gate.
+
+**Done when:** a feature workflow resumes after a Handoff with its pending approval intact, and the developer can trace and correct an outdated project decision.
+
+## Milestone fourteen: Browser integration and visual verification
+
+Let a session exercise a local app in an isolated browser, capture screenshots and console errors, and attach evidence to acceptance criteria. Keep browser actions within the developer-approved scope.
+
+**Done when:** a repeatable UI task catches a broken interaction and a layout regression, shows the evidence, and passes after the fixes.
+
+## After every major milestone: The week
+
+Use the desktop app for a full week of real work. Record each time I need another harness, intervene manually or undo an agent mistake. Turn repeatable failures into regression tests or evaluation tasks. Fix blockers and repeat until a week passes without falling back to another harness.
 
 ## Kept as they are
 
@@ -146,7 +222,7 @@ A week of real work in the app, with each friction noted and fixed as it comes u
 
 ## Later
 
-Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Chief and workers became milestone six, then eight. Self-update for npm installs ships with milestone five's release, 0.2.0.)
+Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
 ## How it is built
 

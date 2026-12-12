@@ -51,7 +51,7 @@ export function post(path: string, body: unknown): Promise<any> {
  * `onEvent` with each, until the core closes it or `signal` aborts. Uses
  * fetch, not EventSource, so the bearer header goes with it.
  */
-export async function stream(path: string, onEvent: (event: any) => void, signal: AbortSignal): Promise<void> {
+export async function stream<T>(path: string, onEvent: (event: T) => void, signal: AbortSignal, decode: (value: unknown) => T): Promise<void> {
   const response = await request(path, { signal });
   if (!response.body) throw new Error("the core sent no event stream");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -64,7 +64,7 @@ export async function stream(path: string, onEvent: (event: any) => void, signal
       for (let i = buffered.indexOf("\n"); i >= 0; i = buffered.indexOf("\n")) {
         const line = buffered.slice(0, i);
         buffered = buffered.slice(i + 1);
-        if (line.trim()) onEvent(JSON.parse(line));
+        if (line.trim()) onEvent(decode(JSON.parse(line)));
       }
     }
   } catch (error) {
@@ -105,7 +105,7 @@ export async function serverEvents(path: string, onEvent: (event: any) => void, 
 }
 
 /** A resource as JSON (GET unless `init` says otherwise). An error response throws with the core's message. */
-export async function api(path: string, init: RequestInit = {}): Promise<any> {
+export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await request(path, init);
   return response.json().catch(() => ({}));
 }

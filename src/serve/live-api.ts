@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
 import { exchange } from "../exchange.ts";
 import { readEvents } from "../record.ts";
-import type { EndReason } from "../events.ts";
+import type { EndReason, RunnerEvent } from "../events.ts";
 import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
 import { ruleProblem } from "../permission-rules.ts";
@@ -176,6 +176,14 @@ export async function reachProvider<T>(reach: () => Promise<T>): Promise<T> {
 }
 
 /** What the API says about a running session. */
+export type LiveWireEvent = Exclude<StreamEvent, RunnerEvent> |
+  (RunnerEvent & { cli: ReturnType<typeof cliText>; text?: string }) | {
+  type: "stream_opened";
+  session: ReturnType<typeof liveEntry>;
+  exchange: ReturnType<typeof exchange>;
+  replying: string;
+};
+
 export function liveEntry(live: LiveSession) {
   return {
     id: live.id,
@@ -244,7 +252,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     let stop = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        const send = (event: unknown) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        const send = (event: LiveWireEvent) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
         // First, the session as it stands: the client learns whether a turn
         // is running, and the response's headers go out now rather than with
         // the turn's first event. With it, the exchange so far, read in the

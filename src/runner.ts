@@ -2,7 +2,9 @@ import { dirname } from "node:path";
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
-import { capResult, DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
+import { DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
+import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
+import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { SessionRecord, type SessionEvent } from "./record.ts";
@@ -140,6 +142,10 @@ export class Session {
   /** The permission level, fixed for the session and in its `session_start`; a continued session keeps its recorded one. */
   readonly permissionLevel: PermissionLevel;
   private readonly toolOutputCap: number;
+  /** The preview rules asked, in order, what the model sees of a new result (milestone seven); a continued session keeps its recorded ones. */
+  private readonly previewRules: readonly string[];
+  /** Every result's full text, outside the record (milestone seven); opened on the first result. */
+  private outputStore?: OutputStore;
   private readonly meter: UsageMeter;
   private readonly warnings: TurnWarnings;
   /** The `handoff` settings, read once at session start. */
@@ -323,6 +329,7 @@ export class Session {
     }
     this.shell = shell;
     this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
+    this.previewRules = recorded?.previewRules ?? DEFAULT_PREVIEW_RULES;
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
@@ -476,6 +483,7 @@ export class Session {
         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
         ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
         toolOutputCap: this.toolOutputCap,
+        previewRules: this.previewRules,
         permissionLevel: this.permissionLevel,
         shell: this.shell.recorded,
         projectFiles: this.projectFiles,
@@ -778,12 +786,14 @@ export class Session {
       // One tool at a time, so each call's record events sit together and in order.
       toolExecution: "sequential",
       beforeToolCall: async ({ toolCall, args }, signal) => this.checkPermission(toolCall.id, toolCall.name, args, signal),
-      // Extensions' `tool_result` handlers may change the result (ticket 03), before the cap and before it is recorded.
+      // Extensions' `tool_result` handlers may change the result (ticket 03); then the full text is stored and
+      // the preview rules choose what the model sees (milestone seven), before it is recorded.
       afterToolCall: async ({ toolCall, args, result, isError }) => {
         const changed = await this.changeResult(toolCall.id, toolCall.name, args, result, isError);
-        if (!changed) return capResult(result, this.toolOutputCap);
-        const capped = capResult({ ...result, content: changed.content }, this.toolOutputCap);
-        return { content: (capped ?? changed).content, isError: changed.isError };
+        const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
+        this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId));
+        const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store: this.outputStore });
+        return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
       shouldStopAfterTurn: () => controller.signal.aborted,
@@ -1116,6 +1126,8 @@ type Recorded = {
   systemPrompt: string;
   tools: { name: string; description: string; parameters: any }[];
   toolOutputCap?: number;
+  /** The preview rules it was started with; `["cap"]` for a record from before there were any, which is what it ran. */
+  previewRules: string[];
   permissionLevel: PermissionLevel;
   /** Its thinking level: `settings.thinking` at start; `off` for a record made before there was one, whose requests sent none. */
   thinking: ThinkingSetting;
@@ -1158,6 +1170,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
     systemPrompt: start.systemPrompt,
     tools: start.tools as Recorded["tools"],
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
+    previewRules: Array.isArray(start.previewRules) ? start.previewRules.filter((name: unknown): name is string => typeof name === "string") : ["cap"],
     permissionLevel,
     // The level in effect at the end: `session_start`'s, or the last `model_changed`'s (ADR-0018).
     thinking: modelInEffect(events).thinking ?? "off",

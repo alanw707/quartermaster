@@ -1,0 +1,20 @@
+{
+  "rules": [
+    {
+      "tool": "shell",
+      "prefix": "git status"
+    },
+    {
+      "tool": "shell",
+      "prefix": "bun"
+    },
+    {
+      "tool": "shell",
+      "prefix": "Test-Path node_modules"
+    },
+    {
+      "tool": "shell",
+      "prefix": "bun test"
+    }
+  ]
+}

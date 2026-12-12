@@ -1,3 +1,4 @@
+import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 /**
  * The open sessions and their event streams: the page's one place for a
  * running session's state. A session is opened by id (its record fetched, and
@@ -11,6 +12,7 @@
  * it streams, tool calls and their results, permission prompts and decisions,
  * the usage lines, warnings and failure lines in the command line's words.
  */
+import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
 import { messageOf, shownCall } from "../format.ts";
@@ -74,6 +76,18 @@ export type ModelChoice = {
 /** A model switch as the app asks for it (`POST /api/sessions/:id/model`). */
 export type ModelSwitch = { provider: string; model: string; thinking?: string; contextWindow?: number };
 
+function decodeLiveEvent(value: unknown): LiveWireEvent {
+  if (!value || typeof value !== "object" || !("type" in value) || typeof value.type !== "string") {
+    throw new Error("the core sent an invalid live event");
+  }
+  if (value.type === "stream_opened" && (
+    !("exchange" in value) || !Array.isArray(value.exchange) ||
+    !("session" in value) || !value.session || typeof value.session !== "object" ||
+    !("busy" in value.session) || typeof value.session.busy !== "boolean"
+  )) throw new Error("the core sent an invalid session snapshot");
+  return value as LiveWireEvent;
+}
+
 export class LiveSession {
   /** The record's facts as the session was opened (provider, model, cwd, status), the model kept up to date as it switches (ADR-0018). */
   private readonly facts: Signal<any>;
@@ -123,11 +137,11 @@ export class LiveSession {
 
   constructor(
     readonly id: string,
-    body: any,
+    body: SessionDetail,
   ) {
     this.facts = signal(body.session);
     this.start = body.start;
-    this.entries = signal(body.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item })));
+    this.entries = signal(body.exchange.map((item): LiveEntry => ({ kind: "exchange", item })));
     // The developer's own messages so far; not those Quartermaster wrote in their place.
     this.history = signal(
       body.exchange
@@ -155,7 +169,7 @@ export class LiveSession {
 
   /** Follow the session's events until closed. */
   follow(): void {
-    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal).catch((error) => this.say(error));
+    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).catch((error) => this.say(error));
   }
 
   close(): void {
@@ -200,11 +214,11 @@ export class LiveSession {
   }
 
   /** One event from the session's stream. */
-  apply(event: any): void {
+  apply(event: LiveWireEvent): void {
     batch(() => this.applyNow(event));
   }
 
-  private applyNow(event: any): void {
+  private applyNow(event: LiveWireEvent): void {
     if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.reply = undefined;
     if (event.type === "permission_decided") {
       const waiting = this.waiting.get(event.toolCallId);
@@ -215,7 +229,7 @@ export class LiveSession {
       case "stream_opened":
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
-        this.entries.value = event.exchange.map((item: any): LiveEntry => ({ kind: "exchange", item }));
+        this.entries.value = event.exchange.map((item): LiveEntry => ({ kind: "exchange", item }));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
@@ -628,7 +642,7 @@ export const openSessions = signal<ReadonlyMap<string, LiveSession>>(new Map());
 export async function openSession(id: string): Promise<LiveSession> {
   const open = openSessions.value.get(id);
   if (open) return open;
-  const body = await api(`/api/sessions/${encodeURIComponent(id)}`);
+  const body = await api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
   // Opened by another caller while this one fetched.
   const raced = openSessions.value.get(id);
   if (raced) return raced;
@@ -672,7 +686,7 @@ export function closeTab(id: string): void {
 export async function continueSession(id: string): Promise<void> {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
   await post(`${base}/continue`, {});
-  const fresh = new LiveSession(id, await api(base));
+  const fresh = new LiveSession(id, await api<SessionDetail>(base));
   const old = openSessions.value.get(id);
   const next = new Map<string, LiveSession>();
   for (const [key, session] of openSessions.value) next.set(key, key === id ? fresh : session);

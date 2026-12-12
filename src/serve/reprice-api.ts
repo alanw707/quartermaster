@@ -15,11 +15,11 @@ import { openRecord } from "./sessions-api.ts";
 export function addRepriceRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/prices", () => json({ providers: pricedModels(priceTableProviders()) }));
 
-  router.get("/api/sessions/:id/reprice", ({ params, url }) => {
+  router.get("/api/sessions/:id/reprice", async ({ params, url }) => {
     const provider = url.searchParams.get("provider");
     const model = url.searchParams.get("model");
     if (!provider || !model) throw new ApiError(400, "name the provider and model to reprice against (?provider=...&model=...)");
-    const record = openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live);
     const result = reprice(record.events, { provider, model });
     if (result.kind === "unpriced") throw new ApiError(422, result.error, { target: result.target });
     // `notice` is the repricing's own; a torn last line of the record is a note.

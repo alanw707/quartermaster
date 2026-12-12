@@ -143,16 +143,21 @@ export function startCore(options: ServeOptions = {}): Core {
 
   host = `127.0.0.1:${server.port}`;
   origin = `http://${host}`;
+  let stopping: Promise<void> | undefined;
   return {
     address: origin,
     open: `${origin}/#token=${token}`,
-    stop: async () => {
-      updates.stop();
-      // Before the server stops, so each open stream hears `session_ended`.
-      await live.endAll("app_closed");
-      await logins.cancelAll();
-      await server.stop(true);
-    },
+    stop: () => stopping ??= (async () => {
+      try {
+        updates.stop();
+        // Before the server stops, so each open stream hears `session_ended`.
+        const results = await Promise.allSettled([live.endAll("app_closed"), logins.cancelAll()]);
+        const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+        if (failures.length) throw new AggregateError(failures, "could not cleanly stop qm serve");
+      } finally {
+        await server.stop(true);
+      }
+    })(),
   };
 }
 
