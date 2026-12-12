@@ -48,6 +48,7 @@ import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from ".
 import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
 import type { FileChange } from "./checkpoints/change.ts";
 import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
+import { shellJournal, reviewInterruptedShell } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
@@ -639,7 +640,8 @@ export class Session {
     this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
     this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
     // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
-    this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints) : undefined;
+    this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
+      shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
     const available = scanShellTools(
       undescribedTools(
         { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
@@ -1898,6 +1900,8 @@ export class Session {
       // A `write` or `edit` cut off may have changed its file: reconciled as found, before its result (ticket 09).
       const change = reconcileCall(earlier, call.id, { cwd: this.cwd, store: this.checkpoints, seen: this.seen, ...(this.repo ? { repo: this.repo } : {}) });
       if (change) this.record.append("file_changed", { toolCallId: call.id, ...change });
+      const review = reviewInterruptedShell(earlier, call.id, this.turns + 1, this.cwd, this.checkpoints, this.shellScan);
+      if (review) this.record.append("shell_review", review);
       const message: Message = { role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: CUT_OFF_REASON }], isError: true, timestamp: Date.now() };
       this.record.append("tool_result", { message, recovered: true });
       this.messages.push(message);

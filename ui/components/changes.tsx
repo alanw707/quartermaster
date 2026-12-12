@@ -77,7 +77,14 @@ export function ChangesPanel({ id }: { id: string }) {
       {view.restores.map((restore) => (
         <p class="muted changes-restored">{restoreLine(restore)}</p>
       ))}
-      {view.turns.length === 0 && <p class="muted">No file changes in this session yet.</p>}
+      {view.reviews?.map(({ turn, note, files }) => (
+        <section class="changes-turn shell-review" aria-label="Interrupted shell">
+          <h3>Interrupted shell · Turn {turn}</h3>
+          <p class="changes-note">{note}</p>
+          {files.map(file => <ChangedFileView file={file} />)}
+        </section>
+      ))}
+      {!view.reviews?.length && view.turns.length === 0 && <p class="muted">No file changes in this session yet.</p>}
       {view.turns.map(({ turn, files }) => (
         <section class="changes-turn" data-turn={turn} aria-label={`Turn ${turn}`}>
           <div class="changes-turn-head">
@@ -95,17 +102,15 @@ export function ChangesPanel({ id }: { id: string }) {
   );
 }
 
-function ChangedFileView({ file, restore }: { file: ChangedFile; restore: () => void }) {
+function ChangedFileView({ file, restore }: { file: ChangedFile; restore?: () => void }) {
   const shown = file.beforeText !== undefined && file.afterText !== undefined;
   return (
     <div class="changes-file" data-path={file.path}>
       <div class="changes-file-head">
         <code>{file.path}</code>
-        <span class="muted">{changeWords(file)}</span>
+        <span class="muted">{restore ? changeWords(file) : "Review only"}</span>
         {shown && <span class="muted counts">{diffCounts(file.beforeText ?? "", file.afterText ?? "")}</span>}
-        <button type="button" onClick={restore}>
-          Restore file
-        </button>
+        {restore && <button type="button" onClick={restore}>Restore file</button>}
       </div>
       {shown ? <LineDiff before={file.beforeText ?? ""} after={file.afterText ?? ""} numbered /> : <p class="muted">{file.note}</p>}
     </div>

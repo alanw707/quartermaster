@@ -31,9 +31,8 @@ import { sha256, type CheckpointStore } from "./store.ts";
  * before to the file as it is now (its content stored), marked `recovered`, so
  * the Changes tab shows it and a restore can undo it.
  *
- * `shell` calls are not reconciled: the scan's snapshot before the command is
- * kept in memory only, so after a crash nothing says reliably what the folder
- * was before it. A change a cut-off command made shows as the developer's.
+ * For an interrupted shell, shell-journal.ts records a separate review.
+ * Observations across a crash are never attributed to the command.
  */
 
 /** A recorded call as reconciliation reads it. */

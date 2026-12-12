@@ -2,7 +2,8 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { FileChange } from "./change.ts";
-import { git, headOf, statusPaths, type GitRepo } from "./git.ts";
+import { regularPath } from "./shell-journal.ts";
+import { git, statusPaths, type GitRepo } from "./git.ts";
 import type { CheckpointStore, Kept } from "./store.ts";
 
 /**
@@ -53,7 +54,7 @@ import type { CheckpointStore, Kept } from "./store.ts";
 export type Listed = Kept | null;
 
 /** What git lists in the session's folder at one moment: HEAD then, and each listed file by its path relative to the folder. */
-export type Snapshot = { head: string | null; files: Map<string, Listed>; sizes?: Map<string, number> | undefined };
+export type Snapshot = { complete?: boolean; branch?: string; head: string | null; files: Map<string, Listed>; sizes?: Map<string, number> | undefined };
 
 /**
  * A file that may have changed between two snapshots: its listing before and
@@ -157,6 +158,7 @@ export class ShellScan {
     cwd: string,
     private readonly repo: GitRepo,
     private readonly store: CheckpointStore,
+    private readonly journal?: (id: string, snapshot?: Snapshot) => void,
   ) {
     this.cwd = resolve(cwd);
   }
@@ -169,19 +171,23 @@ export class ShellScan {
   snapshot(): Snapshot | undefined {
     // Run from the top with the folder as pathspec, as `workspaceState` does, so only the folder's files are listed.
     const pathspec = relative(this.repo.top, this.cwd).split(sep).join("/") || ".";
-    const status = git(this.repo.top, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", pathspec]);
+    const status = git(this.repo.top, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--", pathspec]);
     if (!status.ok) return undefined;
     const files = new Map<string, Listed>();
+    let complete = true;
+    const head = /^# branch\.oid ([a-f0-9]{40,64})\0/.exec(status.stdout)?.[1] ?? null;
+    const branch = /\0# branch\.head ([^\0]+)\0/.exec(status.stdout)?.[1] ?? "";
     for (const path of statusPaths(status.stdout)) {
       const full = join(this.repo.top, path);
       if (!inside(this.cwd, full)) continue;
       const shown = relative(this.cwd, full).split(sep).join("/");
       if (files.has(shown)) continue;
+      if (!regularPath(this.cwd, shown)) { complete = false; continue; }
       const bytes = readOrNull(full);
-      if (bytes === undefined) continue;
+      if (bytes === undefined) { complete = false; continue; }
       files.set(shown, bytes === null ? null : this.store.keep(bytes));
     }
-    return { head: headOf(this.cwd), files, sizes: this.checkoutSizes() };
+    return { head, branch, complete, files, sizes: this.checkoutSizes() };
   }
 
   /**
@@ -214,6 +220,7 @@ export class ShellScan {
       let now: Listed;
       if (candidate.after !== undefined) now = candidate.after;
       else {
+        if (!regularPath(this.cwd, candidate.path)) continue;
         const bytes = readOrNull(join(this.cwd, candidate.path));
         if (bytes === undefined) continue;
         now = bytes === null ? null : this.store.keep(bytes);
@@ -249,6 +256,7 @@ export class ShellScan {
       const since = this.since;
       // A job call starts from the last snapshot, so what a job wrote since is this call's to report.
       const before = by === "job" && since ? since : this.snapshot();
+      if (by === "shell") this.journal?.(id, before);
       // A shell call while a job runs: what changed since the last snapshot was the job's.
       const between = by === "shell" && since && before ? this.changes(since, before, "job") : [];
       const changesNow = () => {

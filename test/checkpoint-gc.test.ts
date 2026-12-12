@@ -98,7 +98,9 @@ test("qm sessions delete removes the project's blobs no live or trashed record r
   };
   await session("a.txt", "first\n");
   await session("b.txt", "second\n");
-  const [first, second] = box.records().map((events) => String(events[0]!.sessionId));
+  // Two sessions can start in one second. Their random ID suffixes do not preserve order.
+  const idFor = (path: string) => String(box!.records().find(events => events.some(e => e.type === "file_changed" && e.path === path))![0]!.sessionId);
+  const first = idFor("a.txt"), second = idFor("b.txt");
   const projects = readdirSync(join(box.home, "checkpoints"));
   expect(projects).toHaveLength(1);
   const folder = join(box.home, "checkpoints", projects[0]!, "blobs");
@@ -123,3 +125,16 @@ test("qm sessions delete removes the project's blobs no live or trashed record r
 }, 60_000);
 
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+
+test("only outstanding shell scans pin their index and dirty files, reviews keep both sides", () => {
+  root = mkdtempSync(join(tmpdir(), "qm-shell-gc-"));
+  const manifest = JSON.stringify({ files: [["dirty", { sha256: h("dirty"), stored: true }], ["gone", null]] });
+  blobs(root, "p", ["dirty", "later", "index", manifest]);
+  const path = join(root, "live.jsonl");
+  const start = event(0, "shell_checkpoint", { toolCallId: "s", manifest: h(manifest), sizes: h("index") });
+  const done = event(2, "tool_result", { message: { toolCallId: "s" } });
+  record(path, [start]);
+  expect(unreferencedBlobs(root, "p", [path])).toEqual([h("later")]);
+  record(path, [start, event(1, "shell_review", { files: [{ before: h("dirty"), after: h("later") }] }), done]);
+  expect(unreferencedBlobs(root, "p", [path]).sort()).toEqual([h(manifest), h("index")].sort());
+});

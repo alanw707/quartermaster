@@ -27,3 +27,9 @@ Before two agents write at once, the developer has to see whose changes they are
 - The store grows with every content a session changes. `qm delete` removes the blobs of the deleted session's project that no record, live or trashed, refers to and that are over an hour old (`src/checkpoints/gc.ts`): a trashed session still restores whole, and a running session's contents stored before their event is written are never taken. A record that cannot be read stops the collection.
 - A restore can stop at a conflict where an overwrite would have "worked". That is the point: nothing is overwritten silently.
 - Shell changes are tracked only in a git repository; outside git the Changes view and `qm changes` say so.
+
+## Update on 12 December 2026
+
+A developer can select the matching hunks in a conflicted file after inspecting the exact diff. This requires a continuous chain of stored text edits and unambiguous context. Restore rechecks the file under its lock and records a partial application. Conflicting hunks remain for manual review.
+
+Before a shell command in Git, shell_checkpoint identifies the dirty files, index sizes and branch state in the local store. Collection protects them while the call is unanswered. On continuation after a crash, shell_review records observed differences only when the checkout and checkpoint still match. The interval may include edits by the developer. The CLI and Changes drawer show these differences separately. They never enter file_changed, Restore or worker acceptance. Missing evidence prompts a manual review.

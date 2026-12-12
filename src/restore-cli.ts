@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { appendToIdleRecord, readEvents, RecordBusy, type SessionEvent } from "./record.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
+import { shellReviews } from "./checkpoints/shell-journal.ts";
 import { sessionStore } from "./checkpoints/session-store.ts";
 import type { CheckpointStore } from "./checkpoints/store.ts";
 import { applyRestore, changesOf, planRestore, readIn, selectPartial, unifiedDiff, type ChangeToUndo, type FilePlan, type Restored, type RestoredFile } from "./checkpoints/restore.ts";
@@ -36,9 +37,9 @@ const blobText = (store: CheckpointStore, sha: string | null): string | null | u
 };
 
 /** One change as `qm changes` prints it: what it did to which file, and its diff from the stored contents. */
-function describeChange(change: ChangeToUndo, store: CheckpointStore): string {
+function describeChange(change: ChangeToUndo, store: CheckpointStore, review = false): string {
   const what = change.before === null ? "created" : change.after === null ? "deleted" : "changed";
-  const head = `${change.path}  ${what} by ${change.by} (${change.toolCallId})`;
+  const head = review ? change.path + "  (review only)" : `${change.path}  ${what} by ${change.by} (${change.toolCallId})`;
   if (!change.stored) return `${head}\n  not stored: a binary file, or over 10 MB`;
   const before = blobText(store, change.before);
   const after = blobText(store, change.after);
@@ -53,8 +54,13 @@ export function changesCommand(args: string[]): string {
   const turn = values.turn === undefined ? undefined : turnNumber(values.turn);
   const session = sessionFiles(positionals[0]!);
   const changes = changesOf(session.events, turn === undefined ? {} : { turn });
-  if (changes.length === 0) return `Session ${session.id} recorded no file changes${turn === undefined ? "" : ` in turn ${turn}`}.\n`;
+  const reviews = shellReviews(session.events).filter(review => turn === undefined || review.turn === turn);
+  if (!reviews.length && changes.length === 0) return `Session ${session.id} recorded no file changes${turn === undefined ? "" : ` in turn ${turn}`}.\n`;
   const out: string[] = [];
+  for (const review of reviews) {
+    out.push("Interrupted shell in turn " + review.turn, review.note, "");
+    for (const file of review.files) out.push(describeChange({ ...file, toolCallId: review.toolCallId, turn: review.turn, seq: -1 }, session.store, true), "");
+  }
   let shownTurn: number | undefined;
   for (const change of changes) {
     if (change.turn !== shownTurn) {
@@ -109,10 +115,13 @@ export async function restoreCommand(args: string[], io: RestoreIo): Promise<num
   const session = sessionFiles(positionals[0]!);
   const filter = { ...(turn !== undefined ? { turn } : {}), ...(values.file !== undefined ? { file: values.file } : {}) };
   const changes = changesOf(session.events, filter);
+  const review = shellReviews(session.events).some(r => (turn === undefined || r.turn === turn) &&
+    (!values.file || !r.files.length || r.files.some(file => file.path === values.file)));
+  if (review) io.out("Interrupted shell differences require manual review. Run qm changes " + session.id + " to inspect them.\n");
   const scope = [turn !== undefined ? `turn ${turn}` : "", values.file !== undefined ? values.file : ""].filter(Boolean).join(", ");
   if (changes.length === 0) {
     io.out(`Session ${session.id} recorded no file changes in ${scope}; nothing to restore.\n`);
-    return 0;
+    return review ? 2 : 0;
   }
   let plan = planRestore(changes, readIn(session.cwd), (sha) => session.store.get(sha));
   if (values.partial) {
@@ -155,7 +164,7 @@ export async function restoreCommand(args: string[], io: RestoreIo): Promise<num
       io.out("Only matching hunks were restored. Conflicts remain.\n");
       return 2;
     }
-    return changed.length + conflicts.length > 0 ? 2 : 0;
+    return review || changed.length + conflicts.length > 0 ? 2 : 0;
   } catch (error) {
     if (error instanceof RecordBusy) throw new RestoreError(error.message);
     throw error;

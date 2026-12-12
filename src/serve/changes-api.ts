@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { openCommand } from "./settings-api.ts";
 import { randomBytes } from "node:crypto";
 import { appendToIdleRecord, RecordBusy, type SessionEvent } from "../record.ts";
+import { shellReviews } from "../checkpoints/shell-journal.ts";
 import { sessionHasGit, sessionStore } from "../checkpoints/session-store.ts";
 import type { CheckpointStore } from "../checkpoints/store.ts";
 import {
@@ -65,7 +66,7 @@ export type ChangedTurn = { turn: number; files: ChangedFile[] };
 /** A `restored` event, counted: which turn or file it undid, and how many files each way. */
 export type RestoreSummary = { turn?: number; file?: string; applied: number; partial?: number; conflict: number; skipped: number; changed: number };
 
-export type ChangesView = { git: boolean; turns: ChangedTurn[]; restores: RestoreSummary[] };
+export type ChangesView = { reviews?: { turn: number; note: string; files: ChangedFile[] }[]; git: boolean; turns: ChangedTurn[]; restores: RestoreSummary[] };
 
 /** One file of a plan as the app shows it: an applied file also has its content now, for the diff. */
 export type PlannedFile = (Extract<FilePlan, { result: "applied" }> & { now: string | null }) | Exclude<FilePlan, { result: "applied" }>;
@@ -120,12 +121,13 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
   router.post("/api/sessions/:id/restore/editor", async ({ params, request }) => {
     const body = await request.json().catch(() => null) as { planToken?: unknown; file?: unknown } | null;
     const held = typeof body?.planToken === "string" ? plans.get(body.planToken) : undefined;
-    if (!held || held.sessionId !== params.id || Date.now() - held.made > PLAN_LIFETIME_MS) {
+    const record = await openRecord(params.id!, live);
+    if (!held || held.sessionId !== record.session.id || Date.now() - held.made > PLAN_LIFETIME_MS) {
       throw new ApiError(409, "This preview is out of date. Preview the restore again.");
     }
     const file = held.plan.files.find(f => f.path === body?.file && f.result === "conflict" && f.current !== null);
     if (!file) throw new ApiError(400, "Choose an existing file in conflict from this preview.");
-    const cwd = cwdOf((await openRecord(held.sessionId, live)).events);
+    const cwd = cwdOf(record.events);
     let full: string;
     try {
       const root = realpathSync(cwd);
@@ -239,20 +241,23 @@ export function changesView(events: readonly SessionEvent[], store: CheckpointSt
     byKey.set(key, { file, changes: [change] });
   }
   const text = (sha: string | null) => (sha === null ? null : store.get(sha)?.toString("utf8"));
+  function withText(file: ChangedFile): ChangedFile {
+    if (!file.stored) return { ...file, note: "Not stored: a binary file, or over 10 MB." };
+    const beforeText = text(file.before);
+    const afterText = text(file.after);
+    if (beforeText === undefined || afterText === undefined) return { ...file, note: "Its contents are missing from the checkpoint store." };
+    return { ...file, beforeText, afterText };
+  }
   for (const { file, changes } of byKey.values()) {
     file.by = [...new Set(changes.map((change) => change.by))];
     file.toolCallIds = [...new Set(changes.map((change) => change.toolCallId))];
     file.after = changes.at(-1)!.after;
     file.stored = changes.every((change) => change.stored);
-    if (!file.stored) {
-      file.note = "Not stored: a binary file, or over 10 MB.";
-      continue;
-    }
-    const beforeText = text(file.before);
-    const afterText = text(file.after);
-    if (beforeText === undefined || afterText === undefined) file.note = "Its contents are missing from the checkpoint store.";
-    else Object.assign(file, { beforeText, afterText });
+    Object.assign(file, withText(file));
   }
+  const reviews = shellReviews(events).map(({ turn, note, toolCallId, files }) => ({
+    turn, note, files: files.map(file => withText({ ...file, by: [], toolCallIds: [toolCallId] })),
+  }));
   const restores = events
     .filter((event) => event.type === "restored")
     .map((event): RestoreSummary => {
@@ -268,5 +273,5 @@ export function changesView(events: readonly SessionEvent[], store: CheckpointSt
         changed: count("changed"),
       };
     });
-  return { git: sessionHasGit(events), turns, restores };
+  return { git: sessionHasGit(events), turns, restores, ...(reviews.length ? { reviews } : {}) };
 }

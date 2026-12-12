@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -183,4 +183,20 @@ test("the developer can review and restore a matching hunk while leaving a confl
   expect(readFileSync(path, "utf8")).toBe(numbered(20).replace("line 3\n", "developer edit\n"));
   expect(existsSync(join(box.work, "new.txt"))).toBe(true);
   expect(box.records()[0]!.find(event => event.type === "restored")?.files).toMatchObject([{ path: "a.txt", result: "applied", partial: true }]);
+}, 60_000);
+
+test("interrupted shell differences are visibly separate from restorable work", async () => {
+  const drawer = await changesTab(() => {
+    const events = box.records()[0]!;
+    const sample = events.find(e => e.type === "file_changed" && e.path === "a.txt")!;
+    const review = { type: "shell_review", time: new Date().toISOString(), seq: events.at(-1)!.seq + 1,
+      turn: 2, toolCallId: "cut", note: "Review them manually.", files: [{ ...sample, by: "shell" }] };
+    appendFileSync(box.recordFiles()[0]!, JSON.stringify(review) + "\n");
+  });
+  const review = drawer.getByRole("region", { name: "Interrupted shell" });
+  await review.getByText("Review only").waitFor();
+  expect(await review.locator("tr.del .code").textContent()).toBe("line 3");
+  expect(await review.locator("tr.add .code").textContent()).toBe("line three");
+  expect(await review.getByRole("button", { name: /Restore/ }).count()).toBe(0);
+  expect(await drawer.getByRole("button", { name: "Restore turn" }).count()).toBe(1);
 }, 60_000);

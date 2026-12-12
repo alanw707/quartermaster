@@ -130,3 +130,53 @@ test("a write over a file someone else changed is recorded with the file as foun
   ]);
   expect(blob(sha256("theirs\n"))).toBe("theirs\n");
 }, 60_000);
+
+test("a killed shell and later user edits are reviewable but cannot be restored as the agent's work", async () => {
+  box = sandbox();
+  fake = startFakeProvider();
+  const env = { QM_ANTHROPIC_BASE_URL: fake.url };
+  await box.run(["login", "anthropic"], KEY + "\n");
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ permissionLevel: "yolo" }));
+  const git = (...args: string[]) => {
+    const run = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: box.work });
+    expect(run.exitCode).toBe(0);
+  };
+  git("init", "-q", "-b", "main");
+  const a = join(box.work, "a.txt");
+  const b = join(box.work, "b.txt");
+  writeFileSync(a, "base\n");
+  writeFileSync(b, "base\n");
+  git("add", ".");
+  git("commit", "-qm", "first");
+  writeFileSync(a, "dirty before\n");
+  fake.script({ chunks: [], toolUse: { id: "toolu_cut", name: "shell", input: {
+    command: "[IO.File]::WriteAllText((Join-Path $PWD 'a.txt'), 'shell wrote'); Start-Sleep 60",
+  } } });
+  const child = box.spawn(RUN, env);
+  try {
+    child.stdin.write("go\n");
+    child.stdin.flush();
+    for (const end = Date.now() + 20_000; readFileSync(a, "utf8") !== "shell wrote"; await Bun.sleep(25)) {
+      if (Date.now() > end) throw Error("Shell never reached its write");
+    }
+  } finally {
+    killProcessTree(child.pid);
+    await child.exited;
+  }
+  writeFileSync(b, "developer wrote\n");
+  const id = String(box.records()[0]![0]!.sessionId);
+  fake.script({ chunks: ["Continuing."] });
+  expect((await box.run(["run", "--continue", id], "go on\n", env)).code).toBe(0);
+  expect(recovered()).toEqual([]);
+  const [review] = ofType(box.records()[0]!, "shell_review");
+  expect(review.turn).toBe(1);
+  expect(review.files).toContainEqual(expect.objectContaining({ path: "a.txt", before: sha256("dirty before\n"), after: sha256("shell wrote") }));
+  expect(review.files).toContainEqual(expect.objectContaining({ path: "b.txt", before: sha256("base\n"), after: sha256("developer wrote\n") }));
+  const output = (await box.run(["changes", id, "--turn", "1"])).stdout;
+  expect(output).toContain("Review them manually");
+  expect(output).toContain("-dirty before");
+  expect(output).toContain("+developer wrote");
+  expect((await box.run(["restore", id, "--turn", "1", "--yes"])).code).toBe(2);
+  expect(readFileSync(a, "utf8")).toBe("shell wrote");
+  expect(readFileSync(b, "utf8")).toBe("developer wrote\n");
+}, 60_000);

@@ -1,3 +1,4 @@
+import { shellJournal, reviewInterruptedShell } from "../src/checkpoints/shell-journal.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -294,4 +295,28 @@ test("a clean LF file under autocrlf keeps its exact pre-shell bytes for Restore
   const changes = scan.changes(before, scan.snapshot()!);
   expect(changes).toEqual([{ path: "b.txt", before: sha256("b\n"), after: sha256("b\nfour\r\n"), by: "shell", stored: true }]);
   expect(store.get(sha256("b\n"))?.toString()).toBe("b\n");
+});
+
+test("an interrupted shell has a separate review, tied to the command, checkout and intact checkpoint", async () => {
+  repository();
+  const { store } = scanOf();
+  const events: SessionEvent[] = [{ seq: 0, type: "tool_call", toolCallId: "s", time: "" }];
+  const journal = shellJournal(work, store, (toolCallId, checkpoint) => events.push({ seq: 1, type: "shell_checkpoint", time: "", toolCallId, ...checkpoint }));
+  const scan = new ShellScan(work, gitRepo(work)!, store, journal);
+  const review = () => reviewInterruptedShell(events, "s", 1, work, store, scan);
+  expect(review()).toBeUndefined();
+  await scan.wrap(fakeShell(() => writeFileSync(join(work, "a.txt"), "new"))).execute("s", {}, undefined, undefined);
+  expect(review()?.files[0]?.before).toBe(sha256("a\n"));
+  gitIn(work, "switch", "-qc", "other");
+  expect(review()).toMatchObject({ files: [], note: expect.stringContaining("branch or commit") });
+  gitIn(work, "switch", "-q", "main");
+  const hash = String(events[1]!.manifest);
+  const manifest = JSON.parse(store.get(hash)!.toString());
+  events[1]!.manifest = store.put(JSON.stringify({ ...manifest, files: [["../outside", null]] }));
+  expect(review()?.files).toEqual([]);
+  events[1]!.manifest = hash;
+  writeFileSync(join(store.blobs, hash), "broken");
+  expect(review()).toMatchObject({ files: [], note: expect.stringContaining("unavailable") });
+  events.push({ seq: 2, time: "", type: "tool_call", toolCallId: "s" });
+  expect(review()).toBeUndefined();
 });

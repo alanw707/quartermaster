@@ -1,4 +1,4 @@
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readRecord, type SessionEvent } from "../record.ts";
 import { sessionsDir, sessionsTrashDir } from "../paths.ts";
@@ -11,7 +11,8 @@ import { sessionStore } from "./session-store.ts";
  *
  * A blob is referenced when a record's `file_changed` (before or after),
  * `workspace` (a dirty file's sha256) or `restored` (a file's before or after)
- * names it. Records in the trash count as still referring: a trashed session
+ * names it. Pending shell checkpoints pin their manifest, index sizes and dirty
+ * files until tool_result. A review retains just the differences. Records in the trash count as still referring: a trashed session
  * must come back whole (ADR-0019).
  *
  * A blob written in the last `graceMs` is never removed: a running session
@@ -25,23 +26,35 @@ export const BLOB_GRACE_MS = 60 * 60 * 1000;
 
 const SHA256 = /^[0-9a-f]{64}$/;
 
-/** The blobs one record names. Pure. */
-export function blobReferences(events: readonly SessionEvent[]): Set<string> {
+/** The blobs one record names, including pending manifests from this project. */
+export function blobReferences(events: readonly SessionEvent[], readManifest?: (hash: string) => string | undefined): Set<string> {
   const names = new Set<string>();
   const add = (value: unknown) => {
     if (typeof value === "string" && SHA256.test(value)) names.add(value);
   };
+  const pending = new Map<string, SessionEvent>();
   for (const event of events) {
+    if (event.type === "shell_checkpoint") pending.set(String(event.toolCallId), event);
+    if (event.type === "tool_result") pending.delete(String((event.message as { toolCallId?: string })?.toolCallId));
     if (event.type === "file_changed") {
       add(event.before);
       add(event.after);
     } else if (event.type === "workspace" && Array.isArray(event.dirty)) {
       for (const file of event.dirty as { sha256?: unknown }[]) add(file?.sha256);
-    } else if (event.type === "restored" && Array.isArray(event.files)) {
+    } else if ((event.type === "restored" || event.type === "shell_review") && Array.isArray(event.files)) {
       for (const file of event.files as { before?: unknown; after?: unknown }[]) {
         add(file?.before);
         add(file?.after);
       }
+    }
+  }
+  // While a command is outstanding its before-images may be the only copies.
+  for (const { manifest, sizes } of pending.values()) {
+    add(manifest);
+    add(sizes);
+    if (readManifest && typeof manifest === "string" && SHA256.test(manifest)) {
+      const text = readManifest(manifest);
+      if (text !== undefined) for (const [, file] of JSON.parse(text).files) add(file?.sha256);
     }
   }
   return names;
@@ -71,6 +84,8 @@ export function unreferencedBlobs(qmHome: string, projectId: string, recordPaths
     return [];
   }
   if (names.length === 0) return [];
+  const namesInProject = new Set(names);
+  const readManifest = (hash: string) => namesInProject.has(hash) ? readFileSync(join(folder, hash), "utf8") : undefined;
   const referenced = new Set<string>();
   for (const path of recordPaths) {
     let events: SessionEvent[];
@@ -79,7 +94,11 @@ export function unreferencedBlobs(qmHome: string, projectId: string, recordPaths
     } catch {
       return [];
     }
-    for (const name of blobReferences(events)) referenced.add(name);
+    try {
+      for (const name of blobReferences(events, readManifest)) referenced.add(name);
+    } catch {
+      return []; // Cannot prove which before-images an interrupted command needs.
+    }
   }
   const graceMs = options.graceMs ?? BLOB_GRACE_MS;
   const now = options.now ?? Date.now();
