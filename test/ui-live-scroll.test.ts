@@ -77,7 +77,7 @@ test("only the Exchange scrolls; a message sent moves to the top once, and the r
   await composer.fill("go");
   await composer.press("Enter");
   await live.getByText("First 59.").waitFor();
-  await page.locator(".working-line").waitFor({ state: "detached" });
+  await page.locator(".working-line.last").waitFor();
 
   // Sent from the page: the message's turn starts at the Exchange's top, and stays there while the reply streams.
   const headAt = await head.boundingBox();
@@ -136,7 +136,7 @@ test("a turn started outside the page's composer shows as working there too", as
   await page.locator(".working-line", { hasText: /Working \d+s · running shell for \d+s/ }).waitFor();
   expect(await page.getByRole("button", { name: "Interrupt" }).isEnabled()).toBe(true);
   await live.getByText("Done.").waitFor();
-  expect(await page.locator(".working-line").count()).toBe(0);
+  await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });
 
 test("a running command's card shows what it has printed so far, and its result replaces that", async () => {
@@ -225,5 +225,5 @@ test("while a command runs, its card says running and the turn's line says what 
 
   await live.getByText("Done.").waitFor();
   expect(await card.locator(".status").textContent()).toBe("exit 0");
-  expect(await page.locator(".working-line").count()).toBe(0);
+  await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });
