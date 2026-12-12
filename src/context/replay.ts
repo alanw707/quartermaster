@@ -59,10 +59,12 @@ function shownWith(event: SessionEvent, args: unknown, cap: number, store: Outpu
   const input: PreviewInput = {
     content: [{ type: "text", text: full }, ...others],
     isError: message.isError === true,
+    details: message.details,
     toolName: String(message.toolName ?? ""),
     args,
     cap,
-    stored: { sha256: shown.sha256, chars: full.length, path: store.pathOf(shown.sha256) },
+    // The path the model was given, when the record has it: the store may have moved since.
+    stored: { sha256: shown.sha256, chars: full.length, path: typeof shown.path === "string" ? shown.path : store.pathOf(shown.sha256) },
   };
   return choose(input, rules).content;
 }

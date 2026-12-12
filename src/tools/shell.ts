@@ -91,6 +91,9 @@ function parametersFor(shell: ShellChoice) {
         description: `Seconds the command may run before it is stopped. Default ${DEFAULT_SHELL_TIMEOUT}, at most ${MAX_SHELL_TIMEOUT}. Give more for a long build or test run.`,
       }),
     ),
+    // Read by the preview rule `slice` (src/context/preview.ts), not here: the command runs and reports in full either way.
+    head: Type.Optional(Type.Integer({ minimum: 1, description: "Return only the first N lines of output." })),
+    tail: Type.Optional(Type.Integer({ minimum: 1, description: "Return only the last N lines, e.g. a test run's result. The rest is kept in a file." })),
   });
 }
 

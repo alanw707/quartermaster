@@ -11,10 +11,14 @@ import { sandbox } from "./harness.ts";
  * edit, shell, grep, find, ls and tasks: 3,264 characters of JSON at 0.2.2
  * (about 816 tokens), and the budget leaves about 10% over that.
  *
+ * Raised to 3,850 for the shell tool's `head` and `tail` (milestone seven,
+ * ticket 04): 214 characters, about 54 tokens a request, which one tail call
+ * on a test run saves many times over. 3,816 characters with them.
+ *
  * Characters, not tokens: they are exact and need no tokenizer. When this
  * fails, raise the budget on purpose, here, or trim a description or schema.
  */
-const BUDGET = 3_600;
+const BUDGET = 3_850;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;
