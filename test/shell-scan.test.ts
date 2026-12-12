@@ -284,3 +284,14 @@ test("outside git a shell call records nothing, and the facts say so", async () 
   expect(changesOf(events)).toEqual([]);
   expect(startFacts(events).shellUntracked).toBe(true);
 }, 60_000);
+
+test("a clean LF file under autocrlf keeps its exact pre-shell bytes for Restore", () => {
+  repository();
+  gitIn(work, "config", "core.autocrlf", "true");
+  const { scan, store } = scanOf();
+  const before = scan.snapshot()!;
+  writeFileSync(join(work, "b.txt"), "b\nfour\r\n");
+  const changes = scan.changes(before, scan.snapshot()!);
+  expect(changes).toEqual([{ path: "b.txt", before: sha256("b\n"), after: sha256("b\nfour\r\n"), by: "shell", stored: true }]);
+  expect(store.get(sha256("b\n"))?.toString()).toBe("b\n");
+});

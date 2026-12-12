@@ -285,7 +285,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     if (!element || !inner || !spacer.current) return;
     const turn = lastTurn(inner);
     const turnHeight = turn ? inner.getBoundingClientRect().bottom - turn.getBoundingClientRect().top : 0;
-    spacer.current.style.height = `${Math.max(0, element.clientHeight - turnHeight - LINE / 2)}px`;
+    spacer.current.style.height = `${Math.max(0, Math.ceil(element.clientHeight - turnHeight - LINE / 2) + 1)}px`;
     setBelow(endBelow(element, inner) > LINE);
   };
 
@@ -342,7 +342,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const turn = inner && lastTurn(inner);
     if (!element || !turn) return;
     fit();
-    scrollTo(element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2);
+    scrollTo(Math.ceil(element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2));
   }, [sent]);
 
   const { results, runs, pending } = callsOf(session);

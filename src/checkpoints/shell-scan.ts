@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { FileChange } from "./change.ts";
@@ -53,7 +53,7 @@ import type { CheckpointStore, Kept } from "./store.ts";
 export type Listed = Kept | null;
 
 /** What git lists in the session's folder at one moment: HEAD then, and each listed file by its path relative to the folder. */
-export type Snapshot = { head: string | null; files: Map<string, Listed> };
+export type Snapshot = { head: string | null; files: Map<string, Listed>; sizes?: Map<string, number> | undefined };
 
 /**
  * A file that may have changed between two snapshots: its listing before and
@@ -127,6 +127,32 @@ export class ShellScan {
   /** The jobs the scan knows to be running: started by a shell call, not yet seen ended by a job call. */
   private readonly running = new Set<number>();
 
+  private indexPath?: string;
+  private sizes?: { stamp: string; byPath: Map<string, number> };
+
+  /** A clean file may use LF while Git would check it out as CRLF. The
+   * index's stat cache distinguishes these without reading every file.
+   * Keep a snapshot until Git replaces the index. Missing or unfamiliar
+   * metadata falls back to the normal filtered checkout. */
+  private checkoutSizes(): Map<string, number> | undefined {
+    if (!this.indexPath) {
+      const found = git(this.repo.top, ["rev-parse", "--git-path", "index"]);
+      if (!found.ok) return;
+      this.indexPath = resolve(this.repo.top, found.stdout.trim());
+    }
+    const stat = statSync(this.indexPath, { throwIfNoEntry: false, bigint: true });
+    if (!stat) return;
+    const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
+    if (stamp === this.sizes?.stamp) return this.sizes.byPath;
+    const result = git(this.repo.top, ["ls-files", "--debug", "-z", "--", relative(this.repo.top, this.cwd).split(sep).join("/") || "."]);
+    if (!result.ok) return;
+    const byPath = new Map<string, number>();
+    const entry = /([^\0]+)\0  ctime:[^\n]*\n  mtime:[^\n]*\n  dev:[^\n]*\n  uid:[^\n]*\n  size: (\d+)\s+flags:[^\n]*\n/gy;
+    for (const m of result.stdout.matchAll(entry)) byPath.set(m[1]!, Number(m[2]));
+    this.sizes = { stamp, byPath };
+    return byPath;
+  }
+
   constructor(
     cwd: string,
     private readonly repo: GitRepo,
@@ -155,7 +181,7 @@ export class ShellScan {
       if (bytes === undefined) continue;
       files.set(shown, bytes === null ? null : this.store.keep(bytes));
     }
-    return { head: headOf(this.cwd), files };
+    return { head: headOf(this.cwd), files, sizes: this.checkoutSizes() };
   }
 
   /**
@@ -163,10 +189,16 @@ export class ShellScan {
    * filters, line endings included, so it hashes as the file did on disk),
    * stored. Null when `head` has no such file, or there is no HEAD.
    */
-  private atHead(head: string | null, path: string): Listed {
+  private atHead(head: string | null, path: string, sizes?: Map<string, number>): Listed {
     if (head === null) return null;
     const fromTop = relative(this.repo.top, join(this.cwd, path)).split(sep).join("/");
     const bytes = gitBytes(this.repo.top, ["cat-file", "--filters", `${head}:${fromTop}`]) ?? gitBytes(this.repo.top, ["cat-file", "blob", `${head}:${fromTop}`]);
+    const size = sizes?.get(fromTop);
+    if (bytes && size && bytes.length !== size && bytes.includes(13) && !bytes.includes(0)) {
+      const raw = gitBytes(this.repo.top, ["cat-file", "blob", head + ":" + fromTop]);
+      // Only substitute an exact CRLF-to-LF conversion, never another filter.
+      if (raw?.length === size && Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1").equals(raw)) return this.store.keep(raw);
+    }
     return bytes === undefined ? null : this.store.keep(bytes);
   }
 
@@ -178,7 +210,7 @@ export class ShellScan {
   changes(before: Snapshot, after: Snapshot, by: "shell" | "job" = "shell"): FileChange[] {
     const changes: FileChange[] = [];
     for (const candidate of diffSnapshots(before, after)) {
-      const was = candidate.before !== undefined ? candidate.before : this.atHead(before.head, candidate.path);
+      const was = candidate.before !== undefined ? candidate.before : this.atHead(before.head, candidate.path, before.sizes);
       let now: Listed;
       if (candidate.after !== undefined) now = candidate.after;
       else {
