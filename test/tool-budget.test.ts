@@ -13,11 +13,11 @@ import { sandbox } from "./harness.ts";
  *
  * Characters, not tokens: they are exact and need no tokenizer. When this
  * fails, raise the budget on purpose, here, or trim a description or schema.
- * Raised to 3,800 in milestone eight: write and edit say they refuse a file
- * changed since it was read (the stale-file guard), so the model reads first
- * instead of learning it from a failed call.
+ * Raised to 3,650 in milestone eight: write and edit ask the model to read a
+ * file first (the stale-file guard, 37 characters), so it reads first instead
+ * of learning it from a refused call.
  */
-const BUDGET = 3_800;
+const BUDGET = 3_650;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;

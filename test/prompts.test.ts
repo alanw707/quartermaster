@@ -127,9 +127,9 @@ test("with no prompt files, the first request is as before apart from the enviro
   expect(oldTools[3].description).toContain("its timeout (120 seconds unless the call gives another)");
   delete oldTools[3].input_schema.properties.timeout;
   oldTools[3].description = "Run a command in PowerShell in the session's folder and return its output and exit code.";
-  // write and edit now say they refuse a file changed since it was read (the stale-file guard, milestone eight): taken out, they are the old ones.
-  expect(oldTools[1].description).toEndWith("is refused: read it first.");
-  expect(oldTools[2].description).toEndWith("or was never read: read it first.");
+  // write and edit now ask the model to read a file first (the stale-file guard, milestone eight): taken out, they are the old ones.
+  expect(oldTools[1].description).toEndWith(" Read a file before replacing it.");
+  expect(oldTools[2].description).toEndWith(" Read the file first.");
   oldTools[1].description = "Create a file in the session's folder, or replace its whole content.";
   oldTools[2].description = "Replace one piece of text in an existing file in the session's folder.";
   expect(sha256(JSON.stringify(oldTools))).toBe(OLD_TOOLS_HASH);
