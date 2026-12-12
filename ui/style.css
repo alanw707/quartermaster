@@ -223,7 +223,8 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 /* More below than shows: a short fade at the Exchange's foot, so it does not end flat mid-line (live#12). */
 .exchange-pane.more-below::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--s-5); background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
 /* Jump to latest sits in the footer's first line, never over the Exchange's text (live#3). */
-.foot-line .jump-latest { flex: none; align-self: center; margin: var(--s-1) 0 0 auto; border-radius: 999px; padding: 0.125rem var(--s-3); font-size: var(--text-xs); background: var(--bg-raised); border: 1px solid var(--raised-line); }
+/* Its height within the line's, so showing it never moves the footer or resizes the Exchange. */
+.foot-line .jump-latest { flex: none; margin: 0 0 0 auto; border-radius: 999px; padding: 0 var(--s-3); font-size: var(--text-xs); line-height: 1.4; background: var(--bg-raised); border: 1px solid var(--raised-line); }
 .foot-line .jump-latest + .foot-hint { margin-left: 0; }
 /*
  * The footer never takes more than 60% of the view, but it does not clip either: the model menu opens

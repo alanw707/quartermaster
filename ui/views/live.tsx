@@ -4,6 +4,7 @@
  * a message, interrupt the running turn, hand off or end the session.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
@@ -50,21 +51,16 @@ export function Live({ session }: { session: LiveSession }) {
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
   const dialog = session.dialogs.value[0];
   useDetailsKey();
-  /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). */
-  const [jump, setJump] = useState<{ go: () => void } | undefined>(undefined);
+  /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). A signal, so only the button redraws. */
+  const jump = useSignal<(() => void) | undefined>(undefined);
   return (
     <div class="live-layout">
       <SessionHead session={session} ended={ended} />
-      <Log session={session} onBelow={setJump} />
+      <Log session={session} jump={jump} />
       <div class="live-foot">
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
-          {/* In the footer, not over the Exchange, where it covered the text under it (live#3). */}
-          {jump && (
-            <button type="button" class="jump-latest" onClick={jump.go}>
-              {session.busy.value ? "Jump to latest · running" : "Jump to latest"}
-            </button>
-          )}
+          <JumpLatest jump={jump} busy={session.busy.value} />
           {/* Only once there is a card to open. */}
           {hasCards(session.entries.value) && (
             <span class="foot-hint">
@@ -80,6 +76,17 @@ export function Live({ session }: { session: LiveSession }) {
       {dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={(answer) => session.answerDialog(dialog.dialogId, answer)} />}
       <Toasts toasts={session.toasts.value} dismiss={(id) => session.dismissToast(id)} />
     </div>
+  );
+}
+
+/** Jump to latest, in the footer: not over the Exchange, where it covered the text under it (critique live#3). */
+function JumpLatest({ jump, busy }: { jump: Signal<(() => void) | undefined>; busy: boolean }) {
+  const go = jump.value;
+  if (!go) return null;
+  return (
+    <button type="button" class="jump-latest" onClick={go}>
+      {busy ? "Jump to latest · running" : "Jump to latest"}
+    </button>
   );
 }
 
@@ -219,28 +226,31 @@ const lastTurn = (content: HTMLElement) => content.querySelector<HTMLElement>(":
  * exceptions made once each: a message sent from this page goes to the top; a session
  * opened shows its end; Jump to latest goes to the end. Output arriving never moves it.
  */
-function Log({ session, onBelow }: { session: LiveSession; onBelow: (jump: { go: () => void } | undefined) => void }) {
+function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void) | undefined> }) {
   const entries = session.entries.value;
   const busy = session.busy.value;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
-  const [below, setBelow] = useState(false);
-  // Jump to latest, offered in the footer while there is more below: the end, once, smoothly.
-  useEffect(() => {
-    onBelow(
-      below
-        ? {
-            go: () => {
-              const element = scroller.current;
-              const inner = content.current;
-              if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
-            },
-          }
-        : undefined,
-    );
-  }, [below]);
-  useEffect(() => () => onBelow(undefined), []);
+  const pane = useRef<HTMLDivElement>(null);
+  /**
+   * Whether there is more below than shows: the Exchange's foot fades (live#12) and Jump to latest is
+   * offered in the footer. Set on the element and the signal, not as state: the Exchange is not redrawn for it.
+   */
+  const below = useRef(false);
+  const setBelow = (now: boolean) => {
+    if (below.current === now) return;
+    below.current = now;
+    pane.current?.classList.toggle("more-below", now);
+    jump.value = now ? toEnd : undefined;
+  };
+  // Jump to latest: the end, once, smoothly.
+  const toEnd = () => {
+    const element = scroller.current;
+    const inner = content.current;
+    if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
+  };
+  useEffect(() => () => void (jump.value = undefined), []);
   /** When the page last scrolled the Exchange itself: scroll events until then are not the developer's. */
   const ours = useRef(0);
 
@@ -360,7 +370,7 @@ function Log({ session, onBelow }: { session: LiveSession; onBelow: (jump: { go:
   }, [lastFinished]);
 
   return (
-    <div class={`exchange-pane${below ? " more-below" : ""}`}>
+    <div class="exchange-pane" ref={pane}>
       <div id="live" ref={scroller}>
         <div class="exchange-content" ref={content}>
           <Turns rows={rows} running={busy} />
