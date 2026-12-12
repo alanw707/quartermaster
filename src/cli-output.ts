@@ -1,4 +1,5 @@
 import { formatTurnUsage } from "./cost.ts";
+import { budgetAmount } from "./budgets.ts";
 import type { RunnerEvent } from "./events.ts";
 import type { RuleUse } from "./permissions.ts";
 import { switchedText } from "./model-switch.ts";
@@ -113,6 +114,15 @@ export function cliText(event: RunnerEvent): CliText {
     case "checks_reported":
       // Ticket 03: the verdict told to the model before the developer's message, said in one line.
       return err(`qm: ${checksReportedWords(event.verdict)}.\n`);
+    // Milestone twelve, ticket 03: a budget reached pauses the tree; the chief's client is asked on stdout, as a permission prompt is.
+    case "budget_reached":
+      return err(`qm: ${event.text}\n`);
+    case "budget_asked":
+      return out(`\n${event.text}\nRaise it by how much (Enter for ${event.suggested}, s to stop)? `);
+    case "budget_decided":
+      return out(event.decision === "raise" ? `(budget raised by ${budgetAmount(event.by ?? 0, event)} to ${budgetAmount(event.limit, event)})\n` : "(stopped at the budget)\n");
+    case "budget_stopped":
+      return err(`qm: ${event.text}\n`);
     case "checks_ended":
       if (event.checks.length === 0) return out("");
       return err(event.verified ? "qm: verified.\n" : `qm: not verified: ${event.whyNot.join("; ")}.\n`);
@@ -126,7 +136,7 @@ export function asks(worker: { job: number } | undefined): string {
 
 /** How a worker ended, in a few words. */
 function workerEndWords(outcome: "reported" | "stopped" | "cancelled" | "failed", stopped?: string): string {
-  if (outcome === "stopped") return `was stopped at its ${stopped === "context" ? "Handoff threshold" : `${stopped} limit`} and reported`;
+  if (outcome === "stopped") return `was stopped at ${stopped === "context" ? "its Handoff threshold" : stopped === "budget" ? "the budget" : `its ${stopped} limit`} and reported`;
   if (outcome === "cancelled") return "was cancelled; its worktree and record are kept";
   if (outcome === "failed") return "ended without a full report";
   return "reported";

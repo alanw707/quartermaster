@@ -1,6 +1,9 @@
 import { dirname } from "node:path";
-import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
-import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
+import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
+import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
+import { TreeBudget } from "./budget-ledger.ts";
+import { budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
+import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
@@ -125,6 +128,11 @@ export type SessionOptions = {
    * one prompt at a time to the chief's client, which has one place to answer.
    */
   promptGate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  /**
+   * A Worker's (milestone twelve, ticket 03): its chief's budgets, shared, so the tree is judged and paused as one.
+   * Without it a session with any budget set starts its own, and asks the developer itself.
+   */
+  budget?: TreeBudget;
 };
 
 /** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
@@ -278,6 +286,10 @@ export class Session {
   private stopAsked: string | undefined;
   /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
   readonly workers = new RunningWorkers();
+  /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
+  private budget: TreeBudget | undefined;
+  /** Whether this session started the tree's budgets, and so asks the developer when one is reached. */
+  private ownsBudget = false;
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
   /** Whether Ctrl+C stopped the last turn that ran. */
@@ -473,6 +485,7 @@ export class Session {
             emit: (event) => this.emit(event),
             ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
             workers: this.workers,
+            ...(this.budget ? { budget: this.budget } : {}),
           })),
         ]
       : [];
@@ -683,8 +696,74 @@ export class Session {
         (scan) => this.meter.noteResponse(scan),
       );
     this.responses = this.watchConnection(connection);
+    this.joinBudget(earlier);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
+  }
+
+  /**
+   * Join the tree's budgets (milestone twelve, ticket 03): a worker its chief's, any other session its own when
+   * a budget is set. The budgets read the session's turns (a continued session's earlier ones too) and the
+   * running turn's figures so far, so a long turn is counted before it ends.
+   */
+  private joinBudget(earlier: readonly SessionEvent[] | undefined): void {
+    this.budget = this.options.budget ?? TreeBudget.for(this.record.sessionId, this.settings.settings.budgets);
+    if (!this.budget) return;
+    const counted = (event: SessionEvent) => event.type === "turn_usage" || event.type === "budget_decided";
+    const own: SessionEvent[] = (earlier ?? []).filter(counted);
+    this.record.watch((event) => {
+      if (counted(event)) own.push(event);
+    });
+    this.budget.join(this.record.sessionId, () => {
+      const running = this.meter.provisional();
+      return running ? [...own, { seq: -1, time: new Date().toISOString(), type: "turn_usage", ...running } as SessionEvent] : own;
+    });
+    if (!this.options.budget) {
+      this.ownsBudget = true;
+      this.budget.asker = (state, sessionId, signal) => this.askBudget(state, sessionId, signal);
+    }
+  }
+
+  /**
+   * Before every request (milestone twelve, ticket 03): true to send it. A reached budget is recorded as
+   * `budget_reached` and waits on the developer's answer, which the tree's chief asks for.
+   */
+  private async budgetAllows(signal?: AbortSignal): Promise<boolean> {
+    if (!this.budget) return true;
+    return this.budget.check(
+      this.record.sessionId,
+      (state) => {
+        const reached = reachedFields(state, this.record.sessionId);
+        this.record.append("budget_reached", reached);
+        this.emit({ type: "budget_reached", text: budgetWords(state), ...reached });
+      },
+      signal,
+    );
+  }
+
+  /**
+   * The chief's question about a reached budget (any session of its tree may have reached it): asked as a
+   * permission prompt is, through `readAnswer`; no answer (no client, input ended, an interrupt) stops.
+   * The decision is recorded in this record as `budget_decided`, where the tree's raises are read from.
+   */
+  private async askBudget(state: ScopeState, sessionId: string, signal?: AbortSignal): Promise<BudgetDecision> {
+    const reached = reachedFields(state, sessionId);
+    this.emit({ type: "budget_asked", text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
+    const read = this.options.readAnswer;
+    const answer = read ? await read(signal) : undefined;
+    // An empty line takes the suggestion, as Enter takes a prefix's proposal.
+    const decision = parseBudgetAnswer(answer === "" ? String(suggestedRaise(state)) : answer);
+    const decided = {
+      scope: state.scope,
+      session: sessionId,
+      unit: state.budget.unit,
+      decision: decision.decision,
+      ...(decision.decision === "raise" ? { by: decision.by } : {}),
+      limit: state.limit + (decision.decision === "raise" ? decision.by : 0),
+    };
+    this.record.append("budget_decided", decided);
+    this.emit({ type: "budget_decided", ...decided });
+    return decision;
   }
 
   /**
@@ -863,6 +942,8 @@ export class Session {
       }
     }
     if (typedByDeveloper) this.autoContinueCount = 0;
+    // A budget's stop lasts until the developer's next message to the tree's chief (milestone twelve, ticket 03).
+    if (typedByDeveloper && this.ownsBudget) this.budget?.reset();
     // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
     const recall = typedByDeveloper ? this.recall(note?.typed ?? text) : undefined;
     // In order: messages extensions sent for this turn (not for a drafting turn, which is Quartermaster's),
@@ -925,6 +1006,16 @@ export class Session {
     let thinkingMs = 0;
     // Whether the turn recorded a `file_changed`: then the checks run after it (ticket 03).
     let changedFiles = false;
+    // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
+    // here at the request boundary; a stop ends the turn with no request sent.
+    let budgetStopped = false;
+    const stream: StreamFn = async (model, streamContext, streamOptions) => {
+      if (!(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
+        budgetStopped = true;
+        return notSentForBudget(model);
+      }
+      return this.connection.stream(model, streamContext, streamOptions);
+    };
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update") {
         const piece = event.assistantMessageEvent;
@@ -1067,7 +1158,7 @@ export class Session {
         if (taken.length === 0) this.queue.close();
         return taken;
       },
-    }, emit, controller.signal, this.connection.stream));
+    }, emit, controller.signal, stream));
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
@@ -1099,6 +1190,9 @@ export class Session {
     }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
+    } else if (budgetStopped) {
+      // Not a failure: the developer chose to stop at a budget; nothing was sent.
+      this.emit({ type: "budget_stopped", text: "the turn stopped at the budget: no request was sent." });
     } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
       this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
@@ -1581,6 +1675,40 @@ function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
 }
 
 /** A record to continue that lacks what its requests need, or names a tool this version does not have. Nothing has been written. */
+/** A reached budget as `budget_reached` and the question record and tell it (milestone twelve, ticket 03). */
+function reachedFields(state: ScopeState, session: string): BudgetReached {
+  return {
+    scope: state.scope,
+    session,
+    unit: state.budget.unit,
+    ...(state.budget.notional ? { notional: true as const } : {}),
+    limit: state.limit,
+    spent: state.spent,
+    unknown: state.unknown,
+    apart: state.apart,
+  };
+}
+
+/** The reply to a request a budget's stop kept from being sent: no content, aborted, so the loop ends the turn and nothing is counted. */
+function notSentForBudget(model: Model<Api>) {
+  const stream = createAssistantMessageEventStream();
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const message: AssistantMessage = {
+    role: "assistant",
+    content: [],
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: { ...zero, totalTokens: 0, cost: { ...zero, total: 0 } },
+    stopReason: "aborted",
+    errorMessage: "stopped at the budget",
+    timestamp: Date.now(),
+  };
+  stream.push({ type: "error", reason: "aborted", error: message });
+  stream.end(message);
+  return stream;
+}
+
 export class UnusableRecord extends Error {}
 
 /** A model switch asked for while a turn runs (ADR-0018): it waits for the turn to end. */

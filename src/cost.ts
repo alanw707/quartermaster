@@ -515,7 +515,23 @@ export class UsageMeter {
   endTurn(): TurnUsage {
     const turn = this.current ?? { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };
     this.current = undefined;
-    const usage: TurnUsage = {
+    const usage = this.usageOf(turn);
+    this.turns.push(usage);
+    return usage;
+  }
+
+  /**
+   * The running turn's figures so far, as its `turn_usage` would give them if it ended now (milestone twelve,
+   * ticket 03: a budget counts a long turn before it ends). Undefined outside a turn or before its first response.
+   */
+  provisional(): TurnUsage | undefined {
+    const turn = this.current;
+    if (!turn || turn.requests === 0) return undefined;
+    return this.usageOf({ ...turn, tokens: { ...turn.tokens } });
+  }
+
+  private usageOf(turn: { tokens: Tokens; requests: number; countedLocally: boolean; cacheUnreported: boolean }): TurnUsage {
+    return {
       turn: this.turns.length + 1,
       provider: this.options.provider,
       model: this.options.model,
@@ -529,8 +545,6 @@ export class UsageMeter {
       ...(this.price?.notional ? { notional: true as const } : {}),
       context: { tokens: this.context.tokens, limit: this.contextLimit, ...(this.context.countedLocally ? { countedLocally: true } : {}) },
     };
-    this.turns.push(usage);
-    return usage;
   }
 
   total(): SessionTotal {

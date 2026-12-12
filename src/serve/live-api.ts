@@ -10,6 +10,7 @@ import { connect, GatewayError, isProvider, PROVIDERS, type ProviderName } from 
 import { isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "../permissions.ts";
 import { ruleProblem } from "../permission-rules.ts";
 import {
+  NoBudgetQuestion,
   PromptAlreadyDecided,
   SessionEnded,
   startOptions,
@@ -63,6 +64,10 @@ import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../set
  *                                                    commands starting with `prefix` (default: the first word or two);
  *                                                    400 for a prefix with anything else or one that chains commands.
  *                                                    The rule saved is in `permission_decided.saved`.
+ *   POST /api/sessions/:id/budget                    answer a reached budget's question (milestone twelve, ticket 03, `budget_asked` on the
+ *                                                    stream, `stream_opened.session.budget` while it waits): { answer: "raise", by } raises it
+ *                                                    by `by` in its unit, { answer: "stop" } stops the tree's turns → 200; 409 when none waits.
+ *                                                    The decision follows on the stream as `budget_decided`.
  *   POST /api/sessions/:id/interrupt                 stop the running turn, or the checks running, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
  *   POST /api/sessions/:id/workers/:workerId/cancel  cancel a worker the session's `delegate` call runs (milestone ten, ticket 05) → 200 { workerId, outcome: "cancelled" | "already" };
  *                                                    404 for no such running worker. It stops as an interrupt stops a turn, keeps its
@@ -210,6 +215,8 @@ export function liveEntry(live: LiveSession) {
     busy: live.busy,
     // The permission prompt waiting for an answer, if any.
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
+    // A reached budget's question waiting for an answer (milestone twelve, ticket 03), if any.
+    ...(live.pendingBudget ? { budget: live.pendingBudget } : {}),
     // A Handoff being drafted, or a drafting failure waiting for the developer's choice (ticket 07).
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
     // The messages queued for the running turn (milestone five, ticket 05).
@@ -370,6 +377,20 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       throw error;
     }
     return json({ toolCallId: params.toolCallId, answer, ...(prefix !== undefined ? { prefix: String(prefix).trim() } : {}) });
+  });
+
+  router.post("/api/sessions/:id/budget", async ({ request, params }) => {
+    const live = running(params.id!);
+    const { answer, by } = await body(request);
+    if (answer !== "raise" && answer !== "stop") throw new ApiError(400, 'answer "raise" (with "by") or "stop"');
+    if (answer === "raise" && !(typeof by === "number" && by > 0 && Number.isFinite(by))) throw new ApiError(400, '"by" is not an amount above zero');
+    try {
+      live.answerBudget(answer === "stop" ? "stop" : { raise: by as number });
+    } catch (error) {
+      if (error instanceof NoBudgetQuestion) throw new ApiError(409, error.message);
+      throw error;
+    }
+    return json({ answer, ...(answer === "raise" ? { by } : {}) });
   });
 
   router.post("/api/sessions/:id/dialogs/:dialogId", async ({ request, params }) => {

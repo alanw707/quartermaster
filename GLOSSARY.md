@@ -178,3 +178,7 @@ _Avoid_: Benchmark, test run
 **Trial**:
 One run of one evaluation task: a clean worktree at the task's revision, its setup, one headless session sent the prompt (yolo, in the worktree), then the checks. Its outcome is `completed` (**Verified**), `regression` (a required check passing at the revision fails now), `false-claim` (the model changed files and ended its turn, unverified), `failed` (unverified, no claim), `timeout` or `error` (the harness could not run it). Linked to its session's record by id.
 _Avoid_: Attempt, sample
+
+**Budget**:
+A limit on what a session, a **Session Tree** or a day may spend, in one unit: an amount in a price table's unit (dollars, credits), billed or **Notional** and never the two added, or tokens. Checked before every request; reaching one pauses new requests across the whole tree until the developer raises it or stops. A turn whose price is unknown is not counted as nothing: the budget counts it in tokens and says its price is unknown.
+_Avoid_: Spending cap, quota, limit

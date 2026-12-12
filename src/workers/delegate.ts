@@ -8,6 +8,7 @@ import { fillPlaceholders, resolvePrompt } from "../prompts.ts";
 import { newSessionId } from "../record.ts";
 import { sha256 } from "../requests.ts";
 import type { LoadedSettings } from "../settings.ts";
+import type { TreeBudget } from "../budget-ledger.ts";
 import { checksNoticeText, reportedVerdict } from "../checks/notice.ts";
 import type { CheckConfig } from "../checks/config.ts";
 import type { Verdict } from "../checks/verdict.ts";
@@ -66,6 +67,8 @@ export type Chief = {
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** The chief's running workers, to list and cancel (ticket 05). */
   workers: RunningWorkers;
+  /** The tree's budgets (milestone twelve, ticket 03), shared with every worker; absent when none is set. */
+  budget?: TreeBudget;
 };
 
 /** What `delegate` uses of a worker's session. */
@@ -174,6 +177,7 @@ const tokensUsed = (t: { input: number; output: number; cacheRead: number; cache
 /** Why a worker stopped, in the report's words. */
 function stopWords(stop: WorkerStop, job: Job, share: number | null): string {
   if (stop === "time") return `Stopped at its time limit of ${job.timeLimitMinutes} minutes; this is what the worker had.`;
+  if (stop === "budget") return "Stopped at a budget: the developer chose to stop; this is what the worker had.";
   if (stop === "tokens") return `Stopped at its token limit of ${job.tokenLimit} tokens; this is what the worker had.`;
   return `Stopped with its context at the Handoff threshold${share !== null ? ` (${Math.round(share * 100)}%)` : ""}: a worker reports instead of handing off; this is what it had.`;
 }
@@ -232,9 +236,13 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...(host.readAnswer ? { readAnswer: host.readAnswer } : {}),
       promptGate: run.gate,
       rulesFolder: host.cwd,
+      // The tree's budgets: checked before each of its requests, and paused with the rest of the tree (milestone twelve).
+      ...(host.budget ? { budget: host.budget } : {}),
       ...(worktree ? { worktree } : {}),
       onEvent: (event: RunnerEvent) => {
         if (event.type === "failure") failure = event.text.replace(/^qm: /, "");
+        // A budget's stop (milestone twelve, ticket 03) ended its turn at a request boundary: it reports what it had.
+        if (event.type === "budget_stopped" && !stop && !cancelled) stop = "budget";
         if (event.type === "permission_asked" || event.type === "permission_prefix_asked") {
           asked.add(event.toolCallId);
           host.emit({ ...event, worker: label });

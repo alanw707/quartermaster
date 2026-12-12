@@ -15,6 +15,7 @@ import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from ".
 import { elapsed, groupTurns, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
+import { BudgetPrompt } from "../components/budget-prompt.tsx";
 import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-card.tsx";
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
@@ -508,8 +509,11 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
       // The checks' lines (milestone nine) stand between turns, as their results do.
       if (entry.cls.includes("checks")) return { key, role: "apart", node, ...time };
       if (entry.cls.includes("usage")) return { key, role: "work", ends: true, node, ...time };
+      // A budget reached, raised or stopped at (milestone twelve, ticket 03) stays shown, as a warning does.
+      if (entry.cls.includes("budget")) return { key, role: "keep", node, ...time };
       return { key, role: /warning|failure/.test(entry.cls) ? "keep" : "work", node, ...time };
     case "prompt":
+    case "budget":
       // A prompt still waiting for its answer is never folded away.
       return { key, role: entry.waiting.value ? "keep" : "work", node, ...time };
     case "choices":
@@ -544,6 +548,8 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
       );
     case "prompt":
       return <PermissionPrompt prompt={entry.prompt} waiting={entry.waiting.value} answer={(answer, prefix) => session.answer(entry.prompt.toolCallId, answer, prefix)} />;
+    case "budget":
+      return <BudgetPrompt question={entry.question} waiting={entry.waiting.value} answer={(answer) => session.answerBudget(answer)} />;
     case "choices":
       return <DraftingChoices session={session} reason={entry.reason} error={entry.error} />;
   }

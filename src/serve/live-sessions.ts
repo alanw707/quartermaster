@@ -137,6 +137,15 @@ export type PermissionAnswer = "allow" | "deny" | "always";
 /** A permission prompt waiting for the developer's answer; `inner`: for a `use_tool` call, the tool it calls, which is what is asked about (ticket 02). */
 export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string; worker?: WorkerLabel };
 
+/**
+ * A reached budget waiting for the developer's answer (milestone twelve, ticket 03): the question, the
+ * budget, and the raise suggested. Asked on the tree's chief, for every session of the tree.
+ */
+export type PendingBudget = Omit<Extract<RunnerEvent, { type: "budget_asked" }>, "type">;
+
+/** An answer to a budget question already answered, or none asked. The API answers 409. */
+export class NoBudgetQuestion extends Error {}
+
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
 
@@ -150,11 +159,17 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
 export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor; writing?: true };
 
 /** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
-export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string };
+export type WaitingFor = { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string };
 
 export function liveStatus(live: LiveSession): LiveStatus {
   const dialog = live.pendingDialogs[0];
-  const waitingFor: WaitingFor | undefined = live.pendingPrompt ? { kind: "permission" } : dialog ? { kind: "dialog", by: dialog.by } : undefined;
+  const waitingFor: WaitingFor | undefined = live.pendingPrompt
+    ? { kind: "permission" }
+    : live.pendingBudget
+      ? { kind: "budget" }
+      : dialog
+        ? { kind: "dialog", by: dialog.by }
+        : undefined;
   const writing = live.writing ? { writing: true as const } : {};
   return waitingFor ? { status: "waiting", busy: live.busy, waitingFor, ...writing } : { status: "running", busy: live.busy, ...writing };
 }
@@ -204,6 +219,8 @@ export class LiveSession {
   private prompt: (PendingPrompt & { arguments: unknown; give?: (answer: string | undefined) => void }) | undefined;
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
   private readonly asked = new Set<string>();
+  /** A reached budget's question waiting for an answer (milestone twelve, ticket 03), and how to give it. */
+  private budgetAsk: (PendingBudget & { give?: (answer: string | undefined) => void }) | undefined;
   private handoff: PendingHandoff | undefined;
   /** Whether the current turn (or the last, until the next starts) has recorded a `file_changed` event. */
   private wrote = false;
@@ -261,10 +278,16 @@ export class LiveSession {
           };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
+        // A budget's question (milestone twelve, ticket 03): the runner reads its answer right after asking.
+        if (event.type === "budget_asked") {
+          const { type: _type, ...asked } = event;
+          this.budgetAsk = asked;
+        }
+        if (event.type === "budget_decided") this.budgetAsk = undefined;
         // Every worker of a `delegate` call has ended by its result: each is told ended (ticket 07).
         if (event.type === "tool_result" && event.name === "delegate") this.owner.workersReported?.(this.id);
         this.broadcast(event);
-        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
+        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "budget_asked", "budget_decided"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
       // Later than now: the session may start one while it is being made, before this live session is registered.
@@ -347,8 +370,40 @@ export class LiveSession {
     return this.handoff;
   }
 
+  /** The budget question waiting for an answer, if any (milestone twelve, ticket 03). */
+  get pendingBudget(): PendingBudget | undefined {
+    if (!this.budgetAsk) return undefined;
+    const { give: _give, ...asked } = this.budgetAsk;
+    return asked;
+  }
+
+  /**
+   * Answer the budget question: raise the budget by `by` (a positive amount, in its unit) or stop. Refused with
+   * `NoBudgetQuestion` when none waits.
+   */
+  answerBudget(answer: { raise: number } | "stop"): void {
+    const asked = this.budgetAsk;
+    if (!asked?.give) throw new NoBudgetQuestion(`no budget question waits in session ${this.id}`);
+    asked.give(answer === "stop" ? "stop" : String(answer.raise));
+  }
+
   /** The runner's `readAnswer`: waits for `answer`, or for an interrupt (undefined). */
   private readAnswer(signal?: AbortSignal): Promise<string | undefined> {
+    // A budget's question just asked takes this read: the runner reads right after asking.
+    const budget = this.budgetAsk && !this.budgetAsk.give ? this.budgetAsk : undefined;
+    if (budget) {
+      if (signal?.aborted) return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        const onAbort = () => give(undefined);
+        const give = (answer: string | undefined) => {
+          signal?.removeEventListener("abort", onAbort);
+          budget.give = undefined;
+          resolve(answer);
+        };
+        budget.give = give;
+        signal?.addEventListener("abort", onAbort);
+      });
+    }
     const prompt = this.prompt;
     if (!prompt || signal?.aborted) return Promise.resolve(undefined);
     return new Promise((resolve) => {

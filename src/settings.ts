@@ -6,6 +6,7 @@ import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
+import { budgetProblem, type BudgetSettings } from "./budgets.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
 /**
@@ -81,6 +82,11 @@ export type Settings = {
   acceptance: string[];
   /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
   workers: { enabled: boolean };
+  /**
+   * Budgets (milestone twelve, ticket 03; budgets.ts): per session, per Session Tree and per day, each
+   * `{ amount, unit, notional? }` or null for none. Reaching one pauses new requests across the whole tree.
+   */
+  budgets: BudgetSettings;
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -111,6 +117,7 @@ export const DEFAULT_SETTINGS: Settings = {
   checks: DEFAULT_CHECK_SETTINGS,
   acceptance: [],
   workers: { enabled: true },
+  budgets: { session: null, tree: null, day: null },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -191,6 +198,11 @@ const SCHEMA = {
   acceptance: names("criteria in words", '["The new endpoint is documented"]'),
   workers: {
     enabled: boolean,
+  },
+  budgets: {
+    session: budgetProblem,
+    tree: budgetProblem,
+    day: budgetProblem,
   },
 } satisfies Schema;
 

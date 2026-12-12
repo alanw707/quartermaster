@@ -1,4 +1,5 @@
 import type { SessionTotal, Tokens, TurnUsage } from "./cost.ts";
+import type { BudgetScope } from "./budgets.ts";
 import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
@@ -134,6 +135,20 @@ export type RunnerEvent =
    */
   | { type: "checks_reported"; verdict: ReportedVerdict; text: string }
   /** The checks are over: the verdict after them (checks/verdict.ts), with each failed check's failing tests by class (ticket 04). */
+  /**
+   * Milestone twelve, ticket 03 (budgets.ts): before a request, a budget was found reached, as this session's record's
+   * `budget_reached` holds it. The request waits; `text` says which budget and what it leaves out.
+   */
+  | ({ type: "budget_reached"; text: string } & BudgetReached)
+  /**
+   * The tree's chief asks the developer to raise a reached budget or stop (on the chief's stream, for every session of
+   * the tree): answered as a permission prompt is, a positive amount raising it (`suggested`, once more), anything else stopping.
+   */
+  | ({ type: "budget_asked"; text: string; suggested: number } & BudgetReached)
+  /** The developer's answer, as the chief's record's `budget_decided` holds it: a raise (`by`, the new `limit`) or a stop. */
+  | ({ type: "budget_decided" } & BudgetDecided)
+  /** This session's turn ended at a request boundary because the developer chose to stop at a budget. */
+  | { type: "budget_stopped"; text: string }
   | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string; tests?: FailingTests }[] };
 
 /**
@@ -148,8 +163,23 @@ export type AccessBlock = { decision: "denied"; by: "access"; how: "access"; rea
 /** Which worker a routed prompt is from (milestone ten, ticket 03): its session id and its job's number in the call. */
 export type WorkerLabel = { id: string; job: number };
 
-/** Why a worker was stopped at a turn boundary (ticket 04): its time or token limit, or its context at the Handoff threshold. */
-export type WorkerStop = "time" | "tokens" | "context";
+/** Why a worker was stopped at a turn boundary (ticket 04): its time or token limit, or its context at the Handoff threshold; or a budget's stop (milestone twelve). */
+export type WorkerStop = "time" | "tokens" | "context" | "budget";
+
+/** A reached budget, as `budget_reached` records it: `session` is the session whose request found it. */
+export type BudgetReached = {
+  scope: BudgetScope;
+  session: string;
+  unit: string;
+  notional?: true;
+  limit: number;
+  spent: number;
+  unknown: { turns: number; tokens: number };
+  apart: number;
+};
+
+/** A decision about a reached budget (`budget_decided`): `session` names the session whose session budget it raises. */
+export type BudgetDecided = { scope: BudgetScope; session: string; unit: string; decision: "raise" | "stop"; by?: number; limit: number };
 
 export type RunnerEventListener = (event: RunnerEvent) => void;
 
