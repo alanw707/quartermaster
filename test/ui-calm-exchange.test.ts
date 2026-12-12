@@ -242,3 +242,12 @@ test("the model menu opens over the Exchange, whole: the footer does not clip it
   // More than a row and a half of it shows.
   expect((await menu.boundingBox())!.height).toBeGreaterThan(150);
 }, 30_000);
+
+test("the head line, the Exchange and the footer share one column", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open();
+  const left = (selector: string) => page.locator(selector).first().evaluate((element: any) => element.getBoundingClientRect().left as number);
+  const exchange = await left(".exchange-content");
+  // Within a scrollbar's half-width: the Exchange's column is centred in the scroll box, beside its scrollbar.
+  for (const selector of [".session-head h2", ".foot-line", ".composer-box"]) expect(Math.abs((await left(selector)) - exchange)).toBeLessThan(10);
+}, 30_000);

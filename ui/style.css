@@ -231,7 +231,8 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
  * upward out of it (live#1). Only the Handoff panel, the one part that can be long, scrolls in it.
  */
 .live-foot { max-height: 60%; display: flex; flex-direction: column; }
-.live-foot > * { flex: none; }
+/* A flex column would shrink each part to its content with auto margins: each takes the whole column. */
+.live-foot > * { flex: none; width: 100%; box-sizing: border-box; }
 .live-foot > #handoff { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .live-foot > * { margin-inline: auto; }
 .working-line { padding-top: var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
@@ -630,9 +631,9 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .foot-hint kbd { font-size: var(--text-xs); font-family: var(--font-ui); }
 /* The Working Line's context figure: a short bar and the share, warning from 80%; it opens Usage in the drawer. */
 .working-line.last { color: var(--faint); }
-.context-figure { display: inline-flex; align-items: center; gap: var(--s-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.context-figure { display: inline-flex; align-items: baseline; gap: var(--s-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .context-figure:hover { color: var(--text); }
-.context-figure .bar { width: 2.5rem; height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor calc(var(--share) * 100%), color-mix(in srgb, currentColor 25%, transparent) 0); }
+.context-figure .bar { align-self: center; width: 2.5rem; height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor calc(var(--share) * 100%), color-mix(in srgb, currentColor 25%, transparent) 0); }
 /* One warning colour for the context, from 80% (live#5). */
 .context-figure.warn { color: var(--warn); }
 
