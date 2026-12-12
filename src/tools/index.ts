@@ -4,6 +4,7 @@ import type { ToolContext, UndescribedTool } from "./context.ts";
 import { editTool } from "./edit.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
+import { jobTool, type Jobs } from "./job.ts";
 import { lsTool } from "./ls.ts";
 import { memoryGetTool, memorySearchTool, type MemoryHost } from "./memory.ts";
 import { readTool } from "./read.ts";
@@ -15,6 +16,7 @@ export type { ToolContext, UndescribedTool } from "./context.ts";
 export { chooseShell, GIT_BASH_NOT_FOUND, shellProgram, type ShellChoice } from "./shell.ts";
 export { findGitBash } from "./git-bash.ts";
 export type { MemoryHost } from "./memory.ts";
+export { Jobs } from "./job.ts";
 export { Gitignore, matchRules, parseGitignore, type GitignoreRule } from "./gitignore.ts";
 export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
 
@@ -22,7 +24,13 @@ export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./wal
  * What chooses a session's tools: which are on (the `tools` setting), the shell the shell tool runs,
  * and the session's memory when it has any: without it the memory tools are not sent (ADR-0016).
  */
-export type ToolChoices = { on: Record<ToolName, boolean>; shell: ShellChoice; memory?: MemoryHost };
+export type ToolChoices = {
+  on: Record<ToolName, boolean>;
+  shell: ShellChoice;
+  memory?: MemoryHost;
+  /** The session's jobs, when it has the `job` tool (milestone seven): sent with the shell tool, right after the built-ins. */
+  jobs?: Jobs;
+};
 
 /**
  * The session's tools, before their descriptions: every built-in tool the
@@ -36,14 +44,16 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
     read: () => readTool(context),
     write: () => writeTool(context),
     edit: () => editTool(context),
-    shell: () => shellTool(context, choices.shell),
+    shell: () => shellTool(context, choices.shell, {}, choices.jobs),
     grep: () => grepTool(context),
     find: () => findTool(context),
     ls: () => lsTool(context),
   };
   // The memory tools are core (ADR-0015): sent after the built-ins, whatever `tools` says, in a session given memory (ADR-0016).
   const memory = choices.memory ? [memorySearchTool(choices.memory), memoryGetTool(choices.memory)] : [];
-  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), ...memory];
+  // A timed-out command's job is asked after with `job`, so it goes where the shell tool goes.
+  const job = choices.jobs && choices.on.shell ? [jobTool(choices.jobs)] : [];
+  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), ...job, ...memory];
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */

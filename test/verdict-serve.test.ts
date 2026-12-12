@@ -93,7 +93,8 @@ test("the verdict route: stale after an edit, a new failure beside its baseline,
   });
   fake.script(
     { chunks: ["Breaking it."], toolUse: { id: "toolu_w1", name: "write", input: { path: "broken.txt", content: "broken" } }, usage: { input: 1000, output: 20 } },
-    { chunks: ["Done, all good."], usage: { input: 1100, output: 10 } },
+    // Held, so the turn has not ended and the checks after it have not run: the baseline is stale.
+    { chunks: ["Done, ", "all good."], holdLast: true, usage: { input: 1100, output: 10 } },
   );
   await startCore();
   const id = await start();
@@ -104,14 +105,17 @@ test("the verdict route: stale after an edit, a new failure beside its baseline,
   expect(fresh).toMatchObject({ verified: false, changed: false, turns: [] });
   expect(fresh.checks.map((c: any) => [c.name, c.outcome, c.required])).toEqual([["status", "skipped", true], ["optional", "skipped", false]]);
 
+  // The edit made, the turn not yet ended: the baseline ran before the edit, so it is stale.
   await post(`/api/sessions/${id}/messages`, { text: "break it" });
-  await events.until((e) => e.type === "turn_ended");
-  const stale = await verdictOf(id);
+  await events.until((e) => e.type === "tool_result" && e.toolCallId === "toolu_w1");
+  let stale = await verdictOf(id);
+  for (const deadline = Date.now() + 10_000; !stale.changed && Date.now() < deadline; stale = await verdictOf(id)) await Bun.sleep(20);
   expect(stale.checks[0]).toMatchObject({ outcome: "stale", outcomeWords: "stale", latest: { exitCode: 0, baseline: true }, baseline: { exitCode: 0, baseline: true } });
   expect(stale).toMatchObject({ verified: false, whyNot: ["status stale"], changed: true, turns: [{ toolCallIds: ["toolu_w1"], verified: false, whyNot: ["status stale"] }] });
 
-  await post(`/api/sessions/${id}/verify`, {});
-  await events.until((e) => e.type === "checks_ended" && e !== events.events.find((x) => x.type === "checks_ended"));
+  // The turn ends; the checks run after it (ticket 03), and the status check fails where its baseline passed.
+  fake.release();
+  await events.until((e) => e.type === "turn_ended");
   const failing = await verdictOf(id);
   expect(failing.checks[0]).toMatchObject({ outcome: "fail-new", outcomeWords: "failed (new)", latest: { exitCode: 1, tail: "checking" }, baseline: { exitCode: 0 } });
   expect(failing.checks[0].latest.words).toMatch(/^check status: failed, exit 1 /);
@@ -142,18 +146,20 @@ test("an earlier turn keeps the verdict it had when the next turn's changes bega
     { chunks: [""], toolUse: { id: "toolu_a", name: "write", input: { path: "a.txt", content: "a" } }, usage: { input: 1000, output: 20 } },
     { chunks: ["First."], usage: { input: 1000, output: 10 } },
     { chunks: [""], toolUse: { id: "toolu_b", name: "write", input: { path: "b.txt", content: "b" } }, usage: { input: 1000, output: 20 } },
-    { chunks: ["Second."], usage: { input: 1000, output: 10 } },
+    // Held, so the second turn's edit is made but the checks after it have not run.
+    { chunks: ["Sec", "ond."], holdLast: true, usage: { input: 1000, output: 10 } },
   );
   await startCore();
   const id = await start();
   const events = await stream(id);
+  // The first turn's edit is checked at its end (ticket 03): it passes.
   await post(`/api/sessions/${id}/messages`, { text: "one" });
   await events.until((e) => e.type === "turn_ended");
-  await post(`/api/sessions/${id}/verify`, {});
-  await events.until((e) => e.type === "checks_ended");
+  expect(events.events.find((e) => e.type === "checks_started")).toMatchObject({ afterTurn: true });
   await post(`/api/sessions/${id}/messages`, { text: "two" });
-  await events.until((e) => e.type === "turn_ended" && e !== events.events.find((x) => x.type === "turn_ended"));
-  const view = await verdictOf(id);
+  await events.until((e) => e.type === "tool_result" && e.toolCallId === "toolu_b");
+  let view = await verdictOf(id);
+  for (const deadline = Date.now() + 10_000; view.turns.length < 2 && Date.now() < deadline; view = await verdictOf(id)) await Bun.sleep(20);
   expect(view.turns).toEqual([
     { toolCallIds: ["toolu_a"], verified: true, whyNot: [] },
     { toolCallIds: ["toolu_b"], verified: false, whyNot: ["ok stale"] },

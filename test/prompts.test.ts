@@ -119,13 +119,17 @@ test("with no prompt files, the first request is as before apart from the enviro
   // and ls after them, so the provider's cache marker, then
   // on shell, is now on the last tool (the task list's, ticket 07): put it back.
   const tools = request!.json.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "delegate"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
   const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
   oldTools[3].cache_control = { type: "ephemeral" };
   // The shell tool has since gained a timeout, in its parameters and its description, and head and tail (milestone seven): taken out, it is the old one.
   expect(Object.keys(oldTools[3].input_schema.properties)).toEqual(["command", "timeout", "head", "tail"]);
   delete oldTools[3].input_schema.properties.head;
   delete oldTools[3].input_schema.properties.tail;
+  // And read a range (milestone seven, ticket 06).
+  expect(Object.keys(oldTools[0].input_schema.properties)).toEqual(["path", "offset", "limit"]);
+  delete oldTools[0].input_schema.properties.offset;
+  delete oldTools[0].input_schema.properties.limit;
   expect(oldTools[3].description).toContain("its timeout (120 seconds unless the call gives another)");
   delete oldTools[3].input_schema.properties.timeout;
   oldTools[3].description = "Run a command in PowerShell in the session's folder and return its output and exit code.";
@@ -154,6 +158,7 @@ test("with no prompt files, the first request is as before apart from the enviro
       "tools/grep.md": "builtin",
       "tools/find.md": "builtin",
       "tools/ls.md": "builtin",
+      "tools/job.md": "builtin",
     },
     appendSystem: [],
     projectFiles: [],
@@ -194,6 +199,7 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
     "tools/grep.md": "builtin",
     "tools/find.md": "builtin",
     "tools/ls.md": "builtin",
+    "tools/job.md": "builtin",
     // The task list's (ticket 07), read by its built-in extension.
     "tools/tasks.md": "builtin",
     "TASKS-REMINDER.md": "builtin",

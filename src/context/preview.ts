@@ -92,43 +92,150 @@ function tailOf(text: string, lines: number, chars: number): string {
   return text.slice(start);
 }
 
+/** A `read` call that named a range: its result is lines the model chose, not a whole file. */
+const ranged = (args: unknown) => {
+  const asked = (args ?? {}) as { offset?: unknown; limit?: unknown };
+  return asked.offset !== undefined || asked.limit !== undefined;
+};
+
+/**
+ * A text over the cap as its start and its end, the two sharing the cap, with
+ * `notice` after them saying where the rest is.
+ */
+function ends(input: Pick<PreviewInput, "content" | "cap">, failed: boolean, notice: (full: string, lines: number) => string): Shown {
+  const { content, cap } = input;
+  const full = textOf(content);
+  const share = failed ? HEAD_TAIL.failed : HEAD_TAIL.ok;
+  // The two ends share the cap; the notices come on top of it, as the cap's own notice always did.
+  const headRoom = Math.floor((cap * share.head) / (share.head + share.tail));
+  const head = headOf(full, share.head, headRoom);
+  // The end never overlaps the start.
+  const tail = tailOf(full.slice(head.length), share.tail, cap - headRoom);
+  const totalLines = full.split("\n").length - (full.endsWith("\n") ? 1 : 0);
+  const left = full.length - head.length - tail.length;
+  const text =
+    head +
+    `${head.endsWith("\n") || head === "" ? "" : "\n"}[... ${count(left, "character")} not shown ...]\n` +
+    tail +
+    `${tail.endsWith("\n") || tail === "" ? "" : "\n"}\n${notice(full, totalLines)}`;
+  const others = content.filter((block) => block.type !== "text");
+  return {
+    content: [{ type: "text", text }, ...others],
+    reason: `over the cap of ${cap} characters${failed ? "; failed, so more of the end" : ""}`,
+    details: { cut: { totalChars: full.length, keptChars: head.length + tail.length } },
+  };
+}
+
 /**
  * An output over the cap, as its start and its end with the path to the whole
  * (milestone seven, ticket 03). The cap cut the end off, which is where a
  * failed build says why; this keeps both ends and loses nothing, since the
  * model can search or read the stored output.
  *
- * Not for `read`: a file's middle matters as much as its ends, and until
- * `read` takes a range (ticket 06) the model could not get at it. A large
- * read falls to the next rule, the cap, as before.
+ * Not for a `read` of a whole file: a file's middle matters as much as its
+ * ends. That is the rule `outline`'s, in the sessions that have it; in a
+ * session from before, whose `read` takes no range, it stays the cap's. A
+ * ranged read over the cap is shortened here, and told to ask for less.
  */
 export const previewRule: PreviewRule = {
   name: "preview",
-  show({ content, isError, details, toolName, cap, stored }) {
-    if (toolName === "read") return undefined;
-    const full = textOf(content);
-    if (full.length <= cap) return undefined;
+  show({ content, isError, details, toolName, args, cap, stored }) {
+    const read = toolName === "read";
+    if (read && !ranged(args)) return undefined;
+    if (textOf(content).length <= cap) return undefined;
     const exitCode = (details as { exitCode?: unknown } | null | undefined)?.exitCode;
     const failed = isError || (typeof exitCode === "number" && exitCode !== 0);
-    const share = failed ? HEAD_TAIL.failed : HEAD_TAIL.ok;
-    // The two ends share the cap; the notices come on top of it, as the cap's own notice always did.
-    const headRoom = Math.floor((cap * share.head) / (share.head + share.tail));
-    const head = headOf(full, share.head, headRoom);
-    // The end never overlaps the start.
-    const tail = tailOf(full.slice(head.length), share.tail, cap - headRoom);
+    return ends({ content, cap }, failed, (full, lines) =>
+      read
+        ? `[Shortened: this is the start and the end of the ${count(lines, "line")} asked for, ${count(full.length, "character")}. Read a smaller range with offset and limit.]`
+        : `[Output shortened: this is its start and its end; it has ${count(full.length, "character")} in ${count(lines, "line")}. ` +
+          `The whole output is in ${stored.path}: search it with grep, or read it.]`,
+    );
+  },
+};
+
+/** A file of more lines than this, read with no range, is shown as an outline, whatever its size. */
+export const OUTLINE_OVER_LINES = 2_000;
+
+/** Characters of one declaration line an outline shows. */
+const OUTLINE_LINE_CHARS = 160;
+
+const MARKDOWN = /\.(md|mdx|markdown)$/i;
+const HEADING = /^#{1,6}\s+\S/;
+
+/**
+ * Lines that open a declaration, by the words languages use for it. A pattern
+ * list, not a parser: it is the same for every language, and it will miss
+ * some and list a few that are not. Semantic outlines are milestone eleven.
+ */
+const DECLARATIONS = [
+  /^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|interface|enum|namespace)\s+[\w$]/,
+  /^(?:export\s+)?(?:declare\s+)?type\s+[\w$]+\s*[=<]/,
+  /^export\s+(?:const|let|var|default|\{|\*)/,
+  /^\s*(?:async\s+)?def\s+\w/,
+  /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|trait|mod)\s+\w/,
+  /^\s*impl\b/,
+  /^func\s/,
+  // A method one level in, which has no keyword of its own in TypeScript or JavaScript: `name(...) {`.
+  /^(?:  |\t)(?:(?:private|public|protected|static|async|override|readonly|get|set)\s+)*(?!(?:if|for|while|switch|catch|return|function)\b)[\w$#]+\s*(?:<[^>]*>)?\((?:.*[{(])?\s*$/,
+];
+
+/** The lines of `text` that open a declaration, each with its 1-based number. Pure; exported for its tests. */
+export function outlineOf(text: string, path: string): { line: number; text: string }[] {
+  const patterns = MARKDOWN.test(path) ? [HEADING] : DECLARATIONS;
+  const found: { line: number; text: string }[] = [];
+  const lines = text.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!.replace(/\r$/, "");
+    if (!patterns.some((pattern) => pattern.test(line))) continue;
+    const shown = line.trimEnd();
+    found.push({ line: index + 1, text: shown.length <= OUTLINE_LINE_CHARS ? shown : `${shown.slice(0, OUTLINE_LINE_CHARS)}...` });
+  }
+  return found;
+}
+
+/**
+ * A large file read with no range, as an outline: the lines that open a
+ * declaration, with their numbers, so the model reads the range it needs
+ * instead of the whole file (milestone seven, ticket 06). Large is over the
+ * cap, or over `OUTLINE_OVER_LINES` lines. A file with no such line (a log,
+ * data) is shown by its start and its end. The outline keeps within the cap;
+ * what does not fit is counted.
+ *
+ * Only in a session whose `read` takes a range: the rule is in new sessions'
+ * rules, and a continued session keeps the ones it recorded (ADR-0006).
+ */
+export const outlineRule: PreviewRule = {
+  name: "outline",
+  show({ content, isError, toolName, args, cap }) {
+    if (toolName !== "read" || isError || ranged(args)) return undefined;
+    const full = textOf(content);
     const totalLines = full.split("\n").length - (full.endsWith("\n") ? 1 : 0);
-    const left = full.length - head.length - tail.length;
-    const text =
-      head +
-      `${head.endsWith("\n") || head === "" ? "" : "\n"}[... ${count(left, "character")} not shown ...]\n` +
-      tail +
-      `${tail.endsWith("\n") || tail === "" ? "" : "\n"}\n[Output shortened: this is its start and its end; it has ${count(full.length, "character")} in ${count(totalLines, "line")}. ` +
-      `The whole output is in ${stored.path}: search it with grep, or read it.]`;
+    if (full.length <= cap && totalLines <= OUTLINE_OVER_LINES) return undefined;
+    const path = String((args as { path?: unknown } | null | undefined)?.path ?? "the file");
+    const size = `${count(totalLines, "line")}, ${count(full.length, "character")}`;
+    const how = "Read a range with offset and limit, or search the file with grep.";
+    const found = outlineOf(full, path);
+    if (found.length === 0) {
+      const shown = ends({ content, cap }, false, () => `[Too long to return whole: ${path} has ${size}. This is its start and its end. ${how}]`);
+      return { ...shown, reason: `a whole file of ${size}, with no declarations to outline` };
+    }
+    const top = `[Outline: ${path} has ${size}, too long to return whole. These lines open a declaration, each after its line number.]`;
+    const kept: string[] = [];
+    let used = 0;
+    for (const { line, text } of found) {
+      const entry = `${line}\t${text}`;
+      if (used + entry.length + 1 > cap) break;
+      kept.push(entry);
+      used += entry.length + 1;
+    }
+    const more = found.length - kept.length;
+    const bottom = `[${more > 0 ? `${count(more, "more declaration")} not listed. ` : ""}${how}]`;
     const others = content.filter((block) => block.type !== "text");
     return {
-      content: [{ type: "text", text }, ...others],
-      reason: `over the cap of ${cap} characters${failed ? "; failed, so more of the end" : ""}`,
-      details: { cut: { totalChars: full.length, keptChars: head.length + tail.length } },
+      content: [{ type: "text", text: [top, ...kept, bottom].join("\n") }, ...others],
+      reason: `a whole file of ${size}`,
+      details: { cut: { totalChars: full.length, keptChars: used }, outline: { declarations: found.length, listed: kept.length } },
     };
   },
 };
@@ -180,10 +287,19 @@ export const sliceRule: PreviewRule = {
 };
 
 /** Every rule a session can name, by name. */
-export const PREVIEW_RULES: Record<string, PreviewRule> = { [capRule.name]: capRule, [previewRule.name]: previewRule, [sliceRule.name]: sliceRule };
+export const PREVIEW_RULES: Record<string, PreviewRule> = {
+  [capRule.name]: capRule,
+  [previewRule.name]: previewRule,
+  [sliceRule.name]: sliceRule,
+  [outlineRule.name]: outlineRule,
+};
 
-/** The rules a new session starts with, in the order they are asked. A record from before there were any ran `cap`. */
-export const DEFAULT_PREVIEW_RULES = ["slice", "preview", "cap"];
+/**
+ * The rules a new session starts with, in the order they are asked. Between
+ * them they answer for every text over the cap: `outline` for a whole file,
+ * `preview` for the rest. A record from before there were any ran `cap`.
+ */
+export const DEFAULT_PREVIEW_RULES = ["slice", "outline", "preview"];
 
 /**
  * The text of a result's text blocks, run together as the store keeps it. With

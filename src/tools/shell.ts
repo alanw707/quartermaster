@@ -2,6 +2,7 @@ import { Type } from "@mariozechner/pi-ai";
 import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
+import { MAX_JOBS, type Jobs } from "./job.ts";
 
 /**
  * The shell the shell tool runs commands in, chosen once when the session
@@ -130,7 +131,12 @@ function report(exit: string, stdout: string, stderr: string): string {
   return text;
 }
 
-export function shellTool(context: ToolContext, shell: ShellChoice, timing: ShellTiming = {}): UndescribedTool<ReturnType<typeof parametersFor>> {
+/**
+ * `jobs`, when the session has the `job` tool: a command still running at
+ * its timeout is handed to it and runs on (ticket 05). Without it, as in a
+ * session recorded before there were jobs, the command is stopped.
+ */
+export function shellTool(context: ToolContext, shell: ShellChoice, timing: ShellTiming = {}, jobs?: Jobs): UndescribedTool<ReturnType<typeof parametersFor>> {
   const settleMs = timing.settleMs ?? SETTLE_MS;
   const maxSettleMs = timing.maxSettleMs ?? MAX_SETTLE_MS;
   return {
@@ -152,15 +158,19 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
       }
       const pid = child.pid;
+      const startedAt = Date.now();
       const onAbort = () => killProcessTree(pid);
       signal?.addEventListener("abort", onAbort, { once: true });
       const seconds = typeof timeout === "number" && timeout > 0 ? Math.min(timeout, MAX_SHELL_TIMEOUT) : undefined;
       const timeoutMs = seconds !== undefined ? seconds * 1000 : (timing.defaultTimeoutMs ?? DEFAULT_SHELL_TIMEOUT * 1000);
       let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        killProcessTree(pid);
-      }, timeoutMs);
+      let noRoom = false;
+      let passed: () => void = () => {};
+      const timeoutPassed = new Promise<"timeout">((resolve) => (passed = () => resolve("timeout")));
+      const timer = setTimeout(passed, timeoutMs);
+      const waited = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000} seconds` : `${timeoutMs} ms`;
+      /** Set once the command runs on as a job: its output from then on is the job's. */
+      let job: { id: number; heard(piece: string): void } | undefined;
       let lastChunk = Date.now();
       // What the command has printed lately, both pipes in the order it arrived, for whoever watches it run.
       let tail = "";
@@ -170,6 +180,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         onUpdate?.({ content: [{ type: "text", text: tail }], details: { exitCode: undefined as unknown as number } });
       };
       const heard = (piece: string) => {
+        if (job) return job.heard(piece);
         lastChunk = Date.now();
         if (!onUpdate) return;
         tail = (tail + piece).slice(-PROGRESS_CHARS);
@@ -178,6 +189,23 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       const stdout = collect(child.stdout, heard);
       const stderr = collect(child.stderr, heard);
       try {
+        if ((await Promise.race([child.exited, timeoutPassed])) === "timeout") {
+          job = jobs?.adopt({ command, startedAt, exited: child.exited, kill: () => killProcessTree(pid) });
+          if (job) {
+            // It outlives this call, and an interrupt of the turn: only `job` with `stop`, or the session's end, stops it.
+            signal?.removeEventListener("abort", onAbort);
+            const text = report(
+              `The command is still running after ${waited}, its timeout, and runs on as job ${job.id}. ` +
+                `Call job with id ${job.id} to wait for it, read its new output, or stop it. This is its output so far.`,
+              stdout.text(),
+              stderr.text(),
+            );
+            return { content: [{ type: "text", text }], details: { job: job.id } as unknown as { exitCode: number } };
+          }
+          timedOut = true;
+          noRoom = jobs !== undefined;
+          killProcessTree(pid);
+        }
         const exitCode = await child.exited;
         // The shell is gone. Its output normally ends with it; when something it
         // started still holds the pipes, wait only until they have gone quiet.
@@ -199,10 +227,10 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         }
         if (interrupted) throw new Error("The command was interrupted and its processes were stopped.");
         if (timedOut) {
-          const waited = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000} seconds` : `${timeoutMs} ms`;
           throw new Error(
             report(
               `The command was still running after ${waited}, its timeout, so it and everything it started were stopped. ` +
+                (noRoom ? `It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end. ` : "") +
                 "If it needs longer, call again with a larger timeout. If it never ends by itself (a watcher, a server, a prompt for input), run it another way.",
               stdout.text(),
               stderr.text(),

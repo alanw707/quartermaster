@@ -106,7 +106,7 @@ test("every request carries the same fixed tool set, before and after a tool is 
   expect(result.code).toBe(0);
   expect(fake.requests).toHaveLength(3);
   const sent = fake.requests.map((r) => JSON.stringify(r.json.tools));
-  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "delegate"]);
+  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
   expect(sent[1]).toBe(sent[0]!);
   expect(sent[2]).toBe(sent[0]!);
 
@@ -115,11 +115,11 @@ test("every request carries the same fixed tool set, before and after a tool is 
   expect(existsSync(join(box.work, "new.txt"))).toBe(true);
 
   const start = box.records()[0]![0] as any;
-  expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "delegate"]);
+  expect(start.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
   expect(start.tools[0].description).toBe(fake.requests[0]!.json.tools[0].description);
 });
 
-test("tool output above the cap is cut, and the model is told by how much", async () => {
+test("a file above the cap is shown by its start and its end, and the model is told its size", async () => {
   writeFileSync(join(box.work, "big.txt"), "a".repeat(100) + "b".repeat(900));
   fake.script({ chunks: [], toolUse: { name: "read", input: { path: "big.txt" } } }, { chunks: ["Big file."] });
 
@@ -128,10 +128,10 @@ test("tool output above the cap is cut, and the model is told by how much", asyn
   expect(result.code).toBe(0);
   const [outcome] = toolResultsIn(fake.requests[1]!);
   expect(outcome!.isError).toBe(false);
-  expect(outcome!.text.startsWith("a".repeat(100))).toBe(true);
-  expect(outcome!.text).not.toContain("bbb");
-  expect(outcome!.text).toContain("first 100 of 1000 characters");
-  expect(outcome!.text).toContain("900 characters were left out");
+  // One line of 1,000 characters: the cap is shared by its two ends (milestone seven, ticket 06).
+  expect(outcome!.text.startsWith("a".repeat(50) + "\n[... 900 characters not shown ...]\n" + "b".repeat(50))).toBe(true);
+  expect(outcome!.text).toContain("[Too long to return whole: big.txt has 1 line, 1,000 characters.");
+  expect(outcome!.text).toContain("Read a range with offset and limit");
 
   const events = box.records()[0]!;
   expect((events[0] as any).toolOutputCap).toBe(100);

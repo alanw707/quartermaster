@@ -51,7 +51,7 @@ export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: st
  * reads the lookup's catalogue; `use_tool` is decided as the tool it calls (runner.ts `checkPermission`).
  */
 // `delegate` too: it only starts workers, whose own calls are each decided (ADR-0023).
-const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "delegate"]);
+const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job", "delegate"]);
 /** Tools the "allow-edits" level lets through. */
 const EDITS = new Set(["write", "edit"]);
 

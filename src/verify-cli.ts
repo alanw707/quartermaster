@@ -167,5 +167,10 @@ async function runAll(path: string, id: string, cwd: string, start: SessionEvent
  */
 export function runEndLine(events: readonly SessionEvent[], found: { verified: boolean; whyNot: string[]; checks: readonly unknown[] }): string | undefined {
   if (found.checks.length === 0 || !events.some((event) => event.type === "file_changed")) return undefined;
+  // The checks that ran after the last turn already printed this verdict ("qm: not verified: …"),
+  // so it is said again only when files changed after the last run: then the closing line is news.
+  const lastChange = events.findLastIndex((event) => event.type === "file_changed");
+  const lastRun = events.findLastIndex((event) => event.type === "check_run" && !(event as { baseline?: boolean }).baseline);
+  if (lastRun > lastChange) return undefined;
   return `qm: ${verdictSentence(found)}`;
 }
