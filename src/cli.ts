@@ -38,6 +38,7 @@ import { versionLine } from "./version.ts";
 import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { worktreesListing } from "./worktrees-cli.ts";
+import { changesCommand, restoreCommand, RestoreError } from "./restore-cli.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -65,6 +66,12 @@ const USAGE = `qm, the Quartermaster command line
                                            session); empty that folder to remove records for good
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
+  qm changes <session> [--turn N]          print the files a past session changed, turn by turn, with each change's diff
+  qm restore <session> --turn N            undo a turn's changes to the files (or, with --file <path>, one file's),
+      [--file <path>] [--yes]              reverse-applying them onto the files as they are now: the plan is printed
+                                           and asked about (--yes: not asked); a file changed since in the same
+                                           lines is a conflict and left alone. Recorded as restored in the session.
+                                           Exits 2 when any file was left alone
   qm worktrees                             list the worktrees sessions were started in (QM_HOME's worktrees folder):
                                            branch, repository, session, and the commits and files left in each
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
@@ -527,6 +534,29 @@ switch (command) {
     console.log(`Memory index rebuilt: ${memories} ${memories === 1 ? "memory" : "memories"} and ${handoffs} ${handoffs === 1 ? "Handoff" : "Handoffs"} for ${process.cwd()}.`);
     break;
   }
+  case "changes":
+    try {
+      process.stdout.write(changesCommand(rest));
+    } catch (error) {
+      if (error instanceof RestoreError) fail(error.message);
+      throw error;
+    }
+    break;
+  case "restore":
+    try {
+      process.exit(await restoreCommand(rest, {
+        out: (text) => process.stdout.write(text),
+        // Asked whether or not stdin is a terminal, so a piped answer still shows what it answered.
+        ask: async (question) => {
+          process.stdout.write(question);
+          for await (const line of console) return line;
+          return undefined;
+        },
+      }));
+    } catch (error) {
+      if (error instanceof RestoreError) fail(error.message);
+      throw error;
+    }
   case "worktrees":
     if (rest.length > 0) fail("usage: qm worktrees");
     process.stdout.write(await worktreesListing());

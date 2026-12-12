@@ -1,6 +1,8 @@
 import { appendFileSync, createReadStream, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sessionsDir } from "./paths.ts";
+import { withContinueClaim } from "./handoff-claim.ts";
+import { runningIn } from "./running-mark.ts";
 
 /**
  * The session record: one append-only JSONL file per session, and the source
@@ -129,4 +131,43 @@ export function lastEnd(events: readonly SessionEvent[]): SessionEvent | undefin
 /** How many times a session was continued after it ended: its `session_resumed` events. */
 export function timesContinued(events: readonly SessionEvent[]): number {
   return events.filter((event) => event.type === "session_resumed").length;
+}
+
+/** Why an event cannot be appended to a session's record from outside it (`appendToIdleRecord`). */
+export class RecordBusy extends Error {}
+
+/**
+ * Append one event to the record of a session no process is running (ended,
+ * or left by a qm that stopped without ending it), as a decision about it is
+ * recorded from outside it: a restore of its changes (milestone eight). A
+ * running session's events go through its own `SessionRecord`, so its
+ * numbering stays its own; one running here is named by `isRunning`, one in
+ * another qm by its running mark. The check and the append run under the
+ * continue claim, so no continue starts between them. `fields` may be a
+ * function, called under the claim once the checks pass. Throws `RecordBusy`
+ * when the session is running or its last line is incomplete (appending
+ * after it would leave damage inside the record).
+ */
+export async function appendToIdleRecord(
+  path: string,
+  type: string,
+  fields: Record<string, unknown> | (() => Record<string, unknown>),
+  isRunning?: (sessionId: string) => boolean,
+): Promise<SessionEvent> {
+  const sessionIdOf = (events: readonly SessionEvent[]) => String(events.find((event) => event.type === "session_start")?.sessionId ?? "");
+  const id = sessionIdOf(readRecord(path, () => {}));
+  if (!id) throw new RecordBusy(`the record ${path} has no session_start`);
+  return withContinueClaim(id, () => {
+    let torn = false;
+    const events = readRecord(path, () => {
+      torn = true;
+    });
+    if (torn) throw new RecordBusy(`the last line of ${path} is incomplete, so nothing can be appended to it`);
+    const holder = lastEnd(events) ? undefined : runningIn(id);
+    if (isRunning?.(id) || holder !== undefined) {
+      throw new RecordBusy(`session ${id} is running${holder !== undefined ? ` (process ${holder})` : ""}; its record is written by that session`);
+    }
+    // Fields given as a function are made here, after the checks: the work they describe (a restore's writes) is done only when the event can be recorded.
+    return new SessionRecord(id, (events.at(-1)?.seq ?? -1) + 1).append(type, typeof fields === "function" ? fields() : fields);
+  });
 }

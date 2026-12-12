@@ -147,6 +147,10 @@ _Avoid_: Request log, traffic log
 The recorded before and after of every change a turn made to the files in its session's folder: each change a `file_changed` event naming the tool call, with both contents kept by their SHA-256 in a store outside the project and away from git (ADR-0021). A session's starting state (HEAD and the dirty files) is recorded beside them.
 _Avoid_: Snapshot, backup, stash
 
+**Restore**:
+Undoing a session's changes to its files, a turn's or a file's, by reverse-applying each change's hunks onto the file as it is now, in reverse call order, as `git revert` does (ADR-0021). Edits made since by the developer or another session stay; a file whose changed lines were changed since is a conflict and is left alone, never overwritten. A restore is previewed first and recorded as `restored` in the session it undoes.
+_Avoid_: Rollback, revert, reset
+
 **Stale-file guard**:
 The rule that `edit` and `write` refuse to change an existing file unless it is as the session last saw it through `read`, `write` or `edit`, compared by SHA-256: "<path> changed since you last read it. Read it again before changing it." A file the session never saw is refused the same way; a new file is always allowed. What the session saw is in its record, so a continued session remembers it.
 _Avoid_: File lock, conflict check
