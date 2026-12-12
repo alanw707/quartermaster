@@ -6,6 +6,7 @@ import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
+import { originListProblem } from "./browser/origins.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
 /**
@@ -81,6 +82,13 @@ export type Settings = {
   acceptance: string[];
   /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
   workers: { enabled: boolean };
+  /**
+   * The session's browser (milestone fourteen, ADR-0028). `origins`: the origins it may open, such as
+   * `"http://localhost:*"`; null for none set, and then a new session has no `browser` tool unless a check
+   * is `kind: "visual"` (it then may open the default origins, localhost and 127.0.0.1 on any port).
+   * `headless`: no window (default); false shows Edge.
+   */
+  browser: { origins: string[] | null; headless: boolean };
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -111,6 +119,7 @@ export const DEFAULT_SETTINGS: Settings = {
   checks: DEFAULT_CHECK_SETTINGS,
   acceptance: [],
   workers: { enabled: true },
+  browser: { origins: null, headless: true },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -191,6 +200,10 @@ const SCHEMA = {
   acceptance: names("criteria in words", '["The new endpoint is documented"]'),
   workers: {
     enabled: boolean,
+  },
+  browser: {
+    origins: (v) => (v === null ? undefined : originListProblem(v)),
+    headless: boolean,
   },
 } satisfies Schema;
 

@@ -28,6 +28,8 @@ import builtinTasksHandoff from "../prompts/TASKS-HANDOFF.md" with { type: "text
 // Delegating (milestone ten): the chief's tool, and the framing of a worker's brief.
 import builtinDelegate from "../prompts/tools/delegate.md" with { type: "text" };
 import builtinWorker from "../prompts/WORKER.md" with { type: "text" };
+// The session's browser (milestone fourteen, ADR-0028).
+import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -70,6 +72,7 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/delegate.md": builtinDelegate,
   // Resolved when a `delegate` call starts its workers; each worker's `started_from` records its source and hash.
   "WORKER.md": builtinWorker,
+  "tools/browser.md": builtinBrowser,
 };
 
 /** The source recorded for a built-in text. */

@@ -116,6 +116,12 @@ export function cliText(event: RunnerEvent): CliText {
     case "checks_ended":
       if (event.checks.length === 0) return out("");
       return err(event.verified ? "qm: verified.\n" : `qm: not verified: ${event.whyNot.join("; ")}.\n`);
+    case "browser_action":
+      // A refusal and a crash are said; every other action shows as its tool call.
+      if (event.refused) return err(`qm: the browser was refused ${event.url ?? "a page"}: not an approved origin.\n`);
+      if (event.action === "navigation" && event.error) return err(`qm: the browser: ${event.error}\n`);
+      if (event.screenshot) return err(`qm: screenshot saved: ${event.screenshot.path}\n`);
+      return out("");
   }
 }
 

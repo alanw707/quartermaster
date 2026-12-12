@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { qmHome } from "../paths.ts";
+import { runningIn } from "../running-mark.ts";
+import { originAllowed } from "./origins.ts";
 
 /**
  * A session's own browser (milestone fourteen, ticket 01; ADR-0028): the installed Edge, driven
@@ -32,7 +34,21 @@ export type SessionBrowserOptions = {
   profileRoot?: string;
   /** Told once per crash, with the message the failing call throws. */
   onCrash?: (message: string) => void;
+  /**
+   * The origins a page may go to (ticket 02; origins.ts). A navigation anywhere else, by a link, a
+   * script or a redirect, is stopped before it leaves, and `onRefused` is told its URL. Unset: anywhere.
+   */
+  origins?: readonly string[];
+  onRefused?: (url: string) => void;
+  /** The page's size. Default 1280 by 800. */
+  viewport?: { width: number; height: number };
 };
+
+/** One message from the page's console, or an error it threw (`type: "pageerror"`). */
+export type ConsoleEntry = { type: string; text: string; url?: string };
+
+/** The most console entries kept between two reads. */
+const CONSOLE_KEPT = 200;
 
 /** The error a call gets when the browser or its page crashed; the next call starts a new one. */
 export class BrowserCrashed extends Error {
@@ -71,6 +87,9 @@ export class SessionBrowser {
   private removing = new Set<Promise<void>>();
   /** How long the last start took, in milliseconds (launching Edge and its first page). */
   lastStartMs: number | undefined;
+  /** The console since it was last taken. */
+  private consoleEntries: ConsoleEntry[] = [];
+  private consoleDropped = 0;
 
   constructor(private readonly options: SessionBrowserOptions) {}
 
@@ -108,6 +127,25 @@ export class SessionBrowser {
     }
   }
 
+  /**
+   * The page's console messages and uncaught errors since the last call, oldest first; at most
+   * 200 are kept, and `dropped` counts those let go.
+   */
+  takeConsole(): { entries: ConsoleEntry[]; dropped: number } {
+    const taken = { entries: this.consoleEntries, dropped: this.consoleDropped };
+    this.consoleEntries = [];
+    this.consoleDropped = 0;
+    return taken;
+  }
+
+  private heard(entry: ConsoleEntry): void {
+    this.consoleEntries.push(entry);
+    if (this.consoleEntries.length > CONSOLE_KEPT) {
+      this.consoleEntries.shift();
+      this.consoleDropped++;
+    }
+  }
+
   /** Shut the browser and delete its profile folder. Safe to call more than once, and before any use. */
   async close(): Promise<void> {
     this.closed = true;
@@ -133,8 +171,14 @@ export class SessionBrowser {
 
   private async launch(): Promise<Running> {
     const root = this.options.profileRoot ?? browserProfilesDir();
+    // Once per process: what an earlier qm left when it stopped without closing its browser.
+    if (!swept.has(root)) {
+      swept.add(root);
+      void sweepStaleProfiles(root);
+    }
     const profileDir = join(root, `${safeName(this.options.sessionId)}-${randomBytes(4).toString("hex")}`);
     mkdirSync(profileDir, { recursive: true });
+    live.add(profileDir);
     const startedMs = performance.now();
     let context: BrowserContext;
     try {
@@ -144,11 +188,24 @@ export class SessionBrowser {
         channel: "msedge",
         headless: this.options.headless ?? true,
         acceptDownloads: false,
+        viewport: this.options.viewport ?? { width: 1280, height: 800 },
       });
     } catch (error) {
       await removeProfile(profileDir);
       const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
       throw new BrowserUnavailable(`The browser could not be started (Microsoft Edge, through Playwright): ${message}`);
+    }
+    const origins = this.options.origins;
+    if (origins) {
+      // Every navigation, of any frame, is checked before it leaves (ticket 02).
+      await context.route("**/*", (route, request) => {
+        const url = request.url();
+        if (request.isNavigationRequest() && !originAllowed(url, origins)) {
+          this.options.onRefused?.(url);
+          return route.abort("blockedbyclient");
+        }
+        return route.continue();
+      });
     }
     context.setDefaultNavigationTimeout(this.options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS);
     const page = context.pages()[0] ?? (await context.newPage());
@@ -169,6 +226,11 @@ export class SessionBrowser {
       this.crashed(running, "The page crashed");
       void context.close().catch(() => {});
     });
+    page.on("console", (message) => {
+      const where = message.location();
+      this.heard({ type: message.type(), text: message.text(), ...(where.url ? { url: where.url } : {}) });
+    });
+    page.on("pageerror", (error) => this.heard({ type: "pageerror", text: error.message }));
     context.on("page", (other) => {
       if (other !== page) void other.close().catch(() => {});
     });
@@ -200,10 +262,38 @@ export class SessionBrowser {
   }
 }
 
+const swept = new Set<string>();
+/** The profile folders this process made and has not deleted: never swept, whatever their session's mark says. */
+const live = new Set<string>();
+
+/**
+ * Delete the profile folders under `root` whose session is not running (`runningIn`): those a qm left
+ * when it stopped without ending its session (a kill, a crash). One still in use by a running session,
+ * in this process or another, is kept. Returns the folders deleted.
+ */
+export async function sweepStaleProfiles(root: string = browserProfilesDir(), running: (sessionId: string) => unknown = runningIn): Promise<string[]> {
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return [];
+  }
+  const deleted: string[] = [];
+  for (const name of names) {
+    const sessionId = /^(.+)-[0-9a-f]{8}$/.exec(name)?.[1];
+    const dir = join(root, name);
+    if (!sessionId || live.has(dir) || running(sessionId)) continue;
+    await removeProfile(dir);
+    if (!existsSync(dir)) deleted.push(dir);
+  }
+  return deleted;
+}
+
 const safeName = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "session";
 
 /** Delete a profile folder. Edge's helper processes may hold its files a few seconds after it exits, so retry. */
 async function removeProfile(dir: string): Promise<void> {
+  live.delete(dir);
   try {
     await rm(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
   } catch {

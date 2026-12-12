@@ -7,6 +7,7 @@ import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
 import type { CheckRun } from "./checks/events.ts";
 import type { CheckOutcome, FailingTests } from "./checks/verdict.ts";
 import type { ReportedVerdict } from "./checks/notice.ts";
+import type { BrowserActionFields } from "./browser/tool.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -134,7 +135,9 @@ export type RunnerEvent =
    */
   | { type: "checks_reported"; verdict: ReportedVerdict; text: string }
   /** The checks are over: the verdict after them (checks/verdict.ts), with each failed check's failing tests by class (ticket 04). */
-  | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string; tests?: FailingTests }[] };
+  | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string; tests?: FailingTests }[] }
+  /** What the session's browser did (milestone fourteen, ADR-0028), as recorded in `browser_action`: a tool call's action, or a navigation refused. */
+  | ({ type: "browser_action" } & BrowserActionFields);
 
 /**
  * A call an extension's `tool_call` handler blocked (ticket 03; ADR-0013), as the record's `permission`
