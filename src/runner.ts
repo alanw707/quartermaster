@@ -5,8 +5,8 @@ import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
-import type { Connection, ContextLimit } from "./gateway.ts";
-import { roleList, type SwitchReason } from "./model-roles.ts";
+import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
+import { fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
@@ -18,7 +18,7 @@ import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index
 import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
-import { AttemptLog } from "./retry.ts";
+import { AttemptLog, type ProviderLimitError } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
 import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
@@ -131,6 +131,8 @@ export type SessionOptions = {
    * a fallback listed for the role applies to it.
    */
   role?: string;
+  /** How a fallback reaches its model (ADR-0026); the gateway's `connect` unless a test gives another. */
+  connect?: (provider: ProviderName, model: string) => Promise<Connection>;
 };
 
 /** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
@@ -182,6 +184,8 @@ export class Session {
   private thinking: ThinkingSetting;
   /** The role the model is in effect for (milestone twelve): undefined after the developer's own pick. */
   private role: string | undefined;
+  /** Why a listed fallback was not taken in the running turn, said after its failure (ADR-0026). */
+  private fallbackNotes: string[] = [];
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
@@ -1062,7 +1066,8 @@ export class Session {
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
-    // Read afresh for each run of the loop.
+    this.fallbackNotes = [];
+    // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
     const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
       model: this.model,
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
@@ -1098,7 +1103,25 @@ export class Session {
         return taken;
       },
     });
-    const newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, this.connection.stream));
+    let newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, this.connection.stream));
+    // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
+    // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
+    // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
+    const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
+    for (;;) {
+      const last = newMessages.at(-1) as Message | undefined;
+      if (controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
+      const limit = this.attempts.limit();
+      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages]))) break;
+      ok = true;
+      this.attempts.startStep();
+      // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
+      const sent = [...this.messages, ...newMessages];
+      while ((sent.at(-1) as Message | undefined)?.role === "assistant") sent.pop();
+      const resumed: AgentContext = { systemPrompt: this.systemPrompt, messages: sent, tools: this.tools };
+      const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, this.connection.stream));
+      newMessages = [...newMessages, ...more];
+    }
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
@@ -1132,7 +1155,8 @@ export class Session {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
     } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
-      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
+      const notes = this.fallbackNotes.map((note) => ` ${note}.`).join("");
+      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}${notes}` });
     }
     // Auto-verify (ticket 03): a turn that changed files is followed by the checks, still within the turn, so
     // nothing else starts meanwhile; Ctrl+C stops them. Not after Ctrl+C stopped the turn itself.
@@ -1140,6 +1164,57 @@ export class Session {
     const returned = !interrupted && left.length > 0 ? { returned: left } : {};
     this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted, ...returned });
     return ok;
+  }
+
+  /**
+   * Take the first fallback the settings list for the model in effect (or its role) on `limit` (ADR-0026): never to a
+   * provider that is not logged in, nor to one already tried this turn. The part of the turn answered so far is
+   * recorded as its own `turn_usage`, at the old model's prices, then `model_changed { reason: fallback }`.
+   * False when none could be taken; why each listed one was not is said after the turn's failure.
+   */
+  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[]): Promise<boolean> {
+    const from = { provider: this.connection.provider, model: this.model.id };
+    for (const to of fallbacksFor(from, this.role, limit.kind, this.settings.settings.models, tried)) {
+      const target = specText(to);
+      tried.push(target);
+      if (!loggedIn(to.provider)) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${to.provider} is not logged in`);
+        continue;
+      }
+      let connection: Connection;
+      try {
+        connection = await (this.options.connect ?? gatewayConnect)(to.provider, to.model);
+      } catch (error) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      await this.responses.settled();
+      // Each part of the turn keeps its own provider and model (ADR-0018): what the old model answered is its own usage.
+      const progress = this.meter.progress();
+      const t = progress?.turn;
+      if (t && t.input + t.output + t.cacheRead + t.cacheWrite > 0) {
+        const usage = this.meter.endTurn();
+        this.record.append("turn_usage", usage);
+        this.emit({ type: "turn_usage", usage, total: this.meter.total() });
+        this.meter.startTurn(history);
+      }
+      const reason: SwitchReason = {
+        kind: "fallback",
+        from: specText(from),
+        to: target,
+        ...(to.role !== undefined ? { role: to.role } : {}),
+        error: { kind: limit.kind, status: limit.status, message: limit.message },
+      };
+      try {
+        this.applySwitch(connection, connection.contextLimit, undefined, reason);
+      } catch (error) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      this.attempts.forget();
+      return true;
+    }
+    return false;
   }
 
   /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */

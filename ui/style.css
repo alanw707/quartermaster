@@ -853,5 +853,7 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .combined-actions, .discard-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .discard-confirm p { flex-basis: 100%; margin: 0; }
 
-/* Milestone twelve, model routing (ADR-0026): the model menu's roles, set apart from the providers' models. */
+/* Milestone twelve, model routing (ADR-0026): the model menu's roles, set apart from the providers' models;
+   a fallback's quiet line in the exchange, marked by a rule at its side. */
 .model-roles { border-bottom: 1px solid var(--line); padding-bottom: var(--s-1); margin-bottom: var(--s-1); }
+.item.meta.model-changed.fallback { border-left: 2px solid var(--line); padding-left: var(--s-2); }
