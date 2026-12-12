@@ -30,4 +30,11 @@ if (takeToken()) {
   go({ view: "sessions" });
   // The sidebar's list, kept live for as long as the page is open.
   followSessionList();
+  window.addEventListener("keydown", event => {
+    if (event.altKey || event.shiftKey) return;
+    if (event.key !== "F5" && !(event.ctrlKey && event.key.toLowerCase() === "r")) return;
+    event.preventDefault();
+    if (!event.repeat) followSessionList();
+  }, true);
+  window.addEventListener("qm-refresh", followSessionList);
 } else go({ view: "error", message: "This page needs the address qm serve printed, with its token." });

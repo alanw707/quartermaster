@@ -80,7 +80,7 @@ export function Sidebar() {
       </p>
       {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
       <div class="sidebar-sessions">
-        {!listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
+        {route.value.route.view !== "error" && !listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
         {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, nodes }) => (

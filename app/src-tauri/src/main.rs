@@ -72,10 +72,24 @@ fn main() {
         // capabilities/folder-picker.json grants `dialog:allow-open` and nothing else.
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let refresh_handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Quartermaster")
                 .inner_size(1200.0, 800.0)
-                .on_navigation(allowed)
+                .on_navigation(move |url| {
+                    if !allowed(url) {
+                        return false;
+                    }
+                    // A WebView reload drops the fragment and with it the only
+                    // copy of the bearer token. Refresh the list in place.
+                    if CORE_ORIGIN.get().is_some() && url.path() == "/" && url.fragment().is_none() {
+                        if let Some(window) = refresh_handle.get_webview_window("main") {
+                            let _ = window.eval("window.dispatchEvent(new Event('qm-refresh'))");
+                        }
+                        return false;
+                    }
+                    true
+                })
                 .build()?;
 
             // Raw output: stdout arrives in whatever pieces the pipe gives, and is

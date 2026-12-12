@@ -137,22 +137,25 @@ export async function deleteSession(id: string): Promise<void> {
   dropSession(id);
 }
 
-let following = false;
+let listConnection: AbortController | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
 
-/** Follow the list's stream for as long as the page is open. Called once, as the page starts. */
+/** Replace the sidebar subscription on refresh. Do not reload the document,
+ * which would discard drafts, session streams and the memory-only token. */
 export function followSessionList(): void {
-  if (following) return;
-  following = true;
-  const connect = () => {
-    const stop = new AbortController();
-    serverEvents("/api/sessions/events", applyListEvent, stop.signal)
-      .catch(() => {})
-      .finally(() => {
-        listKnown.value = false;
-        setTimeout(connect, 2000);
-      });
-  };
-  connect();
+  clearTimeout(retry);
+  listConnection?.abort();
+  const stop = new AbortController();
+  listConnection = stop;
+  serverEvents("/api/sessions/events", event => {
+    if (!stop.signal.aborted) applyListEvent(event);
+  }, stop.signal)
+    .catch(() => {})
+    .finally(() => {
+      if (stop.signal.aborted) return;
+      listKnown.value = false;
+      retry = setTimeout(followSessionList, 2000);
+    });
 }
 
 /** The list's entry for a session, if listed. */

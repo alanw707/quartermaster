@@ -637,3 +637,28 @@ test("a stacked bar leaves out a kind too small to see, rather than draw a slive
   expect(shownSegments(kinds, tokens, 9118, 3).map((s) => s.key)).toEqual(["system_prompt", "tool_definitions"]);
   expect(shownSegments(kinds, tokens, 9118, 0.5).map((s) => s.key)).toEqual(["system_prompt", "tool_definitions", "user_message"]);
 });
+
+test("refresh with three running sessions keeps tabs, streams and drafts", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const ids: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const id = await startByApi();
+    ids.push(id);
+    await item(id).getByRole("link").click();
+    await tab(id).waitFor();
+    await page.getByLabel("Message").fill("draft " + i);
+  }
+  for (const key of ["F5", "Control+r"]) {
+    const refreshed = page.waitForResponse(r => r.url().endsWith("/api/sessions/events"));
+    await page.keyboard.press(key);
+    expect((await refreshed).status()).toBe(200);
+    expect(await page.locator("#tabs [role=tab]").count()).toBe(3);
+    expect(await page.getByText("Loading sessions…").count()).toBe(0);
+  }
+  for (const [i, id] of ids.entries()) {
+    await tab(id).click();
+    expect(await page.getByLabel("Message").inputValue()).toBe("draft " + i);
+    expect(asked.filter(req => req === "GET /api/sessions/" + id + "/events")).toHaveLength(1);
+  }
+}, 45000);

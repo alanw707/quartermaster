@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 /** The page's layout, and its views, one per route (state/route.ts). */
 import { Drawer } from "./components/drawer.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
@@ -58,8 +58,8 @@ export function App() {
   const { seq, route: current } = route.value;
   const [nav, setNav] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => { setNav(false); }, [seq]);
-  useEffect(() => {
+  useLayoutEffect(() => { setNav(false); }, [seq]);
+  useLayoutEffect(() => {
     if (!nav) return;
     const close = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setNav(false); trigger.current?.focus(); } };
     document.addEventListener("keydown", close, true);
