@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
@@ -15,8 +16,9 @@ import type { CheckpointStore, Kept } from "./store.ts";
  * as it does `write`'s and `edit`'s `details.change`.
  *
  * Only files git lists are scanned: modified, deleted and untracked ones inside
- * the session's folder. Ignored files are never listed, so build output never
- * floods the record. Outside git nothing is scanned: the session's facts say so.
+ * the session's folder. Ignored names stay in memory only to guard against
+ * a later change to ignore rules. Their contents are never scanned while ignored.
+ * Outside git nothing is scanned. The session facts say so.
  *
  * A change's before-image is the file as it was right before the command: its
  * hash from the first snapshot (stored then), or HEAD's content for a file git
@@ -54,7 +56,15 @@ import type { CheckpointStore, Kept } from "./store.ts";
 export type Listed = Kept | null;
 
 /** What git lists in the session's folder at one moment: HEAD then, and each listed file by its path relative to the folder. */
-export type Snapshot = { complete?: boolean; branch?: string; head: string | null; files: Map<string, Listed>; sizes?: Map<string, number> | undefined };
+export type Snapshot = {
+  head: string | null;
+  branch?: string;
+  files: Map<string, Listed>;
+  complete?: boolean;
+  sizes?: Map<string, number> | undefined;
+  /** Ignore matches are local to the running scan. Never put them in the journal. */
+  ignored?: Set<string>;
+};
 
 /**
  * A file that may have changed between two snapshots: its listing before and
@@ -118,6 +128,19 @@ function gitBytes(cwd: string, args: string[]): Buffer | undefined {
   }
 }
 
+const indexKey = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
+
+/** Git reports an ignored directory once, with a trailing slash. */
+function previouslyIgnored(ignored: Set<string> | undefined, path: string): boolean {
+  if (!ignored?.size) return false;
+  path = indexKey(path);
+  if (ignored.has(path)) return true;
+  for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+    if (ignored.has(path.slice(0, i + 1))) return true;
+  }
+  return false;
+}
+
 /** The shell scan of one session: its folder, its repository and its store. */
 export class ShellScan {
   private readonly cwd: string;
@@ -134,7 +157,7 @@ export class ShellScan {
   /** A clean file may use LF while Git would check it out as CRLF. The
    * index's stat cache distinguishes these without reading every file.
    * Keep a snapshot until Git replaces the index. Missing or unfamiliar
-   * metadata falls back to the normal filtered checkout. */
+   * metadata cannot prove a path was absent. */
   private checkoutSizes(): Map<string, number> | undefined {
     if (!this.indexPath) {
       const found = git(this.repo.top, ["rev-parse", "--git-path", "index"]);
@@ -145,11 +168,17 @@ export class ShellScan {
     if (!stat) return;
     const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
     if (stamp === this.sizes?.stamp) return this.sizes.byPath;
-    const result = git(this.repo.top, ["ls-files", "--debug", "-z", "--", relative(this.repo.top, this.cwd).split(sep).join("/") || "."]);
+    const result = git(this.repo.top, ["--literal-pathspecs", "ls-files", "--debug", "-z", "--", relative(this.repo.top, this.cwd).split(sep).join("/") || "."]);
     if (!result.ok) return;
     const byPath = new Map<string, number>();
     const entry = /([^\0]+)\0  ctime:[^\n]*\n  mtime:[^\n]*\n  dev:[^\n]*\n  uid:[^\n]*\n  size: (\d+)\s+flags:[^\n]*\n/gy;
-    for (const m of result.stdout.matchAll(entry)) byPath.set(m[1]!, Number(m[2]));
+    // A partial index must never make a tracked file look newly created.
+    let parsed = 0;
+    for (const m of result.stdout.matchAll(entry)) {
+      byPath.set(indexKey(m[1]!), Number(m[2]));
+      parsed += m[0].length;
+    }
+    if (parsed !== result.stdout.length) return;
     this.sizes = { stamp, byPath };
     return byPath;
   }
@@ -171,13 +200,14 @@ export class ShellScan {
   snapshot(): Snapshot | undefined {
     // Run from the top with the folder as pathspec, as `workspaceState` does, so only the folder's files are listed.
     const pathspec = relative(this.repo.top, this.cwd).split(sep).join("/") || ".";
-    const status = git(this.repo.top, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--", pathspec]);
+    const status = git(this.repo.top, ["--literal-pathspecs", "status", "--ignored=matching", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--", pathspec]);
     if (!status.ok) return undefined;
     const files = new Map<string, Listed>();
     let complete = true;
     const head = /^# branch\.oid ([a-f0-9]{40,64})\0/.exec(status.stdout)?.[1] ?? null;
     const branch = /\0# branch\.head ([^\0]+)\0/.exec(status.stdout)?.[1] ?? "";
-    for (const path of statusPaths(status.stdout)) {
+    const ignored = new Set<string>();
+    for (const path of statusPaths(status.stdout, ignored)) {
       const full = join(this.repo.top, path);
       if (!inside(this.cwd, full)) continue;
       const shown = relative(this.cwd, full).split(sep).join("/");
@@ -187,25 +217,37 @@ export class ShellScan {
       if (bytes === undefined) { complete = false; continue; }
       files.set(shown, bytes === null ? null : this.store.keep(bytes));
     }
-    return { head, branch, complete, files, sizes: this.checkoutSizes() };
+    return {
+      head, branch, complete, files, sizes: this.checkoutSizes(),
+      ignored: process.platform === "win32" ? new Set([...ignored].map(indexKey)) : ignored,
+    };
   }
 
-  /**
-   * A clean file's content at `head`, as a checkout would write it (git's
-   * filters, line endings included, so it hashes as the file did on disk),
-   * stored. Null when `head` has no such file, or there is no HEAD.
-   */
-  private atHead(head: string | null, path: string, sizes?: Map<string, number>): Listed {
-    if (head === null) return null;
-    const fromTop = relative(this.repo.top, join(this.cwd, path)).split(sep).join("/");
-    const bytes = gitBytes(this.repo.top, ["cat-file", "--filters", `${head}:${fromTop}`]) ?? gitBytes(this.repo.top, ["cat-file", "blob", `${head}:${fromTop}`]);
-    const size = sizes?.get(fromTop);
-    if (bytes && size && bytes.length !== size && bytes.includes(13) && !bytes.includes(0)) {
-      const raw = gitBytes(this.repo.top, ["cat-file", "blob", head + ":" + fromTop]);
-      // Only substitute an exact CRLF-to-LF conversion, never another filter.
-      if (raw?.length === size && Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1").equals(raw)) return this.store.keep(raw);
+  /** Null means absent. An unverified checkout must never be undone as a creation. */
+  private atHead(before: Snapshot, fromTop: string): Listed | undefined {
+    if (before.head === null) return null;
+    if (!before.sizes) return;
+    const size = before.sizes.get(indexKey(fromTop));
+    // A staged deletion would already be in the dirty snapshot. For a complete
+    // listing a path absent from both maps is new. Avoid two Git calls per file.
+    if (size === undefined) return before.complete ? null : undefined;
+    const object = before.head + ":" + fromTop;
+    const bytes = gitBytes(this.repo.top, ["cat-file", "--filters", object]);
+    if (!bytes) return;
+    if (bytes.length === size) return this.store.keep(bytes);
+
+    // Git can normalize a clean file either way. Only undo a uniform conversion
+    // whose size and raw blob agree. A length alone cannot locate mixed endings.
+    if (bytes.includes(0) || !isUtf8(bytes)) return;
+    const raw = gitBytes(this.repo.top, ["cat-file", "blob", object]);
+    if (!raw) return;
+    const text = bytes.toString("utf8");
+    if (raw.length === size && Buffer.from(text.replaceAll("\r\n", "\n")).equals(raw)) return this.store.keep(raw);
+    if (size > bytes.length && !text.includes("\r") && raw.equals(bytes)) {
+      const crlf = Buffer.from(text.replaceAll("\n", "\r\n"));
+      if (crlf.length === size) return this.store.keep(crlf);
     }
-    return bytes === undefined ? null : this.store.keep(bytes);
+    return;
   }
 
   /**
@@ -216,7 +258,10 @@ export class ShellScan {
   changes(before: Snapshot, after: Snapshot, by: "shell" | "job" = "shell"): FileChange[] {
     const changes: FileChange[] = [];
     for (const candidate of diffSnapshots(before, after)) {
-      const was = candidate.before !== undefined ? candidate.before : this.atHead(before.head, candidate.path, before.sizes);
+      const fromTop = relative(this.repo.top, join(this.cwd, candidate.path)).split(sep).join("/");
+      const ignored = candidate.before === undefined && previouslyIgnored(before.ignored, fromTop);
+      const was = candidate.before !== undefined ? candidate.before
+        : ignored ? undefined : this.atHead(before, fromTop);
       let now: Listed;
       if (candidate.after !== undefined) now = candidate.after;
       else {
@@ -224,6 +269,13 @@ export class ShellScan {
         const bytes = readOrNull(join(this.cwd, candidate.path));
         if (bytes === undefined) continue;
         now = bytes === null ? null : this.store.keep(bytes);
+      }
+      if (was === undefined) {
+        changes.push({
+          path: candidate.path, before: null, after: hashOf(now), by, stored: false,
+          beforeUnavailable: ignored ? "ignored" : "checkout",
+        });
+        continue;
       }
       if (hashOf(was) === hashOf(now)) continue;
       changes.push({

@@ -1,3 +1,4 @@
+import { unavailableReason, type FileChange } from "../checkpoints/change.ts";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { openCommand } from "./settings-api.ts";
@@ -51,7 +52,8 @@ export type ChangedFile = {
   /** The tools that changed it (`write`, `edit`, `shell`). */
   by: string[];
   toolCallIds: string[];
-  /** SHA-256 before and after; null: no file. */
+  beforeUnavailable?: FileChange["beforeUnavailable"];
+  /** SHA-256 before and after. A missing original is flagged separately. */
   before: string | null;
   after: string | null;
   stored: boolean;
@@ -242,6 +244,7 @@ export function changesView(events: readonly SessionEvent[], store: CheckpointSt
   }
   const text = (sha: string | null) => (sha === null ? null : store.get(sha)?.toString("utf8"));
   function withText(file: ChangedFile): ChangedFile {
+    if (file.beforeUnavailable) return { ...file, stored: false, note: unavailableReason(file.beforeUnavailable) };
     if (!file.stored) return { ...file, note: "Not stored: a binary file, or over 10 MB." };
     const beforeText = text(file.before);
     const afterText = text(file.after);
@@ -252,6 +255,8 @@ export function changesView(events: readonly SessionEvent[], store: CheckpointSt
     file.by = [...new Set(changes.map((change) => change.by))];
     file.toolCallIds = [...new Set(changes.map((change) => change.toolCallId))];
     file.after = changes.at(-1)!.after;
+    const unknown = changes.find(c => c.beforeUnavailable)?.beforeUnavailable;
+    if (unknown) file.beforeUnavailable = unknown;
     file.stored = changes.every((change) => change.stored);
     Object.assign(file, withText(file));
   }

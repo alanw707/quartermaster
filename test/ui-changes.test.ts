@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { confirmLabel, hunkRows, restoreLine, type PlannedFile } from "../ui/state/changes.ts";
+import { confirmLabel, hunkRows, plannedWords, restoreLine, type PlannedFile } from "../ui/state/changes.ts";
 
 /**
  * The drawer's Changes tab (milestone eight, ticket 06), driven in the
@@ -193,6 +193,8 @@ test("the tab's words", () => {
   expect(restoreLine({ file: "b.txt", applied: 0, conflict: 0, skipped: 1, changed: 0 })).toBe("Restored b.txt: 0 files, 1 skipped");
   const applied: PlannedFile = { path: "a", result: "applied", toolCallIds: [], current: null, content: "x", diff: "", now: null };
   const skipped: PlannedFile = { path: "b", result: "skipped", toolCallIds: [], current: null, reason: "why" };
+  expect(plannedWords(skipped)).toBe("Skipped. Why.");
+  expect(plannedWords({ ...skipped, reason: "Review manually." })).toBe("Skipped. Review manually.");
   expect(confirmLabel([applied, skipped])).toBe("Restore 1 file");
   expect(confirmLabel([applied, applied])).toBe("Restore 2 files");
   expect(hunkRows("@@ -1,2 +1,2 @@\n a\n-b\n+c")).toEqual([
@@ -239,4 +241,55 @@ test("interrupted shell differences are visibly separate from restorable work", 
   expect(await review.locator("tr.add .code").textContent()).toBe("line three");
   expect(await review.getByRole("button", { name: /Restore/ }).count()).toBe(0);
   expect(await drawer.getByRole("button", { name: "Restore turn" }).count()).toBe(1);
+}, 60_000);
+
+test("after reopening a shell session, Restore keeps earlier ignored files and reviews uncertain line endings", async () => {
+  function git(...args: string[]) {
+    const result = Bun.spawnSync(["git", "-C", box.work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args]);
+    expect(result.exitCode).toBe(0);
+  }
+  const write = (name: string, text: string) => writeFileSync(join(box.work, name), text);
+  const read = (name: string) => readFileSync(join(box.work, name), "utf8");
+  git("init", "-q", "-b", "main");
+  git("config", "core.autocrlf", "false");
+  write(".gitignore", "*.log\n");
+  write(".gitattributes", "*.txt text eol=lf\n");
+  write("notes.log", "developer notes\n");
+  write("mixed.txt", "one\r\ntwo\nthree\r\n");
+  write("uniform.txt", "one\r\ntwo\r\nthree");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  fake.script(call("s1", "shell", { command: "Set-Content -LiteralPath .gitignore -Value 'cache/'; Set-Content -LiteralPath mixed.txt,uniform.txt,new.txt -Value 'shell' -NoNewline" }), { chunks: ["Updated the files."] });
+  const run = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "yolo"], "Update the files\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(run.code).toBe(0);
+  const id = basename(box.recordFiles()[0]!, ".jsonl");
+  const cli = await box.run(["changes", id]);
+  core = await serve(box);
+  await page.goto(core.open);
+  await page.locator('#sidebar [data-session="' + id + '"]').getByRole("link").click();
+  await page.locator("#exchange").getByText("Updated the files.").waitFor();
+  await page.getByRole("button", { name: "Details" }).click();
+  const drawer = page.locator("#drawer");
+  await drawer.getByRole("tab", { name: "Changes" }).click();
+  await drawer.locator('[data-path="notes.log"]').waitFor();
+  await page.setViewportSize({ width: 410, height: 1060 });
+  if (process.env.QM_GUARD_SHOT) await drawer.screenshot({ path: process.env.QM_GUARD_SHOT });
+  expect(cli.stdout).toContain("notes.log  (review only)");
+  expect(cli.stdout).toContain("original file bytes");
+  for (const name of ["notes.log", "mixed.txt"]) {
+    const file = drawer.locator('[data-path="' + name + '"]');
+    expect(await file.textContent()).toContain("Review only");
+    expect(await file.getByRole("button").count()).toBe(0);
+  }
+  await drawer.getByRole("button", { name: "Restore turn 1" }).click();
+  await drawer.getByRole("button", { name: "Restore 3 files" }).waitFor();
+  expect(await drawer.locator('[data-result="skipped"]').count()).toBe(2);
+  if (process.env.QM_GUARD_PLAN) await drawer.screenshot({ path: process.env.QM_GUARD_PLAN });
+  await drawer.getByRole("button", { name: "Restore 3 files" }).click();
+  await drawer.getByText(/3 files, 2 skipped/).waitFor();
+  expect(read("notes.log")).toBe("developer notes\n");
+  expect(read("mixed.txt")).toBe("shell");
+  expect(read("uniform.txt")).toBe("one\r\ntwo\r\nthree");
+  expect(read(".gitignore")).toBe("*.log\n");
+  expect(existsSync(join(box.work, "new.txt"))).toBe(false);
 }, 60_000);

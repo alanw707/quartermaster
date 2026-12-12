@@ -34,7 +34,7 @@ export function changeWords(file: Pick<ChangedFile, "before" | "after" | "by">):
 export function plannedWords(file: PlannedFile): string {
   if (file.result === "applied") return file.content === null ? "Will be deleted" : file.now === null ? "Will be recreated" : "Will be restored";
   if (file.result === "conflict") return "Conflict: changed since in the same lines. Left as it is.";
-  return `Skipped: ${file.reason}. Left as it is.`;
+  return `Skipped. ${file.reason[0]?.toUpperCase() ?? ""}${file.reason.slice(1).replace(/\.$/, "")}.`;
 }
 
 /** The confirm's label: "Restore 3 files". */

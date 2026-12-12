@@ -59,9 +59,9 @@ export function branchOf(cwd: string): string | null {
 /**
  * The paths `git status --porcelain=v2 -z` lists, relative to the top of the
  * worktree, in order. A rename lists both its new path and the old one (which
- * is gone). Pure: unit-tested on git's output.
+ * is gone). Ignore matches go only to the optional separate set.
  */
-export function statusPaths(output: string): string[] {
+export function statusPaths(output: string, ignored?: Set<string>): string[] {
   const paths: string[] = [];
   const entries = output.split("\0");
   // The path follows this many space-separated fields, by entry kind.
@@ -72,7 +72,8 @@ export function statusPaths(output: string): string[] {
     const count = fields[entry[0]!];
     if (count === undefined) continue;
     const path = splitAfter(entry, count);
-    if (path) paths.push(path);
+    if (path && entry[0] === "!") ignored?.add(path);
+    else if (path) paths.push(path);
     // A rename's or copy's original path is the next entry.
     if (entry[0] === "2" && i + 1 < entries.length) {
       const original = entries[++i];

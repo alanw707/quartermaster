@@ -1,3 +1,4 @@
+import { unavailableReason } from "./checkpoints/change.ts";
 import { parseArgs } from "node:util";
 import { appendToIdleRecord, readEvents, RecordBusy, type SessionEvent } from "./record.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
@@ -38,6 +39,7 @@ const blobText = (store: CheckpointStore, sha: string | null): string | null | u
 
 /** One change as `qm changes` prints it: what it did to which file, and its diff from the stored contents. */
 function describeChange(change: ChangeToUndo, store: CheckpointStore, review = false): string {
+  if (change.beforeUnavailable) return change.path + "  (review only)\n  " + unavailableReason(change.beforeUnavailable);
   const what = change.before === null ? "created" : change.after === null ? "deleted" : "changed";
   const head = review ? change.path + "  (review only)" : `${change.path}  ${what} by ${change.by} (${change.toolCallId})`;
   if (!change.stored) return `${head}\n  not stored: a binary file, or over 10 MB`;

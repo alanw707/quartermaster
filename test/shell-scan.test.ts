@@ -1,3 +1,5 @@
+import { changesOf as changesToUndo, planRestore, applyRestore, readIn } from "../src/checkpoints/restore.ts";
+import { changesView } from "../src/serve/changes-api.ts";
 import { shellJournal, reviewInterruptedShell } from "../src/checkpoints/shell-journal.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -319,4 +321,93 @@ test("an interrupted shell has a separate review, tied to the command, checkout 
   expect(review()).toMatchObject({ files: [], note: expect.stringContaining("unavailable") });
   events.push({ seq: 2, time: "", type: "tool_call", toolCallId: "s" });
   expect(review()).toBeUndefined();
+});
+
+function restoreAfterShell(run: () => void) {
+  const { scan, store } = scanOf();
+  const before = scan.snapshot()!;
+  run();
+  const changes = scan.changes(before, scan.snapshot()!);
+  const events: SessionEvent[] = changes.map((change, seq) => ({ time: "", seq, type: "file_changed", toolCallId: "s1", ...change }));
+  const plan = planRestore(changesToUndo(events), readIn(work), hash => store.get(hash));
+  const view = changesView(events, store);
+  applyRestore(plan, work, store);
+  return { changes, plan: plan.files, files: view.turns[0]!.files };
+}
+
+test("a clean file with mixed line endings is never restored with guessed bytes", () => {
+  repository();
+  writeFileSync(join(work, ".gitattributes"), "*.txt text eol=crlf\n");
+  const original = "one\r\ntwo\nthree\r\n";
+  writeFileSync(join(work, "a.txt"), original);
+  gitIn(work, "add", ".");
+  gitIn(work, "commit", "-qm", "mixed");
+  expect(gitIn(work, "status", "--porcelain")).toBe("");
+  const after = "shell output\n";
+  const { plan, files } = restoreAfterShell(() => writeFileSync(join(work, "a.txt"), after));
+  expect(plan[0]).toMatchObject({ result: "skipped", reason: expect.stringContaining("original") });
+  expect(files[0]?.note).toContain("original");
+  expect(readFileSync(join(work, "a.txt"), "utf8")).toBe(after);
+});
+
+test("a clean CRLF file under eol=lf is restored byte for byte, even without a final newline", () => {
+  repository();
+  writeFileSync(join(work, ".gitattributes"), "*.txt text eol=lf\n");
+  const original = "one\r\ntwo\r\nthree";
+  writeFileSync(join(work, "a.txt"), original);
+  gitIn(work, "add", ".");
+  gitIn(work, "commit", "-qm", "crlf");
+  expect(gitIn(work, "status", "--porcelain")).toBe("");
+  const { plan } = restoreAfterShell(() => unlinkSync(join(work, "a.txt")));
+  expect(plan[0]?.result).toBe("applied");
+  expect(readFileSync(join(work, "a.txt"), "utf8")).toBe(original);
+});
+
+test("revealing previously ignored files never makes them eligible for deletion by Restore", () => {
+  repository();
+  writeFileSync(join(work, ".gitignore"), "*.log\ncache/\n");
+  mkdirSync(join(work, "cache"));
+  writeFileSync(join(work, "cache", "notes.txt"), "keep the notes");
+  writeFileSync(join(work, "old.log"), "keep the log");
+  const { plan } = restoreAfterShell(() => {
+    writeFileSync(join(work, ".gitignore"), "");
+    writeFileSync(join(work, "new.txt"), "created by shell");
+  });
+  expect(plan.find(f => f.path === "new.txt")?.result).toBe("applied");
+  expect(existsSync(join(work, "new.txt"))).toBe(false);
+  for (const path of ["cache/notes.txt", "old.log"]) {
+    expect(plan.find(f => f.path === path)?.result).toBe("skipped");
+    expect(readFileSync(join(work, path), "utf8")).toContain("keep");
+  }
+});
+
+test("missing checkout evidence cannot become a deletion, including in a turn with a later edit", () => {
+  repository();
+  const { scan, store } = scanOf();
+  const before = scan.snapshot()!;
+  writeFileSync(join(work, "a.txt"), "from shell");
+  const after = scan.snapshot()!;
+  for (const snapshot of [{ ...before, head: "f".repeat(40) }, { ...before, sizes: undefined }]) {
+    const changes = scan.changes(snapshot, after);
+    expect(changes).toMatchObject([{ path: "a.txt", stored: false, beforeUnavailable: "checkout" }]);
+    const events: SessionEvent[] = [
+      { time: "", seq: 1, type: "file_changed", toolCallId: "a", ...changes[0] },
+      { time: "", seq: 2, type: "file_changed", toolCallId: "b", path: "a.txt", by: "edit", stored: true,
+        before: sha256("from shell"), after: store.keep(Buffer.from("later")).sha256 },
+    ];
+    const plan = planRestore(changesToUndo(events), () => Buffer.from("later"), hash => store.get(hash));
+    expect(plan.files[0]?.result).toBe("skipped");
+    expect(changesView(events, store).turns[0]?.files[0]?.note).toContain("original");
+  }
+});
+
+test("an ignore rule for a directory does not hide a different new file with the same prefix", () => {
+  repository();
+  writeFileSync(join(work, ".gitignore"), "cache/\n");
+  mkdirSync(join(work, "cache"));
+  writeFileSync(join(work, "cache", "private.txt"), "old");
+  const { plan } = restoreAfterShell(() => writeFileSync(join(work, "cached.txt"), "new"));
+  expect(plan).toMatchObject([{ path: "cached.txt", result: "applied" }]);
+  expect(readFileSync(join(work, "cache", "private.txt"), "utf8")).toBe("old");
+  expect(existsSync(join(work, "cached.txt"))).toBe(false);
 });

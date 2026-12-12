@@ -113,12 +113,16 @@ export function ChangesPanel({ id }: { id: string }) {
         <section class="changes-turn" data-turn={turn} aria-label={`Turn ${turn}`}>
           <div class="changes-turn-head">
             <h3>Turn {turn}</h3>
-            <button type="button" aria-label={`Restore turn ${turn}`} onClick={() => void plan({ turn })}>
-              Restore turn
-            </button>
+            {files.some(file => !file.beforeUnavailable) && (
+              <button type="button" aria-label={`Restore turn ${turn}`} onClick={() => void plan({ turn })}>
+                Restore turn
+              </button>
+            )}
           </div>
           {files.map((file) => (
-            <ChangedFileView file={file} restore={() => void plan({ turn, file: file.path })} />
+            file.beforeUnavailable
+              ? <ChangedFileView file={file} />
+              : <ChangedFileView file={file} restore={() => void plan({ turn, file: file.path })} />
           ))}
         </section>
       ))}

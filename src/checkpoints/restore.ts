@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { applyPatch, structuredPatch, type StructuredPatchHunk } from "diff";
 import { replaceFile, withFileLock } from "../file-update.ts";
 import type { SessionEvent } from "../record.ts";
-import type { FileChange } from "./change.ts";
+import { unavailableReason, type FileChange } from "./change.ts";
 import { sha256, storable, type CheckpointStore } from "./store.ts";
 
 /**
@@ -62,6 +62,7 @@ export function changesOf(events: readonly SessionEvent[], filter: ChangeFilter 
       after: (event.after as string | null) ?? null,
       by: event.by as FileChange["by"],
       stored: event.stored !== false,
+      ...(event.beforeUnavailable === "ignored" || event.beforeUnavailable === "checkout" ? { beforeUnavailable: event.beforeUnavailable } : {}),
       toolCallId: at.toolCallId,
       turn: at.turn,
       seq: event.seq,
@@ -143,6 +144,8 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
   const bytes = readCurrent(path);
   const current = bytes === null ? null : sha256(bytes);
   const skipped = (reason: string): FilePlan => ({ path, result: "skipped", toolCallIds, current, reason });
+  const unavailable = ordered.find(c => c.beforeUnavailable)?.beforeUnavailable;
+  if (unavailable) return skipped(unavailableReason(unavailable));
   if (bytes !== null && !storable(bytes)) return skipped("the file is now binary or over 10 MB");
   if (bytes && !isUtf8(bytes)) return skipped("the file is not UTF-8 text");
   /** The contents a change names, or why they cannot be had. */
