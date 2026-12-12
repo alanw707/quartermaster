@@ -44,6 +44,7 @@ import type { CheckConfig } from "./checks/config.ts";
 import { fileStateOf, type CheckRun } from "./checks/events.ts";
 import { runCheck } from "./checks/run.ts";
 import { verdict, type Verdict } from "./checks/verdict.ts";
+import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -228,6 +229,8 @@ export class Session {
   private checking: AbortController | undefined;
   /** Whether the required checks still wait to run on the starting state (ticket 02): a new session's, until its first run. */
   private baselineDue: boolean;
+  /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
+  private reportDue: boolean;
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
   /** Whether Ctrl+C stopped the last turn that ran. */
@@ -554,6 +557,8 @@ export class Session {
     // a continued one has its own starting state in its record already.
     const checks = this.settings.settings.checks;
     this.baselineDue = !earlier && checks.baseline && checks.list.some((check) => check.required);
+    // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
+    this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
@@ -624,6 +629,20 @@ export class Session {
     this.record.append("head_moved", moved);
     const text = headMovedText(moved);
     return { moved, text, prompt: { text, fields: { by: "quartermaster", notice: "head_moved" } } };
+  }
+
+  /**
+   * The checks' results the model has not been told (ticket 03): at a turn's start, when checks ran since the
+   * last report and `checks.tellModel` is on, `checks_reported` is recorded with the verdict as it stands, and
+   * the notice to send, `by: "quartermaster"`, `notice: "checks"`, returned.
+   */
+  private checksReport(): { reported: ReportedVerdict; text: string; prompt: { text: string; fields: Record<string, unknown> } } | undefined {
+    if (!this.reportDue) return undefined;
+    this.reportDue = false;
+    const reported = reportedVerdict(this.verdict());
+    this.record.append("checks_reported", { verdict: reported });
+    const text = checksNoticeText(reported);
+    return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
   }
 
   private emit(event: RunnerEvent): void {
@@ -753,6 +772,9 @@ export class Session {
     if (this.baselineDue) await this.runChecks({ baselineOnly: true });
     // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
     const head = marker ? undefined : this.headMoved();
+    // Check results not yet told (ticket 03): recorded now, and sent after any HEAD notice, before the rest.
+    const report = marker ? undefined : this.checksReport();
+    if (report) prompts = [report.prompt, ...prompts];
     if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
@@ -768,6 +790,7 @@ export class Session {
     // Before anything else of the turn: every page watching the session learns a turn runs, whoever started it.
     this.emit({ type: "turn_started", turn: this.turns });
     if (head) this.emit({ type: "head_moved", ...head.moved, text: head.text });
+    if (report) this.emit({ type: "checks_reported", verdict: report.reported, text: report.text });
     const controller = new AbortController();
     this.current = controller;
     this.phase = { during: "reply" };
@@ -777,6 +800,8 @@ export class Session {
     // How long the reply being streamed thought: kept beside its `assistant_message`, never sent (ADR-0017).
     let thinkingSince: number | undefined;
     let thinkingMs = 0;
+    // Whether the turn recorded a `file_changed`: then the checks run after it (ticket 03).
+    let changedFiles = false;
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update") {
         const piece = event.assistantMessageEvent;
@@ -861,7 +886,10 @@ export class Session {
         // `change`, a shell command's `changes` (ticket 02), or those of a shell command that failed.
         const { change, changes } = (message.details ?? {}) as { change?: FileChange; changes?: FileChange[] };
         const failed = this.shellScan?.takeFailed(message.toolCallId) ?? [];
-        for (const one of [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed]) this.record.append("file_changed", { toolCallId: message.toolCallId, ...one });
+        for (const one of [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed]) {
+          this.record.append("file_changed", { toolCallId: message.toolCallId, ...one });
+          changedFiles = true;
+        }
         // A shell change is not `seen`: the model has not read the new content, so the guard refuses an edit until it does.
         // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
         this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
@@ -951,6 +979,9 @@ export class Session {
       const last = newMessages.at(-1) as Message | undefined;
       this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
     }
+    // Auto-verify (ticket 03): a turn that changed files is followed by the checks, still within the turn, so
+    // nothing else starts meanwhile; Ctrl+C stops them. Not after Ctrl+C stopped the turn itself.
+    if (changedFiles && !interrupted && this.checks.length > 0) await this.runChecks({ afterTurn: true });
     const returned = !interrupted && left.length > 0 ? { returned: left } : {};
     this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted, ...returned });
     return ok;
@@ -1220,8 +1251,10 @@ export class Session {
    * about asks), run in the session's shell and folder, and recorded as `check_run` with the file state it
    * ran on. Interrupt stops them. Refused while a turn runs (`TurnRunningError`) and once the session has
    * ended. Returns the verdict after them. `baselineOnly`: the baseline alone, as before the first turn.
+   * `afterTurn`: auto-verify, at the end of a turn that changed files (ticket 03). Unless `baselineOnly`, the
+   * results are told to the model at the next turn when `checks.tellModel` is on (`checksReport`).
    */
-  async runChecks({ baselineOnly = false }: { baselineOnly?: boolean } = {}): Promise<Verdict> {
+  async runChecks({ baselineOnly = false, afterTurn = false }: { baselineOnly?: boolean; afterTurn?: boolean } = {}): Promise<Verdict> {
     if (this.ended) throw new Error("the session has ended");
     if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
     const all = this.checks;
@@ -1231,12 +1264,14 @@ export class Session {
     const plan = [...baseline.map((check) => ({ check, baseline: true })), ...rest.map((check) => ({ check, baseline: false }))];
     const controller = new AbortController();
     this.checking = controller;
-    this.emit({ type: "checks_started", names: plan.map(({ check }) => check.name), baseline: baseline.length > 0 });
+    this.emit({ type: "checks_started", names: plan.map(({ check }) => check.name), baseline: baseline.length > 0, ...(afterTurn ? { afterTurn: true as const } : {}) });
     try {
       for (const { check, baseline } of plan) await this.runOneCheck(check, baseline, controller.signal);
     } finally {
       this.checking = undefined;
     }
+    // Told to the model at the next turn (ticket 03): any run but the baseline alone, when `checks.tellModel` is on.
+    if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
     const found = this.verdict();
     this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words }) => ({ name, required, outcome, words })) });
     return found;

@@ -6,6 +6,7 @@ import type { QueuedMessage, QueueKind } from "./queue.ts";
 import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
 import type { CheckRun } from "./checks/events.ts";
 import type { CheckOutcome } from "./checks/verdict.ts";
+import type { ReportedVerdict } from "./checks/notice.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -109,11 +110,18 @@ export type RunnerEvent =
   | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean; returned?: QueuedMessage[] }
   /**
    * The checks began to run between turns (milestone nine, ADR-0022): `/verify`, the Verify button, or the
-   * baseline before the first turn (`baseline`). Each is asked about as a shell call would be.
+   * baseline before the first turn (`baseline`), or at the end of a turn that changed files (`afterTurn`, ticket 03,
+   * before its `turn_ended`). Each is asked about as a shell call would be.
    */
-  | { type: "checks_started"; names: string[]; baseline: boolean }
+  | { type: "checks_started"; names: string[]; baseline: boolean; afterTurn?: true }
   /** One check's result, as recorded in `check_run`. */
   | ({ type: "check_run" } & CheckRun)
+  /**
+   * The checks' results are told to the model (ticket 03, `checks.tellModel`), at a turn's start after `turn_started`
+   * (and any `head_moved`): `text` is the notice sent before the developer's message, recorded `by: "quartermaster"`,
+   * `notice: "checks"`, after the `checks_reported` event holding `verdict`.
+   */
+  | { type: "checks_reported"; verdict: ReportedVerdict; text: string }
   /** The checks are over: the verdict after them (checks/verdict.ts). */
   | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string }[] };
 

@@ -156,7 +156,7 @@ The rule that `edit` and `write` refuse to change an existing file unless it is 
 _Avoid_: File lock, conflict check
 
 **Check**:
-A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, and on the starting state as the baseline. Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
+A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, after every turn that changed files, and on the starting state as the baseline. Its results are told to the model at the next turn in a recorded notice (`checks.tellModel`). Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
 _Avoid_: Test, hook, gate
 
 **Verdict**:

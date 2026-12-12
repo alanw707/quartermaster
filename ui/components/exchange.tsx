@@ -41,8 +41,9 @@ export function itemRole(item: any): Role {
     // A model switch (ADR-0018) is made between turns, and shows there.
     case "model_changed":
     case "head_moved":
-    // Milestone nine: checks run between turns, and show there.
+    // Milestone nine: checks run between turns, and show there; so does telling the model their results.
     case "check_run":
+    case "checks_reported":
     case "session_end":
     case "continued":
       return "apart";
@@ -161,6 +162,14 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     case "head_moved":
       // Milestone eight, ticket 04: a quiet line, the notice the model was sent before the developer's message.
       return <div class="item meta head-moved">{item.text}</div>;
+    case "checks_reported":
+      // Milestone nine, ticket 03: a quiet line, the notice the model was sent folded under it.
+      return (
+        <details class="item meta checks-reported">
+          <summary>{item.text}</summary>
+          <pre>{item.notice}</pre>
+        </details>
+      );
     case "model_changed":
       // ADR-0018: the model, thinking level or context window changed from the next request on.
       return <div class="item meta model-changed">{item.text}</div>;

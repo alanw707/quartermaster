@@ -9,6 +9,7 @@ import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 import { switchedText } from "./model-switch.ts";
 import { headMovedText } from "./checkpoints/head.ts";
 import { checkRunWords, isCheckRun } from "./checks/events.ts";
+import { checksNoticeText, checksReportedWords, reportedOf } from "./checks/notice.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -85,6 +86,11 @@ export type ExchangeItem = { time: string } & (
    * A check's result (`check_run`, milestone nine): `text` in the command line's words, with the end of its output.
    * The whole output is in the session's Output Store under `outputRef`.
    */
+  /**
+   * The checks' results told to the model (`checks_reported`, milestone nine ticket 03): `text` is one quiet line,
+   * `notice` the notice it was sent, which stands for the `user_message` that carried it (not an item of its own).
+   */
+  | { kind: "checks_reported"; text: string; notice: string; verified: boolean }
   | {
       kind: "check_run";
       text: string;
@@ -180,6 +186,8 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       case "user_message":
         // The HEAD-moved notice shows as its `head_moved` line.
         if (event.notice === "head_moved" && event.by === "quartermaster") break;
+        // So does the checks notice, as its `checks_reported` line.
+        if (event.notice === "checks" && event.by === "quartermaster") break;
         const { source, label } = messageSource(event, handoff);
         items.push({
           time,
@@ -313,6 +321,12 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       case "head_moved": {
         const moved = { from: String(event.from), to: String(event.to), commits: Array.isArray(event.commits) ? (event.commits as { sha: string; subject: string }[]) : [] };
         items.push({ time, kind: "head_moved", text: headMovedText(moved), ...moved });
+        break;
+      }
+      case "checks_reported": {
+        const reported = reportedOf(event);
+        if (!reported) break;
+        items.push({ time, kind: "checks_reported", text: checksReportedWords(reported), notice: checksNoticeText(reported), verified: reported.verified });
         break;
       }
       case "check_run":
