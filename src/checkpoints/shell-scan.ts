@@ -29,7 +29,20 @@ import type { CheckpointStore, Kept } from "./store.ts";
  *   or `git reset --hard` of clean files): HEAD moved, and the model is told (ticket 04);
  * - a change made during the command by someone else (another session, the
  *   developer) is attributed to the command;
- * - what a process the command left running changes after the command ends.
+ * - what a process the command left running changes after the command ends,
+ *   unless it is a job (below).
+ *
+ * Jobs (milestone seven): a command that runs on as a job keeps writing after
+ * its shell call returns. While the session has a job running, the scan keeps
+ * the last snapshot it took (`since`), and the `job` tool is scanned too: a
+ * `job` call's before-image is that snapshot, so what a job wrote between
+ * calls is reported by the `job` call that observed it, `by: "job"`. A `shell`
+ * call made meanwhile still takes its own before snapshot; what changed since
+ * the last one is reported with its changes, `by: "job"`, ahead of its own.
+ * At the session's end, after its jobs stop, `finish` scans once more, and the
+ * runner records what it finds with no `toolCallId`. Once no job is known to
+ * run, `since` is dropped, so a developer's edit between calls is never
+ * blamed on a job; while one runs, it is.
  *
  * The stale-file guard (`SeenFiles`) is deliberately not told of shell changes:
  * the model did not see the file's new content through `read`, so an `edit` or
@@ -109,6 +122,10 @@ export class ShellScan {
   private readonly cwd: string;
   /** The changes of a call whose command failed (timed out, interrupted): a failed call's result has no details to carry them. */
   private readonly failed = new Map<string, FileChange[]>();
+  /** The last snapshot taken, kept while a job runs; undefined when none does. */
+  private since: Snapshot | undefined;
+  /** The jobs the scan knows to be running: started by a shell call, not yet seen ended by a job call. */
+  private readonly running = new Set<number>();
 
   constructor(
     cwd: string,
@@ -158,7 +175,7 @@ export class ShellScan {
    * (before: HEAD's content at the first snapshot; after: the file as it is
    * now, which is HEAD's), and those whose content did not change dropped.
    */
-  changes(before: Snapshot, after: Snapshot): FileChange[] {
+  changes(before: Snapshot, after: Snapshot, by: "shell" | "job" = "shell"): FileChange[] {
     const changes: FileChange[] = [];
     for (const candidate of diffSnapshots(before, after)) {
       const was = candidate.before !== undefined ? candidate.before : this.atHead(before.head, candidate.path);
@@ -174,7 +191,7 @@ export class ShellScan {
         path: candidate.path,
         before: hashOf(was),
         after: hashOf(now),
-        by: "shell",
+        by,
         stored: (was?.stored ?? true) && (now?.stored ?? true),
       });
     }
@@ -182,21 +199,30 @@ export class ShellScan {
   }
 
   /**
-   * The shell tool with its commands scanned: a snapshot before, the command,
-   * a snapshot after, and the changes in the result's `details.changes`. A
-   * command that fails (throws) keeps its changes for `takeFailed`. Any other
-   * tool is returned as it is. `use_tool` calls the same tool object, so a
-   * shell reached through the lookup is scanned too.
+   * The shell and job tools with their calls scanned: a snapshot before, the
+   * call, a snapshot after, and the changes in the result's `details.changes`
+   * (`by: "shell"` for a shell call, `"job"` for a job call). While a job runs,
+   * a `job` call's before is the last snapshot taken (`since`), and a `shell`
+   * call reports what changed since it, `by: "job"`, ahead of its own. A call
+   * that fails (throws) keeps its changes for `takeFailed`. Any other tool is
+   * returned as it is. `use_tool` calls the same tool object, so a tool
+   * reached through the lookup is scanned too. The result's other details
+   * (a shell call's `job`) pass through untouched.
    */
   wrap<T extends UndescribedTool<any>>(tool: T): T {
-    if (tool.name !== "shell") return tool;
+    if (tool.name !== "shell" && tool.name !== "job") return tool;
+    const by = tool.name === "job" ? "job" : "shell";
     const execute = tool.execute;
     const scanned: UndescribedTool<any>["execute"] = async (id, args, signal, onUpdate) => {
-      const before = this.snapshot();
+      const since = this.since;
+      // A job call starts from the last snapshot, so what a job wrote since is this call's to report.
+      const before = by === "job" && since ? since : this.snapshot();
+      // A shell call while a job runs: what changed since the last snapshot was the job's.
+      const between = by === "shell" && since && before ? this.changes(since, before, "job") : [];
       const changesNow = () => {
-        if (!before) return [];
         const now = this.snapshot();
-        return now ? this.changes(before, now) : [];
+        if (now && this.since !== undefined) this.since = now;
+        return [...between, ...(before && now ? this.changes(before, now, by) : [])];
       };
       let result;
       try {
@@ -206,12 +232,34 @@ export class ShellScan {
         if (changes.length > 0) this.failed.set(id, changes);
         throw error;
       }
+      // Which jobs run: a shell call that left one running, a job call that found its job ended.
+      const details = typeof result.details === "object" && result.details !== null ? (result.details as Record<string, unknown>) : {};
+      if (typeof details.job === "number") {
+        if (by === "shell" || details.running === true) this.running.add(details.job);
+        else this.running.delete(details.job);
+      }
+      // Kept while a job runs (taken now by `changesNow`), dropped once none does.
+      if (this.running.size > 0 && this.since === undefined) this.since = before ?? since;
       const changes = changesNow();
+      if (this.running.size === 0) this.since = undefined;
       if (changes.length === 0) return result;
-      const details = typeof result.details === "object" && result.details !== null ? result.details : {};
       return { ...result, details: { ...details, changes } };
     };
     return { ...tool, execute: scanned };
+  }
+
+  /**
+   * At the session's end, after its jobs were stopped: what changed since the
+   * last snapshot while a job ran, `by: "job"`, once. Empty when no job ran
+   * since the last call. The runner records it with no `toolCallId`.
+   */
+  finish(): FileChange[] {
+    const since = this.since;
+    this.since = undefined;
+    this.running.clear();
+    if (!since) return [];
+    const now = this.snapshot();
+    return now ? this.changes(since, now, "job") : [];
   }
 
   /** The changes of the failed call `toolCallId`, once; empty when it had none. */
@@ -222,7 +270,7 @@ export class ShellScan {
   }
 }
 
-/** A session's shell tool scanned in a git repository (`ShellScan.wrap`); outside git, as it is. */
+/** A session's shell and job tools scanned in a git repository (`ShellScan.wrap`); outside git, as they are. */
 export function scanShellTools<T extends UndescribedTool<any>>(tools: T[], scan: ShellScan | undefined): T[] {
   return scan ? tools.map((tool) => scan.wrap(tool)) : tools;
 }
