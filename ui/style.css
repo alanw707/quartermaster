@@ -636,3 +636,11 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 /* The new-session form (critique new-session#6): its selects and the folder field share one width, so the column has one right edge; Start's reason sits beside it. */
 #new-session-form .field > :is(select, input[type="text"]) { width: 30rem; max-width: 100%; box-sizing: border-box; }
 #new-session-form .start-row { display: flex; align-items: center; gap: var(--s-3); }
+
+/* Settings, General (critique settings#1, #5, #6): the Change column's controls have fixed widths, so Set lines up from row to row;
+   the file paths are quiet lines, not the loudest text on the page; "default", the normal case, is plain text, not a chip. */
+#settings-table td.change > .change-value { width: 14rem; box-sizing: border-box; }
+#settings-table td.change > .change-layer { width: 11.5rem; box-sizing: border-box; }
+.settings-file { margin: var(--s-1) 0; font-size: var(--text-sm); color: var(--muted); }
+.settings-file .file-path code { font-size: var(--text-sm); font-weight: 400; color: var(--muted); }
+.source.default { border-color: transparent; padding: 0; }

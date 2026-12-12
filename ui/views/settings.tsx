@@ -110,7 +110,7 @@ export function SettingsView() {
           ))}
         </datalist>{" "}
         <button type="submit">Load</button>
-        <span class="muted"> {cwd ? "Its .quartermaster folder applies over yours." : "None: your own settings only."}</span>
+        <span class="muted"> {cwd ? "The project's .quartermaster settings apply over your own." : "None: your own settings only."}</span>
       </form>
       <p class="facts">
         Anything from the project is marked <Source layer="project" />. Changes are written to the files Quartermaster reads and apply to sessions started afterwards.
@@ -151,11 +151,11 @@ function General({ cwd }: { cwd: string }) {
   const view = config.data;
   return (
     <section id="settings-general" aria-label="General">
-      <p>
+      <p class="settings-file">
         Your file: <FilePath path={view.files.user} exists={view.exists.user} />
       </p>
       {view.files.project && (
-        <p>
+        <p class="settings-file">
           The project's file: <FilePath path={view.files.project} exists={view.exists.project} />
         </p>
       )}
@@ -227,15 +227,15 @@ function Row({ row, cwd, onSaved }: { row: SettingRow; cwd: string; onSaved: (vi
       </td>
       <td class="change">
         {row.input.kind === "choice" ? (
-          <select aria-label={label} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}>
+          <select class="change-value" aria-label={label} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}>
             {row.input.choices.map((choice) => (
               <option value={JSON.stringify(choice)}>{shown(choice)}</option>
             ))}
           </select>
         ) : (
-          <input aria-label={label} value={draft} size={row.input.kind === "json" ? 24 : 20} onInput={(event) => setDraft(event.currentTarget.value)} />
+          <input class="change-value" aria-label={label} value={draft} onInput={(event) => setDraft(event.currentTarget.value)} />
         )}{" "}
-        <select aria-label={`Layer for ${row.key}`} value={layer} onChange={(event) => setLayer(event.currentTarget.value as "user" | "project")}>
+        <select class="change-layer" aria-label={`Layer for ${row.key}`} value={layer} onChange={(event) => setLayer(event.currentTarget.value as "user" | "project")}>
           <option value="user">in your file</option>
           {cwd && <option value="project">in the project's file</option>}
         </select>{" "}
