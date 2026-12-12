@@ -32,6 +32,7 @@ import type { RunnerEvent } from "./events.ts";
 import { serve } from "./serve/server.ts";
 import { CannotContinue, continueSession } from "./continue.ts";
 import { CannotDelete, deleteSession } from "./delete.ts";
+import { replayCommand } from "./context/replay-command.ts";
 import { chainCostTable } from "./chain.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
@@ -59,6 +60,8 @@ const USAGE = `qm, the Quartermaster command line
                                            default, user (QM_HOME's config.json) or project (.quartermaster/config.json)
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
+  qm replay <session> [--off <rule>]       what a past session sent, and would have sent with other context rules,
+            [--only <rule>]                from its record and stored outputs alone (no tools, no provider), verified
   qm sessions                              list past sessions, newest first, with their cost
   qm sessions delete <session>             move a session's record to QM_HOME's trash/sessions (not a running
                                            session); empty that folder to remove records for good
@@ -494,6 +497,13 @@ switch (command) {
   case "--version":
     console.log(versionLine());
     break;
+  case "replay":
+    try {
+      process.exit(await replayCommand(rest));
+    } catch (error) {
+      if (error instanceof ReprintError) fail(error.message);
+      throw error;
+    }
   case "request":
     try {
       process.exit(await reprint(rest));

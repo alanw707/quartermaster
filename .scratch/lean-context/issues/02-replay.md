@@ -4,8 +4,8 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Replaying the fixture with its recorded rules gives the recorded requests' messages, and every request rebuilds byte for byte.
-- [ ] `--off cap` reports more tokens than the recorded run, by the cut characters / 4.
-- [ ] A record from before ticket 01 replays, says it has no stored outputs, and measures nothing it cannot.
+- [x] Replaying the fixture with its recorded rules gives the recorded requests' messages, and every request rebuilds byte for byte.
+- [x] `--off cap` reports more tokens than the recorded run: the characters cut, less the cut notices, / 4.
+- [x] A record from before ticket 01 replays, says it has no stored outputs, and measures nothing it cannot.

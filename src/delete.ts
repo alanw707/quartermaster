@@ -1,6 +1,7 @@
-import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { sessionsDir, sessionsTrashDir } from "./paths.ts";
+import { outputsDir } from "./context/output-store.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
 import { runningIn } from "./running-mark.ts";
 
@@ -11,7 +12,8 @@ import { runningIn } from "./running-mark.ts";
  * Delete moves, it does not destroy: the record goes to the trash,
  * `<home>/trash/sessions/<id>.jsonl` (one already there of that name is
  * replaced), and the files kept beside it for that session (its running
- * mark, a start or continue claim) are removed. Emptying the trash folder
+ * mark, a start or continue claim) are removed; its outputs folder goes to
+ * the trash beside it. Emptying the trash folder
  * removes records for good. Nothing in a record is rewritten (ADR-0003).
  *
  * A running session is refused: one the client runs itself (`isRunning`)
@@ -69,6 +71,19 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
     copyFileSync(path, trashedTo);
     rmSync(path);
+  }
+  // Its full tool outputs (milestone seven) go to the trash with it, so a restored record keeps them.
+  const outputs = outputsDir(id);
+  if (existsSync(outputs)) {
+    const trashedOutputs = join(trash, basename(outputs));
+    rmSync(trashedOutputs, { recursive: true, force: true });
+    try {
+      renameSync(outputs, trashedOutputs);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      cpSync(outputs, trashedOutputs, { recursive: true });
+      rmSync(outputs, { recursive: true, force: true });
+    }
   }
   for (const name of readdirSync(sessionsDir())) {
     if (name.startsWith(`${id}.`) && name !== `${id}.jsonl`) rmSync(join(sessionsDir(), name), { force: true });
