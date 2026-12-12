@@ -1,0 +1,187 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { qmHome } from "./paths.ts";
+
+/**
+ * Git facts about a folder, and the worktrees Quartermaster makes for its
+ * sessions (milestone eight, ticket 07). A session started "in a new
+ * worktree" works in `<home>/worktrees/<repo>-<short id>`, outside the
+ * repository so its files never show in the main checkout's searches, on a
+ * new branch `qm/<short id>` from HEAD. Git runs with `Bun.spawn` and its
+ * arguments as a list: nothing passes through a shell.
+ */
+
+/** A folder's place in git: `root` is its checkout's top folder; `worktreeOf` the main checkout when it is a linked worktree. */
+export type GitInfo = {
+  root: string;
+  /** The branch checked out, e.g. "main"; null when HEAD is detached. */
+  branch: string | null;
+  /** The commit HEAD names; null in a repository with no commits yet. */
+  head: string | null;
+  /** The main checkout's folder when `root` is a linked worktree of it. */
+  worktreeOf?: string;
+};
+
+/** A worktree made for a session, as its `session_start.worktree` records it. */
+export type SessionWorktree = {
+  /** The worktree's folder. */
+  path: string;
+  /** Its branch, `qm/<short id>`. */
+  branch: string;
+  /** The main checkout it is a worktree of. */
+  repo: string;
+  /** The commit it started from: what its leftovers are counted beyond. */
+  startHead: string;
+};
+
+/** What a worktree holds that its start did not: commits on its branch beyond the start, and files not committed. */
+export type Leftovers = { commits: number; uncommitted: number };
+
+export class GitFailed extends Error {}
+
+type Run = { code: number; out: string; err: string };
+
+async function git(cwd: string, args: string[]): Promise<Run> {
+  const child = Bun.spawn(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { code, out, err };
+}
+
+/** `git` that must succeed: its output, trimmed; `GitFailed` with git's own words otherwise. */
+async function gitOk(cwd: string, args: string[]): Promise<string> {
+  const run = await git(cwd, args);
+  if (run.code !== 0) throw new GitFailed(`git ${args.join(" ")} failed in ${cwd}: ${run.err.trim() || `exit code ${run.code}`}`);
+  return run.out.trim();
+}
+
+/** A path as git prints it (forward slashes on Windows), in this system's form. */
+const native = (path: string) => resolve(path);
+
+/** Whether two paths name the same folder: case does not matter on Windows. */
+export function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => (process.platform === "win32" ? native(p).toLowerCase() : native(p));
+  return norm(a) === norm(b);
+}
+
+/** Whether `path` is `folder` or inside it. */
+export function isInside(path: string, folder: string): boolean {
+  const norm = (p: string) => {
+    const n = native(p).replace(/[\\/]+$/, "");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
+  const p = norm(path);
+  const f = norm(folder);
+  return p === f || p.startsWith(f + "\\") || p.startsWith(f + "/");
+}
+
+/**
+ * The git facts of `cwd`: its checkout's top folder, branch and HEAD, and
+ * the main checkout when it is a linked worktree (the first entry of
+ * `git worktree list --porcelain`). Undefined outside git, or where `cwd` does not exist.
+ */
+export async function gitInfo(cwd: string): Promise<GitInfo | undefined> {
+  if (!existsSync(cwd)) return undefined;
+  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (top.code !== 0) return undefined;
+  const root = native(top.out.trim());
+  const [branch, head, list] = await Promise.all([
+    git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    git(cwd, ["rev-parse", "--verify", "-q", "HEAD"]),
+    git(cwd, ["worktree", "list", "--porcelain"]),
+  ]);
+  const main = /^worktree (.+)$/m.exec(list.out)?.[1];
+  return {
+    root,
+    branch: branch.code === 0 && branch.out.trim() ? branch.out.trim() : null,
+    head: head.code === 0 && head.out.trim() ? head.out.trim() : null,
+    ...(main && !samePath(main, root) ? { worktreeOf: native(main) } : {}),
+  };
+}
+
+/** The folder Quartermaster's worktrees live in: `<home>/worktrees`. */
+export function worktreesDir(): string {
+  return join(qmHome(), "worktrees");
+}
+
+/**
+ * Make a worktree for a session: `git worktree add -b qm/<shortId>
+ * <home>/worktrees/<repo>-<shortId> HEAD`, from `repoCwd`'s HEAD. `repo` is
+ * the main checkout's folder name, also when `repoCwd` is itself a worktree.
+ * `GitFailed` outside git, in a repository with no commit, or when git refuses.
+ */
+export async function createWorktree(repoCwd: string, shortId: string): Promise<SessionWorktree> {
+  if (!/^[A-Za-z0-9_-]+$/.test(shortId)) throw new GitFailed(`"${shortId}" will not do as a worktree's name`);
+  const info = await gitInfo(repoCwd);
+  if (!info) throw new GitFailed(`${repoCwd} is not in a git repository`);
+  if (!info.head) throw new GitFailed(`the repository at ${info.root} has no commit yet to start a worktree from`);
+  const repo = info.worktreeOf ?? info.root;
+  const path = join(worktreesDir(), `${basename(repo)}-${shortId}`);
+  const branch = `qm/${shortId}`;
+  await gitOk(repoCwd, ["worktree", "add", "-b", branch, path, "HEAD"]);
+  return { path, branch, repo, startHead: info.head };
+}
+
+/**
+ * What a worktree holds that its start did not: the commits on HEAD beyond
+ * `startHead`, and the files `git status` lists (untracked ones included).
+ * Undefined when the folder is gone or no longer a checkout.
+ */
+export async function worktreeLeftovers(path: string, startHead: string): Promise<Leftovers | undefined> {
+  if (!existsSync(path) || !(await gitInfo(path))) return undefined;
+  const [commits, status] = await Promise.all([
+    gitOk(path, ["rev-list", "--count", `${startHead}..HEAD`]),
+    git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
+  ]);
+  if (status.code !== 0) throw new GitFailed(`git status failed in ${path}: ${status.err.trim()}`);
+  // Each entry ends in NUL; a rename's entry is followed by its old path, also NUL-ended.
+  const entries = status.out.split("\0").filter(Boolean);
+  let uncommitted = 0;
+  for (let i = 0; i < entries.length; i++) {
+    uncommitted++;
+    if (/^[RC]/.test(entries[i]!)) i++;
+  }
+  return { commits: Number(commits), uncommitted };
+}
+
+/** Nothing left: no commits beyond the start and nothing uncommitted. */
+export const nothingLeft = (left: Leftovers) => left.commits === 0 && left.uncommitted === 0;
+
+/** "2 commits on qm/abc123, 1 uncommitted file": what a worktree still holds, said plainly; "nothing" for none. */
+export function leftoversText(left: Leftovers, branch: string): string {
+  const parts = [
+    ...(left.commits > 0 ? [`${left.commits} ${left.commits === 1 ? "commit" : "commits"} on ${branch}`] : []),
+    ...(left.uncommitted > 0 ? [`${left.uncommitted} uncommitted ${left.uncommitted === 1 ? "file" : "files"}`] : []),
+  ];
+  return parts.length > 0 ? parts.join(", ") : "nothing";
+}
+
+/**
+ * Remove a session's worktree, called only on the developer's yes:
+ * `git worktree remove` (which itself refuses a worktree with changes), then
+ * its branch with `git branch -d`, which keeps a branch not merged. Returns
+ * whether the branch went too.
+ */
+export async function removeWorktree(path: string, branch?: string): Promise<{ branchRemoved: boolean }> {
+  const info = await gitInfo(path);
+  if (!info) throw new GitFailed(`${path} is not a git worktree`);
+  if (!info.worktreeOf) throw new GitFailed(`${path} is a main checkout, not a worktree`);
+  const repo = info.worktreeOf;
+  await gitOk(repo, ["worktree", "remove", path]);
+  if (!branch) return { branchRemoved: false };
+  const removed = await git(repo, ["branch", "-d", branch]);
+  return { branchRemoved: removed.code === 0 };
+}
+
+/** The folders in `<home>/worktrees`, by full path. */
+export function worktreeFolders(): string[] {
+  const dir = worktreesDir();
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .map((name) => join(dir, name))
+    .filter((path) => statSync(path).isDirectory());
+}
+
+/** The short id a session's worktree is named by: the random end of its id (`20261211-093000-a1b2c3` → `a1b2c3`). */
+export function shortIdOf(sessionId: string): string {
+  return sessionId.split("-").at(-1)!;
+}
