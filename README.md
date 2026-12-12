@@ -156,6 +156,67 @@ Every tool output's full text is kept in the session's outputs folder, `<home>/s
 
 `result_search { sha256, pattern?, lines? }` takes the output's sha256, 8 or more characters of it, or the path a notice or a "not resent" line gave. It reaches only the session's own outputs and needs no permission. A session started with it keeps it when continued; one started without it does not get it.
 
+## Check work before accepting it
+
+Open **Details → Changes** to preview a turn or a single file before restoring it. A conflict leaves that file untouched. In **Workers**, review each diff and verdict before accepting changes. A running chief checks the combined result. For an ended chief, choose **Continue and verify**. A worker's last check covers its own files only.
+
+Put fast, repeatable checks in `.quartermaster/config.json`. Quartermaster runs the starting checks to distinguish an existing failure from a regression. If an earlier baseline for the same folder and checks took at least two minutes, it asks before repeating it. Normal command permissions still apply. Use **Checks** or `qm verify <session-id>` to run checks again. A stale result needs another run.
+
+```json
+{
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" }
+  ]
+}
+```
+
+### Visual checks
+
+Start your local app first. For a page with a Save button, a minimal visual check looks like this.
+
+```json
+{
+  "browser": { "origins": ["http://127.0.0.1:3000"] },
+  "checks": [{
+    "name": "Save",
+    "kind": "visual",
+    "url": "http://127.0.0.1:3000/",
+    "viewport": { "width": 1024, "height": 768 },
+    "steps": [{ "action": "click", "selector": "button" }],
+    "expectText": "Saved"
+  }]
+}
+```
+
+To compare pixels, add `"baseline": "saved.png"` to the check and put the reviewed PNG in `.quartermaster/visual/`. Use a fixed viewport and stable content. The default allows zero changed pixels. A `threshold` of `0.001` allows 0.1%. Open **Checks** for the screenshots and console messages.
+
+Configuring origins or a visual check enables the browser tool in new sessions. With visual checks alone, the default origins are HTTP localhost and 127.0.0.1 on any port. Prefer an explicit origin. Edge runs with a separate profile. Page text and console output can reach your selected model, and screenshots are kept locally with the session. Use test accounts and sample data.
+
+### Context and spending controls
+
+Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Model-generated history summaries require their own setting. Continued sessions keep their recorded policy.
+
+The following example limits the number of workers in one delegation, the models they may use and the size of the request budget.
+
+```json
+{
+  "contextPolicy": "balanced",
+  "workers": {
+    "maxPerRun": 2,
+    "allowedModels": ["codex/gpt-6-luna", "codex/gpt-5.6-luna"]
+  },
+  "budgets": {
+    "tree": { "amount": 50, "unit": "requests" },
+    "month": { "amount": 100000, "unit": "tokens" }
+  }
+}
+```
+
+Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. The harness checks before dispatch. Concurrent workers in the same tree reserve request slots. Usage and price limits can overshoot while requests are in flight or usage is still unreported. Independent processes do not share a lock. Subscription estimates do not show remaining provider quota.
+
+In the desktop app, F5 and Ctrl+R refresh the session list while preserving the open tabs and drafts. Closing the app discards unsent drafts. When using `qm serve` in a browser, keep the original address private. A fresh page needs the token in that address.
+
 ## The core for the desktop app: `qm serve`
 
 `qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:

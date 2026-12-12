@@ -1,0 +1,13 @@
+{
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tool budget",
+      "command": "bun test --timeout 30000 test/tool-budget.test.ts",
+      "format": "bun"
+    }
+  ]
+}

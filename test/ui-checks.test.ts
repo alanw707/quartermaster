@@ -138,3 +138,44 @@ test("a session with no checks shows no Verification line, and its changed turn 
   await page.locator("#drawer").getByRole("tab", { name: "Checks" }).click();
   await page.locator("#drawer").getByText('No checks in this session. Name them under "checks" in .quartermaster/config.json').waitFor();
 }, 60_000);
+
+test("Checks loads a visual capture only when expanded and keeps its console evidence", async () => {
+  const app = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: () => new Response('<button onclick="this.textContent=\'Saved\';console.warn(\'fixture warning\')">Save</button>', {
+      headers: { "content-type": "text/html" },
+    }),
+  });
+  try {
+    mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
+    writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({
+      checks: [{ name: "Save", kind: "visual", url: app.url.href, viewport: { width: 640, height: 480 },
+        steps: [{ action: "click", selector: "button" }], expectText: "Saved" }],
+    }));
+    let loads = 0;
+    page.on("request", req => { if (req.url().includes("/screenshot/")) loads++; });
+    await openLive("yolo");
+    await verifyButton().click();
+    await footLine().click();
+    const row = page.locator('#drawer .check-row[data-check="Save"]');
+    const capture = row.getByText("Actual layout", { exact: true });
+    await capture.waitFor({ timeout: 18000 });
+    expect(await row.locator(".check-outcome").textContent()).toBe("passed");
+    expect(loads).toBe(0);
+    await capture.press("Enter");
+    const image = row.getByRole("img", { name: "Actual layout" });
+    await image.waitFor();
+    expect(await image.evaluate(async img => {
+      const shot = img as { decode(): Promise<void>; naturalWidth: number; naturalHeight: number };
+      await shot.decode();
+      return [shot.naturalWidth, shot.naturalHeight];
+    })).toEqual([640, 480]);
+    await capture.click();
+    await capture.click();
+    await row.locator("summary", { hasText: "Browser console" }).click();
+    await row.locator("pre", { hasText: "fixture warning" }).waitFor();
+    expect(loads).toBe(1);
+  } finally {
+    app.stop(true);
+  }
+}, 45000);
