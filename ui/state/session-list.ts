@@ -31,8 +31,28 @@ export type ListEntry = {
   from?: string;
   continued?: number;
   handoffNotStarted?: boolean;
-  live?: { status: "running" | "waiting"; busy: boolean; waitingFor?: { kind: "permission" } | { kind: "dialog"; by: string } };
+  /** `writing`: its current turn (or its last, until the next starts) changed files (milestone eight, ticket 08). */
+  live?: { status: "running" | "waiting"; busy: boolean; waitingFor?: { kind: "permission" } | { kind: "dialog"; by: string }; writing?: true };
 };
+
+/** A folder's git facts as the core reads them (`FolderGit`): its branch (null when detached), and the main checkout when it is a worktree. */
+export type FolderGit = { branch: string | null; worktreeOf?: string; repo?: string };
+
+/**
+ * The git facts of the folders the list's sessions work in, by folder in
+ * lower case; null for a folder outside git. Told by the list's stream after
+ * its snapshot and when a session starts or ends; a folder not told yet is absent.
+ */
+export const foldersGit = signal<ReadonlyMap<string, FolderGit | null>>(new Map());
+
+/** What a folder group's heading says of git: its branch ("detached HEAD" when none) and "worktree of <repo>"; nothing outside git or before it is known. */
+export function gitWords(facts: FolderGit | null | undefined): { branch?: string; worktree?: string } {
+  if (!facts) return {};
+  return {
+    branch: facts.branch ?? "detached HEAD",
+    ...(facts.worktreeOf ? { worktree: `worktree of ${facts.repo ?? facts.worktreeOf}` } : {}),
+  };
+}
 
 /** Every session, newest first. */
 export const listed = signal<ListEntry[]>([]);
@@ -74,13 +94,19 @@ export function applyListEvent(event: any): void {
         return put(event.session);
       case "deleted":
         return dropSession(event.id);
+      case "folders": {
+        const next = new Map(foldersGit.value);
+        for (const [folder, facts] of Object.entries(event.folders as Record<string, FolderGit | null>)) next.set(folder.toLowerCase(), facts);
+        foldersGit.value = next;
+        return;
+      }
       case "update":
         // Self-update (state/update.ts) rides on this stream.
         update.value = event.update as UpdateState;
         return;
       case "status": {
         const entry = listed.value.find((e) => e.id === event.id);
-        if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy, ...(event.waitingFor ? { waitingFor: event.waitingFor } : {}) } });
+        if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy, ...(event.waitingFor ? { waitingFor: event.waitingFor } : {}), ...(event.writing ? { writing: true } : {}) } });
         return;
       }
     }

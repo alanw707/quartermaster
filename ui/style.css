@@ -752,3 +752,9 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .restore-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
 .restore-actions button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .restore-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+/* Milestone eight, ticket 08, the project view: a folder heading's branch and "worktree of <repo>" on a quiet second line, and the pencil on a session that changed files this turn. */
+#sidebar summary .folder-git { display: block; margin-left: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+#sidebar summary .folder-branch { font-family: var(--font-mono); color: var(--text); }
+#sidebar summary .folder-worktree { margin-left: var(--s-2); }
+#sidebar summary .folder-worktree::before { content: "· "; }
+.session-item .writing-mark { display: inline-flex; vertical-align: -0.125em; margin-right: var(--s-1); color: var(--accent); }

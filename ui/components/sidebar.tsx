@@ -3,11 +3,14 @@
  * stands (running, idle, waiting for permission, ended, interrupted), kept
  * live from the session list's stream (state/session-list.ts). A session
  * this core runs opens in its tab; any other opens its past-session view,
- * and can be deleted from its item (its record goes to the trash).
+ * and can be deleted from its item (its record goes to the trash). A folder's
+ * heading says its branch and, for a worktree, which repository it is a
+ * worktree of (milestone eight, ticket 08, read by the core); a pencil marks a
+ * session that changed files in its current turn.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { localTime, messageOf } from "../format.ts";
-import { byFolder, deleteSession, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
+import { byFolder, deleteSession, foldersGit, gitWords, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
 import { UpdateBanner } from "./update-banner.tsx";
@@ -68,7 +71,7 @@ export function Sidebar() {
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, sessions }) => (
           <details open class="folder" key={folder.toLowerCase()}>
-            <summary title={folder}>{labels.get(folder)}</summary>
+            <FolderHeading folder={folder} label={labels.get(folder) ?? folder} />
             <ul>
               {sessions.map((entry) => (
                 <Item key={entry.id} entry={entry} current={entry.id === current} />
@@ -85,6 +88,35 @@ export function Sidebar() {
         <Version />
       </footer>
     </nav>
+  );
+}
+
+/** A folder group's heading: its name, then its branch and "worktree of <repo>" when it is in git. */
+function FolderHeading({ folder, label }: { folder: string; label: string }) {
+  const git = gitWords(foldersGit.value.get(folder.toLowerCase()));
+  return (
+    <summary title={folder}>
+      <span class="folder-name">{label}</span>
+      {git.branch && (
+        <span class="folder-git">
+          <span class="folder-branch" title={`branch ${git.branch}`}>
+            {git.branch}
+          </span>
+          {git.worktree && <span class="folder-worktree">{git.worktree}</span>}
+        </span>
+      )}
+    </summary>
+  );
+}
+
+/** The pencil on a session that changed files in its current turn (or its last, until the next starts). */
+function Pencil() {
+  return (
+    <span class="writing-mark" role="img" aria-label="changed files this turn" title="changed files this turn">
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+        <path d="M11.3 1.3a1 1 0 0 1 1.4 0l2 2a1 1 0 0 1 0 1.4l-8.5 8.5-3.4 1a.5.5 0 0 1-.6-.6l1-3.4z" fill="currentColor" />
+      </svg>
+    </span>
   );
 }
 
@@ -130,6 +162,7 @@ function Item({ entry, current }: { entry: ListEntry; current: boolean }) {
       </a>
       <div class="item-foot">
         <span class="item-meta">
+          {entry.live?.writing && <Pencil />}
           <span class="status">{words}</span>
           {entry.title && entry.model && <span class="item-model">{` · ${entry.model}`}</span>}
         </span>

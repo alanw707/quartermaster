@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { createWorktree, gitInfo, leftoversText, nothingLeft, removeWorktree, samePath, worktreeLeftovers } from "../src/workspace.ts";
+import { createWorktree, foldersGit, gitInfo, leftoversText, nothingLeft, removeWorktree, samePath, worktreeLeftovers } from "../src/workspace.ts";
 
 /** `src/workspace.ts` against real git, on temporary repositories (milestone eight, ticket 07). */
 
@@ -136,4 +136,23 @@ test("removeWorktree removes the worktree and its branch, and refuses a main che
   writeFileSync(join(dirty.path, "a.txt"), "changed\n");
   await expect(removeWorktree(dirty.path, dirty.branch)).rejects.toThrow();
   expect(existsSync(join(dirty.path, "a.txt"))).toBe(true);
+});
+
+test("foldersGit: each folder's branch, and for a worktree the repository it belongs to; null outside git (ticket 08)", async () => {
+  const worktree = await createWorktree(repo, "abc123");
+  const outside = join(dir, "plain");
+  mkdirSync(outside);
+  const upper = repo.toUpperCase();
+  const facts = await foldersGit([repo, worktree.path, outside, join(dir, "missing"), upper]);
+  expect(facts[repo]).toEqual({ branch: "main" });
+  expect(facts[worktree.path]).toMatchObject({ branch: "qm/abc123", repo: "project" });
+  expect(samePath(facts[worktree.path]!.worktreeOf!, repo)).toBe(true);
+  expect(facts[outside]).toBeNull();
+  expect(facts[join(dir, "missing")]).toBeNull();
+  // The same folder in another case is asked once on Windows, and answered under both spellings.
+  if (process.platform === "win32") expect(facts[upper]).toEqual({ branch: "main" });
+
+  // Read again, a branch switched meanwhile shows.
+  git(repo, "switch", "-q", "-c", "feature");
+  expect((await foldersGit([repo]))[repo]).toEqual({ branch: "feature" });
 });

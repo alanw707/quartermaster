@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -183,4 +183,71 @@ test("qm worktrees lists each worktree with its branch, repository, session and 
     ].join("\n"),
   );
   expect((await box.run(["worktrees", "extra"])).code).toBe(1);
+}, 60_000);
+
+/** The session list's stream (`GET /api/sessions/events`): its events so far, and a wait for one that fits. */
+async function listStream() {
+  const response = await core!.api("/api/sessions/events");
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: any[] = [];
+  let buffered = "";
+  void (async () => {
+    for (;;) {
+      const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+      if (done) return;
+      buffered += decoder.decode(value, { stream: true });
+      for (let i = buffered.indexOf("\n\n"); i >= 0; i = buffered.indexOf("\n\n")) {
+        events.push(JSON.parse(buffered.slice("data: ".length, i)));
+        buffered = buffered.slice(i + 2);
+      }
+    }
+  })();
+  return {
+    events,
+    async until(fits: (event: any) => boolean, ms = 15_000): Promise<any> {
+      for (const deadline = Date.now() + ms; Date.now() < deadline; await Bun.sleep(10)) {
+        const found = events.find(fits);
+        if (found) return found;
+      }
+      throw new Error(`no such event; got ${JSON.stringify(events)}`);
+    },
+    cancel: () => reader.cancel(),
+  };
+}
+
+test("the list's stream tells each folder's branch and worktree: after its snapshot, and as a session there starts or ends (ticket 08)", async () => {
+  await startCore();
+  // A session in the folder before the page opens, so the snapshot lists it.
+  const before = await start({ permissionLevel: "ask" });
+  await post(`/api/sessions/${before.id}/end`, {});
+
+  const list = await listStream();
+  await list.until((e) => e.type === "snapshot");
+  const first = await list.until((e) => e.type === "folders");
+  expect(first.folders).toEqual({ [box.work]: { branch: "main" } });
+
+  // A session in a new worktree groups under the worktree's folder, which is told as a worktree of the repository on its own branch.
+  const inTree = await start({ workIn: "worktree", permissionLevel: "ask" });
+  const path = inTree.session.cwd as string;
+  const started = await list.until((e) => e.type === "started" && e.session.id === inTree.id);
+  expect(started.session.cwd).toBe(path);
+  const told = await list.until((e) => e.type === "folders" && path in e.folders);
+  expect(told.folders[path]).toEqual({ branch: `qm/${inTree.id.split("-").at(-1)}`, worktreeOf: box.work, repo: basename(box.work) });
+
+  // A branch switched outside Quartermaster shows when a session in that folder next starts or ends; nothing polls.
+  git(box.work, "switch", "-q", "-c", "feature");
+  const count = list.events.filter((e) => e.type === "folders").length;
+  await Bun.sleep(200);
+  expect(list.events.filter((e) => e.type === "folders").length).toBe(count);
+  const second = await start({ permissionLevel: "ask" });
+  const after = await list.until((e) => e.type === "folders" && e.folders[box.work]?.branch === "feature");
+  expect(after.folders).toEqual({ [box.work]: { branch: "feature" } });
+
+  // An end tells its folder again.
+  expect((await post(`/api/sessions/${inTree.id}/end`, {})).status).toBe(200);
+  await list.until((e) => e.type === "ended" && e.id === inTree.id);
+  await list.until((e) => e.type === "folders" && list.events.indexOf(e) > list.events.indexOf(after) && path in e.folders);
+  await post(`/api/sessions/${second.id}/end`, {});
+  await list.cancel();
 }, 60_000);

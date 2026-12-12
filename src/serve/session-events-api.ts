@@ -3,6 +3,7 @@ import type { EndReason } from "../events.ts";
 import type { LiveChange, LiveSessions, LiveStatus } from "./live-sessions.ts";
 import type { Router } from "./router.ts";
 import { withStatus, type ServedListEntry } from "./sessions-api.ts";
+import { foldersGit, type FolderGit } from "../workspace.ts";
 import type { UpdateState, Updates } from "./update-api.ts";
 
 /**
@@ -11,10 +12,16 @@ import type { UpdateState, Updates } from "./update-api.ts";
  *   GET /api/sessions/events   a server-sent event stream (`text/event-stream`), one `data:` line of JSON per event:
  *     { type: "snapshot", sessions }        first, the list as GET /api/sessions gives its `sessions` (newest first)
  *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
- *     { type: "status", id, status, busy, waitingFor? }  where a running session stands: "running" | "waiting"; `waitingFor`: a permission prompt or an extension's dialog; `busy` while a turn runs
+ *     { type: "status", id, status, busy, waitingFor?, writing? }  where a running session stands: "running" | "waiting"; `waitingFor`: a permission prompt or an extension's dialog; `busy` while a turn runs;
+ *                                           `writing`: its current turn (or its last, until the next starts) changed files (a `file_changed` event, ticket 08)
  *     { type: "changed", session }          a running session switched model (ADR-0018), or got its title (its first message): its list entry, read from its record
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
  *     { type: "deleted", id }               a session deleted through this core (DELETE /api/sessions/:id): drop it from the list
+ *     { type: "folders", folders }          the git facts of folders the list's sessions work in (milestone eight, ticket 08),
+ *                                           `{ [cwd]: { branch, worktreeOf?, repo? } | null }` (`FolderGit`, null outside git):
+ *                                           every folder of the list's after the snapshot, and a session's folder after it is
+ *                                           started or ended. Read then, never polled: a branch switched outside Quartermaster
+ *                                           shows at the next such event, or when the page loads again.
  *     { type: "update", update }          self-update (update-api.ts): after the snapshot, and on every change; only when an `Updates` is given
  *
  * The snapshot and the subscription are taken in the same step, so no change
@@ -30,6 +37,7 @@ export type SessionListEvent =
   | { type: "changed"; session: ServedListEntry }
   | { type: "ended"; id: string; reason: EndReason; session: ServedListEntry }
   | { type: "deleted"; id: string }
+  | { type: "folders"; folders: Record<string, FolderGit | null> }
   | { type: "update"; update: UpdateState };
 
 /** A live change as the stream tells it. */
@@ -39,7 +47,14 @@ function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
       return { type: "started", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
     case "status":
       // What it waits for goes too: a dialog's wait is told as such, not as a permission prompt's.
-      return { type: "status", id: change.live.id, status: change.status, busy: change.busy, ...(change.waitingFor ? { waitingFor: change.waitingFor } : {}) };
+      return {
+        type: "status",
+        id: change.live.id,
+        status: change.status,
+        busy: change.busy,
+        ...(change.waitingFor ? { waitingFor: change.waitingFor } : {}),
+        ...(change.writing ? { writing: true as const } : {}),
+      };
     case "model":
       return { type: "changed", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
     case "ended":
@@ -56,6 +71,21 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         const send = (event: SessionListEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         const list = sessionList();
         send({ type: "snapshot", sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });
+        // The folders' git facts follow the snapshot, read once it is sent so the snapshot and the subscription stay one step.
+        const tellFolders = (folders: string[]) => {
+          if (folders.length === 0) return;
+          void foldersGit(folders).then(
+            (facts) => {
+              try {
+                send({ type: "folders", folders: facts });
+              } catch {
+                // The stream has closed meanwhile.
+              }
+            },
+            (error) => console.error(`qm serve: the session list stream could not read the folders' git facts: ${(error as Error).message ?? error}`),
+          );
+        };
+        tellFolders(list.sessions.flatMap((entry) => (entry.cwd ? [entry.cwd] : [])));
         let stopUpdates = () => {};
         if (updates) {
           send({ type: "update", update: updates.get() });
@@ -88,6 +118,8 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
               send(event);
               if ("session" in event && event.session.title !== undefined) titled.add(event.session.id);
             }
+            // A session started or ended in a folder: its git facts read again (a branch may have changed meanwhile).
+            if (change.type === "started" || change.type === "ended") tellFolders([change.live.cwd]);
           } catch {
             // The stream has closed under us (the core is stopping): stop listening.
             stop();
