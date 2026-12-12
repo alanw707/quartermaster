@@ -7,7 +7,8 @@
  * Enter queues what is written as a steer, Ctrl+Enter as a follow-up
  * (milestone five, ticket 05): each waits as a chip above the composer, to
  * edit (click) or remove (×) until the loop takes it. With no turn running,
- * Ctrl+Enter sends as Enter does. Its footer's model button switches the
+ * Ctrl+Enter sends as Enter does. While a permission prompt waits, Enter
+ * and Ctrl+Enter take the focus to it instead (milestone six). Its footer's model button switches the
  * model, thinking level or context window from the next message (ADR-0018).
  *
  * What survives switching tabs is on the session (`draft`, `history`,
@@ -21,6 +22,7 @@ import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
 import { ContextMeter } from "./context-meter.tsx";
+import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
 
@@ -33,6 +35,7 @@ const onLastLine = (text: string, caret: number) => !text.slice(caret).includes(
 
 export function Composer({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
+  const asking = session.asking.value;
   const draft = session.draft.value;
   const area = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState<Menu | undefined>(undefined);
@@ -148,13 +151,21 @@ export function Composer({ session }: { session: LiveSession }) {
           // Picking what is already written (`/end` typed whole) sends it instead.
           if (pick(menu.choices[menu.selected]!)) return;
           close();
-          void session.submit();
+          if (session.asking.peek()) focusWaitingPrompt();
+          else void session.submit();
           return;
         case "Escape":
           event.preventDefault();
           close();
           return;
       }
+    }
+    // A permission prompt waiting: Enter is for it, not a steer. The draft stays.
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek()) {
+      event.preventDefault();
+      close();
+      focusWaitingPrompt();
+      return;
     }
     if (event.key === "Enter" && plain) {
       event.preventDefault();
@@ -215,7 +226,7 @@ export function Composer({ session }: { session: LiveSession }) {
             rows={2}
             cols={80}
             value={draft}
-            placeholder={busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
+            placeholder={asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls="completions"
@@ -240,7 +251,11 @@ export function Composer({ session }: { session: LiveSession }) {
           <ContextMeter session={session} />
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">
-            {busy ? (
+            {asking ? (
+              <>
+                <kbd>Enter</kbd> goes to the permission request
+              </>
+            ) : busy ? (
               <>
                 <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
               </>

@@ -121,6 +121,8 @@ export class LiveSession {
   private commandsLoad: Promise<void> | undefined;
   /** Messages queued for the running turn, shown as chips above the composer until the loop takes them (ticket 05). */
   readonly queue = signal<QueuedMessage[]>([]);
+  /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
+  readonly asking = signal(false);
   /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
   readonly dialogs = signal<AskedDialog[]>([]);
   /** The extensions' notifications shown now, as toasts. */
@@ -227,6 +229,7 @@ export class LiveSession {
     if (this.waiting.has(prompt.toolCallId)) return;
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
+    this.asking.value = true;
     const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
     // A `use_tool` call is asked about as the tool it calls (ticket 02): its arguments are already that tool's.
     const asked = prompt.inner ?? name;
@@ -257,11 +260,13 @@ export class LiveSession {
       const waiting = this.waiting.get(event.toolCallId);
       if (waiting) waiting.value = false;
       this.waiting.delete(event.toolCallId);
+      this.asking.value = this.waiting.size > 0;
     }
     switch (event.type) {
       case "stream_opened":
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
+        this.asking.value = false;
         this.entries.value = event.exchange.map((item): LiveEntry => ({ kind: "exchange", item }));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying) this.streamReply(event.replying);

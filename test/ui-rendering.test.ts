@@ -369,6 +369,51 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
   expect(await page.locator("#live .prompt table.diff").count()).toBe(2);
 }, 60_000);
 
+test("a prompt takes the focus on Allow; Enter in the composer goes to it, not a steer; Escape denies; a write that changes nothing says so", async () => {
+  writeFileSync(join(box.work, "same.txt"), "a\nb\n");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_same", name: "write", input: { path: "same.txt", content: "a\nb\n" } } },
+    { chunks: [], toolUse: { id: "toolu_sh", name: "shell", input: { command: "Write-Output 'no'" } } },
+    { chunks: ["Done."] },
+  );
+  await liveSession("write it again", "ask");
+  const live = page.locator("#live");
+  const focused = () => page.evaluate(() => document.activeElement?.textContent ?? "");
+
+  // A write of what the file holds: said in words, no diff of unchanged lines; Allow has the focus.
+  const write = live.locator(".prompt[data-tool='write']");
+  await write.getByText("No change: the file already has this content.").waitFor();
+  expect(await write.locator("table.diff").count()).toBe(0);
+  expect(await focused()).toBe("Allow");
+  expect(await write.getByRole("button", { name: "Always allow write in this project" }).count()).toBe(1);
+
+  // Enter in the composer goes to the prompt: nothing is queued, the draft stays.
+  const message = page.getByLabel("Message");
+  await message.fill("steer me");
+  await message.press("Enter");
+  expect(await focused()).toBe("Allow");
+  expect(await page.locator("#queue .chip").count()).toBe(0);
+  expect(await message.inputValue()).toBe("steer me");
+  // Enter on Allow answers it.
+  await page.keyboard.press("Enter");
+  const shell = live.locator(".prompt[data-tool='shell']");
+  await shell.locator(".answer").waitFor();
+  // From the composer, Enter brings the focus to the next prompt too; Escape denies.
+  await message.focus();
+  await message.press("Enter");
+  expect(await focused()).toBe("Allow");
+  await page.keyboard.press("Escape");
+
+  await live.getByText("Done.").waitFor();
+  await openTurns(page);
+  const text = (await live.textContent())!;
+  expect(text).toContain("write: allowed (by user)");
+  expect(text).toContain("shell: denied");
+  // The card says no change, not "+0 -0".
+  expect(await live.locator(".card[data-tool='write'] .status").textContent()).toBe("no change");
+  expect(await page.locator("#queue .chip").count()).toBe(0);
+}, 60_000);
+
 test("'always allow' on a prompt saves a rule, shown after it, and the next such call is not asked about", async () => {
   fake.script(
     { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "a.txt", content: "a\n" } } },

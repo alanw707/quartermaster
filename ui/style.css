@@ -247,6 +247,9 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .item.prompt:not([data-tool="write"], [data-tool="edit"]) > pre { font-family: var(--font-mono); }
 .item.prompt:has(.answer) > pre:first-child { font-weight: 600; }
 .prompt .answer > p { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-3) 0 0; }
+/* Its keys, quiet at the end of the buttons' row; a write or edit that changes nothing says so in words. */
+.prompt .answer .keys { align-self: center; margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
+.note.no-change { color: inherit; font-size: inherit; }
 .item.warning { color: var(--warn); border-color: var(--warn); }
 #cache.warning { color: var(--warn); }
 caption { text-align: left; color: var(--muted); font-size: var(--text-sm); }
