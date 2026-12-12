@@ -3,7 +3,7 @@ import { api } from "../api.ts";
 import { localTime } from "../format.ts";
 import { SessionLink, Table, useLoad } from "../components/common.tsx";
 import { entryOf, statusWords, type ListEntry } from "../state/session-list.ts";
-import { sharedCostUnit, shortPath } from "../state/session-words.ts";
+import { sharedCostUnit } from "../state/session-words.ts";
 
 export function SessionsView() {
   const list = useLoad(() => api("/api/sessions"));
@@ -31,7 +31,8 @@ export function SessionsView() {
       String(s.turns),
       costs.cells[i],
       statusWords(entry),
-      s.cwd ? <span title={s.cwd}>{shortPath(s.cwd)}</span> : "?",
+      // Cut from the left by the stylesheet when the column is narrow, so its last parts stay; the whole path on hover.
+      s.cwd ? <span class="folder" dir="ltr" title={s.cwd}>{s.cwd}</span> : "?",
     ];
   });
   const totals = [...list.totals, ...list.unpriced];

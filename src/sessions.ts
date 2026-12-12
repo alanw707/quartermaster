@@ -51,6 +51,8 @@ const TITLE_LENGTH = 80;
 /**
  * A session's title: the first non-blank line of the developer's first
  * message, as typed (before a skill expanded it), cut to `TITLE_LENGTH`.
+ * Markdown headings are passed over for the first line of text (a Handoff
+ * starts with "## Goal"), unless the message is nothing but headings.
  * Messages an extension, a recall note or Quartermaster put there are passed
  * over. Undefined when the developer has sent nothing yet.
  */
@@ -58,7 +60,9 @@ export function titleOf(events: readonly SessionEvent[]): string | undefined {
   for (const event of events) {
     if (event.type !== "user_message" || event.by !== undefined || event.writtenBy !== undefined) continue;
     const text = typeof event.typed === "string" ? event.typed : textOf((event.message as { content?: unknown } | undefined)?.content);
-    const line = text.split("\n").map((l) => l.trim()).find((l) => l !== "");
+    const lines = text.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+    const heading = /^#{1,6}\s+/;
+    const line = lines.find((l) => !heading.test(l)) ?? lines[0]?.replace(heading, "");
     if (line === undefined) continue;
     return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : line;
   }

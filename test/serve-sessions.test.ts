@@ -253,6 +253,9 @@ test("a session's title is the first non-blank line of the developer's first mes
   // Content as parts; a skill's expansion gives way to what was typed.
   expect(titleOf([user({ message: message([{ type: "text", text: "look at" }, { type: "text", text: " this" }]) })])).toBe("look at this");
   expect(titleOf([user({ typed: "/review", message: message("A long expanded skill prompt") })])).toBe("/review");
+  // A Handoff's headings give way to its first line of text.
+  expect(titleOf([user({ message: message("## Goal\n\nRename it.\n\n## Next\nTest.") })])).toBe("Rename it.");
+  expect(titleOf([user({ message: message("# Only a heading") })])).toBe("Only a heading");
   const long = titleOf([user({ message: message("word ".repeat(40)) })])!;
   expect(long.length).toBeLessThanOrEqual(80);
   expect(long.endsWith("…")).toBe(true);

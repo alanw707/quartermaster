@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { localTime } from "../ui/format.ts";
-import { endWords, folderLabels, sharedCostUnit, shortPath } from "../ui/state/session-words.ts";
+import { endWords, folderLabels, sharedCostUnit } from "../ui/state/session-words.ts";
 
 /** How the sidebar and the sessions list word a session: its end, its folder's name, its time. */
 
@@ -39,12 +39,4 @@ test("costs that share a provider and unit say it once, in the heading; mixed on
   expect(sharedCostUnit(["$0.1 (anthropic, USD, counted locally)", "$0.2 (anthropic, USD)"]).unit).toBeUndefined();
   expect(sharedCostUnit(["$0.1 (anthropic, USD) + [3.0 (copilot, credits) = $0.03 (copilot, USD)]", "$0.2 (anthropic, USD)"]).unit).toBeUndefined();
   expect(sharedCostUnit(["no turns"]).unit).toBeUndefined();
-});
-
-test("a long path is cut from the left, keeping its end", () => {
-  expect(shortPath("C:\\short")).toBe("C:\\short");
-  const cut = shortPath("C:\\Users\\someone\\AppData\\Local\\Temp\\qm-test-12345\\work", 30);
-  expect(cut).toHaveLength(30);
-  expect(cut).toStartWith("…");
-  expect(cut).toEndWith("qm-test-12345\\work");
 });

@@ -30,11 +30,6 @@ export function folderLabels(folders: readonly string[]): Map<string, string> {
   return labels;
 }
 
-/** A path cut from the left when long, so its last parts, the ones that tell it apart, stay; the whole path goes in a tooltip. */
-export function shortPath(path: string, max = 40): string {
-  return path.length <= max ? path : `…${path.slice(path.length - max + 1)}`;
-}
-
 /**
  * The costs of a list's rows with what they share said once: when every
  * priced cell is one amount in the same provider and unit (`$0.016455

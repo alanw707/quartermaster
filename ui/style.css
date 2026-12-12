@@ -172,9 +172,9 @@ table { border-collapse: collapse; margin: var(--s-2) 0; }
 th, td { text-align: left; padding: var(--s-1) var(--s-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { font-weight: 600; font-size: var(--text-xs); color: var(--muted); }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
-/* The sessions list: a long folder is cut from the left (its whole path on hover), so the table fits the page. */
+/* The sessions list: the folder takes the width left and is cut from the left (rtl puts the ellipsis there), so the table fits the page. */
 #sessions { width: 100%; }
-#sessions td:last-child { font-size: var(--text-sm); color: var(--muted); }
+#sessions td:last-child { font-size: var(--text-sm); color: var(--muted); max-width: 0; width: 30%; min-width: 8rem; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .totals { color: var(--muted); }
 p.totals { margin: var(--s-2) 0 0; }
 .facts { color: var(--muted); margin: 0 0 var(--s-1); font-size: var(--text-sm); }
