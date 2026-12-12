@@ -128,11 +128,57 @@ export const previewRule: PreviewRule = {
   },
 };
 
+const lineCount = (value: unknown) => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined);
+
+/**
+ * The lines of a shell command's output its call asked for with `head` and
+ * `tail` (milestone seven, ticket 04). The model names the slice it needs
+ * before the command runs, and the rest never enters the context; the command
+ * itself runs and reports in full, so the developer and the store have all of
+ * it. The first line, the exit code, is always kept. A slice that is itself
+ * over the cap is left to the next rule.
+ */
+export const sliceRule: PreviewRule = {
+  name: "slice",
+  show({ content, toolName, args, cap, stored }) {
+    if (toolName !== "shell") return undefined;
+    const asked = (args ?? {}) as { head?: unknown; tail?: unknown };
+    const head = lineCount(asked.head);
+    const tail = lineCount(asked.tail);
+    if (head === undefined && tail === undefined) return undefined;
+    const full = textOf(content);
+    // The report's first line is the exit code (src/tools/shell.ts); the slice is of what follows.
+    const firstEnd = full.indexOf("\n");
+    const first = firstEnd === -1 ? full : full.slice(0, firstEnd + 1);
+    const body = (firstEnd === -1 ? "" : full.slice(firstEnd + 1)).replace(/^\n/, "");
+    const lines = body.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    if (lines.length <= (head ?? 0) + (tail ?? 0)) return undefined;
+    const start = head ? lines.slice(0, head) : [];
+    const end = tail ? lines.slice(lines.length - tail) : [];
+    const left = lines.length - start.length - end.length;
+    const which = [head ? `the first ${count(start.length, "line")}` : "", tail ? `the last ${count(end.length, "line")}` : ""].filter(Boolean).join(" and ");
+    const text =
+      first +
+      (start.length ? `\n${start.join("\n")}\n` : "") +
+      (start.length && end.length ? `[... ${count(left, "line")} not shown ...]\n` : end.length ? "\n" : "") +
+      (end.length ? `${end.join("\n")}\n` : "") +
+      `\n[As asked, ${which} of ${count(lines.length, "line")}; ${count(left, "line")} not shown. The whole output is in ${stored.path}: search it with grep, or read it.]`;
+    if (text.length > cap) return undefined;
+    const others = content.filter((block) => block.type !== "text");
+    return {
+      content: [{ type: "text", text }, ...others],
+      reason: `the call asked for ${[head ? `head ${head}` : "", tail ? `tail ${tail}` : ""].filter(Boolean).join(" and ")}`,
+      details: { cut: { totalChars: full.length, keptChars: first.length + start.join("\n").length + end.join("\n").length } },
+    };
+  },
+};
+
 /** Every rule a session can name, by name. */
-export const PREVIEW_RULES: Record<string, PreviewRule> = { [capRule.name]: capRule, [previewRule.name]: previewRule };
+export const PREVIEW_RULES: Record<string, PreviewRule> = { [capRule.name]: capRule, [previewRule.name]: previewRule, [sliceRule.name]: sliceRule };
 
 /** The rules a new session starts with, in the order they are asked. A record from before there were any ran `cap`. */
-export const DEFAULT_PREVIEW_RULES = ["preview"];
+export const DEFAULT_PREVIEW_RULES = ["slice", "preview"];
 
 /**
  * The text of a result's text blocks, run together as the store keeps it. With

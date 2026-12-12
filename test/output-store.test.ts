@@ -103,7 +103,7 @@ test("a real session: the full output is in the session's outputs folder, the re
 
     const events = box.records()[0]! as any[];
     const start = events.find((event) => event.type === "session_start");
-    expect(start.previewRules).toEqual(["preview"]);
+    expect(start.previewRules).toEqual(["slice", "preview"]);
     const recorded = events.find((event) => event.type === "tool_result").message;
     expect(recorded.details.shown).toMatchObject({ rule: "preview", chars: long.length });
     expect(recorded.details.cut.totalChars).toBe(long.length);
@@ -176,3 +176,68 @@ test("within the cap, the preview rule changes nothing", () => {
   expect(shown.content).toEqual([text("short")]);
   expect((shown.details as any).shown.rule).toBe("whole");
 });
+
+// Ticket 04: `head` and `tail` on the shell call.
+
+const shellReport = (lines: number) => "Exit code: 0\n\n" + Array.from({ length: lines }, (_, i) => `test ${i} passed`).join("\n") + "\n";
+
+test("tail on a shell call: the model gets the exit code, the last lines, the count left out and the path", () => {
+  const store = new FileOutputStore(join(scratch, "s.outputs"));
+  const full = shellReport(500);
+  const shown = preview({ content: [text(full)], details: { exitCode: 0 }, isError: false }, { toolName: "shell", args: { command: "bun test", tail: 3 }, cap: 30_000, rules: ["slice", "preview"], store });
+  expect((shown.content[0] as { text: string }).text).toBe(
+    "Exit code: 0\n\ntest 497 passed\ntest 498 passed\ntest 499 passed\n" +
+      `\n[As asked, the last 3 lines of 500 lines; 497 lines not shown. The whole output is in ${store.pathOf(sha256Of(full))}: search it with grep, or read it.]`,
+  );
+  expect((shown.details as any).shown).toMatchObject({ rule: "slice", reason: "the call asked for tail 3", chars: full.length });
+  expect(store.get(sha256Of(full))).toBe(full);
+});
+
+test("head and tail together give both ends; a slice no shorter than the output changes nothing", () => {
+  const store = new FileOutputStore(join(scratch, "s.outputs"));
+  const both = preview({ content: [text(shellReport(100))], details: {}, isError: false }, { toolName: "shell", args: { head: 2, tail: 1 }, cap: 30_000, rules: ["slice", "preview"], store });
+  expect((both.content[0] as { text: string }).text).toContain("Exit code: 0\n\ntest 0 passed\ntest 1 passed\n[... 97 lines not shown ...]\ntest 99 passed\n\n[As asked, the first 2 lines and the last 1 line of 100 lines; 97 lines not shown.");
+
+  const short = preview({ content: [text(shellReport(5))], details: {}, isError: false }, { toolName: "shell", args: { tail: 20 }, cap: 30_000, rules: ["slice", "preview"], store });
+  expect((short.content[0] as { text: string }).text).toBe(shellReport(5));
+  expect((short.details as any).shown.rule).toBe("whole");
+});
+
+test("head and tail mean nothing to another tool, and a slice over the cap falls to the next rule", () => {
+  const store = new FileOutputStore(join(scratch, "s.outputs"));
+  const other = preview({ content: [text(shellReport(100))], details: {}, isError: false }, { toolName: "read", args: { tail: 1 }, cap: 30_000, rules: ["slice", "preview"], store });
+  expect((other.details as any).shown.rule).toBe("whole");
+  const huge = preview({ content: [text(shellReport(1000))], details: {}, isError: false }, { toolName: "shell", args: { tail: 900 }, cap: 2000, rules: ["slice", "preview"], store });
+  expect((huge.details as any).shown.rule).toBe("preview");
+});
+
+test("a real session: the shell's definition offers head and tail, and a tail call sends only those lines", async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  env = { QM_ANTHROPIC_BASE_URL: fake.url };
+  try {
+    await box.run(["login", "anthropic"], KEY + "\n");
+    fake.script(
+      { chunks: [], toolUse: { name: "shell", input: { command: "1..300 | ForEach-Object { Write-Output \"line $_\" }", tail: 2 } } },
+      { chunks: ["Done."] },
+    );
+    const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "yolo"], "run it\n", env);
+    expect(result.code).toBe(0);
+
+    const shell = fake.requests[0]!.json.tools.find((tool: any) => tool.name === "shell");
+    expect(Object.keys(shell.input_schema.properties)).toEqual(["command", "timeout", "head", "tail"]);
+    const sent = firstToolResult(fake.requests[1]!);
+    // PowerShell ends its lines with CRLF; the slice keeps the output as it was.
+    expect(sent.replaceAll("\r", "")).toContain("Exit code: 0\n\nline 299\nline 300\n\n[As asked, the last 2 lines of 300 lines; 298 lines not shown.");
+    expect(sent).not.toContain("line 150");
+
+    const events = box.records()[0]! as any[];
+    const recorded = events.find((event) => event.type === "tool_result").message;
+    const stored = readFileSync(recorded.details.shown.path, "utf8");
+    expect(stored).toContain("line 150");
+    expect(recorded.details.shown.rule).toBe("slice");
+  } finally {
+    await fake.stop();
+    box.cleanup();
+  }
+}, 30_000);
