@@ -88,5 +88,5 @@ test("Verify runs the checks: a check needing approval asks in the page, and eac
   expect(await failed.locator("pre").textContent()).toContain("1 failed");
   await page.getByText("not verified: tests failed (new).").waitFor();
   // Over: Verify is offered again.
-  await page.waitForFunction(() => !(document.querySelector(".session-actions button.verify") as HTMLButtonElement).disabled);
+  await page.waitForFunction(`!document.querySelector(".session-actions button.verify").disabled`);
 }, 60_000);
