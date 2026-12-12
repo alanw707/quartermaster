@@ -94,16 +94,9 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
   );
 }
 
+/** The running turn: everything as it comes. Its time and what it waits on are the footer's Working Line (live.tsx). */
 function RunningTurn({ rows }: { rows: Row[] }) {
-  const start = rows.find((row) => row.time !== undefined)?.time;
-  // What the turn waits on right now: the last entry still pending, timed from when it came.
-  const pending = rows.findLast((row) => row.pending !== undefined);
-  return (
-    <section class="turn running">
-      {rows.map((row) => row.node)}
-      {start !== undefined && <Ticker since={start} label="Working" doing={pending?.pending} doingSince={pending?.time} />}
-    </section>
-  );
+  return <section class="turn running">{rows.map((row) => row.node)}</section>;
 }
 
 /** "Working 12s", counting up each second; with `doing`, "Working 3m 0s · running shell for 42s". */
