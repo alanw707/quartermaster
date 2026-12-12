@@ -1,4 +1,5 @@
 import { chainReport } from "../chain.ts";
+import { treeReport } from "../workers/tree-cost.ts";
 import { CannotDelete, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
@@ -15,6 +16,7 @@ import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
  *   GET /api/sessions/:id         one session and its exchange
  *   GET /api/sessions/:id/cost    its per-turn cost table, as `qm cost`
  *   GET /api/sessions/:id/chain   its Session Chain costed, as `qm cost --chain`
+ *   GET /api/sessions/:id/tree    its Session Tree (its chief and every worker) costed, as `qm cost --tree`
  *   DELETE /api/sessions/:id      move its record to the trash, as `qm sessions delete` (delete.ts): 200 { id, trashedTo };
  *                                 404 no such session; 409 running, here or in another process ({ error, reason })
  *
@@ -54,7 +56,13 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
 
-  router.delete("/api/sessions/:id", ({ params }) => {
+  router.get("/api/sessions/:id/tree", async ({ params }) => {
+    const record = await openRecord(params.id!, live);
+    const tree = treeReport(record.session.id);
+    return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
+  });
+
+  router.delete("/api/sessions/:id",({ params }) => {
     let deleted;
     try {
       deleted = deleteSession(params.id!, { isRunning: (id) => live?.get(id) !== undefined });
@@ -109,7 +117,10 @@ export type ServedListEntry = SessionListEntry & { live?: LiveStatus };
 
 export function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): ServedListEntry {
   const running = live?.get(entry.id);
-  return running ? { ...entry, status: "running", statusText: "running", live: liveStatus(running) } : entry;
+  if (running) return { ...entry, status: "running", statusText: "running", live: liveStatus(running) };
+  // A worker of a chief this core runs, while its `delegate` call runs (milestone ten, ticket 07).
+  if (live?.workerRunning(entry.id)) return { ...entry, status: "running", statusText: "running", live: { status: "running", busy: true } };
+  return entry;
 }
 
 /** A session's record, with its summary as every per-session view reports it. */

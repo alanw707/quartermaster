@@ -168,12 +168,19 @@ export type LiveChange =
 
 export type LiveChangeListener = (change: LiveChange) => void;
 
+/** A worker started by a running chief's `delegate`, or ended (`LiveSessions.watchWorkers`, milestone ten, ticket 07). */
+export type WorkerChange = { type: "started" | "ended"; chief: string; id: string; record: string };
+
+export type WorkerChangeListener = (change: WorkerChange) => void;
+
 /** How the runner reaches its live session. */
 type Hooks = {
   onEvent: RunnerEventListener;
   readAnswer: (signal?: AbortSignal) => Promise<string | undefined>;
   /** A turn an extension starts (ticket 03): run as the session's turn, so it is busy meanwhile. */
   startTurn: (run: () => Promise<boolean>) => void;
+  /** A worker the session's `delegate` started (milestone ten, ticket 07). */
+  onWorker: (worker: { sessionId: string; record: string }) => void;
 };
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
@@ -228,7 +235,7 @@ export class LiveSession {
     return chosen;
   }
 
-  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged">) {
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged"> & Partial<Pick<LiveSessions, "workerStarted" | "workersReported">>) {
     const made = make({
       onEvent: (event) => {
         // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
@@ -251,12 +258,15 @@ export class LiveSession {
           };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
+        // Every worker of a `delegate` call has ended by its result: each is told ended (ticket 07).
+        if (event.type === "tool_result" && event.name === "delegate") this.owner.workersReported?.(this.id);
         this.broadcast(event);
         if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
       // Later than now: the session may start one while it is being made, before this live session is registered.
       startTurn: (run) => queueMicrotask(() => this.extensionTurn(run)),
+      onWorker: (worker) => this.owner.workerStarted?.(this.id, worker),
     });
     this.session = made.session;
     this.cwd = made.cwd;
@@ -654,6 +664,41 @@ export class LiveSessions {
     for (const watcher of this.deletionWatchers) watcher(id);
   }
 
+  private readonly workerWatchers = new Set<WorkerChangeListener>();
+  /** The workers running now, by chief: each one's record, until its chief's `delegate` result. */
+  private readonly runningWorkers = new Map<string, Map<string, string>>();
+
+  /**
+   * Hear each worker a running chief's `delegate` starts, and each one ended, once the call's result
+   * is in (milestone ten, ticket 07). Workers are sessions of their chief's process, not live sessions
+   * of their own: this is what the session list shows of them. Returns the function that stops listening.
+   */
+  watchWorkers(listener: WorkerChangeListener): () => void {
+    this.workerWatchers.add(listener);
+    return () => this.workerWatchers.delete(listener);
+  }
+
+  /** Whether a worker is running now, in a chief this core runs. */
+  workerRunning(id: string): boolean {
+    return [...this.runningWorkers.values()].some((workers) => workers.has(id));
+  }
+
+  /** Called by a live session when its `delegate` started a worker. */
+  workerStarted(chief: string, worker: { sessionId: string; record: string }): void {
+    const workers = this.runningWorkers.get(chief) ?? new Map<string, string>();
+    workers.set(worker.sessionId, worker.record);
+    this.runningWorkers.set(chief, workers);
+    for (const watcher of this.workerWatchers) watcher({ type: "started", chief, id: worker.sessionId, record: worker.record });
+  }
+
+  /** Called by a live session when a `delegate` call's result is in, or it ended: its workers have all ended. */
+  workersReported(chief: string): void {
+    const workers = this.runningWorkers.get(chief);
+    if (!workers) return;
+    this.runningWorkers.delete(chief);
+    for (const [id, record] of workers) for (const watcher of this.workerWatchers) watcher({ type: "ended", chief, id, record });
+  }
+
   /** A session now running in this core: kept, its folder counted as used, and told. */
   private register(live: LiveSession): LiveSession {
     this.sessions.set(live.id, live);
@@ -779,6 +824,8 @@ export class LiveSessions {
     if (this.sessions.get(live.id) !== live) return;
     this.sessions.delete(live.id);
     this.told.delete(live.id);
+    // Workers left running by a chief that ended without its `delegate` result (an interrupted turn) end with it.
+    this.workersReported(live.id);
     this.tell({ type: "ended", live, reason });
   }
 

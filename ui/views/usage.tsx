@@ -11,6 +11,7 @@ import { Notes, useLoad } from "../components/common.tsx";
 import { shownSegments } from "../state/bars.ts";
 import { partLabel, requestsPath } from "./inspector.tsx";
 import { BackToSession } from "./session.tsx";
+import { hasTree, TreeTotal } from "../components/tree-total.tsx";
 
 const CATEGORIES: [key: string, label: string][] = [
   ["system_prompt", "system prompt"],
@@ -198,6 +199,8 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
         </tbody>
       </table>
       <UnpricedHint unpriced={unpriced} />
+      {/* A chief or a worker: the Session Tree's total by unit (milestone ten, ticket 07). */}
+      {hasTree(id) && <TreeTotal id={id} />}
       <details class="largest">
         <summary>{context.lastRequest === null ? "Largest parts" : `Largest parts of the last request (${context.lastRequest})`}</summary>
         {context.largestParts.length === 0 ? (

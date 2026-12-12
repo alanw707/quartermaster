@@ -6,13 +6,27 @@
  * and can be deleted from its item (its record goes to the trash). A folder's
  * heading says its branch and, for a worktree, which repository it is a
  * worktree of (milestone eight, ticket 08, read by the core); a pencil marks a
- * session that changed files in its current turn.
+ * session that changed files in its current turn. A chief's workers nest under it (milestone ten,
+ * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { localTime, messageOf } from "../format.ts";
-import { byFolder, deleteSession, foldersGit, gitWords, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
+import { signal } from "@preact/signals";
+import {
+  deleteSession,
+  openListed,
+  foldersGit,
+  gitWords,
+  listed,
+  listKnown,
+  statusWords,
+  treeByFolder,
+  workersWords,
+  type ListEntry,
+  type ListNode,
+} from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
-import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
+import { currentSessionId, go, route } from "../state/route.ts";
 import { UpdateBanner } from "./update-banner.tsx";
 import { update, type UpdateState } from "../state/update.ts";
 
@@ -34,7 +48,7 @@ function Place({ view, id, label }: { view: "suggestions" | "providers" | "setti
 }
 
 export function Sidebar() {
-  const groups = byFolder(listed.value);
+  const groups = treeByFolder(listed.value);
   const labels = folderLabels(groups.map((group) => group.folder));
   const current = currentSessionId.value;
   return (
@@ -69,12 +83,12 @@ export function Sidebar() {
         {!listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
         {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
-        {groups.map(({ folder, sessions }) => (
+        {groups.map(({ folder, nodes }) => (
           <details open class="folder" key={folder.toLowerCase()}>
             <FolderHeading folder={folder} label={labels.get(folder) ?? folder} />
             <ul>
-              {sessions.map((entry) => (
-                <Item key={entry.id} entry={entry} current={entry.id === current} />
+              {nodes.map((node) => (
+                <Node key={node.session.id} node={node} current={current} />
               ))}
             </ul>
           </details>
@@ -141,19 +155,58 @@ function Version() {
   );
 }
 
-function Item({ entry, current }: { entry: ListEntry; current: boolean }) {
+/** Each chief's workers shown or hidden as the developer left them; a chief not in it shows them only when one of its sessions is shown. */
+const workersOpen = signal<ReadonlyMap<string, boolean>>(new Map());
+
+const inTree = (node: ListNode, id: string | undefined): boolean => node.workers.some((w) => w.session.id === id || inTree(w, id));
+
+/** A session's item, and under it, when it is a chief, its workers in a list of their own. */
+function Node({ node, current }: { node: ListNode; current: string | undefined }) {
+  const id = node.session.id;
+  const open = workersOpen.value.get(id) ?? inTree(node, current);
+  return (
+    <>
+      <Item entry={node.session} current={id === current} worker={node.session.brief !== undefined} />
+      {node.workers.length > 0 && (
+        <li class="workers-of" data-chief={id}>
+          <details
+            class="workers"
+            open={open}
+            onToggle={(event) => {
+              const now = (event.currentTarget as HTMLDetailsElement).open;
+              if (now !== open) workersOpen.value = new Map(workersOpen.value).set(id, now);
+            }}
+          >
+            <summary aria-label={`Workers of session ${id}`}>{workersWords(node)}</summary>
+            <ul>
+              {node.workers.map((worker) => (
+                <Node key={worker.session.id} node={worker} current={current} />
+              ))}
+            </ul>
+          </details>
+        </li>
+      )}
+    </>
+  );
+}
+
+function Item({ entry, current, worker = false }: { entry: ListEntry; current: boolean; worker?: boolean }) {
   const words = statusWords(entry);
   const state = entry.live ? (entry.live.status === "waiting" ? "waiting" : entry.live.busy ? "busy" : "idle") : entry.status;
   /** Why the last delete was refused, shown in the item until the next try. */
   const [problem, setProblem] = useState<string | undefined>(undefined);
   return (
-    <li data-session={entry.id} class={`session-item ${state}${current ? " current" : ""}`} aria-current={current ? "true" : undefined}>
+    <li
+      data-session={entry.id}
+      class={`session-item ${state}${worker ? " worker" : ""}${current ? " current" : ""}`}
+      aria-current={current ? "true" : undefined}
+    >
       <a
         href="#"
         title={`${entry.title ? `${entry.title}\n` : ""}${entry.id}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
         onClick={(event) => {
           event.preventDefault();
-          openSessionView(entry.id, entry.status);
+          openListed(entry);
         }}
       >
         {/* Titled by its first message; until one is sent, by its model. */}

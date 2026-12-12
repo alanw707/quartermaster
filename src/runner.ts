@@ -74,6 +74,8 @@ export type SessionOptions = {
    * this one included.
    */
   startedFrom?: StartedFrom;
+  /** A chief's: each worker its `delegate` starts, once its record holds its start (milestone ten, ticket 07). */
+  onWorker?: (worker: { sessionId: string; record: string }) => void;
   /**
    * The settings for this session's folder, when the client has loaded them
    * already (`qm run` does, for the default provider and model). Otherwise
@@ -440,7 +442,12 @@ export class Session {
             settings: this.settings,
             permissionLevel: this.permissionLevel,
             model: { provider: this.connection.provider, model: this.model.id },
-            newSession: (workerOptions) => new Session(workerOptions),
+            newSession: (workerOptions) => {
+              const worker = new Session(workerOptions);
+              // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
+              options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
+              return worker;
+            },
           })),
         ]
       : [];

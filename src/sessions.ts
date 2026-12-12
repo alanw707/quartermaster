@@ -43,7 +43,12 @@ export type SessionSummary = {
   continued?: number;
   /** The session's title: the first line of the developer's first message (`titleOf`); absent before one is sent. */
   title?: string;
+  /** A Worker's link to its Chief, from its `started_from { kind: "brief" }` (ADR-0023): the Session Tree's edge. Absent for any other session. */
+  brief?: WorkerLink;
 };
+
+/** Where a Worker came from: its chief's session, the `delegate` call and the job's place in it (1-based). */
+export type WorkerLink = { chief: string; toolCallId: string; job: number };
 
 /** The longest title kept; the app cuts it shorter to fit its row. */
 const TITLE_LENGTH = 80;
@@ -92,7 +97,9 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
   const continued = timesContinued(events);
   const turns = events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[];
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-  const from = text(events.find((e) => e.type === "started_from")?.sessionId);
+  const startedFrom = events.find((e) => e.type === "started_from");
+  const from = text(startedFrom?.sessionId);
+  const brief = workerLink(startedFrom);
   // The model the session runs on now, or ended on: the last switch's (ADR-0018).
   const inEffect = modelInEffect(events);
   return {
@@ -109,7 +116,31 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     ...(from ? { from } : {}),
     handoff: events.some((e) => e.type === "handoff"),
     ...(continued > 0 ? { continued } : {}),
-    ...withTitle(titleOf(events)),
+    ...withTitle((brief ? briefTitle(startedFrom?.text) : undefined) ?? titleOf(events)),
+    ...(brief ? { brief } : {}),
+  };
+}
+
+/**
+ * A worker's title: the first line of its brief, the text under `WORKER.md`'s "## Brief" heading,
+ * so workers are told apart by their jobs rather than by the framing every one of them starts with.
+ * Undefined when the framing has no such heading (a project's own `WORKER.md`): `titleOf` then.
+ */
+export function briefTitle(framed: unknown): string | undefined {
+  if (typeof framed !== "string") return undefined;
+  const at = framed.search(/^## Brief[ \t]*$/m);
+  if (at < 0) return undefined;
+  const brief = framed.slice(at).replace(/^## Brief[ \t]*\r?\n/, "");
+  return titleOf([{ type: "user_message", typed: brief } as unknown as SessionEvent]);
+}
+
+/** A worker's link to its chief, from a `started_from` that is a brief; undefined for a Handoff's or none. */
+export function workerLink(startedFrom: SessionEvent | undefined): WorkerLink | undefined {
+  if (startedFrom?.kind !== "brief" || typeof startedFrom.chief !== "string") return undefined;
+  return {
+    chief: startedFrom.chief,
+    toolCallId: typeof startedFrom.toolCallId === "string" ? startedFrom.toolCallId : "",
+    job: typeof startedFrom.job === "number" ? startedFrom.job : 0,
   };
 }
 
@@ -158,6 +189,8 @@ export type SessionListEntry = {
   continued?: number;
   /** The first line of the developer's first message (`titleOf`); absent before one is sent. */
   title?: string;
+  /** A Worker's chief, `delegate` call and job (`SessionSummary.brief`); absent for any other session. */
+  brief?: WorkerLink;
   /**
    * True when the session drafted a Handoff that no session was started from.
    * Only in the session list, which scans every record; absent elsewhere.
@@ -260,6 +293,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     ...(s.from ? { from: s.from } : {}),
     ...(s.continued ? { continued: s.continued } : {}),
     ...withTitle(s.title),
+    ...(s.brief ? { brief: s.brief } : {}),
   };
 }
 

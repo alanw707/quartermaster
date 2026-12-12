@@ -12,9 +12,11 @@ import type { UpdateState, Updates } from "./update-api.ts";
  *   GET /api/sessions/events   a server-sent event stream (`text/event-stream`), one `data:` line of JSON per event:
  *     { type: "snapshot", sessions }        first, the list as GET /api/sessions gives its `sessions` (newest first)
  *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
+ *                                           or a worker a running chief's `delegate` started (listed running, `brief` names its chief)
  *     { type: "status", id, status, busy, waitingFor?, writing? }  where a running session stands: "running" | "waiting"; `waitingFor`: a permission prompt or an extension's dialog; `busy` while a turn runs;
  *                                           `writing`: its current turn (or its last, until the next starts) changed files (a `file_changed` event, ticket 08)
  *     { type: "changed", session }          a running session switched model (ADR-0018), or got its title (its first message): its list entry, read from its record
+ *                                           or a worker its chief started ended (its `delegate` result is in; milestone ten, ticket 07)
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
  *     { type: "deleted", id }               a session deleted through this core (DELETE /api/sessions/:id): drop it from the list
  *     { type: "folders", folders }          the git facts of folders the list's sessions work in (milestone eight, ticket 08),
@@ -126,6 +128,21 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           }
         });
         const stopSessions = stop;
+        // Workers (milestone ten, ticket 07): one started is listed running; one ended is told as its record now reads.
+        const stopWorkers = sessions.watchWorkers((change) => {
+          let entry: ServedListEntry;
+          try {
+            entry = withStatus(listEntry(summariseFile(change.record)), sessions);
+          } catch (error) {
+            console.error(`qm serve: the session list stream could not tell worker ${change.id}: ${(error as Error).message ?? error}`);
+            return;
+          }
+          try {
+            send(change.type === "started" ? { type: "started", session: entry } : { type: "changed", session: entry });
+          } catch {
+            stop();
+          }
+        });
         const stopDeletions = sessions.watchDeletions((id) => {
           try {
             send({ type: "deleted", id });
@@ -135,6 +152,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         });
         stop = () => {
           stopSessions();
+          stopWorkers();
           stopDeletions();
           stopUpdates();
         };

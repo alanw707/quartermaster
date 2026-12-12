@@ -34,6 +34,7 @@ import { CannotContinue, continueSession } from "./continue.ts";
 import { CannotDelete, deleteSession } from "./delete.ts";
 import { replayCommand } from "./context/replay-command.ts";
 import { chainCostTable } from "./chain.ts";
+import { treeCostTable } from "./workers/tree-cost.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
 import { updateCommand } from "./update-cli.ts";
@@ -71,6 +72,8 @@ const USAGE = `qm, the Quartermaster command line
                                            session); empty that folder to remove records for good
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
+  qm cost <session> --tree                 each session of its Session Tree (the chief and every worker) and the
+                                           tree's totals per unit, notional apart from billed
   qm changes <session> [--turn N]          print the files a past session changed, turn by turn, with each change's diff
   qm restore <session> --turn N            undo a turn's changes to the files (or, with --file <path>, one file's),
       [--file <path>] [--yes]              reverse-applying them onto the files as they are now: the plan is printed
@@ -628,9 +631,10 @@ switch (command) {
   case "cost":
     try {
       const chain = rest.includes("--chain");
-      const [id, ...extra] = rest.filter((arg) => arg !== "--chain");
-      if (!id || extra.length > 0 || id.startsWith("-")) fail("usage: qm cost <session> [--chain]");
-      const { output, notes } = chain ? chainCostTable(id) : costTable(id);
+      const tree = rest.includes("--tree");
+      const [id, ...extra] = rest.filter((arg) => arg !== "--chain" && arg !== "--tree");
+      if (!id || extra.length > 0 || id.startsWith("-") || (chain && tree)) fail("usage: qm cost <session> [--chain | --tree]");
+      const { output, notes } = chain ? chainCostTable(id) : tree ? treeCostTable(id) : costTable(id);
       process.stdout.write(output);
       for (const note of notes) console.error(`qm: note: ${note}`);
     } catch (error) {
