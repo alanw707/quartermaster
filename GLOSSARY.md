@@ -156,11 +156,11 @@ The rule that `edit` and `write` refuse to change an existing file unless it is 
 _Avoid_: File lock, conflict check
 
 **Check**:
-A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, and on the starting state as the baseline. Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
+A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, after every turn that changed files, and on the starting state as the baseline. Its results are told to the model at the next turn in a recorded notice (`checks.tellModel`). Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
 _Avoid_: Test, hook, gate
 
 **Verdict**:
-What the record says of each **Check** on the files as they are now, a pure function of its events: `pass`, `fail-new` (failing now, not at the start), `fail-preexisting` (failing at the baseline too), `fail-known` (named in `checks.knownFailures`), `timeout`, `skipped` (not run, denied or stopped), `missing` (its command not found) or `stale` (it ran on another file state: a file the session changed, or HEAD moved, since).
+What the record says of each **Check** on the files as they are now, a pure function of its events: `pass`, `fail-new` (failing now, not at the start), `fail-preexisting` (failing at the baseline too), `fail-known` (named in `checks.knownFailures`), `timeout`, `skipped` (not run, denied or stopped), `missing` (its command not found) or `stale` (it ran on another file state: a file the session changed, or HEAD moved, since). With a parser (`format`), a failure is judged per test: new, already failing at start, or known (`check:test`).
 _Avoid_: Status, test result, score
 
 **Verified**:

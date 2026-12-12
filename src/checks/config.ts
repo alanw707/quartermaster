@@ -38,7 +38,7 @@ export type CheckSettings = {
   baseline: boolean;
   /** Send the results to the model as a recorded notice (ticket 03). Default on. */
   tellModel: boolean;
-  /** Checks the developer knows fail: a failure of one does not stop "verified" (ticket 02). */
+  /** Checks the developer knows fail (ticket 02), or tests as `check:test` (ticket 04): a failure of one does not stop "verified". */
   knownFailures: string[];
 };
 

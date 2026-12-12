@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SessionEvent } from "../record.ts";
 import type { PermissionDecision } from "../permissions.ts";
+import type { TestResult } from "./parsers.ts";
 
 /**
  * A check's result as the session record holds it (ADR-0022): the `check_run`
@@ -29,6 +30,8 @@ export type CheckRun = {
   head: string | null;
   /** Run on the session's starting state (ticket 02). */
   baseline?: true;
+  /** The tests its output names, by its `format` (ticket 04); absent for `none`, or when it named none. */
+  tests?: TestResult[];
   /** How it was allowed to run, as a shell call's permission is decided. */
   permission: Pick<PermissionDecision, "decision" | "by" | "how"> & Partial<Pick<PermissionDecision, "rules" | "saved" | "notSaved">>;
 };

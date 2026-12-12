@@ -6,4 +6,4 @@
 
 **Covers stories:** 2, 7
 
-**Status:** not started
+**Status:** done (2026-12-11): checks after a turn with `file_changed`, within the turn; `checks_reported` and the notice `by: "quartermaster"`, `notice: "checks"` at the next turn (and a continued session's first); the Exchange's quiet line; ADR-0022 updated

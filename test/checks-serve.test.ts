@@ -180,23 +180,29 @@ test("the baseline runs the required checks on the starting state before the fir
   await post(`/api/sessions/${id}/messages`, { text: "break it" });
   await events.until((e) => e.type === "turn_ended");
   const record = recordOf(id);
-  const baseline = record.filter((e) => e.type === "check_run");
-  // Only the required check, marked, before the turn's first message.
-  expect(baseline).toHaveLength(1);
-  expect(baseline[0]).toMatchObject({ name: "status", baseline: true, exitCode: 0 });
-  expect(baseline[0].seq).toBeLessThan(record.find((e) => e.type === "user_message").seq);
+  const runs = record.filter((e) => e.type === "check_run");
+  // The baseline: only the required check, marked, before the turn's first message.
+  expect(runs[0]).toMatchObject({ name: "status", baseline: true, exitCode: 0 });
+  expect(runs[0].seq).toBeLessThan(record.find((e) => e.type === "user_message").seq);
   expect(events.events.find((e) => e.type === "checks_started")).toMatchObject({ names: ["status"], baseline: true });
-  expect(verdict(record).checks.map((c) => c.outcome)).toEqual(["stale", "skipped"]);
-
-  // /verify now: the baseline has run, so every check runs as usual, and the failure is new.
-  await post(`/api/sessions/${id}/verify`, {});
-  await events.until((e) => e.type === "checks_ended" && e !== events.events.find((x) => x.type === "checks_ended"));
-  const after = recordOf(id).filter((e) => e.type === "check_run");
-  expect(after.map((r) => [r.name, r.baseline ?? false, r.exitCode])).toEqual([
+  // Made stale by the turn's edit, as the record stood before the checks after the turn (ticket 03).
+  const beforeAuto = record.slice(0, record.indexOf(runs[1]));
+  expect(verdict(beforeAuto).checks.map((c) => c.outcome)).toEqual(["stale", "skipped"]);
+  // The turn changed a file, so every check ran after it, within the turn: the failure is new.
+  expect(runs.map((r) => [r.name, r.baseline ?? false, r.exitCode])).toEqual([
     ["status", true, 0],
     ["status", false, 1],
     ["optional", false, 0],
   ]);
-  expect(after[1].fileState).not.toBe(after[0].fileState);
+  expect(runs[1].fileState).not.toBe(runs[0].fileState);
+  expect(runs[1].seq).toBeGreaterThan(record.find((e) => e.type === "tool_result").seq);
+  expect(verdict(record)).toMatchObject({ verified: false, whyNot: ["status failed (new)"] });
+
+  // /verify again: the same results on the same files.
+  const ended = events.events.filter((e) => e.type === "checks_ended").length;
+  await post(`/api/sessions/${id}/verify`, {});
+  await events.until(() => events.events.filter((e) => e.type === "checks_ended").length > ended);
+  const after = recordOf(id).filter((e) => e.type === "check_run");
+  expect(after.slice(3).map((r) => [r.name, r.exitCode])).toEqual([["status", 1], ["optional", 0]]);
   expect(verdict(recordOf(id))).toMatchObject({ verified: false, whyNot: ["status failed (new)"] });
 }, 60_000);

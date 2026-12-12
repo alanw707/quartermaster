@@ -132,3 +132,48 @@ test("the file state: HEAD and the sorted paths with their content after their l
   expect(fileStateOf(back, HEAD)).toBe(fileStateOf(other, HEAD));
   expect(fileStateOf([ev("file_changed", { path: "a", after: null }, 0)], HEAD)).not.toBe(fileStateOf([], HEAD));
 });
+
+// Ticket 04: per test, with a parser's `tests` on each run.
+const tests = (failing: string[], passing: string[] = []) => [...passing.map((name) => ({ name, passed: true })), ...failing.map((name) => ({ name, passed: false }))];
+
+test("per test: a failing test is new, already failing at start, or known; the check takes the worst", () => {
+  const r = record([check("tests")]);
+  r.run("tests", { exitCode: 1, baseline: true, tests: tests(["math > old"], ["math > adds"]) });
+  r.change("src/a.ts", "1".repeat(64));
+  r.run("tests", { exitCode: 1, tests: tests(["math > old", "math > adds"]) });
+  const found = verdict(r.events).checks[0]!;
+  expect(found.outcome).toBe("fail-new");
+  expect(found.tests).toEqual({ new: ["math > adds"], preexisting: ["math > old"], known: [] });
+
+  // Only the test already failing at start: pre-existing, never a regression.
+  r.run("tests", { exitCode: 1, tests: tests(["math > old"], ["math > adds"]) });
+  expect(verdict(r.events).checks[0]).toMatchObject({ outcome: "fail-preexisting", tests: { new: [], preexisting: ["math > old"], known: [] } });
+  expect(verdict(r.events).verified).toBe(false);
+});
+
+test("per test: knownFailures may name check:test; a check whose only failures are known is fail-known, and verified", () => {
+  const r = record([check("tests")], ["tests:math > flaky"]);
+  r.run("tests", { exitCode: 0, baseline: true, tests: tests([], ["math > flaky", "math > adds"]) });
+  r.change("src/a.ts", "2".repeat(64));
+  r.run("tests", { exitCode: 1, tests: tests(["math > flaky"], ["math > adds"]) });
+  expect(verdict(r.events)).toMatchObject({ verified: true, checks: [{ outcome: "fail-known", tests: { new: [], preexisting: [], known: ["math > flaky"] } }] });
+  // A new failure beside it is still new.
+  r.run("tests", { exitCode: 1, tests: tests(["math > flaky", "math > adds"]) });
+  expect(verdict(r.events)).toMatchObject({ verified: false, whyNot: ["tests failed (new)"], checks: [{ tests: { new: ["math > adds"], known: ["math > flaky"] } }] });
+});
+
+test("per test: a baseline that failed naming no tests leaves every failure pre-existing; a failure naming no test is judged by the check", () => {
+  const r = record([check("tests"), check("build")]);
+  r.run("tests", { exitCode: 1, baseline: true });
+  r.run("build", { exitCode: 0, baseline: true });
+  r.change("src/a.ts", "3".repeat(64));
+  r.run("tests", { exitCode: 1, tests: tests(["a", "b"]) });
+  r.run("build", { exitCode: 2, tests: [] });
+  const [testsVerdict, build] = verdict(r.events).checks;
+  expect(testsVerdict).toMatchObject({ outcome: "fail-preexisting", tests: { new: [], preexisting: ["a", "b"], known: [] } });
+  expect(build!.outcome).toBe("fail-new");
+  expect(build!.tests).toBeUndefined();
+  // A pass carries no failing tests.
+  r.run("tests", { exitCode: 0, tests: tests([], ["a", "b"]) });
+  expect(verdict(r.events).checks[0]!.tests).toBeUndefined();
+});
