@@ -16,6 +16,10 @@ _Avoid_: Transcript, history, trajectory
 What was said and done in a session, in record order, as a person reads it: the user's messages, the model's replies, tool calls and their results, permission decisions, interrupts, warnings and each turn's usage. Derived from the **Session Record**, leaving out requests and other bookkeeping.
 _Avoid_: Conversation, chat log, transcript
 
+**Worktree Session**:
+A **Session** started in a new git worktree of its folder's repository, on a branch of its own (`qm/<short id>`), kept under Quartermaster's home, so it never writes into a checkout another session is writing in. Its record names the worktree and the commit it started from; when it ends, the worktree is removed only on the user's yes, and only when nothing is left in it.
+_Avoid_: Sandbox, branch session, isolated session
+
 **Chief**:
 The session the user talks to, which may delegate jobs to **Workers** and combines their reports.
 _Avoid_: Orchestrator, main agent, parent agent
