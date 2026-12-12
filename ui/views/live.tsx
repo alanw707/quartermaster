@@ -8,6 +8,7 @@ import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
+import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
 import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from "../components/exchange.tsx";
@@ -70,6 +71,8 @@ export function Live({ session }: { session: LiveSession }) {
         </div>
         {session.running && <Composer session={session} />}
         {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
+        {/* A session started in a worktree: its removal, or what is left in it (ticket 07). */}
+        {!session.running && session.endReason !== undefined && session.start?.worktree && <WorktreeOffer id={session.id} />}
         {/* Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */}
         <div id="handoff">{ready && <HandoffPanel ready={ready} reveal />}</div>
       </div>
@@ -107,6 +110,7 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
   const s = session.session;
   const yolo = session.start?.permissionLevel === "yolo";
   const folder = s.cwd ?? "?";
+  const worktree = session.start?.worktree;
   const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : `ended (${ended})`;
   return (
     <div class="session-head">
@@ -116,6 +120,7 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
         <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
           {` · ${s.model ?? "?"} · `}
           <span class="folder">{shortFolder(folder)}</span>
+          {worktree && <span class="branch" title={`worktree of ${worktree.repo}`}>{` · ${worktree.branch}`}</span>}
           {status && ` · ${status}`}
         </span>
         {yolo && <span class="yolo-badge">yolo</span>}

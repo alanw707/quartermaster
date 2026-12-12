@@ -84,7 +84,10 @@ export function ProblemLine({ problem }: { problem: Problem }) {
 }
 
 /** What a session's `session_start` says for its header (`start` of `GET /api/sessions/:id`). */
-export type StartFactsBody = { permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[] };
+export type StartFactsBody = { permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[]; worktree?: SessionWorktree };
+
+/** The worktree a session was started in (milestone eight, ticket 07), as its `session_start` records it. */
+export type SessionWorktree = { path: string; branch: string; repo: string; startHead: string };
 
 /**
  * The header lines from a session's start: the permission level, said
@@ -96,6 +99,11 @@ export function StartFacts({ start }: { start?: StartFactsBody }) {
   const level = start.permissionLevel;
   return (
     <>
+      {start.worktree && (
+        <p class="start-facts" id="worktree">
+          {`worktree ${start.worktree.path} on branch ${start.worktree.branch}, of ${start.worktree.repo} from ${start.worktree.startHead.slice(0, 7)}`}
+        </p>
+      )}
       {level === "yolo" ? (
         <p class="start-facts yolo" id="permission-level">
           permission level yolo: every write, edit and command runs without asking.

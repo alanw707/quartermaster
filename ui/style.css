@@ -173,6 +173,9 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .continue-offer { color: var(--muted); }
 .continue-offer button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .continue-offer button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+/* An ended worktree session's worktree (ticket 07): its removal, or what is left in it. */
+.worktree-offer { color: var(--muted); margin: var(--s-2) 0; overflow-wrap: anywhere; }
+.worktree-offer p { margin: 0; }
 table { border-collapse: collapse; margin: var(--s-2) 0; }
 th, td { text-align: left; padding: var(--s-1) var(--s-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { font-weight: 600; font-size: var(--text-xs); color: var(--muted); }
@@ -670,6 +673,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .past-session > .session-head > * { max-width: none; }
 .past-session > .session-head .head-line { margin-inline: 0; }
 .past-session > .continue-offer p { margin: 0 0 var(--s-4); }
+.past-session > .worktree-offer { margin: 0 0 var(--s-4); }
 .past-session > #exchange { margin-block: var(--s-4) var(--s-6); }
 .past-session h3 { font-size: var(--text-lg); margin: var(--s-6) 0 var(--s-2); }
 .past-session .section-head { display: flex; align-items: baseline; gap: var(--s-3); margin: var(--s-6) 0 var(--s-2); }

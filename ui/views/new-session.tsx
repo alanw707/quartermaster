@@ -4,12 +4,20 @@ import { messageOf } from "../format.ts";
 import { go } from "../state/route.ts";
 import { startForm } from "../state/start-settings.ts";
 import { useSignal } from "@preact/signals";
+import { useEffect } from "preact/hooks";
 import { ProblemLine, useLoad } from "../components/common.tsx";
 import { StartFields } from "../components/start-fields.tsx";
 
 export function NewSessionView() {
   const problem = useSignal<string | undefined>(undefined);
   const form = useLoad(() => startForm(problem));
+  const cwd = form?.cwd.value;
+  // Where the session works is offered for a git folder (ticket 07): asked once typing pauses.
+  useEffect(() => {
+    if (!form || cwd === undefined) return;
+    const timer = setTimeout(() => void form.loadWorkIn(cwd), 250);
+    return () => clearTimeout(timer);
+  }, [form, cwd]);
   if (!form) return null;
   // What is still to choose before Start can start anything: said beside it, as it stays disabled.
   const missing = [
@@ -33,7 +41,7 @@ export function NewSessionView() {
           }
         }}
       >
-        <StartFields form={form} />
+        <StartFields form={form} workIn />
         <p class="start-row">
           <button type="submit" disabled={missing.length > 0} aria-describedby={missing.length > 0 ? "start-missing" : undefined}>
             Start

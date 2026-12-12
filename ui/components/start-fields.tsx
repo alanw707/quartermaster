@@ -11,7 +11,7 @@ import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { Field } from "./common.tsx";
 
-export function StartFields({ form }: { form: StartForm }) {
+export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
   return (
     <>
       <Field label="Provider">
@@ -61,6 +61,7 @@ export function StartFields({ form }: { form: StartForm }) {
         />
       </Field>
       <FolderChoices form={form} />
+      {workIn && <WorkInChoice form={form} />}
       <Field label="Permissions">
         <select
           name="permissionLevel"
@@ -160,6 +161,34 @@ function ContextChoice({ form }: { form: StartForm }) {
       value={picked === undefined ? undefined : String(picked)}
       hint="How much of the session the model holds before it needs a Handoff."
       onPick={(tokens) => (form.wantedWindow.value = Number(tokens))}
+    />
+  );
+}
+
+/**
+ * Work in: this folder / a new worktree (milestone eight, ticket 07), for a git folder only.
+ * The default is the core's: a new worktree when another running session in the checkout has
+ * already changed files. Under the row, why the default is what it is.
+ */
+function WorkInChoice({ form }: { form: StartForm }) {
+  const offer = form.workInOffer.value;
+  if (!offer?.git) return null;
+  const branch = offer.git.branch ? `on ${offer.git.branch}` : "with a detached HEAD";
+  const where = form.workIn.value === "worktree" ? `A new branch from HEAD, in a folder of its own under Quartermaster's worktrees.` : `The checkout itself, ${branch}.`;
+  return (
+    <ChoiceRow
+      label="Work in"
+      name="workIn"
+      options={[
+        { value: "folder", label: "this folder" },
+        { value: "worktree", label: "a new worktree" },
+      ]}
+      value={form.workIn.value}
+      hint={`${where} ${offer.reason}`}
+      onPick={(value) => {
+        form.touched.workIn = true;
+        form.workIn.value = value as "folder" | "worktree";
+      }}
     />
   );
 }
