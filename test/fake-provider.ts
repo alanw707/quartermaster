@@ -16,6 +16,8 @@ export type Script = {
   chunks: string[];
   /** Hold the last chunk until `release()` is called. */
   holdLast?: boolean;
+  /** Wait this long before each text piece after the first: a reply that streams at a steady rate (the performance test). */
+  chunkDelayMs?: number;
   /** Token counts to report. `null` sends a response that carries no usage figures. */
   usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
   /**
@@ -151,6 +153,7 @@ export function scriptedProvider(): ScriptedProvider {
     const chunks = async (onChunk: (text: string) => void) => {
       for (const [i, chunk] of script.chunks.entries()) {
         if (script.holdLast && i === script.chunks.length - 1) await held;
+        if (script.chunkDelayMs && i > 0) await Bun.sleep(script.chunkDelayMs);
         onChunk(chunk);
       }
       sentLast = true;

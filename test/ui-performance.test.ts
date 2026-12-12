@@ -1,0 +1,181 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider, type Script } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * Milestone six's performance budget (spec section 8). A live session whose
+ * Exchange has 2,000 entries (200 turns, each a message, thinking, 6 tool
+ * calls with their results, a reply and its usage):
+ * - opens to its last turn painted in under 1 s;
+ * - scrolls from top to bottom with no frame over 50 ms;
+ * - paints a keypress in the composer within 50 ms while a reply streams 100 deltas a second.
+ * On CI the thresholds are doubled: its machines are slower, and the local figures are the ones that count.
+ *
+ * The record is written by a fixture writer before anything is measured: one real turn is
+ * made through the fake provider, then its exchange events (not its requests, which the page
+ * never reads) are written 200 times into an ended session's record, which is then continued,
+ * so it opens in the live view; the typing test uses the template's session.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+const TURNS = 200;
+const SCALE = process.env.CI ? 2 : 1;
+const OPEN_MS = 1000 * SCALE;
+const FRAME_MS = 50 * SCALE;
+const KEY_MS = 50 * SCALE;
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served;
+let id: string;
+/** The 200-turn record's session. */
+let big: string;
+
+const post = (path: string, body: unknown = {}) =>
+  core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function idle(): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    const s = (await core.json(`/api/sessions/${id}`)).session;
+    if (s.live && !s.live.busy) return;
+    await Bun.sleep(10);
+  }
+  throw new Error("the turn did not end");
+}
+
+/**
+ * An ended session of `TURNS` turns, each the template turn's exchange events with its
+ * message and tool call ids made its own. Returns its id.
+ */
+function writeBigRecord(): string {
+  const file = box.recordFiles().find((path) => path.includes(id))!;
+  const events = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const start = events.find((event) => event.type === "session_start");
+  const from = events.findIndex((event) => event.type === "user_message");
+  const to = events.findIndex((event) => event.type === "turn_usage");
+  const turn = events.slice(from, to + 1).filter((event) => event.type !== "block" && event.type !== "request");
+  const bigId = `${id.slice(0, 16)}perf00`;
+  const out: unknown[] = [{ ...start, sessionId: bigId }];
+  for (let n = 0; n < TURNS; n++) {
+    const text = JSON.stringify(turn).replaceAll("toolu_0_", `toolu_${n}_`).replaceAll("Step 0:", `Step ${n}:`).replaceAll("Turn 0 is done", `Turn ${n} is done`).replaceAll('"turn":1,', `"turn":${n + 1},`);
+    out.push(...JSON.parse(text));
+  }
+  out.push({ type: "session_end", time: new Date().toISOString(), reason: "user_exit" });
+  const lines = out.map((event, seq) => JSON.stringify({ ...(event as object), seq }));
+  writeFileSync(join(box.home, "sessions", `${bigId}.jsonl`), lines.join("\n") + "\n");
+  return bigId;
+}
+
+/** One turn's responses: thinking and a read, five more tool calls, then the reply. */
+function turnScript(n: number): Script[] {
+  const tools: Script[] = [
+    { chunks: [], thinking: [`Planning step ${n}`], toolUse: { id: `toolu_${n}_0`, name: "read", input: { path: "a.txt" } } },
+    { chunks: [], toolUse: { id: `toolu_${n}_1`, name: "grep", input: { pattern: "alpha" } } },
+    { chunks: [], toolUse: { id: `toolu_${n}_2`, name: "ls", input: { path: "." } } },
+    { chunks: [], toolUse: { id: `toolu_${n}_3`, name: "write", input: { path: `out${n % 5}.txt`, content: `turn ${n}\nline two\n` } } },
+    { chunks: [], toolUse: { id: `toolu_${n}_4`, name: "edit", input: { path: `out${n % 5}.txt`, oldText: "line two", newText: "line 2" } } },
+    { chunks: [], toolUse: { id: `toolu_${n}_5`, name: "shell", input: { command: "Write-Output done" } } },
+  ];
+  return [...tools, { chunks: [`Turn ${n} is done. `, "Here is a short summary of what changed and why, so the reply has some length to it."] }];
+}
+
+beforeAll(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  await Bun.write(`${box.work}/a.txt`, "alpha\nbeta\n");
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  id = ((await response.json()) as { id: string }).id;
+  await idle();
+  fake.script(...turnScript(0));
+  expect((await post(`/api/sessions/${id}/messages`, { text: "Step 0: carry on with the next part." })).status).toBe(202);
+  await idle();
+  big = writeBigRecord();
+  // Continued, it runs again, and opens in the live view as any running session does.
+  const continued = await post(`/api/sessions/${big}/continue`);
+  expect(continued.status).toBeLessThan(300);
+  browser = await chromium.launch({ channel: "msedge" });
+  page = await browser.newPage();
+  await page.setViewportSize({ width: 1400, height: 900 });
+}, 600_000);
+
+afterAll(async () => {
+  fake.release();
+  await browser?.close();
+  await core?.stop();
+  await fake?.stop();
+  box?.cleanup();
+});
+
+test("a session of 2,000 entries opens to its last turn in under a second", async () => {
+  const exchange = (await core.json(`/api/sessions/${big}`)).exchange as unknown[];
+  expect(exchange.length).toBeGreaterThanOrEqual(2000);
+  await page.goto(core.open);
+  const link = page.locator(`#sidebar [data-session="${big}"]`).getByRole("link");
+  await link.waitFor();
+  await page.evaluate("window.qmOpenedAt = performance.now()");
+  await link.click();
+  // The last turn painted: its message in the page, then the next frame.
+  await page.locator(".exchange-content > .turn:last-of-type .item.user", { hasText: `Step ${TURNS - 1}:` }).waitFor();
+  const took = (await page.evaluate("new Promise((done) => requestAnimationFrame(() => done(performance.now() - window.qmOpenedAt)))")) as number;
+  console.log(`opened in ${Math.round(took)} ms`);
+  expect(took).toBeLessThan(OPEN_MS);
+}, 60_000);
+
+test("scrolling from top to bottom has no frame over 50 ms", async () => {
+  await page.locator("#live").evaluate((live: any) => void (live.scrollTop = 0));
+  // A screen (less a little) a frame, top to bottom; the longest gap between frames is the worst one.
+  const worst = (await page.evaluate(`new Promise((done) => {
+    const live = document.getElementById("live");
+    const step = live.clientHeight * 0.8;
+    let last = 0;
+    let worst = 0;
+    const frame = (now) => {
+      worst = Math.max(worst, now - last);
+      last = now;
+      if (live.scrollTop + live.clientHeight >= live.scrollHeight - 1) return done(worst);
+      live.scrollTop += step;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame((now) => {
+      last = now;
+      live.scrollTop += step;
+      requestAnimationFrame(frame);
+    });
+  })`)) as number;
+  console.log(`worst frame while scrolling: ${Math.round(worst)} ms`);
+  expect(worst).toBeLessThan(FRAME_MS);
+}, 60_000);
+
+test("a keypress in the composer paints within 50 ms while a reply streams 100 deltas a second", async () => {
+  const deltas = Array.from({ length: 400 }, (_, i) => `word${i} `);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  fake.script({ chunks: deltas, chunkDelayMs: 10 });
+  const composer = page.getByLabel("Message");
+  await composer.click();
+  await composer.fill("");
+  expect((await post(`/api/sessions/${id}/messages`, { text: "stream a long reply" })).status).toBe(202);
+  await page.locator("#live").getByText(/word50 /).waitFor();
+  // From each key's event to the frame that shows it.
+  await page.evaluate(`window.qmKeys = []; document.addEventListener("keydown", (event) => {
+    const at = event.timeStamp;
+    requestAnimationFrame(() => requestAnimationFrame((now) => window.qmKeys.push(now - at)));
+  }, { capture: true })`);
+  for (const key of "steadytyping") {
+    await page.keyboard.press(key);
+    await Bun.sleep(60);
+  }
+  const lags = (await page.evaluate("window.qmKeys")) as number[];
+  const worst = Math.max(...lags);
+  console.log(`worst keypress to paint: ${Math.round(worst)} ms over ${lags.length} keys`);
+  expect(lags.length).toBe(12);
+  expect(worst).toBeLessThan(KEY_MS);
+  expect(await composer.inputValue()).toBe("steadytyping");
+  await page.locator("#live").getByText(/word399/).waitFor();
+}, 60_000);
