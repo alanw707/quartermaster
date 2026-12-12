@@ -45,7 +45,7 @@ const failLines = (text: string) => text.split("\n").filter((line) => line.start
 test("bun-test: a failing run shows the counts and every failing test with its error, and leaves the tests' logs out", () => {
   const shown = show("bun-test-fail-noisy", ["bun-test"]);
   expect(shown.rule).toBe("bun-test");
-  expect(shown.full.length).toBe(10_592);
+  expect(shown.full.length).toBe(10_584);
   expect(shown.text.length).toBeLessThan(shown.full.length / 4);
   expect(shown.text.startsWith("Exit code: 1\n\n 48 pass\n 1 skip\n 6 fail\n 52 expect() calls\nRan 55 tests across 3 files.")).toBe(true);
   // Every failure survives, with its error.

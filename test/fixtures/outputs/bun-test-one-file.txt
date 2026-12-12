@@ -24,7 +24,7 @@ error: expect(received).toEqual(expected)
 7 |   const config = JSON.parse("{ not json");
                           ^
 SyntaxError: JSON Parse error: Expected '}'
-      at <anonymous> (C:\Users\alanw\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\strings.test.ts:7:23)
+      at <anonymous> (C:\Users\dev\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\strings.test.ts:7:23)
 (fail) reads a config [0.22ms]
 
  20 pass
