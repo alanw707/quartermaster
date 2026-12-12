@@ -6,7 +6,7 @@
  * now), or why it is skipped. Only the files that apply are written, after
  * the confirm; a conflicting file is left as it is.
  */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import {
@@ -31,6 +31,21 @@ export function ChangesPanel({ id }: { id: string }) {
   const [loads, setLoads] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [preview, setPreview] = useState<PlanView>();
+  const list = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<PlanView | undefined>(undefined);
+
+  // The preview replaces the list, so the original button no longer exists.
+  useLayoutEffect(() => {
+    const scope = returnTo.current;
+    if (preview || !scope) return;
+    returnTo.current = undefined;
+    const turn = list.current?.querySelector(`.changes-turn[data-turn="${scope.turn}"]`);
+    const target = scope.file === undefined
+      ? turn?.querySelector<HTMLButtonElement>(".changes-turn-head button")
+      : [...(turn?.querySelectorAll<HTMLElement>(".changes-file") ?? [])]
+          .find(row => row.dataset.path === scope.file)?.querySelector("button");
+    (target ?? document.getElementById("drawer-tab-changes"))?.focus();
+  }, [preview]);
 
   useEffect(() => {
     let current = true;
@@ -43,16 +58,21 @@ export function ChangesPanel({ id }: { id: string }) {
     };
   }, [id, loads]);
 
+  const planning = useRef(false);
   const plan = async (scope: { turn: number; file?: string }) => {
+    if (planning.current) return;
+    planning.current = true;
     setProblem(undefined);
     try {
       setPreview((await post(path(id, "restore/plan"), scope)) as PlanView);
     } catch (error) {
       setProblem(messageOf(error));
+    } finally {
+      planning.current = false;
     }
   };
 
-  if (problem && !preview)
+  if (problem && !view)
     return (
       <p class="error" role="alert">
         {problem}
@@ -64,7 +84,10 @@ export function ChangesPanel({ id }: { id: string }) {
       <RestorePreview
         id={id}
         plan={preview}
-        cancel={() => setPreview(undefined)}
+        cancel={() => {
+          returnTo.current = preview;
+          setPreview(undefined);
+        }}
         done={() => {
           setPreview(undefined);
           setLoads((n) => n + 1);
@@ -72,7 +95,8 @@ export function ChangesPanel({ id }: { id: string }) {
       />
     );
   return (
-    <div class="changes">
+    <div class="changes" ref={list}>
+      {problem && <p class="error" role="alert">{problem}</p>}
       {!view.git && <p class="muted changes-note">Shell changes are not tracked here (not a git repository).</p>}
       {view.restores.map((restore) => (
         <p class="muted changes-restored">{restoreLine(restore)}</p>
@@ -89,7 +113,7 @@ export function ChangesPanel({ id }: { id: string }) {
         <section class="changes-turn" data-turn={turn} aria-label={`Turn ${turn}`}>
           <div class="changes-turn-head">
             <h3>Turn {turn}</h3>
-            <button type="button" onClick={() => void plan({ turn })}>
+            <button type="button" aria-label={`Restore turn ${turn}`} onClick={() => void plan({ turn })}>
               Restore turn
             </button>
           </div>
@@ -110,7 +134,7 @@ function ChangedFileView({ file, restore }: { file: ChangedFile; restore?: () =>
         <code>{file.path}</code>
         <span class="muted">{restore ? changeWords(file) : "Review only"}</span>
         {shown && <span class="muted counts">{diffCounts(file.beforeText ?? "", file.afterText ?? "")}</span>}
-        {restore && <button type="button" onClick={restore}>Restore file</button>}
+        {restore && <button type="button" aria-label={`Restore file ${file.path}`} onClick={restore}>Restore file</button>}
       </div>
       {shown ? <LineDiff before={file.beforeText ?? ""} after={file.afterText ?? ""} numbered /> : <p class="muted">{file.note}</p>}
     </div>
@@ -120,6 +144,10 @@ function ChangedFileView({ file, restore }: { file: ChangedFile; restore?: () =>
 function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView; cancel: () => void; done: () => void }) {
   const [problem, setProblem] = useState<string>();
   const [writing, setWriting] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, []);
   const busy = openSessions.value.get(id)?.busy.value ?? false;
   const [partialFiles, setPartialFiles] = useState<string[]>([]);
   const openEditor = async (file: string) => {
@@ -132,20 +160,32 @@ function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView
   };
   const canSelect = plan.files.some(file => file.result === "conflict" && file.partial);
   const applying = partialFiles.length > 0 || plan.files.some((file) => file.result === "applied");
+  const submitting = useRef(false);
   const confirm = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    // Keep focus in the review when disabling the confirm button.
+    heading.current?.focus({ preventScroll: true });
     setWriting(true);
     setProblem(undefined);
     try {
       await post(path(id, "restore"), { planToken: plan.planToken, partialFiles });
+      if (heading.current?.parentElement?.contains(document.activeElement)) document.getElementById("drawer-tab-changes")?.focus();
       done();
     } catch (error) {
       setProblem(messageOf(error));
+      submitting.current = false;
       setWriting(false);
     }
   };
   return (
-    <section class="restore-preview" aria-label="Restore preview">
-      <h3>Restore {restoreScope(plan)}</h3>
+    <section class="restore-preview" aria-label="Restore preview" onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!submitting.current) cancel();
+    }}>
+      <h3 ref={heading} tabIndex={-1}>Restore {restoreScope(plan)}</h3>
       <p class="muted">Nothing is written until you confirm. Conflicting lines stay untouched.{canSelect && " Select matching changes to include them."}</p>
       {plan.files.map((file) => (
         <PlannedFileView key={file.path} file={file} writing={writing}

@@ -59,7 +59,14 @@ function Tab({ session, selected }: { session: LiveSession; selected: boolean })
   const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : session.busy.value ? "busy" : "idle";
   return (
     <span class={`tab${selected ? " current" : ""}`} data-session={session.id} data-state={dot}>
-      <button type="button" role="tab" aria-selected={selected} title={`${session.id}\n${s.cwd ?? "?"}`} onClick={() => go({ view: "live", id: session.id })}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        aria-label={`${s.model ?? "Session"}, ${state}, ${entry?.title || session.id}`}
+        title={`${session.id}\n${s.cwd ?? "?"}`}
+        onClick={() => go({ view: "live", id: session.id })}
+      >
         <span class="model">{s.model ?? "?"}</span> <span class="status">{state}</span>
       </button>
       <button type="button" class="close" aria-label={`Close tab ${session.id}`} title="Close this tab (the session keeps running)" onClick={() => closeTab(session.id)}>

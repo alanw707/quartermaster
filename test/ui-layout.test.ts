@@ -151,6 +151,9 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
   await live.getByText("turn 1 cost: $0.000450 (anthropic, USD)").waitFor({ state: "attached" });
   expect(await live.textContent()).toContain("go alpha");
 
+  expect(await tab(a).getAttribute("aria-label")).toContain("claude-sonnet-4-5, idle, ");
+  expect(await tab(a).getAttribute("aria-label")).not.toBe(await tab(b).getAttribute("aria-label"));
+
   // Each tab's stream was opened once; switching opened nothing.
   expect(asked.filter((x) => x === `GET /api/sessions/${a}/events`)).toHaveLength(1);
   expect(asked.filter((x) => x === `GET /api/sessions/${b}/events`)).toHaveLength(1);

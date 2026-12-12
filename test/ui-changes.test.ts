@@ -93,6 +93,14 @@ test("the tab lists the turn's files with their hunks; Restore file previews the
   await a.getByRole("button", { name: "Restore file" }).click();
   const preview = drawer.getByRole("region", { name: "Restore preview" });
   await preview.locator("h3", { hasText: "Restore a.txt in turn 1" }).waitFor();
+  expect(await preview.locator("h3").evaluate(el => el.matches(":focus"))).toBe(true);
+  await page.keyboard.press("Escape");
+  const origin = a.getByRole("button", { name: "Restore file a.txt" });
+  await origin.waitFor({ timeout: 3000 });
+  expect(await origin.evaluate(el => el.matches(":focus"))).toBe(true);
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toContain("line three\n");
+  await page.keyboard.press("Enter");
+  await preview.waitFor();
   const planned = preview.locator(".changes-file[data-path='a.txt']");
   expect(await planned.getAttribute("data-result")).toBe("applied");
   expect(await planned.locator("tr.del .code").textContent()).toBe("line three");
@@ -102,6 +110,7 @@ test("the tab lists the turn's files with their hunks; Restore file previews the
 
   await preview.getByRole("button", { name: "Restore 1 file" }).click();
   await drawer.getByText("Restored a.txt in turn 1: 1 file").waitFor();
+  expect(await drawer.getByRole("tab", { name: "Changes" }).evaluate(el => el.matches(":focus"))).toBe(true);
   expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(numbered(20));
   expect(existsSync(join(box.work, "new.txt"))).toBe(true);
   // The list is back, refreshed.
@@ -124,7 +133,9 @@ test("a conflict is shown with what the change did and the file now, and the fil
 
   // Cancel writes nothing.
   await preview.getByRole("button", { name: "Cancel" }).click();
-  await drawer.getByRole("button", { name: "Restore turn" }).waitFor();
+  const turnButton = drawer.getByRole("button", { name: "Restore turn 1" });
+  await turnButton.waitFor({ timeout: 3000 });
+  expect(await turnButton.evaluate(el => el.matches(":focus"))).toBe(true);
   expect(existsSync(join(box.work, "new.txt"))).toBe(true);
 
   await drawer.getByRole("button", { name: "Restore turn" }).click();
@@ -132,6 +143,35 @@ test("a conflict is shown with what the change did and the file now, and the fil
   await drawer.getByText("Restored turn 1: 1 file, 1 left in conflict").waitFor();
   expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(developers);
   expect(existsSync(join(box.work, "new.txt"))).toBe(false);
+}, 60_000);
+
+test("a failed preview leaves the list available, and repeated clicks request one plan and one restore", async () => {
+  const drawer = await changesTab();
+  let plans = 0;
+  let restores = 0;
+  await page.route("**/restore/plan", route => {
+    plans++;
+    return plans === 1 ? route.fulfill({ status: 503, json: { error: "Preview unavailable" } }) : route.continue();
+  });
+  await page.route("**/restore", route => {
+    restores++;
+    return route.continue();
+  });
+  const action = drawer.getByRole("button", { name: "Restore turn 1" });
+  await action.click();
+  await drawer.getByRole("alert").filter({ hasText: "Preview unavailable" }).waitFor();
+  expect(await action.isEnabled()).toBe(true);
+  expect(existsSync(join(box.work, "new.txt"))).toBe(true);
+  await action.evaluate(button => { button.click(); button.click(); });
+  const confirm = drawer.getByRole("button", { name: "Restore 2 files" });
+  await confirm.waitFor();
+  expect(await drawer.getByRole("alert").count()).toBe(0);
+  await confirm.evaluate(button => { button.click(); button.click(); });
+  await drawer.getByText("Restored turn 1: 2 files").waitFor();
+  expect(plans).toBe(2);
+  expect(restores).toBe(1);
+  expect(existsSync(join(box.work, "new.txt"))).toBe(false);
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(numbered(20));
 }, 60_000);
 
 test("a session that changed no files says so", async () => {

@@ -57,6 +57,7 @@ export function FilePath({ path, exists = true }: { path: string; exists?: boole
         <button
           type="button"
           class="small"
+          aria-label={`Open ${path}`}
           onClick={() => post("/api/files/open", { path, ...(cwd ? { cwd } : {}) }).then(() => setSaid("opened"), (e) => setSaid(messageOf(e)))}
         >
           Open
@@ -65,11 +66,12 @@ export function FilePath({ path, exists = true }: { path: string; exists?: boole
       <button
         type="button"
         class="small"
+        aria-label={`Copy path for ${path}`}
         onClick={() => navigator.clipboard.writeText(path).then(() => setSaid("path copied"), (e) => setSaid(messageOf(e)))}
       >
         Copy path
       </button>
-      {said && <span class="muted"> {said}</span>}
+      {said && <span class="muted" role="status"> {said}</span>}
     </span>
   );
 }

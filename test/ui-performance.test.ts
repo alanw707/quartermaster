@@ -176,6 +176,34 @@ test("older turns mount work on demand and retain the open diff when folded agai
   await summary.press("Space");
 }, 30_000);
 
+test("a quick expansion of a just-mounted card survives its first paint and follows the next Ctrl+O", async () => {
+  // Activate the nested control at its first opportunity, before a passive effect
+  // could overwrite the reader's input with the initial collapsed state.
+  const observed = await page.evaluate(`(async () => {
+    const turns = [...document.querySelectorAll("#live .turn")].slice(1, 9);
+    const controls = turns.map(turn => turn.querySelector("details.worked"));
+    await Promise.all(controls.map(details => new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        const summary = details.querySelector('.card[data-tool="edit"] > details > summary');
+        if (!summary) return;
+        observer.disconnect();
+        summary.click();
+        resolve();
+      });
+      observer.observe(details, { childList: true, subtree: true });
+      details.querySelector("summary").click();
+    })));
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    return controls.map(d => Boolean(d.querySelector('.card[data-tool="edit"] > details[open] table.diff')));
+  })()`);
+  expect(observed).toEqual(Array(8).fill(true));
+  await page.keyboard.press("Control+o");
+  const edit = page.locator("#live .turn").nth(1).locator('.card[data-tool="edit"]');
+  await edit.locator("table.diff").waitFor({ state: "attached" });
+  await page.keyboard.press("Control+o");
+  await edit.locator("table.diff").waitFor({ state: "detached" });
+}, 30_000);
+
 test("a keypress in the composer paints within 50 ms while a reply streams 100 deltas a second", async () => {
   const deltas = Array.from({ length: 400 }, (_, i) => `word${i} `);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();

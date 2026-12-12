@@ -211,6 +211,12 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   await openSettings("General", { QM_APP_PID: String(process.pid), QM_WINDOW_GRAPHICS: "smooth" });
   await row("tools.ls").locator(".source.project").waitFor();
   const search = page.getByRole("searchbox", { name: "Search settings" });
+  const paths = await page.locator(".file-path").all();
+  expect(paths.length).toBeGreaterThanOrEqual(2);
+  for (const file of paths) {
+    const path = await file.locator("code").textContent();
+    expect(await file.getByRole("button", { name: "Copy path" }).getAttribute("aria-label")).toBe(`Copy path for ${path}`);
+  }
   const graphics = row("desktop.graphics");
   const select = graphics.getByLabel("Value for desktop.graphics");
   expect(await select.inputValue()).toBe('"smooth"');

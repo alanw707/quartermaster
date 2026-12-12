@@ -60,9 +60,11 @@ export function useDetailsKey(): void {
  */
 export function useOpen(): [boolean, (event: Event) => void] {
   const { shown, seq } = details.value;
-  const [open, setOpen] = useState(shown);
-  useEffect(() => setOpen(details.peek().shown), [seq]);
-  return [open, (event) => setOpen((event.currentTarget as HTMLDetailsElement).open)];
+  // A passive mount effect can run after the first toggle and close a new
+  // card again. Keep the reader's choice until a newer global command.
+  const [choice, setChoice] = useState<{ seq: number; open: boolean }>();
+  const open = choice?.seq === seq ? choice.open : shown;
+  return [open, (event) => setChoice({ seq, open: (event.currentTarget as HTMLDetailsElement).open })];
 }
 
 /** The diff a write or an edit makes, for its card and its permission prompt. */
