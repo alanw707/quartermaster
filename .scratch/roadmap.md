@@ -130,7 +130,15 @@ Added 2026-12-11 from the research into other harnesses (`.scratch/calm-exchange
 5. **Old tool outputs are masked** once the context fills, newest kept (Gemini). Needs an ADR: what is sent stops being everything recorded, though it is still rebuilt from the record by a fixed rule (ADR-0003).
 6. **The Inspector says why the prompt cache missed**, naming the likely cause of each miss (Claude Code).
 
-Each is measured by the tokens it saves on a recorded session replayed before and after.
+**Keep tool execution separate from context selection.** The six items above should leave room for a later Context Engine without requiring one now:
+
+- Tools execute once and report the result, call ID and status. Keep the full output available to the developer. Put saving and retrieving large outputs behind a small file-backed interface so another store can replace it later.
+- Use two independent steps: choose what the model sees from a new result (preview, slice or outline), then decide which older results to mask when assembling a request. Keep these rules deterministic, provider-independent and individually testable. Neither step changes permissions, reruns a tool or edits the original record.
+- Record which rule ran, why, and the exact content sent or an immutable reference sufficient for replay. Preserve tool-call/result pairs and leave the cached prefix unchanged unless a rule needs to change it. The Inspector reads these decisions rather than repeating them.
+
+**Acceptance test:** replay the same recorded session with each rule enabled and disabled. Measure the token difference, verify the original output is unchanged and rebuild each sent request byte for byte without executing tools or contacting a provider. A new preview rule should require no changes to the shell runner, storage or provider adapters.
+
+SQLite, semantic ranking, Jev and model-generated summaries are outside milestone seven.
 
 ## Milestone 7B: Token efficiency across a whole task
 
