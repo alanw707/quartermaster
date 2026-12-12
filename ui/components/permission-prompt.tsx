@@ -1,6 +1,6 @@
 /**
  * A permission prompt in a live session (ticket 09): for `write` and `edit`
- * the change as a line diff rather than the whole old and new text; for any
+ * the change as a line diff, for a rename the recorded patch per file, for any
  * other call the whole of what will be run, as the command line shows it.
  *
  * "Always allow" (ticket 04) allows the call and saves a rule in the project.
@@ -16,6 +16,7 @@
  * of steering (composer.tsx, `focusWaitingPrompt`).
  */
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { renamePreview } from "../state/changes.ts";
 import { ChangeDiff, type PreviousContent } from "./tool-card.tsx";
 
 export type Prompt = {
@@ -54,6 +55,7 @@ type Answering = (answer: Answer, prefix?: string) => Promise<string | undefined
 
 export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; waiting: boolean; answer: Answering }) {
   const asDiff = (prompt.name === "write" || prompt.name === "edit") && prompt.arguments !== undefined;
+  const rename = prompt.name === "rename" ? renamePreview(prompt.description) : undefined;
   const [heading = ""] = prompt.description.split("\n", 1);
   return (
     <div class={`item meta prompt${prompt.worker ? " from-worker" : ""}`} data-tool={prompt.name} {...(prompt.worker ? { "data-worker": prompt.worker.id } : {})}>
@@ -64,6 +66,27 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
         <>
           <pre>{heading}</pre>
           <ChangeDiff name={prompt.name} args={prompt.arguments} previous={prompt.previous} />
+        </>
+      ) : rename ? (
+        <>
+          <pre class="rename-heading">{heading}</pre>
+          <div class="rename-review" role="region" aria-label="Proposed rename changes" tabIndex={0}>
+            {rename.map(file => (
+              <table class="diff">
+                <caption>{file.path}</caption>
+                <tbody>
+                  {file.lines.map(line => (
+                    <tr class={line.kind === "note" ? "fold" : line.kind}>
+                      <td class="ln">{line.old ?? ""}</td>
+                      <td class="ln">{line.next ?? ""}</td>
+                      <td class="mark">{line.kind === "del" ? "-" : line.kind === "add" ? "+" : ""}</td>
+                      <td class="code">{line.text}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ))}
+          </div>
         </>
       ) : (
         <pre>{prompt.description}</pre>

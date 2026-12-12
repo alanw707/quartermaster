@@ -433,6 +433,16 @@ table.diff td.mark { user-select: none; width: 1ch; }
 table.diff td.code { width: 100%; }
 table.diff tr.add { background: var(--add-bg); }
 table.diff tr.del { background: var(--del-bg); }
+.item.prompt[data-tool="rename"] > .rename-heading { font-family: inherit; font-weight: 600; margin: 0 0 var(--s-2); }
+.rename-review { max-height: min(46vh, 32rem); overflow: auto; border-radius: var(--radius); border: 1px solid var(--line); background: var(--bg-input); }
+.rename-review table.diff { display: table; max-width: none; max-height: none; margin: 0; border-radius: 0; }
+.rename-review caption { text-align: left; font-weight: 600; padding: var(--s-1) var(--s-2); overflow-wrap: anywhere; background: var(--surface); }
+.rename-review table.diff td { padding-inline: var(--s-1); overflow-wrap: anywhere; }
+.rename-review table.diff td.ln { white-space: nowrap; }
+@container workspace (max-width: 32rem) {
+  .rename-review { max-height: min(26vh, 16rem); }
+  .item.prompt[data-tool="rename"]:has(.answer) { padding: var(--s-2); }
+}
 table.diff tr.fold td { color: var(--muted); font-style: italic; }
 
 .item.continued { display: flex; align-items: center; gap: var(--s-3); color: var(--muted); font-size: var(--text-xs); margin: var(--s-2) 0; }

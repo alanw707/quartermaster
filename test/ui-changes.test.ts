@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { confirmLabel, hunkRows, plannedWords, restoreLine, type PlannedFile } from "../ui/state/changes.ts";
+import { confirmLabel, hunkRows, renamePreview, plannedWords, restoreLine, type PlannedFile } from "../ui/state/changes.ts";
 
 /**
  * The drawer's Changes tab (milestone eight, ticket 06), driven in the
@@ -293,3 +293,23 @@ test("after reopening a shell session, Restore keeps earlier ignored files and r
   expect(read(".gitignore")).toBe("*.log\n");
   expect(existsSync(join(box.work, "new.txt"))).toBe(false);
 }, 60_000);
+
+test("a rename preview groups all files, including header-like code and a missing final newline", () => {
+  const description = [
+    "Permission needed to rename first to last: 3 changes in 2 files:",
+    "  | --- one file.ts", "  | +++ one file.ts", "  | @@ -1,1 +1,1 @@",
+    "  | --- first", "  | +++ last", "  | @@ -20,1 +20,1 @@",
+    "  | -first", "  | +last", "  | \\ No newline at end of file",
+    "  | --- two.ts", "  | +++ two.ts", "  | @@ -2,2 +2,2 @@", "  |  // keep this", "  | -first", "  | +last",
+  ].join("\n");
+  const files = renamePreview(description)!;
+  expect(files.map(file => file.path)).toEqual(["one file.ts", "two.ts"]);
+  expect(files[0]!.lines).toEqual([
+    { kind: "del", old: 1, text: "-- first" }, { kind: "add", next: 1, text: "++ last" },
+    { kind: "del", old: 20, text: "first" }, { kind: "add", next: 20, text: "last" },
+    { kind: "note", text: "\\ No newline at end of file" },
+  ]);
+  expect(files[1]!.lines[0]).toEqual({ kind: "same", old: 2, next: 2, text: "// keep this" });
+  for (const bad of [description.replace("2 files", "3 files"), description.replace("+++ two.ts", "+++ other.ts"),
+    description.slice(0, description.lastIndexOf("\n")), description + "\nextra"]) expect(renamePreview(bad)).toBeUndefined();
+});

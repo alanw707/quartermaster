@@ -51,9 +51,18 @@ afterEach(async () => {
   try {
     checkRecords(recordFiles());
   } finally {
-    // The language server may still hold the folder for a moment after it is told to stop.
-    await Bun.sleep(200);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // Session.end initiates LSP shutdown. Yield between attempts so the
+    // child can answer shutdown and release its working directory on Windows.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (attempt >= 40 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+        await Bun.sleep(100);
+      }
+    }
   }
 });
 
