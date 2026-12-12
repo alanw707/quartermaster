@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setCredential } from "../src/credentials.ts";
 import type { RunnerEvent } from "../src/events.ts";
 import { connect } from "../src/gateway.ts";
@@ -13,7 +13,7 @@ import { sha256 } from "../src/checkpoints/store.ts";
 import type { PermissionLevel } from "../src/permissions.ts";
 import { LspAdapter } from "../src/code/adapter.ts";
 import { CodeTools, diagnosticsText, FALLBACK, NO_LANGUAGE } from "../src/code/tools.ts";
-import { findTypeScriptServer } from "../src/code/typescript.ts";
+import { findTypeScriptServer, typescriptAdapter } from "../src/code/typescript.ts";
 import { previewPrompts } from "../src/prompt-preview.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { checkRecords } from "./harness.ts";
@@ -324,3 +324,91 @@ test("a file changed while the rename was asked about stops it whole; a file rea
   expect(resultText(recorded, "e2")).toMatchObject({ isError: true, text: expect.stringContaining("src/totals.ts changed since you last read it") });
   expect(recorded.filter((e) => e.type === "file_changed").map((e) => [e.toolCallId, e.by])).toEqual([["n2", "rename"], ["e1", "edit"]]);
 }, 60_000);
+
+test("references and rename follow immediate external moves, additions and removals without a tool notification", async () => {
+  typescriptFolder();
+  const ts = typescriptAdapter(work)!;
+  const file = (name: string) => join(work, "src", name);
+  const caller = file("totals.ts");
+  const late = file("late.ts");
+  const comment = "// Keep this developer comment.\n";
+  const previous = readFileSync(caller, "utf8");
+  const references = async () => (await ts.references(file("shapes.ts"), 5, 17))
+    .filter(r => r.file === caller || r.file === late).map(r => basename(r.file) + ":" + r.start.line).sort();
+  try {
+    expect(await references()).toEqual(["totals.ts:1", "totals.ts:4"]);
+    writeFileSync(caller, comment + previous);
+    writeFileSync(late, previous);
+    expect(await references()).toEqual(["late.ts:1", "late.ts:4", "totals.ts:2", "totals.ts:5"]);
+    rmSync(late);
+    expect(await references()).toEqual(["totals.ts:2", "totals.ts:5"]);
+    writeFileSync(caller, comment + comment + previous);
+    const tools = new CodeTools({ cwd: work, adapter: ts });
+    const rename = tools.tools().find(tool => tool.name === "rename")!;
+    await rename.execute("rename1", { path: "src/shapes.ts", symbol: "areaOf", newName: "squareArea" });
+    expect(readFileSync(caller, "utf8")).toBe(comment + comment + previous.replaceAll("areaOf", "squareArea"));
+  } finally {
+    await ts.stop();
+  }
+}, 30_000);
+
+test("a new caller during permission invalidates the entire rename preview", async () => {
+  typescriptFolder();
+  const ts = typescriptAdapter(work)!;
+  const tools = new CodeTools({ cwd: work, adapter: ts });
+  const args = { path: "src/shapes.ts", symbol: "areaOf", newName: "squareArea" };
+  const before = readFileSync(join(work, args.path), "utf8");
+  try {
+    expect(await tools.planRename("preview", args)).toHaveProperty("files");
+    writeFileSync(join(work, "src", "another.ts"), 'import { areaOf } from "./shapes";\nexport const x = areaOf({ side: 1 });\n');
+    const rename = tools.tools().find(tool => tool.name === "rename")!;
+    await expect(rename.execute("preview", args)).rejects.toThrow("call rename again");
+    expect(readFileSync(join(work, args.path), "utf8")).toBe(before);
+  } finally {
+    await ts.stop();
+  }
+}, 30_000);
+
+test("an external write while the server answers a rename invalidates the result before the prompt", async () => {
+  typescriptFolder();
+  const ts = typescriptAdapter(work)!;
+  try {
+    const client = await ts.client();
+    const request = client.request.bind(client);
+    const caller = join(work, "src", "totals.ts");
+    const source = readFileSync(caller, "utf8");
+    client.request = async <T>(method: string, params: unknown, timeout?: number) => {
+      const result = await request<T>(method, params, timeout);
+      if (method === "textDocument/rename") writeFileSync(caller, "// Saved while waiting.\n" + source);
+      return result;
+    };
+    const tools = new CodeTools({ cwd: work, adapter: ts });
+    const plan = await tools.planRename("stale", { path: "src/shapes.ts", symbol: "areaOf", newName: "squareArea" });
+    expect(plan).toHaveProperty("error");
+    expect("error" in plan && plan.error.message).toContain("changed during the rename");
+    expect(readFileSync(caller, "utf8")).toBe("// Saved while waiting.\n" + source);
+  } finally {
+    await ts.stop();
+  }
+}, 30_000);
+
+test("a nested checkout and tagged cache changing do not cancel the outer project's rename", async () => {
+  typescriptFolder();
+  const dirs = ["second", "cache"].map(name => join(work, name));
+  for (const dir of dirs) mkdirSync(dir);
+  writeFileSync(join(work, "second", ".git"), "gitdir: elsewhere\n");
+  writeFileSync(join(work, "cache", "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+  const ts = typescriptAdapter(work)!;
+  const tools = new CodeTools({ cwd: work, adapter: ts });
+  const args = { path: "src/shapes.ts", symbol: "areaOf", newName: "squareArea" };
+  try {
+    expect(await tools.planRename("outer", args)).toHaveProperty("files");
+    for (const dir of dirs) writeFileSync(join(dir, "other.ts"), "export const other = 3;\n");
+    const rename = tools.tools().find(tool => tool.name === "rename")!;
+    await rename.execute("outer", args);
+    expect(readFileSync(join(work, args.path), "utf8")).toContain("function squareArea");
+    for (const dir of dirs) expect(readFileSync(join(dir, "other.ts"), "utf8")).toBe("export const other = 3;\n");
+  } finally {
+    await ts.stop();
+  }
+}, 30_000);

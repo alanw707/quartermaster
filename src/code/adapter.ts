@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { LspClient, LspError, pathToUri, uriToPath, type LspStartOptions } from "./lsp.ts";
 
 /**
@@ -18,7 +19,7 @@ import { LspClient, LspError, pathToUri, uriToPath, type LspStartOptions } from 
 export type CodePosition = { line: number; column: number };
 
 /** A span of a file. `file` is absolute; `end` is just past the span. */
-export type CodeLocation = { file: string; start: CodePosition; end: CodePosition };
+export type CodeLocation = { file: string; start: CodePosition; end: CodePosition; lineText?: string };
 
 export type CodeDiagnostic = CodeLocation & {
   severity: "error" | "warning" | "information" | "hint";
@@ -33,7 +34,7 @@ export type CodeDiagnostic = CodeLocation & {
 export type TextEdit = { start: CodePosition; end: CodePosition; newText: string };
 
 /** The edits a change makes to one file, in file order. */
-export type FileEdits = { file: string; edits: TextEdit[] };
+export type FileEdits = { file: string; edits: TextEdit[]; sourceVersion?: number; sourceText?: string };
 
 export interface LanguageAdapter {
   /** The language's name, as "TypeScript". */
@@ -56,6 +57,8 @@ export interface LanguageAdapter {
    * again before every request anyway. Nothing when no server is running.
    */
   filesChanged(changes: FileChange[]): void;
+  /** A revision shared by the project, including callers outside the proposed edit list. */
+  sourceVersion?(): Promise<number>;
   /** Stops the server, if one was started. Any later call fails. */
   stop(): Promise<void>;
 }
@@ -96,31 +99,57 @@ export function toLspPosition(text: string, position: CodePosition): { line: num
 
 /** LSP's position as the model's. */
 export function fromLspPosition(text: string, position: { line: number; character: number }): CodePosition {
-  const content = linesOf(text)[position.line] ?? "";
+  return positionIn(linesOf(text), position);
+}
+
+function positionIn(lines: string[], position: { line: number; character: number }): CodePosition {
+  const content = lines[position.line] ?? "";
   return { line: position.line + 1, column: [...content.slice(0, position.character)].length + 1 };
 }
 
-/** The offset in `text` (UTF-16, as a JS string indexes it) of a model position. */
-function offsetOf(text: string, position: CodePosition): number {
-  const lsp = toLspPosition(text, position);
-  let offset = 0;
-  const pattern = /\r\n|\r|\n/g;
-  for (let line = 0; line < lsp.line; line++) {
-    const match = pattern.exec(text);
-    if (!match) return text.length;
-    offset = match.index + match[0].length;
+/** Lookup positions may be clamped for display. A replacement must point
+ * to an actual UTF-16 boundary in the text that will be edited. */
+function editPosition(lines: string[], position: { line: number; character: number }): CodePosition {
+  const line = lines[position.line];
+  const index = position.character;
+  if (line === undefined || !Number.isInteger(index) || index < 0 || index > line.length ||
+      (index > 0 && /[\uD800-\uDBFF]/.test(line[index - 1]!) && /[\uDC00-\uDFFF]/.test(line[index] ?? ""))) {
+    throw new CodeIntelligenceError("The language server returned a stale rename position. Read the source and call rename again.", "refused");
   }
-  return offset + lsp.character;
+  return positionIn(lines, position);
 }
 
-/** A file's text with edits applied; the edits are one file's, not overlapping, in any order. */
+/** Convert all edit positions with one line index, preserving the original
+ * delimiters. Unlike a lookup, a write must never clamp a stale range. */
 export function applyEdits(text: string, edits: TextEdit[]): string {
+  const lines = linesOf(text);
+  const starts = [0];
+  for (const match of text.matchAll(/\r\n|\r|\n/g)) starts.push(match.index + match[0].length);
+  const offset = (at: CodePosition) => {
+    const line = lines[at.line - 1];
+    if (line === undefined || at.column < 1) throw new Error("Rename position outside the file.");
+    let column = 1;
+    let index = starts[at.line - 1]!;
+    for (const point of line) {
+      if (column === at.column) break;
+      index += point.length;
+      column++;
+    }
+    if (column !== at.column) throw new Error("Rename position outside the line.");
+    return index;
+  };
   const spans = edits
-    .map((edit) => ({ from: offsetOf(text, edit.start), to: offsetOf(text, edit.end), newText: edit.newText }))
-    .sort((a, b) => b.from - a.from);
-  let out = text;
-  for (const span of spans) out = out.slice(0, span.from) + span.newText + out.slice(span.to);
-  return out;
+    .map(edit => ({ from: offset(edit.start), to: offset(edit.end), newText: edit.newText }))
+    .sort((a, b) => a.from - b.from);
+  const result: string[] = [];
+  let start = 0;
+  for (const span of spans) {
+    if (span.from < start || span.to < span.from) throw new Error("Invalid or overlapping rename edits.");
+    result.push(text.slice(start, span.from), span.newText);
+    start = span.to;
+  }
+  result.push(text.slice(start));
+  return result.join("");
 }
 
 // --- The adapter over a language server ------------------------------------
@@ -153,6 +182,7 @@ export type LspLanguage = {
   server(): Promise<LspStartOptions | { unavailable: string }>;
   /** The project's own source files, for diagnostics with no file named. */
   projectFiles(): Promise<string[]>;
+  sourceVersions?(): Promise<Map<string, string>>;
 };
 
 /** A path's true spelling: TypeScript 7 sends some paths in lower case on Windows. */
@@ -179,6 +209,10 @@ export class LspAdapter implements LanguageAdapter {
   /** The last server started, once its start has finished. */
   private live: LspClient | null = null;
   private starts = 0;
+  private sources?: Map<string, string>;
+  private spelling = new Map<string, string>();
+  private revision = 0;
+  private syncing = Promise.resolve();
   private ended = false;
   private lastStartError: CodeIntelligenceError | null = null;
   /** Diagnostics a server pushed, by path key, with the client's send clock when they came; for servers that do not answer pulls. */
@@ -233,7 +267,38 @@ export class LspAdapter implements LanguageAdapter {
     }
   }
 
-/**
+  /** Sync changes before a query and again when a preview is accepted. */
+  async sourceVersion(): Promise<number> {
+    if (!this.lang.sourceVersions) return this.revision;
+    // Two callers must never install snapshots in the opposite order.
+    const next = this.syncing.then(async () => {
+      const current = await this.lang.sourceVersions!();
+      const previous = this.sources;
+      if (previous) {
+        const changes: FileChange[] = [];
+        for (const [file, stamp] of current) {
+          if (previous.get(file) !== stamp) changes.push({ file, change: previous.has(file) ? "changed" : "created" });
+        }
+        for (const file of previous.keys()) {
+          if (!current.has(file)) changes.push({ file, change: "deleted" });
+        }
+        if (changes.length === 0) return this.revision;
+        this.filesChanged(changes);
+        this.revision++;
+      }
+      this.spelling = new Map([...current.keys()].map(file => [pathKey(file), file]));
+      this.sources = current;
+      return this.revision;
+    });
+    this.syncing = next.then(() => {}, () => {});
+    try {
+      return await next;
+    } catch (error) {
+      throw new CodeIntelligenceError("Could not check the project's current source files. " + (error as Error).message, "refused");
+    }
+  }
+
+  /**
    * Runs one request against the file's current text on disk, turning the
    * client's errors into the adapter's. Every open file is synced first
    * (`syncAll`, unless the caller just did), and the file is opened
@@ -248,7 +313,10 @@ export class LspAdapter implements LanguageAdapter {
     if (!existsSync(absolute)) throw new CodeIntelligenceError(`No such file: ${absolute}`, "refused");
     const client = await this.client();
     try {
-      if (syncAll) client.syncOpenFiles();
+      if (syncAll) {
+        await this.sourceVersion();
+        client.syncOpenFiles();
+      }
       const uri = open ? client.syncFile(absolute).uri : pathToUri(absolute);
       return await run(client, uri, readFileSync(absolute, "utf8"));
     } catch (error) {
@@ -273,39 +341,58 @@ export class LspAdapter implements LanguageAdapter {
     }
   }
 
-  /** LSP locations as the model's, each converted with its own file's text. */
-  private locations(found: LspLocation[]): CodeLocation[] {
-    const texts = new Map<string, string>();
-    return found.map((location) => {
-      const file = truePath(uriToPath(location.uri));
-      let text = texts.get(file);
-      if (text === undefined) {
-        text = existsSync(file) ? readFileSync(file, "utf8") : "";
-        texts.set(file, text);
-      }
-      return { file, start: fromLspPosition(text, location.range.start), end: fromLspPosition(text, location.range.end) };
+  /** Read each file once per answer, in bounded batches off the event loop.
+   * The disk inventory already has the spelling of local paths on Windows. */
+  private async documents(uris: string[]) {
+    const files = new Map<string, { file: string; text: string; lines: string[] }>();
+    for (let i = 0; i < uris.length; i += 32) {
+      await Promise.all(uris.slice(i, i + 32).map(async uri => {
+        const raw = uriToPath(uri);
+        const file = this.spelling.get(pathKey(raw)) ?? truePath(raw);
+        const text = await readFile(file, "utf8");
+        files.set(uri, { file, text, lines: linesOf(text) });
+      }));
+    }
+    return files;
+  }
+
+  private async locations(found: LspLocation[], revision: number): Promise<CodeLocation[]> {
+    const docs = await this.documents([...new Set(found.map(l => l.uri))]);
+    if (revision !== await this.sourceVersion()) {
+      throw new CodeIntelligenceError("Source files changed during lookup. Run the lookup again.", "refused");
+    }
+    return found.map(({ uri, range }) => {
+      const { file, lines } = docs.get(uri)!;
+      return {
+        file,
+        start: positionIn(lines, range.start),
+        end: positionIn(lines, range.end),
+        lineText: lines[range.start.line] ?? "",
+      };
     });
   }
 
   async definition(file: string, line: number, column: number): Promise<CodeLocation[]> {
     return this.withFile(file, async (client, uri, text) => {
+      const revision = this.revision;
       const result = await client.request<LspLocation | (LspLocation | LspLocationLink)[] | null>("textDocument/definition", {
         textDocument: { uri },
         position: toLspPosition(text, { line, column }),
       });
       const list = result === null ? [] : Array.isArray(result) ? result : [result];
-      return this.locations(list.map((item) => ("targetUri" in item ? { uri: item.targetUri, range: item.targetSelectionRange } : item)));
+      return this.locations(list.map((item) => ("targetUri" in item ? { uri: item.targetUri, range: item.targetSelectionRange } : item)), revision);
     });
   }
 
   async references(file: string, line: number, column: number, options: { includeDeclaration?: boolean } = {}): Promise<CodeLocation[]> {
     return this.withFile(file, async (client, uri, text) => {
+      const revision = this.revision;
       const result = await client.request<LspLocation[] | null>("textDocument/references", {
         textDocument: { uri },
         position: toLspPosition(text, { line, column }),
         context: { includeDeclaration: options.includeDeclaration ?? true },
       });
-      return this.locations(result ?? []);
+      return this.locations(result ?? [], revision);
     });
   }
 
@@ -316,6 +403,7 @@ export class LspAdapter implements LanguageAdapter {
     const files = await this.lang.projectFiles();
     const client = await this.client();
     try {
+      await this.sourceVersion();
       client.syncOpenFiles();
     } catch (error) {
       throw this.translate(error);
@@ -377,6 +465,7 @@ export class LspAdapter implements LanguageAdapter {
 
   async rename(file: string, line: number, column: number, newName: string): Promise<FileEdits[]> {
     return this.withFile(file, async (client, uri, text) => {
+      const revision = this.revision;
       const position = toLspPosition(text, { line, column });
       const renameProvider = client.capabilities.renameProvider as boolean | { prepareProvider?: boolean } | undefined;
       if (typeof renameProvider === "object" && renameProvider.prepareProvider) {
@@ -390,13 +479,21 @@ export class LspAdapter implements LanguageAdapter {
         if (!("textDocument" in change)) throw new CodeIntelligenceError(`The rename would ${change.kind} a file, which is not supported.`, "refused");
         byUri.set(change.textDocument.uri, [...(byUri.get(change.textDocument.uri) ?? []), ...change.edits]);
       }
+      const docs = await this.documents([...byUri.keys()]);
+      if (revision !== await this.sourceVersion()) {
+        throw new CodeIntelligenceError("Source files changed during the rename. Nothing was changed. Call rename again.", "refused");
+      }
       return [...byUri].map(([editUri, edits]) => {
-        const target = truePath(uriToPath(editUri));
-        const targetText = existsSync(target) ? readFileSync(target, "utf8") : "";
+        const { file: target, text: targetText, lines } = docs.get(editUri)!;
+        if (this.lang.sourceVersions && !this.spelling.has(pathKey(target))) {
+          throw new CodeIntelligenceError("Cannot verify a rename target outside this project’s source inventory. Use grep and read instead.", "refused");
+        }
         return {
           file: target,
+          sourceText: targetText,
+          sourceVersion: revision,
           edits: edits
-            .map((e) => ({ start: fromLspPosition(targetText, e.range.start), end: fromLspPosition(targetText, e.range.end), newText: e.newText }))
+            .map((e) => ({ start: editPosition(lines, e.range.start), end: editPosition(lines, e.range.end), newText: e.newText }))
             .sort((a, b) => a.start.line - b.start.line || a.start.column - b.start.column),
         };
       });

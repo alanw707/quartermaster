@@ -83,7 +83,18 @@ describe("positions and URIs", () => {
     expect(toLspPosition(text, { line: 2, column: 99 })).toEqual({ line: 1, character: 4 });
   });
 
-  test("edits apply by the model's positions, last first", () => {
+  test("edits preserve mixed newlines and reject stale or overlapping positions", () => {
+    const replace = (line: number, first: number, last: number) => ({
+      start: { line, column: first }, end: { line, column: last }, newText: "done",
+    });
+    const mixed = "💡one\r\ntwo\rthree\nfour";
+    expect(applyEdits(mixed, [replace(4, 1, 5), replace(1, 2, 5), replace(3, 1, 6)])).toBe("💡done\r\ntwo\rdone\ndone");
+    expect(() => applyEdits(mixed, [replace(9, 1, 2)])).toThrow("outside the file");
+    expect(() => applyEdits(mixed, [replace(2, 1, 8)])).toThrow("outside the line");
+    expect(() => applyEdits(mixed, [replace(4, 1, 4), replace(4, 3, 5)])).toThrow("overlapping");
+  });
+
+  test("edits apply by the model's positions in the original file", () => {
     const edited = applyEdits(text, [
       { start: { line: 1, column: 17 }, end: { line: 1, column: 18 }, newText: "bee" },
       { start: { line: 2, column: 1 }, end: { line: 2, column: 5 }, newText: "after" },

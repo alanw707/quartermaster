@@ -63,7 +63,7 @@ export const NO_LANGUAGE = "The session's folder holds no TypeScript project any
 export type RenameFile = { full: string; shown: string; before: Buffer; after: string; edits: number };
 
 /** A rename worked out: its files and what the permission prompt shows, or why there is nothing to apply. */
-export type RenamePlan = { files: RenameFile[]; from: string; to: string; description: string } | { error: Error };
+export type RenamePlan = { files: RenameFile[]; sourceVersion?: number; from: string; to: string; description: string } | { error: Error };
 
 export type CodeToolsOptions = {
   cwd: string;
@@ -154,11 +154,11 @@ export class CodeTools {
     const texts = new Map<string, string[]>();
     return locations.map((location) => {
       let lines = texts.get(location.file);
-      if (!lines) {
+      if (!lines && location.lineText === undefined) {
         lines = existsSync(location.file) ? readFileSync(location.file, "utf8").split(/\r\n|\r|\n/) : [];
         texts.set(location.file, lines);
       }
-      const content = (lines[location.start.line - 1] ?? "").trim();
+      const content = (location.lineText ?? lines?.[location.start.line - 1] ?? "").trim();
       const shown = content.length > MAX_LINE_SHOWN ? `${content.slice(0, MAX_LINE_SHOWN)}…` : content;
       return `${shownPath(this.context, location.file)}:${location.start.line}:${location.start.column}: ${shown}`;
     });
@@ -239,6 +239,7 @@ export class CodeTools {
     const at = this.position(args);
     const from = wordAt(at.text, at.line, at.column);
     const edits = await this.adapter().rename(at.full, at.line, at.column, args.newName);
+    if (readFileSync(at.full, "utf8") !== at.text) throw new Error("The selected file changed. Nothing was changed. Read the file and call rename again.");
     const files: RenameFile[] = [];
     for (const file of edits) {
       if (file.edits.length === 0) continue;
@@ -249,8 +250,10 @@ export class CodeTools {
         throw new Error(`The rename would change ${file.file}, outside the session's folder. Nothing was changed.`);
       }
       const before = readFileSync(full);
-      const after = applyEdits(before.toString("utf8"), file.edits);
-      if (after !== before.toString("utf8")) files.push({ full, shown: shownPath(this.context, full), before, after, edits: file.edits.length });
+      const original = before.toString("utf8");
+      if (file.sourceText !== undefined && file.sourceText !== original) throw new Error("A rename target changed. Nothing was changed. Read the file and call rename again.");
+      const after = applyEdits(original, file.edits);
+      if (after !== original) files.push({ full, shown: shownPath(this.context, full), before, after, edits: file.edits.length });
     }
     files.sort((a, b) => a.shown.localeCompare(b.shown));
     if (files.length === 0) throw new Error(`Nothing to rename at ${args.path}:${at.line}:${at.column}.`);
@@ -260,7 +263,7 @@ export class CodeTools {
       `Permission needed to rename ${from || "the symbol"} to ${args.newName}: ${count} change${count === 1 ? "" : "s"} in ${files.length} file${files.length === 1 ? "" : "s"}:`,
       ...files.map((file) => indent(unifiedDiff(file.shown, file.before.toString("utf8"), file.after))),
     ].join("\n");
-    return { files, from, to: args.newName, description };
+    return { files, from, to: args.newName, description, sourceVersion: edits[0]?.sourceVersion };
   }
 
   private renameTool(): UndescribedTool<typeof RENAME_PARAMETERS> {
@@ -272,6 +275,7 @@ export class CodeTools {
         const plan = this.plans.get(id) ?? (await this.planRename(id, args));
         this.plans.delete(id);
         if ("error" in plan) throw plan.error;
+        const version = await this.adapter().sourceVersion?.();
         // Every file must still be as it was when the edits were worked out (and shown); else nothing is written.
         const changed = plan.files.filter((file) => {
           try {
@@ -282,6 +286,9 @@ export class CodeTools {
         });
         if (changed.length > 0) {
           throw new Error(`${changed.map((file) => file.shown).join(", ")} changed since the rename was worked out. Nothing was changed; call rename again.`);
+        }
+        if (plan.sourceVersion !== undefined && plan.sourceVersion !== version) {
+          throw new Error("Project sources changed since the preview. Nothing was changed. Review the new callers and call rename again.");
         }
         const seen = this.options.checkpoints?.seen;
         const changes: CheckpointChange[] = [];

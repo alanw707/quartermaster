@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { readdir, stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LspAdapter } from "./adapter.ts";
 
@@ -129,6 +130,40 @@ async function projectFiles(root: string, exe: string): Promise<string[]> {
     .filter(inside);
 }
 
+/**
+ * TypeScript's own directory watcher may run after our next request. Collect
+ * local source metadata before asking it about callers, including unopened
+ * files. Bound outstanding I/O and leave dependency trees and links alone.
+ */
+async function sourceVersions(root: string): Promise<Map<string, string>> {
+  const versions = new Map<string, string>();
+  const dirs = [root];
+  const files: string[] = [];
+  while (dirs.length) {
+    const batch = dirs.splice(-16);
+    await Promise.all(batch.map(async dir => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      // A checkout can contain dozens of other Git worktrees. Their edits
+      // must not invalidate this project's preview. Cargo tags its cache.
+      if (dir !== root && entries.some(e => e.name === ".git" || e.name === "CACHEDIR.TAG")) return;
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          if (!/^(?:node_modules|\.git)$/i.test(entry.name)) dirs.push(path.join(dir, entry.name));
+        } else if (entry.isFile() && /\.(?:[cm]?[tj]sx?|json)$/i.test(entry.name)) {
+          files.push(path.join(dir, entry.name));
+        }
+      }
+    }));
+  }
+  for (let i = 0; i < files.length; i += 32) {
+    await Promise.all(files.slice(i, i + 32).map(async file => {
+      const info = await stat(file, { bigint: true });
+      versions.set(file, [info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/"));
+    }));
+  }
+  return versions;
+}
+
 /** The TypeScript adapter for a folder, or null when the folder holds no TypeScript. Nothing starts until its first call. */
 export function typescriptAdapter(root: string): LspAdapter | null {
   if (!hasTypeScript(root)) return null;
@@ -138,6 +173,7 @@ export function typescriptAdapter(root: string): LspAdapter | null {
   return new LspAdapter({
     language: "TypeScript",
     root: resolved,
+    sourceVersions: () => sourceVersions(resolved),
     async server() {
       const ts = await server();
       if (!ts) return { unavailable: "No TypeScript 7 language server: the project has none in node_modules, and Quartermaster has none of its own." };
