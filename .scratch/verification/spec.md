@@ -1,6 +1,6 @@
 # Spec: Verification and evaluations (milestone nine)
 
-Status: spec written 2026-12-12 from `grilling.md` (every question answered with its default, at the developer's request); tickets 01–09 not started. Builds on milestone eight (starting state, `file_changed`, worktrees).
+Status: spec written 2026-12-12 from `grilling.md` (every question answered with its default, at the developer's request); tickets 01–02 done, 03–09 not started. Builds on milestone eight (starting state, `file_changed`, worktrees).
 
 Labels: ready-for-agent
 

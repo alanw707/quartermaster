@@ -6,4 +6,4 @@
 
 **Covers stories:** 4, 5, 6
 
-**Status:** not started
+**Status:** done (2026-12-11): pure `verdict(events)` with every outcome and `verified`; the baseline before the first turn; `checks.knownFailures`; GLOSSARY Verdict, Verified

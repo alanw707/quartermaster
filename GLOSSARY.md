@@ -158,3 +158,11 @@ _Avoid_: File lock, conflict check
 **Check**:
 A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, and on the starting state as the baseline. Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
 _Avoid_: Test, hook, gate
+
+**Verdict**:
+What the record says of each **Check** on the files as they are now, a pure function of its events: `pass`, `fail-new` (failing now, not at the start), `fail-preexisting` (failing at the baseline too), `fail-known` (named in `checks.knownFailures`), `timeout`, `skipped` (not run, denied or stopped), `missing` (its command not found) or `stale` (it ran on another file state: a file the session changed, or HEAD moved, since).
+_Avoid_: Status, test result, score
+
+**Verified**:
+Said of a change only when there is a required **Check** and every required check passes on the current file state, a known failure excepted. A failure already there at the start still stops it until the developer marks it known.
+_Avoid_: Done, green, passing

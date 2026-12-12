@@ -1,0 +1,134 @@
+import { expect, test } from "bun:test";
+import type { SessionEvent } from "../src/record.ts";
+import { fileStateOf, lastKnownHead } from "../src/checks/events.ts";
+import { verdict } from "../src/checks/verdict.ts";
+import type { CheckConfig } from "../src/checks/config.ts";
+
+/**
+ * The verdict (milestone nine, ticket 02): a pure function of the record's
+ * events, classing each check and saying whether the change is verified.
+ */
+
+const check = (name: string, required = true): CheckConfig => ({ name, command: `run ${name}`, required, timeoutSeconds: 600, format: "none" });
+const HEAD = "a".repeat(40);
+
+/** A record built up event by event, numbered as a record is. */
+function record(checks: CheckConfig[], knownFailures: string[] = []) {
+  const events: SessionEvent[] = [];
+  const add = (type: string, fields: Record<string, unknown> = {}) => {
+    events.push({ seq: events.length, time: new Date(0).toISOString(), type, ...fields });
+  };
+  add("session_start", { settings: { checks: { list: checks, baseline: true, tellModel: true, knownFailures } } });
+  add("workspace", { cwd: "/w", git: { head: HEAD, branch: "main" }, dirty: [] });
+  const state = () => fileStateOf(events, lastKnownHead(events));
+  return {
+    events,
+    /** A check's run on the files as they are now. */
+    run(name: string, fields: Record<string, unknown>) {
+      add("check_run", { name, command: `run ${name}`, durationMs: 5, head: lastKnownHead(events), permission: { decision: "allowed", by: "level", how: "yolo" }, fileState: state(), ...fields });
+    },
+    change(path: string, after: string | null) {
+      add("file_changed", { toolCallId: "t", path, before: null, after, by: "edit", stored: true });
+    },
+    add,
+  };
+}
+
+const outcomes = (events: SessionEvent[]) => Object.fromEntries(verdict(events).checks.map((c) => [c.name, c.outcome]));
+
+test("every outcome: pass, fail-new, fail-known, fail-preexisting, timeout, skipped, missing, stale", () => {
+  const r = record([check("pass"), check("new"), check("known"), check("old"), check("slow"), check("never"), check("denied"), check("gone"), check("stale")], ["known"]);
+  // The baseline, on the starting state.
+  for (const name of ["pass", "new", "known", "stale"]) r.run(name, { exitCode: 0, baseline: true });
+  r.run("old", { exitCode: 1, baseline: true });
+  r.run("stale", { exitCode: 0 });
+  r.change("src/a.ts", "1".repeat(64));
+  r.run("pass", { exitCode: 0 });
+  r.run("new", { exitCode: 2 });
+  r.run("known", { exitCode: 1 });
+  r.run("old", { exitCode: 1 });
+  r.run("slow", { timedOut: true });
+  r.run("denied", { skipped: "denied" });
+  r.run("gone", { missing: true, exitCode: 1 });
+  expect(outcomes(r.events)).toEqual({
+    pass: "pass",
+    new: "fail-new",
+    known: "fail-known",
+    old: "fail-preexisting",
+    slow: "timeout",
+    never: "skipped",
+    denied: "skipped",
+    gone: "missing",
+    stale: "stale",
+  });
+  const found = verdict(r.events);
+  expect(found.verified).toBe(false);
+  expect(found.whyNot).toEqual([
+    "new failed (new)",
+    "old failed (already failing at start)",
+    "slow timed out",
+    "never not run",
+    "denied not run",
+    "gone command not found",
+    "stale stale",
+  ]);
+  expect(found.checks.find((c) => c.name === "old")!.baseline).toMatchObject({ exitCode: 1, baseline: true });
+});
+
+test("a pass made stale by a later edit is stale, and the change is not verified until the check runs again", () => {
+  const r = record([check("typecheck")]);
+  r.run("typecheck", { exitCode: 0 });
+  expect(verdict(r.events).verified).toBe(true);
+  r.change("src/a.ts", "2".repeat(64));
+  expect(verdict(r.events)).toMatchObject({ verified: false, whyNot: ["typecheck stale"] });
+  r.run("typecheck", { exitCode: 0 });
+  expect(verdict(r.events)).toMatchObject({ verified: true, whyNot: [] });
+  // A move of HEAD (a commit, a checkout) is another state too.
+  r.add("head_moved", { from: HEAD, to: "b".repeat(40), commits: [] });
+  expect(outcomes(r.events)).toEqual({ typecheck: "stale" });
+});
+
+test("a failure already there at the start is pre-existing, never new; marked known, it no longer stops verified", () => {
+  const r = record([check("tests")]);
+  r.run("tests", { exitCode: 1, baseline: true });
+  // The baseline alone is the latest result on the starting state.
+  expect(outcomes(r.events)).toEqual({ tests: "fail-preexisting" });
+  r.change("src/b.ts", "3".repeat(64));
+  r.run("tests", { exitCode: 1 });
+  expect(verdict(r.events)).toMatchObject({ verified: false, whyNot: ["tests failed (already failing at start)"] });
+  expect(verdict(r.events, { knownFailures: ["tests"] })).toMatchObject({ verified: true, checks: [{ outcome: "fail-known" }] });
+  // A check that passed at the start and fails now is a regression.
+  const s = record([check("tests")]);
+  s.run("tests", { exitCode: 0, baseline: true });
+  s.change("src/b.ts", "3".repeat(64));
+  s.run("tests", { exitCode: 1 });
+  expect(outcomes(s.events)).toEqual({ tests: "fail-new" });
+});
+
+test("only required checks stop verified; no checks, or none required, is never verified", () => {
+  const r = record([check("typecheck"), check("lint", false)]);
+  r.run("typecheck", { exitCode: 0 });
+  r.run("lint", { exitCode: 1 });
+  expect(verdict(r.events)).toMatchObject({ verified: true, whyNot: [] });
+  expect(verdict(record([]).events)).toMatchObject({ verified: false, whyNot: ["no checks configured"] });
+  expect(verdict(record([check("lint", false)]).events)).toMatchObject({ verified: false, whyNot: ["no required checks"] });
+});
+
+test("the checks judged may be given in place of the recorded ones, and HEAD now in place of the last known", () => {
+  const r = record([]);
+  r.run("typecheck", { exitCode: 0 });
+  expect(verdict(r.events, { checks: [check("typecheck")] }).verified).toBe(true);
+  expect(verdict(r.events, { checks: [check("typecheck")], head: "c".repeat(40) }).checks[0]!.outcome).toBe("stale");
+});
+
+test("the file state: HEAD and the sorted paths with their content after their last change", () => {
+  const ev = (type: string, fields: Record<string, unknown>, seq: number): SessionEvent => ({ seq, time: "", type, ...fields });
+  const one = [ev("file_changed", { path: "b", after: "2" }, 0), ev("file_changed", { path: "a", after: "1" }, 1)];
+  const other = [ev("file_changed", { path: "a", after: "1" }, 0), ev("file_changed", { path: "b", after: "2" }, 1)];
+  expect(fileStateOf(one, HEAD)).toBe(fileStateOf(other, HEAD));
+  expect(fileStateOf(one, HEAD)).not.toBe(fileStateOf(one, null));
+  // Changed back and forth, a file's last content is what counts.
+  const back = [...other, ev("file_changed", { path: "a", after: "9" }, 2), ev("file_changed", { path: "a", after: "1" }, 3)];
+  expect(fileStateOf(back, HEAD)).toBe(fileStateOf(other, HEAD));
+  expect(fileStateOf([ev("file_changed", { path: "a", after: null }, 0)], HEAD)).not.toBe(fileStateOf([], HEAD));
+});
