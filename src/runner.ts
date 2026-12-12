@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
-import { DEFAULT_TOOL_OUTPUT_CAP, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
+import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
@@ -144,6 +144,8 @@ export class Session {
   private readonly toolOutputCap: number;
   /** The preview rules asked, in order, what the model sees of a new result (milestone seven); a continued session keeps its recorded ones. */
   private readonly previewRules: readonly string[];
+  /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
+  private readonly jobs = new Jobs();
   /** Every result's full text, outside the record (milestone seven); opened on the first result. */
   private outputStore?: OutputStore;
   private readonly meter: UsageMeter;
@@ -349,9 +351,12 @@ export class Session {
     // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
     // one may have recorded them, and only its recorded definitions are sent.
     const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
+    // Jobs (milestone seven): a new session has the `job` tool; a continued one only if it recorded it,
+    // and without it a timed-out command is stopped, as when that session started (ADR-0006).
+    const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
     const available = undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
-      { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
+      { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
@@ -1098,6 +1103,8 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
+    // Commands still running as jobs end with the session.
+    this.jobs.stopAll();
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });

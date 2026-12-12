@@ -1,0 +1,166 @@
+import { Type } from "@mariozechner/pi-ai";
+import type { UndescribedTool } from "./context.ts";
+
+/**
+ * Jobs (milestone seven, ticket 05): a shell command still running at its
+ * timeout is not stopped; it becomes a job of its session and runs on while
+ * the model does something else. The `job` tool asks after it, waits for it,
+ * or stops it. Jobs end with the session.
+ */
+
+/** How many jobs a session may have running at once. One more timeout stops its command, as before there were jobs. */
+export const MAX_JOBS = 4;
+/** The longest one `job` call waits, in seconds. */
+export const MAX_JOB_WAIT = 600;
+/** Characters of output kept for the next poll; of more, the oldest is dropped and the poll says so. */
+const UNREAD_CHARS = 1_000_000;
+
+type Job = {
+  id: number;
+  command: string;
+  startedAt: number;
+  /** Output since the last poll, both pipes in the order it arrived. */
+  unread: string;
+  /** Characters dropped from the start of `unread`. */
+  dropped: number;
+  exitCode: number | undefined;
+  endedAt: number | undefined;
+  stopped: boolean;
+  ended: Promise<void>;
+  kill(): void;
+};
+
+/** What the shell tool hands over when a command passes its timeout. */
+export type Adopted = {
+  command: string;
+  startedAt: number;
+  /** Resolves with the shell's exit code. */
+  exited: Promise<number>;
+  /** Stops the shell and everything it started. */
+  kill(): void;
+};
+
+/** One session's jobs. */
+export class Jobs {
+  private readonly jobs = new Map<number, Job>();
+  private next = 1;
+
+  private running(): Job[] {
+    return [...this.jobs.values()].filter((job) => job.endedAt === undefined);
+  }
+
+  /**
+   * Take a running command as a job. Returns its id and where its later
+   * output goes; undefined when `MAX_JOBS` are already running.
+   */
+  adopt(run: Adopted): { id: number; heard(piece: string): void } | undefined {
+    if (this.running().length >= MAX_JOBS) return undefined;
+    const job: Job = {
+      id: this.next++,
+      command: run.command,
+      startedAt: run.startedAt,
+      unread: "",
+      dropped: 0,
+      exitCode: undefined,
+      endedAt: undefined,
+      stopped: false,
+      ended: Promise.resolve(),
+      kill: run.kill,
+    };
+    job.ended = run.exited.then(
+      (code) => {
+        job.exitCode = code;
+        job.endedAt = Date.now();
+      },
+      () => {
+        job.endedAt = Date.now();
+      },
+    );
+    this.jobs.set(job.id, job);
+    return {
+      id: job.id,
+      heard: (piece) => {
+        job.unread += piece;
+        if (job.unread.length > UNREAD_CHARS) {
+          job.dropped += job.unread.length - UNREAD_CHARS;
+          job.unread = job.unread.slice(-UNREAD_CHARS);
+        }
+      },
+    };
+  }
+
+  get(id: number): Job | undefined {
+    return this.jobs.get(id);
+  }
+
+  /** Every job, as one line each, for a call that named none there is. */
+  list(): string {
+    const all = [...this.jobs.values()];
+    return all.length === 0 ? "There are no jobs." : `Jobs: ${all.map((job) => `${job.id} (${statusOf(job)})`).join(", ")}.`;
+  }
+
+  /** Stop every running job: the session is ending. */
+  stopAll(): void {
+    for (const job of this.running()) {
+      job.stopped = true;
+      job.kill();
+    }
+  }
+}
+
+const seconds = (job: Job) => Math.round(((job.endedAt ?? Date.now()) - job.startedAt) / 1000);
+
+function statusOf(job: Job): string {
+  if (job.endedAt === undefined) return `still running after ${seconds(job)} s`;
+  if (job.stopped) return `stopped after ${seconds(job)} s`;
+  return `exit code ${job.exitCode} after ${seconds(job)} s`;
+}
+
+const parameters = Type.Object({
+  id: Type.Integer({ description: "Job number." }),
+  wait: Type.Optional(Type.Integer({ minimum: 1, description: "Seconds to wait for it to end." })),
+  stop: Type.Optional(Type.Boolean({ description: "Stop it." })),
+});
+
+/** What the wait is made of, replaceable in tests. */
+export type JobTiming = { waitUnitMs?: number; stopGraceMs?: number };
+
+export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typeof parameters> {
+  const unit = timing.waitUnitMs ?? 1000;
+  return {
+    name: "job",
+    label: "Job",
+    parameters,
+    async execute(_id, { id, wait, stop }, signal) {
+      const job = jobs.get(id);
+      if (!job) throw new Error(`There is no job ${id}. ${jobs.list()}`);
+      if (stop && job.endedAt === undefined) {
+        job.stopped = true;
+        job.kill();
+        // Its processes are being stopped; the pipes close a moment later.
+        await Promise.race([job.ended, Bun.sleep(timing.stopGraceMs ?? 5000)]);
+      } else if (wait !== undefined && job.endedAt === undefined) {
+        // An interrupt of the turn ends the wait, not the job.
+        let onAbort = () => {};
+        const interrupted = new Promise<void>((resolve) => (onAbort = () => resolve()));
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          await Promise.race([job.ended, Bun.sleep(Math.min(wait, MAX_JOB_WAIT) * unit), interrupted]);
+        } finally {
+          signal?.removeEventListener("abort", onAbort);
+        }
+      }
+      // The shell has ended: give its last output a moment to arrive.
+      if (job.endedAt !== undefined && Date.now() - job.endedAt < 100) await Bun.sleep(100);
+      const output = job.unread;
+      const dropped = job.dropped;
+      job.unread = "";
+      job.dropped = 0;
+      let text = `Job ${job.id} (${job.command}): ${statusOf(job)}.\n`;
+      if (dropped > 0) text += `\n[${dropped} earlier characters of output were not kept.]`;
+      text += output ? `\n${output}` : "\n(no new output)";
+      const running = job.endedAt === undefined;
+      return { content: [{ type: "text", text }], details: { job: job.id, running, ...(job.exitCode !== undefined && !job.stopped ? { exitCode: job.exitCode } : {}) } };
+    },
+  };
+}
