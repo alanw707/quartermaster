@@ -49,6 +49,7 @@ import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } 
 import { DELEGATE, delegateTool } from "./workers/delegate.ts";
 import { RunningWorkers } from "./workers/running.ts";
 import { READ_JOB_REFUSAL, type Access } from "./workers/jobs.ts";
+import { SessionBrowser } from "./browser/session-browser.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -378,6 +379,17 @@ export class Session {
     this.warnings.modelChanged();
     this.emit({ type: "model_changed", ...fields, thinkingLevels: connection.thinkingLevels, contextWindows: connection.contextWindows });
     return this.modelChoice;
+  }
+
+  private sessionBrowser: SessionBrowser | undefined;
+
+  /**
+   * The session's own browser (milestone fourteen, ticket 01; ADR-0028): made on first use, and
+   * Edge itself starts only when something browses. Closed, its profile folder deleted, in `end`.
+   */
+  get browser(): SessionBrowser {
+    this.sessionBrowser ??= new SessionBrowser({ sessionId: this.record.sessionId });
+    return this.sessionBrowser;
   }
 
   constructor(private readonly options: SessionOptions) {
@@ -1472,6 +1484,8 @@ export class Session {
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
+    // The session's browser, if it was used, closes and its profile folder goes. Not waited for, as above.
+    void this.sessionBrowser?.close();
   }
 
   /**
