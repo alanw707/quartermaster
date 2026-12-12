@@ -89,7 +89,7 @@ test("a chief delegates one read-only job: the worker starts from a brief, witho
 
   // The chief: `delegate` last, after `tasks`; its result is the worker's reply under the job's heading.
   const chiefRecord = recordOf(s.record.sessionId);
-  expect(toolNames(chiefRecord)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "delegate"]);
+  expect(toolNames(chiefRecord)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
   expect((startOf(chiefRecord).prompts as Record<string, string>)["tools/delegate.md"]).toBe("builtin");
   const result = delegateResult(events);
   expect(result.isError).toBe(false);
