@@ -100,13 +100,14 @@ test("repeated cache misses: a session with two turns after its first that read 
 }, 30_000);
 
 test("tool results over half of the last turn's context get a suggestion; a small tool result does not", async () => {
-  await Bun.write(`${box.work}/big.txt`, "BIG FILE START\n" + "lorem ipsum dolor sit amet\n".repeat(2000));
+  // Under 2,000 lines and under the cap, so the file is returned whole, not as an outline (milestone seven).
+  await Bun.write(`${box.work}/big.txt`, "BIG FILE START\n" + "lorem ipsum dolor sit amet\n".repeat(1900));
   await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
   fake.script(
     { chunks: ["Reading."], ...read("toolu_r1", "big.txt"), usage: { input: 1000, output: 20 } },
     { chunks: ["Read it."], usage: { input: 20000, output: 10 } },
   );
-  const big = await session(CHEAPEST, "read big.txt\n");
+  const big = await session([...CHEAPEST, "--tool-output-cap", "100000"], "read big.txt\n");
   fake.script(
     { chunks: ["Reading."], ...read("toolu_r1", "notes.txt"), usage: { input: 1000, output: 20 } },
     { chunks: ["Read it."], usage: { input: 1200, output: 10 } },

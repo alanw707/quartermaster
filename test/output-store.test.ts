@@ -103,10 +103,10 @@ test("a real session: the full output is in the session's outputs folder, the re
 
     const events = box.records()[0]! as any[];
     const start = events.find((event) => event.type === "session_start");
-    expect(start.previewRules).toEqual(["slice", "preview", "cap"]);
+    expect(start.previewRules).toEqual(["slice", "outline", "preview"]);
     const recorded = events.find((event) => event.type === "tool_result").message;
-    // A large read keeps the cap until `read` takes a range (ticket 06): its start, whole.
-    expect(recorded.details.shown).toMatchObject({ rule: "cap", chars: long.length });
+    // A whole file over the cap with nothing to outline: its start and its end (ticket 06).
+    expect(recorded.details.shown).toMatchObject({ rule: "outline", chars: long.length });
     expect(recorded.details.cut.totalChars).toBe(long.length);
 
     const outputs = join(box.home, "sessions", `${start.sessionId}.outputs`);
@@ -114,7 +114,7 @@ test("a real session: the full output is in the session's outputs folder, the re
     expect(firstToolResult(fake.requests[1]!)).toBe(recorded.content.map((c: any) => c.text).join(""));
     const sent = firstToolResult(fake.requests[1]!);
     expect(sent.startsWith("line 0\nline 1\n")).toBe(true);
-    expect(sent).toContain("[Output cut: this is the first 600 of 1689 characters");
+    expect(sent).toContain("[Too long to return whole: big.txt has 200 lines, 1,689 characters. This is its start and its end. Read a range with offset and limit, or search the file with grep.]");
     expect(recorded.details.shown.path).toBe(join(outputs, `${recorded.details.shown.sha256}.txt`));
 
     // The stored output is searched without a prompt, and cannot be written.
@@ -171,7 +171,7 @@ test("a successful long output keeps as much of its start as of its end, and one
   expect((cut.content[0] as { text: string }).text).not.toContain("z".repeat(101));
 });
 
-test("a large read keeps the cap, its start whole, until read takes a range", () => {
+test("in a session from before read took a range, a large read keeps the cap, its start whole", () => {
   const store = new FileOutputStore(join(scratch, "s.outputs"));
   const file = Array.from({ length: 1000 }, (_, i) => `row ${i}`).join("\n");
   const shown = preview({ content: [text(file)], details: undefined, isError: false }, { toolName: "read", args: { path: "rows.txt" }, cap: 2000, rules: ["slice", "preview", "cap"], store });

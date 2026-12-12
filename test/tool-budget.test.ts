@@ -15,10 +15,15 @@ import { sandbox } from "./harness.ts";
  * ticket 04): 214 characters, about 54 tokens a request, which one tail call
  * on a test run saves many times over. 3,816 characters with them.
  *
+ * Raised to 4,000 for `read`'s `offset` and `limit` (milestone seven, ticket
+ * 06): 168 characters, about 42 tokens a request. With them a large file is
+ * answered by an outline and the range that matters, not by its first 30,000
+ * characters. 3,984 characters with them.
+ *
  * Characters, not tokens: they are exact and need no tokenizer. When this
  * fails, raise the budget on purpose, here, or trim a description or schema.
  */
-const BUDGET = 3_850;
+const BUDGET = 4_000;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;
