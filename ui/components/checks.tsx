@@ -10,7 +10,7 @@ import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { resultWords, took } from "../../src/checks/words.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
-import { openSessions } from "../state/sessions.ts";
+import { openSessions, type LiveSession } from "../state/sessions.ts";
 import { notVerifiedWords, unverifiedByCall, verificationLine, type CheckRunView, type CheckView, type VerdictView } from "../state/verification.ts";
 import type { TurnMark } from "./turns.tsx";
 
@@ -22,14 +22,33 @@ export function openChecks(): void {
   drawerOpen.value = true;
 }
 
-/** The footer's one quiet line: "Verified", "2 of 3 checks pass · tests failed (new)", "Checks stale". Opens Checks. */
-export function VerificationFoot({ view }: { view: VerdictView | undefined }) {
+/**
+ * The footer's one quiet line: "Verified", "2 of 3 checks pass · tests failed (new)", "Checks stale".
+ * Opens Checks. Beside it, while the session runs, Verify (/verify): it lives here, not in the head,
+ * so it shows only for a session with checks, and the head's actions stay narrow enough for the
+ * head line to keep the Exchange's column.
+ */
+export function VerificationFoot({ view, session }: { view: VerdictView | undefined; session?: LiveSession }) {
   const line = view && verificationLine(view);
   if (!line) return null;
+  const busy = session?.busy.value ?? false;
   return (
-    <button type="button" class={`verification-line ${line.state}`} title="The checks' verdict on the files now. Opens Checks." onClick={openChecks}>
-      {line.words}
-    </button>
+    <>
+      <button type="button" class={`verification-line ${line.state}`} title="The checks' verdict on the files now. Opens Checks." onClick={openChecks}>
+        {line.words}
+      </button>
+      {session?.running && (
+        <button
+          type="button"
+          class="verify"
+          disabled={busy}
+          title={busy ? "Available when the turn ends" : "Run the project's checks and record each result (/verify)"}
+          onClick={() => void session.verify()}
+        >
+          Verify
+        </button>
+      )}
+    </>
   );
 }
 

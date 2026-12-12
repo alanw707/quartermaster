@@ -56,7 +56,7 @@ async function openLive(permissionLevel: string): Promise<string> {
   const item = page.locator(`#sidebar [data-session="${id}"]`);
   await item.locator(".status", { hasText: "idle" }).waitFor();
   await item.getByRole("link").click();
-  await page.locator(".session-actions").getByRole("button", { name: "Verify" }).waitFor();
+  await page.locator(".foot-line").getByRole("button", { name: "Verify" }).waitFor();
   return id;
 }
 
@@ -67,7 +67,7 @@ test("Verify runs the checks: a check needing approval asks in the page, and eac
     JSON.stringify({ checks: { baseline: false, list: [{ name: "typecheck", command: "Write-Output 'no errors'; exit 0" }, { name: "tests", command: "Write-Output '1 failed'; exit 1" }] } }),
   );
   await openLive("ask");
-  const verify = page.locator(".session-actions").getByRole("button", { name: "Verify" });
+  const verify = page.locator(".foot-line").getByRole("button", { name: "Verify" });
   await verify.click();
   // Asked as a shell call is: the page's prompt, naming the check.
   const prompt = page.locator(".item.prompt").first();
@@ -88,5 +88,5 @@ test("Verify runs the checks: a check needing approval asks in the page, and eac
   expect(await failed.locator("pre").textContent()).toContain("1 failed");
   await page.getByText("not verified: tests failed (new).").waitFor();
   // Over: Verify is offered again.
-  await page.waitForFunction(`!document.querySelector(".session-actions button.verify").disabled`);
+  await page.waitForFunction(`!document.querySelector(".foot-line button.verify").disabled`);
 }, 60_000);

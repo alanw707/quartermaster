@@ -791,3 +791,8 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .check-output { font-size: var(--text-xs); margin-top: var(--s-1); }
 .check-output > summary { cursor: pointer; color: var(--muted); }
 .check-output > pre { font-family: var(--font-mono); white-space: pre-wrap; word-break: break-word; max-height: 20rem; overflow-y: auto; margin: var(--s-1) 0 0; padding: var(--s-1) var(--s-2); background: var(--surface); border-radius: 4px; }
+
+/* Verify, beside the footer's verification line (milestone nine): a quiet text button, as the line is. */
+.foot-line button.verify { flex: none; padding: var(--s-2) var(--s-1) 0; background: none; border: none; min-height: 0; font-size: var(--text-xs); line-height: 1.4; color: var(--accent); }
+.foot-line button.verify:hover:not(:disabled) { text-decoration: underline; background: none; }
+.foot-line button.verify:disabled { color: var(--faint); }

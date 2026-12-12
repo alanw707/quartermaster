@@ -56,12 +56,12 @@ async function openLive(permissionLevel: string): Promise<string> {
   const item = page.locator(`#sidebar [data-session="${id}"]`);
   await item.locator(".status", { hasText: "idle" }).waitFor();
   await item.getByRole("link").click();
-  await page.locator(".session-actions").getByRole("button", { name: "Verify" }).waitFor();
+  await page.locator(".session-actions").getByRole("button", { name: "Hand off" }).waitFor();
   return id;
 }
 
 const footLine = () => page.locator(".foot-line .verification-line");
-const verifyButton = () => page.locator(".session-actions button.verify");
+const verifyButton = () => page.locator(".foot-line button.verify");
 
 test("the footer line and the Checks tab show a passing and a failing check beside their baseline; an edit makes them stale and marks the reply Not verified", async () => {
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });

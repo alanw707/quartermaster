@@ -62,7 +62,7 @@ export function Live({ session }: { session: LiveSession }) {
       <div class="live-foot">
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
-          <VerificationFoot view={session.verdict.value} />
+          <VerificationFoot view={session.verdict.value} session={session} />
           <JumpLatest jump={jump} busy={session.busy.value} />
           {/* Only once there is a card to open. */}
           {hasCards(session.entries.value) && (
@@ -147,15 +147,6 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
             onClick={() => void session.handOff()}
           >
             Hand off
-          </button>
-          <button
-            type="button"
-            class="verify"
-            disabled={session.busy.value}
-            title={session.busy.value ? "Available when the turn ends" : "Run the project's checks and record each result (/verify)"}
-            onClick={() => void session.verify()}
-          >
-            Verify
           </button>
           <EndSession session={session} />
         </div>
