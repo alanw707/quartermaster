@@ -355,6 +355,9 @@ export class LiveSession {
         return this.line("meta", cliLine(event));
       case "failure":
         return this.line("failure", cliLine(event));
+      case "head_moved":
+        // Ticket 04: told at the turn's start, as the record's quiet line.
+        return this.add({ kind: "exchange", item: { kind: "head_moved", text: event.text, from: event.from, to: event.to, commits: event.commits } });
       case "turn_started":
         // A turn started from another page, the command line or an extension is shown as running here too.
         this.busy.value = true;

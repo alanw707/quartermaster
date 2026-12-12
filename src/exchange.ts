@@ -7,6 +7,7 @@ import type { PreviousContent } from "./tools/previous.ts";
 import { isQueueKind, type QueueKind } from "./queue.ts";
 import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 import { switchedText } from "./model-switch.ts";
+import { headMovedText } from "./checkpoints/head.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -74,6 +75,11 @@ export type ExchangeItem = { time: string } & (
   | { kind: "lookup_added"; source: string; tools: string[] }
   /** The session switched model, thinking level or context window (`model_changed`, ADR-0018), from the next request on; `text` says to what. */
   | { kind: "model_changed"; text: string; provider: string; model: string; thinking?: string; contextLimit?: { tokens: number; source: string } }
+  /**
+   * HEAD moved since the model was last told (`head_moved`, milestone eight ticket 04): `text` is the notice it was sent,
+   * which stands for the `user_message` that carried it (that message is not an item of its own).
+   */
+  | { kind: "head_moved"; text: string; from: string; to: string; commits: { sha: string; subject: string }[] }
 );
 
 /**
@@ -157,6 +163,8 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
       case "user_message":
+        // The HEAD-moved notice shows as its `head_moved` line.
+        if (event.notice === "head_moved" && event.by === "quartermaster") break;
         const { source, label } = messageSource(event, handoff);
         items.push({
           time,
@@ -287,6 +295,11 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       case "session_resumed":
         items.push({ time, kind: "continued", label: event.recovered ? RECOVERED : CONTINUED });
         break;
+      case "head_moved": {
+        const moved = { from: String(event.from), to: String(event.to), commits: Array.isArray(event.commits) ? (event.commits as { sha: string; subject: string }[]) : [] };
+        items.push({ time, kind: "head_moved", text: headMovedText(moved), ...moved });
+        break;
+      }
       case "lookup_added":
         items.push({ time, kind: "lookup_added", source: String(event.source), tools: Array.isArray(event.tools) ? event.tools.map(String) : [] });
         break;

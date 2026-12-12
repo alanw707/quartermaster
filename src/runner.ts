@@ -31,6 +31,11 @@ import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
 import type { SessionWorktree } from "./workspace.ts";
+import { CheckpointStore } from "./checkpoints/store.ts";
+import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from "./checkpoints/git.ts";
+import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
+import type { FileChange } from "./checkpoints/change.ts";
+import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -124,6 +129,16 @@ export class Session {
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
+  /** The git repository the folder is in, read once at start; undefined outside git (milestone eight). */
+  private readonly repo: GitRepo | undefined;
+  /** Where the session checkpoints the contents of the files it changes (ADR-0021). */
+  readonly checkpoints: CheckpointStore;
+  /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
+  private readonly seen: SeenFiles;
+  /** Each running call's tool and arguments, by call id, for the guard to read its result. */
+  private readonly runningCalls = new Map<string, SeenCall>();
+  /** The last HEAD the model was told of (ticket 04): the `workspace` event's at start, then each `head_moved`'s; null outside git. */
+  private lastHead: string | null = null;
   /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
   private readonly systemPrompt: string;
   /**
@@ -344,8 +359,12 @@ export class Session {
     // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
     // one may have recorded them, and only its recorded definitions are sent.
     const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
+    // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
+    this.repo = gitRepo(this.cwd);
+    this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
+    this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
     const available = undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
       { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
@@ -462,6 +481,7 @@ export class Session {
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
       this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
+      this.recordWorkspace(earlier);
       markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
@@ -519,6 +539,8 @@ export class Session {
       const { sessionId, text, autoContinueCount } = options.startedFrom;
       this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
     }
+    // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
+    if (!earlier) this.recordWorkspace();
     // The last request before the break, so the first one after it is judged against it for the cache warning;
     // unless the model changed after it, when the cache starts over anyway (ADR-0018).
     const last = earlier ? lastRequest(earlier) : undefined;
@@ -540,6 +562,36 @@ export class Session {
     this.responses = this.watchConnection(connection);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
+  }
+
+  /**
+   * The folder as the session finds it (milestone eight), right after `session_start` or `session_resumed`:
+   * in git, HEAD, the branch and every dirty file, whose contents are stored first. Not a message: it changes
+   * nothing sent (ADR-0013).
+   */
+  private recordWorkspace(earlier?: readonly SessionEvent[]): void {
+    const state = workspaceState(this.cwd, this.repo, this.checkpoints);
+    this.record.append("workspace", state);
+    // A continued session goes on from the HEAD its model was last told of, so a move while it was ended is told at its next turn.
+    this.lastHead = (earlier ? lastSeenHead(earlier) : null) ?? state.git?.head ?? null;
+  }
+
+  /**
+   * HEAD moved (ticket 04): at a turn's start in a git repository, when HEAD is not the last one the model
+   * was told of, `head_moved` is recorded and the notice to send first, `by: "quartermaster"`, returned.
+   */
+  private headMoved(): { moved: HeadMoved; text: string; prompt: { text: string; fields: Record<string, unknown> } } | undefined {
+    if (!this.repo) return undefined;
+    const now = headOf(this.cwd);
+    if (now === null || now === this.lastHead) return undefined;
+    const from = this.lastHead;
+    this.lastHead = now;
+    // A first commit in a repository that had none: nothing the model was told of has moved.
+    if (from === null) return undefined;
+    const moved: HeadMoved = { from, to: now, commits: commitsBetween(this.cwd, from, now) };
+    this.record.append("head_moved", moved);
+    const text = headMovedText(moved);
+    return { moved, text, prompt: { text, fields: { by: "quartermaster", notice: "head_moved" } } };
   }
 
   private emit(event: RunnerEvent): void {
@@ -659,6 +711,9 @@ export class Session {
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
   private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+    // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
+    const head = marker ? undefined : this.headMoved();
+    if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
     const messages: AgentMessage[] = prompts.map(({ text }) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }));
@@ -672,6 +727,7 @@ export class Session {
     this.turns++;
     // Before anything else of the turn: every page watching the session learns a turn runs, whoever started it.
     this.emit({ type: "turn_started", turn: this.turns });
+    if (head) this.emit({ type: "head_moved", ...head.moved, text: head.text });
     const controller = new AbortController();
     this.current = controller;
     this.phase = { during: "reply" };
@@ -706,6 +762,7 @@ export class Session {
         const named = event.toolName === USE_TOOL ? (event.args as { name?: unknown; arguments?: unknown } | undefined) : undefined;
         const via = typeof named?.name === "string" ? { inner: named.name } : {};
         if (via.inner) this.innerNames.set(event.toolCallId, via.inner);
+        this.runningCalls.set(event.toolCallId, callOf(event.toolName, via.inner, event.args));
         const content = via.inner
           ? previousContent(this.cwd, via.inner, named!.arguments, this.toolOutputCap)
           : previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
@@ -760,6 +817,12 @@ export class Session {
         // Recorded before the loop sends it back to the model in the next request; with the extensions that changed it.
         const changedBy = this.changedResults.get(message.toolCallId);
         this.changedResults.delete(message.toolCallId);
+        // A file the call changed (`write`, `edit`), recorded right before its result (milestone eight).
+        const change = (message.details as { change?: FileChange } | undefined)?.change;
+        if (change) this.record.append("file_changed", { toolCallId: message.toolCallId, ...change });
+        // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
+        this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
+        this.runningCalls.delete(message.toolCallId);
         this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
         const inner = this.innerNames.get(message.toolCallId);
         this.innerNames.delete(message.toolCallId);

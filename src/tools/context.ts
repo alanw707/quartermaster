@@ -3,6 +3,7 @@ import type { TSchema } from "@mariozechner/pi-ai";
 import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "./cap.ts";
+import type { SessionFiles } from "../checkpoints/change.ts";
 
 /**
  * A tool as its module builds it: everything but the description, which
@@ -24,6 +25,11 @@ export type ToolContext = {
    * each skill's folder (ticket 06). Fixed at start, as the tool set is.
    */
   readRoots?: readonly string[];
+  /**
+   * Where `write` and `edit` checkpoint their changes, and what the stale-file guard
+   * remembers (milestone eight). A session always gives it; a tool made without it changes files unchecked.
+   */
+  checkpoints?: SessionFiles;
 };
 
 export function outputCapOf(context: ToolContext): number {

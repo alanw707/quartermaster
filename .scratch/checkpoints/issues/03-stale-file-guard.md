@@ -10,4 +10,4 @@
 
 **Covers stories:** 12
 
-**Status:** not started
+**Status:** done (milestone-eight-core): `SeenFiles` (src/checkpoints/seen.ts) through `ToolContext.checkpoints.seen`, read's `details.fileSha256`, rebuilt from the record on continue; prompts and GLOSSARY updated.

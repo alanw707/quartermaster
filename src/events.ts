@@ -96,6 +96,11 @@ export type RunnerEvent =
   /** A turn began: the first event of the turn, after `handoff_drafting` when the turn drafts a Handoff. The command line prints nothing for it. */
   | { type: "turn_started"; turn: number }
   /**
+   * HEAD moved since the model was last told (milestone eight, ticket 04), told at the turn's start, after `turn_started`.
+   * `text` is the notice sent to the model before the developer's message, recorded `by: "quartermaster"`.
+   */
+  | { type: "head_moved"; from: string; to: string; commits: { sha: string; subject: string }[]; text: string }
+  /**
    * The turn is over; always the turn's last event. `returned`: messages still queued when a turn
    * ended without an interrupt (a failed request), handed back as an interrupt hands them back.
    */

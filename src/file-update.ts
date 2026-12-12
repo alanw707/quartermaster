@@ -42,7 +42,7 @@ export function withFileLock<T>(path: string, work: () => T): T {
   }
 }
 
-export function replaceFile(path: string, text: string, mode = 0o600): void {
+export function replaceFile(path: string, text: string | Uint8Array, mode = 0o600): void {
   const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     writeFileSync(temporary, text, { mode, flag: "wx" });

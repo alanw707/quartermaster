@@ -63,7 +63,7 @@ test("an approved write shows what will be written, creates the file and is reco
   const events = box.records()[0]!;
   expect((events[0] as any).permissionLevel).toBe("ask");
   expect(events.map((e) => e.type).filter((t) => !["block", "request", "turn_usage"].includes(t))).toEqual([
-    "session_start", "user_message", "assistant_message", "tool_call", "permission", "tool_result", "assistant_message", "session_end",
+    "session_start", "workspace", "user_message", "assistant_message", "tool_call", "permission", "file_changed", "tool_result", "assistant_message", "session_end",
   ]);
   expect(permissions()).toHaveLength(1);
   expect(permissions()[0]).toMatchObject({ toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user" });
@@ -99,6 +99,8 @@ test("a denied write tells the model, is recorded as denied and changes nothing 
 test("at the second level an edit proceeds without asking and the level is in the record", async () => {
   writeFileSync(join(box.work, "code.txt"), "one\ntwo\nthree\n");
   fake.script(
+    // Read first: the stale-file guard refuses an edit of a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "code.txt" } } },
     { chunks: [], toolUse: { id: "toolu_e1", name: "edit", input: { path: "code.txt", oldText: "two", newText: "2 $& $1" } } },
     { chunks: ["Edited."] },
     { chunks: ["Second turn."] },
@@ -110,13 +112,13 @@ test("at the second level an edit proceeds without asking and the level is in th
   expect(result.code).toBe(0);
   expect(readFileSync(join(box.work, "code.txt"), "utf8")).toBe("one\n2 $& $1\nthree\n");
   expect(result.stdout).not.toContain("Allow?");
-  expect(toolResultsIn(fake.requests[1]!)[0]!.isError).toBe(false);
-  expect(fake.requests).toHaveLength(3);
+  expect(toolResultsIn(fake.requests[2]!).at(-1)!.isError).toBe(false);
+  expect(fake.requests).toHaveLength(4);
   expect(userTexts()).toEqual(["change two", "next question"]);
 
   expect((box.records()[0]![0] as any).permissionLevel).toBe("allow-edits");
-  expect(permissions()).toHaveLength(1);
-  expect(permissions()[0]).toMatchObject({ toolCallId: "toolu_e1", name: "edit", decision: "allowed", by: "level" });
+  expect(permissions().filter((p: any) => p.name === "edit")).toHaveLength(1);
+  expect(permissions().find((p: any) => p.name === "edit")).toMatchObject({ toolCallId: "toolu_e1", name: "edit", decision: "allowed", by: "level" });
 });
 
 test("an approved command runs in PowerShell in the session's folder and returns output and exit code", async () => {
@@ -176,13 +178,15 @@ test("shell output is subject to the output cap, and the exit code survives the 
 test("an edit fails clearly when the text to replace is not found, and leaves the file alone", async () => {
   writeFileSync(join(box.work, "code.txt"), "one\ntwo\n");
   fake.script(
+    // Read first: the stale-file guard refuses an edit of a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "code.txt" } } },
     { chunks: [], toolUse: { name: "edit", input: { path: "code.txt", oldText: "four", newText: "4" } } },
     { chunks: ["Not there."] },
   );
 
   await box.run(RUN, "change four\ny\n", env);
 
-  const [outcome] = toolResultsIn(fake.requests[1]!);
+  const outcome = toolResultsIn(fake.requests[2]!).at(-1);
   expect(outcome!.isError).toBe(true);
   expect(outcome!.text).toContain("not found");
   expect(outcome!.text).toContain("code.txt");
@@ -192,13 +196,15 @@ test("an edit fails clearly when the text to replace is not found, and leaves th
 test("an edit of text that occurs more than once is refused", async () => {
   writeFileSync(join(box.work, "code.txt"), "same\nsame\n");
   fake.script(
+    // Read first: the stale-file guard refuses an edit of a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "code.txt" } } },
     { chunks: [], toolUse: { name: "edit", input: { path: "code.txt", oldText: "same", newText: "other" } } },
     { chunks: ["Ambiguous."] },
   );
 
   await box.run(ALLOW_EDITS, "change it\n", env);
 
-  const [outcome] = toolResultsIn(fake.requests[1]!);
+  const outcome = toolResultsIn(fake.requests[2]!).at(-1);
   expect(outcome!.isError).toBe(true);
   expect(outcome!.text).toContain("2 times");
   expect(readFileSync(join(box.work, "code.txt"), "utf8")).toBe("same\nsame\n");
