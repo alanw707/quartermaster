@@ -42,7 +42,7 @@ export type RunnerEvent =
    */
   | { type: "permission_prefix_asked"; toolCallId: string; name: string; inner?: string; proposal: string; problem?: string }
   /** How a call was decided, as written to the record: every call, a read-only one included. `inner` as on `tool_call`. */
-  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & (PermissionDecision | ExtensionBlock))
+  | ({ type: "permission_decided"; toolCallId: string; name: string; inner?: string } & (PermissionDecision | ExtensionBlock | AccessBlock))
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
   | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
   /** The latest output of a tool still running (the shell's), replacing any sent before. Not in the record; the command line prints nothing for it. */
@@ -131,6 +131,9 @@ export type RunnerEvent =
  */
 export type ExtensionBlock = { decision: "denied"; by: string; how: "extension"; reason: string };
 
+/** A call a read-only job's worker may not make (ADR-0023): refused without asking. */
+export type AccessBlock = { decision: "denied"; by: "access"; how: "access"; reason: string };
+
 export type RunnerEventListener = (event: RunnerEvent) => void;
 
 /**
@@ -140,4 +143,5 @@ export type RunnerEventListener = (event: RunnerEvent) => void;
  * while a turn would not stop (`interrupted_twice`), or a Handoff was drafted
  * in its last turn (`handoff`, ADR-0002).
  */
-export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice" | "handoff";
+/** `reported`: a worker that gave its report to its chief (ADR-0023). */
+export type EndReason = "user_exit" | "app_closed" | "interrupt" | "interrupted_twice" | "handoff" | "reported";

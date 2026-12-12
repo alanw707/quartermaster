@@ -126,6 +126,8 @@ export type HandoffMessage = { seq: number; from: string };
 export function handoffMessage(events: readonly SessionEvent[]): HandoffMessage | undefined {
   const from = events.find((event) => event.type === "started_from");
   if (!from) return undefined;
+  // A worker's brief (ADR-0023) is not a Handoff: it has no session it continues.
+  if (from.kind === "brief") return undefined;
   const message = events.find((event) => event.type === "user_message" && event.by === undefined && event.writtenBy === undefined);
   return message ? { seq: Number(message.seq), from: String(from.sessionId) } : undefined;
 }

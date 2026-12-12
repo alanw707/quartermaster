@@ -118,6 +118,8 @@ function verb(name: string, previous: PreviousContent | undefined, done: boolean
       return pick("Listed", "Listing");
     case "tasks":
       return "Plan";
+    case "delegate":
+      return pick("Delegated", "Delegating");
     default:
       return name;
   }
@@ -148,6 +150,12 @@ function subject(name: string, args: Args): string | undefined {
       const tasks = tasksOf(args);
       const current = tasks?.find((task) => task.status === "in_progress");
       return tasks ? `${progress(tasks)}${current ? ` · ${current.content}` : ""}` : undefined;
+    }
+    case "delegate": {
+      // How many jobs, and the first brief's first line (milestone ten); each report is in the full output.
+      const jobs = Array.isArray(args.jobs) ? (args.jobs as { brief?: unknown }[]) : [];
+      const first = typeof jobs[0]?.brief === "string" ? jobs[0].brief.trim().split("\n")[0] : undefined;
+      return jobs.length === 0 ? undefined : `${jobs.length} job${jobs.length === 1 ? "" : "s"}${first ? `: ${first}` : ""}`;
     }
     default: {
       // A tool Quartermaster does not know: its first short text argument says most.

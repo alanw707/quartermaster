@@ -46,6 +46,12 @@ export type Script = {
    * model's context window. See `contextOverflow` for each shape.
    */
   overflow?: boolean;
+  /**
+   * Answer only a request whose body contains this text: for requests that arrive at the same time from
+   * several sessions (a chief's workers), so each gets its own reply whatever the order. A request takes the
+   * first queued script whose `match` it contains, else the first with no `match`.
+   */
+  match?: string;
 };
 
 /** A script that fails instead of replying. */
@@ -117,7 +123,10 @@ export function scriptedProvider(): ScriptedProvider {
 
     const errorBody = (type: string, message: string) =>
       chat || responses ? { error: { message, type, code: null } } : { type: "error", error: { type, message } };
-    const script = queue.shift();
+    const text = new TextDecoder().decode(bytes);
+    let at = queue.findIndex((queued) => queued.match !== undefined && text.includes(queued.match));
+    if (at < 0) at = queue.findIndex((queued) => queued.match === undefined);
+    const script = at < 0 ? undefined : queue.splice(at, 1)[0];
     if (!script) return Response.json(errorBody("invalid_request_error", "fake provider: no scripted response left"), { status: 400 });
 
     if (script.status) {

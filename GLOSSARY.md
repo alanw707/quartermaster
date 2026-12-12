@@ -21,12 +21,16 @@ A **Session** started in a new git worktree of its folder's repository, on a bra
 _Avoid_: Sandbox, branch session, isolated session
 
 **Chief**:
-The session the user talks to, which may delegate jobs to **Workers** and combines their reports.
+The session the user talks to, which may delegate jobs to **Workers** through its `delegate` tool and combines their reports.
 _Avoid_: Orchestrator, main agent, parent agent
 
 **Worker**:
-A session started by a **Chief** to do one job and return a report, after which it ends. It has its own session record and its own cost.
+A session started by a **Chief** to do one job and return a report, after which it ends. It starts from a **Brief** (its record's `started_from` names the chief and the tool call), has its own session record, model and cost, and cannot delegate itself.
 _Avoid_: Sub-agent, child agent, teammate
+
+**Brief**:
+The job a **Chief** gives a **Worker**: its objective, acceptance criteria, dependencies, files in scope and limits, written to stand alone. It is the worker's first message.
+_Avoid_: Task description, prompt
 
 **Session Tree**:
 A chief together with every worker it started, directly or indirectly. Cost is reported per session and per tree.

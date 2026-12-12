@@ -44,6 +44,7 @@ export function cliText(event: RunnerEvent): CliText {
       return out(`${event.problem ? `That prefix ${event.problem}.\n` : ""}Always allow commands starting with (Enter for "${event.proposal}"): `);
     case "permission_decided":
       // Blocked by an extension's `tool_call` handler (ticket 03): the model is told why, and so is the developer.
+      if (event.how === "access") return out(`(read-only job: ${event.inner ?? event.name} refused)\n`);
       if (event.how === "extension") return err(`[${event.by}] blocked ${event.inner ?? event.name}: ${event.reason}\n`);
       if (event.by === "interrupt") return out("\n(interrupted: denied)\n");
       if (event.by === "end_of_input") return out("\n(no answer: denied)\n");

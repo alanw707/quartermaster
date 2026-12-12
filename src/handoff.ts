@@ -8,7 +8,7 @@ import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
-import { Session, type SessionOptions, type StartedFrom } from "./runner.ts";
+import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
 import { loadSettings, type ThinkingSetting } from "./settings.ts";
@@ -374,7 +374,7 @@ export type StartFromHandoff = {
    * Set only by auto-continue (ticket 06): the automatic Handoffs in a row,
    * this one included, from `session.autoContinue`. Recorded in `started_from`.
    */
-  autoContinueCount?: StartedFrom["autoContinueCount"];
+  autoContinueCount?: HandoffStart["autoContinueCount"];
 };
 
 /**

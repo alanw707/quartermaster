@@ -8,6 +8,7 @@ import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, user
 import { ConfigError, loadSettings } from "./settings.ts";
 import { discoverSkills } from "./skills.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
+import { DELEGATE, DELEGATE_PARAMETERS } from "./workers/delegate.ts";
 
 /**
  * What a new session in a folder would be told (Settings' Prompts tab, story
@@ -118,11 +119,13 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const lateNames = extensions.toolSources.map((source) => source.name);
     const split = splitTools(available, extensionTools, settings.tools);
     const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+    // `delegate` last, as a new chief sends it (milestone ten).
+    const delegateNames = settings.workers.enabled ? [DELEGATE] : [];
     const catalogue = catalogueText(sourced(split.hidden), lateNames);
     const prompts = sessionPrompts({
       cwd,
       shell: shell.label,
-      tools: [...available.map((tool) => tool.name), ...lookupNames],
+      tools: [...available.map((tool) => tool.name), ...lookupNames, ...delegateNames],
       catalogue,
       skills: found,
       memory: memoryStart.text,
@@ -131,7 +134,8 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const descriptions = prompts.toolDescriptions;
     const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
     const lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
-    const tools = toolDefinitions([...sent, ...(lookup?.tools ?? [])]);
+    const delegate = delegateNames.map((name) => ({ name, description: descriptions[name]!, parameters: DELEGATE_PARAMETERS }));
+    const tools = [...toolDefinitions([...sent, ...(lookup?.tools ?? [])]), ...delegate];
 
     const extensionOf = (by: string) => extensions.sources.find((source) => source.name === by);
     const extensionToolSources = Object.fromEntries(

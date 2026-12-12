@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { continueSession } from "../src/continue.ts";
+import { setCredential } from "../src/credentials.ts";
+import type { RunnerEvent } from "../src/events.ts";
+import { loadExtensions, noExtensions } from "../src/extensions.ts";
+import { connect } from "../src/gateway.ts";
+import { BUILTIN_PROMPTS, normalizeText } from "../src/prompts.ts";
+import { newSessionId, readEvents, type SessionEvent } from "../src/record.ts";
+import { sha256 } from "../src/requests.ts";
+import { Session } from "../src/runner.ts";
+import { loadSettings } from "../src/settings.ts";
+import { combineReports, readJobs } from "../src/workers/jobs.ts";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { checkRecords } from "./harness.ts";
+
+// Chief and workers (milestone ten, tickets 01 and 02; ADR-0023): `delegate` runs each job as a worker session in-process.
+
+let fake: FakeProvider;
+let root: string;
+let work: string;
+const saved = { home: process.env.QM_HOME, base: process.env.QM_ANTHROPIC_BASE_URL, agents: process.env.QM_AGENTS_HOME };
+const sessionsDir = () => join(root, "home", "sessions");
+const recordFiles = () => (existsSync(sessionsDir()) ? readdirSync(sessionsDir()).filter((f) => f.endsWith(".jsonl")).map((f) => join(sessionsDir(), f)) : []);
+
+beforeEach(() => {
+  fake = startFakeProvider();
+  root = mkdtempSync(join(tmpdir(), "qm-delegate-"));
+  work = join(root, "work");
+  mkdirSync(work, { recursive: true });
+  mkdirSync(join(root, "home"), { recursive: true });
+  process.env.QM_HOME = join(root, "home");
+  process.env.QM_AGENTS_HOME = join(root, "agents");
+  process.env.QM_ANTHROPIC_BASE_URL = fake.url;
+  setCredential("anthropic", { kind: "api-key", key: "sk-ant-test-0000-not-a-real-key" });
+});
+
+afterEach(async () => {
+  await fake.stop();
+  for (const [key, value] of [["QM_HOME", saved.home], ["QM_ANTHROPIC_BASE_URL", saved.base], ["QM_AGENTS_HOME", saved.agents]] as const) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    // Every record, the chief's and each worker's, passes the hash check and the rebuild check (ADR-0013).
+    checkRecords(recordFiles());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** A chief as `qm serve` runs one: the folder's extensions loaded, so its tool set is a real session's. */
+async function chief(options: { permissionLevel?: "ask" | "allow-edits" | "yolo" } = {}) {
+  const events: RunnerEvent[] = [];
+  const sessionId = newSessionId();
+  const settings = loadSettings(work);
+  const s = new Session({
+    connection: await connect("anthropic", "claude-sonnet-4-5"),
+    cwd: work,
+    settings,
+    onEvent: (event) => events.push(event),
+    extensions: await loadExtensions({ cwd: work, settings, model: "claude-sonnet-4-5", sessionId }),
+    ...(options.permissionLevel ? { permissionLevel: options.permissionLevel } : {}),
+  });
+  return { s, events };
+}
+
+const recordOf = (id: string): SessionEvent[] => readEvents(join(sessionsDir(), `${id}.jsonl`));
+const startOf = (events: SessionEvent[]) => events.find((e) => e.type === "session_start")!;
+const toolNames = (events: SessionEvent[]) => (startOf(events).tools as { name: string }[]).map((t) => t.name);
+/** Every worker's record: those whose `started_from` is a brief. */
+const workers = () =>
+  recordFiles()
+    .map(readEvents)
+    .filter((events) => events.find((e) => e.type === "started_from")?.kind === "brief");
+const delegateResult = (events: RunnerEvent[]) => events.find((e) => e.type === "tool_result" && e.name === "delegate") as Extract<RunnerEvent, { type: "tool_result" }>;
+
+test("a chief delegates one read-only job: the worker starts from a brief, without delegate, and its reply is the chief's result", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "call_d1", name: "delegate", input: { jobs: [{ brief: "Find where JOB-ALPHA is configured." }] } } },
+    { chunks: ["JOB-ALPHA is set in ", "config.json."], match: "JOB-ALPHA", usage: { input: 30, output: 6 } },
+    { chunks: ["The worker found it."] },
+  );
+  const { s, events } = await chief();
+  expect(await s.turn("delegate it")).toBe(true);
+  s.end("user_exit");
+
+  // The chief: `delegate` last, after `tasks`; its result is the worker's reply under the job's heading.
+  const chiefRecord = recordOf(s.record.sessionId);
+  expect(toolNames(chiefRecord)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "delegate"]);
+  expect((startOf(chiefRecord).prompts as Record<string, string>)["tools/delegate.md"]).toBe("builtin");
+  const result = delegateResult(events);
+  expect(result.isError).toBe(false);
+
+  const [worker] = workers();
+  expect(workers()).toHaveLength(1);
+  const workerId = String(startOf(worker!).sessionId);
+  expect(result.text).toBe(`## Job 1 of 1 (worker ${workerId}, anthropic/claude-sonnet-4-5)\n\nJOB-ALPHA is set in config.json.`);
+
+  // The worker: `started_from` right after `session_start`, a brief, not a Handoff.
+  const framing = normalizeText(BUILTIN_PROMPTS["WORKER.md"]!);
+  expect(worker![1]).toMatchObject({
+    type: "started_from",
+    kind: "brief",
+    chief: s.record.sessionId,
+    toolCallId: "call_d1",
+    job: 1,
+    access: "read",
+    prompt: { name: "WORKER.md", source: "builtin", hash: sha256(framing) },
+  });
+  expect(worker![1]!.sessionId).toBeUndefined();
+  // Its first message is the brief, framed by WORKER.md.
+  const first = worker!.find((e) => e.type === "user_message")!;
+  const firstText = (first.message as any).content[0].text as string;
+  expect(firstText).toContain("You are a worker.");
+  expect(firstText).toContain("Find where JOB-ALPHA is configured.");
+  expect(firstText).toContain("This is a read-only job");
+  expect(worker![1]!.text).toBe(firstText);
+  // Its tools are the chief's minus `delegate`.
+  expect(toolNames(worker!)).toEqual(toolNames(chiefRecord).filter((name) => name !== "delegate"));
+  expect(worker!.find((e) => e.type === "turn_usage")).toMatchObject({ tokens: { input: 30, output: 6 } });
+  expect(worker!.at(-1)).toMatchObject({ type: "session_end", reason: "reported" });
+  // The worker's request carried no delegate tool.
+  const workerRequest = fake.requests.find((r) => new TextDecoder().decode(r.bytes).includes("You are a worker."))!;
+  expect(workerRequest.json.tools.map((t: any) => t.name)).not.toContain("delegate");
+});
+
+test("a read-only job's worker cannot write, even under yolo; the refusal is recorded", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "call_d2", name: "delegate", input: { jobs: [{ brief: "JOB-WRITE: write notes.txt." }] } } },
+    { chunks: [], toolUse: { id: "call_w", name: "write", input: { path: "notes.txt", content: "x" } }, match: "JOB-WRITE" },
+    { chunks: ["I could not write."], match: "JOB-WRITE" },
+    { chunks: ["OK."] },
+  );
+  const { s } = await chief({ permissionLevel: "yolo" });
+  await s.turn("go");
+  s.end("user_exit");
+
+  expect(existsSync(join(work, "notes.txt"))).toBe(false);
+  const [worker] = workers();
+  expect(worker!.find((e) => e.type === "permission")).toMatchObject({ toolCallId: "call_w", decision: "denied", by: "access", how: "access" });
+  const result = worker!.find((e) => e.type === "tool_result")!;
+  expect((result.message as any).content[0].text).toContain("read-only job");
+});
+
+test("a continued chief whose record lacks delegate does not get it (ADR-0006)", async () => {
+  // Started while workers were off: its tool set has no delegate.
+  writeFileSync(join(root, "home", "config.json"), JSON.stringify({ workers: { enabled: false } }));
+  fake.script({ chunks: ["Hi."] });
+  const { s } = await chief();
+  await s.turn("hello");
+  s.end("user_exit");
+  expect(toolNames(recordOf(s.record.sessionId))).not.toContain("delegate");
+
+  // Workers on again: the continued session still sends its recorded tools, without delegate.
+  writeFileSync(join(root, "home", "config.json"), JSON.stringify({ workers: { enabled: true } }));
+  fake.script({ chunks: ["Again."] });
+  const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+  await continued.turn("more");
+  continued.end("user_exit");
+  expect(fake.requests.at(-1)!.json.tools.map((t: any) => t.name)).not.toContain("delegate");
+  expect(fake.requests.at(-1)!.json.tools.map((t: any) => t.name)).toEqual(fake.requests[0]!.json.tools.map((t: any) => t.name));
+});
+
+test("a continued chief whose record has delegate keeps it, in its place", async () => {
+  fake.script({ chunks: ["Hi."] });
+  const { s } = await chief();
+  await s.turn("hello");
+  s.end("user_exit");
+  fake.script({ chunks: ["Again."] });
+  const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+  await continued.turn("more");
+  continued.end("user_exit");
+  expect(fake.requests[1]!.json.tools).toEqual(fake.requests[0]!.json.tools);
+  expect(fake.requests[1]!.json.tools.at(-1).name).toBe("delegate");
+});
+
+test("a session with no extensions still gets delegate, last", async () => {
+  fake.script({ chunks: ["Hi."] });
+  const s = new Session({ connection: await connect("anthropic", "claude-sonnet-4-5"), cwd: work, onEvent: () => {}, extensions: noExtensions(newSessionId()) });
+  await s.turn("hello");
+  s.end("user_exit");
+  expect(fake.requests[0]!.json.tools.at(-1).name).toBe("delegate");
+});
+
+// ---------------------------------------------------------------- pure
+
+test("jobs are read and checked: 1 to 4, each with a brief, read-only", () => {
+  expect(readJobs({ jobs: [{ brief: "x", model: " anthropic/m " }] })).toEqual([{ brief: "x", model: "anthropic/m", access: "read" }]);
+  expect(() => readJobs({ jobs: [] })).toThrow("1 to 4 jobs");
+  expect(() => readJobs({ jobs: Array(5).fill({ brief: "x" }) })).toThrow("1 to 4 jobs");
+  expect(() => readJobs({ jobs: [{ brief: " " }] })).toThrow("Job 1 has no brief.");
+  expect(() => readJobs({ jobs: [{ brief: "x", access: "write" }] })).toThrow('access "write"');
+});
+
+test("reports combine under one heading per job, a job without a reply saying why", () => {
+  expect(
+    combineReports([
+      { job: 1, sessionId: "s1", provider: "anthropic", model: "m", reply: "Found it.\n" },
+      { job: 2, provider: "anthropic", model: "m", problem: "The worker could not start: no credentials" },
+    ]),
+  ).toBe("## Job 1 of 2 (worker s1, anthropic/m)\n\nFound it.\n\n## Job 2 of 2 (no worker, anthropic/m)\n\n(The worker gave no reply.)\n\n(The worker could not start: no credentials)");
+});

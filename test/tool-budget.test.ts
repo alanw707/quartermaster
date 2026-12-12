@@ -21,8 +21,13 @@ import { sandbox } from "./harness.ts";
  * file first (the stale-file guard, 37 characters), so it reads first instead
  * of learning it from a refused call. With shell's head and tail (milestone
  * seven, 3,850) the two together measure about 3,851: 3,900.
+ *
+ * Raised to 4,700 in milestone ten for `delegate`, the chief's resident tool,
+ * sent last (ADR-0023): 759 characters (a 337-character description, its jobs'
+ * schema and three short parameter descriptions), about 190 tokens a request.
+ * The set measures 4,629 with it; the rest is the usual margin.
  */
-const BUDGET = 3_900;
+const BUDGET = 4_700;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;
@@ -43,7 +48,7 @@ test("the default Resident Tools' definitions stay within their budget", async (
   process.env.QM_AGENTS_HOME = box.agents;
 
   const preview = await previewPrompts(box.work);
-  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks"]);
+  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks", "delegate"]);
   // Without memory the memory tools are left out, and the preview says so (ADR-0016).
   expect(preview.notices).toContain(NO_MEMORY_NOTICE);
   const size = JSON.stringify(preview.tools).length;

@@ -19,7 +19,7 @@ import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
-import type { EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
+import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
@@ -46,6 +46,8 @@ import { runCheck } from "./checks/run.ts";
 import { parseTests } from "./checks/parsers.ts";
 import { verdict, type Verdict } from "./checks/verdict.ts";
 import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
+import { DELEGATE, delegateTool } from "./workers/delegate.ts";
+import { READ_JOB_REFUSAL, type Access } from "./workers/jobs.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -112,8 +114,26 @@ export type SessionOptions = {
   worktree?: SessionWorktree;
 };
 
-/** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
-export type StartedFrom = { sessionId: string; text: string; autoContinueCount?: number };
+/** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
+export type StartedFrom = HandoffStart | BriefStart;
+
+/** The Handoff a session starts from, and the auto-continue count it carries (ticket 06). */
+export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number };
+
+/**
+ * A Worker's start (milestone ten; ADR-0023): the chief's session, its `delegate` call and the job's
+ * place in it (1-based), the job's access, the first message (the brief framed by `WORKER.md`) and that
+ * prompt file's source and hash (ADR-0012). No `sessionId`: a worker is not in its chief's Handoff chain.
+ */
+export type BriefStart = {
+  kind: "brief";
+  chief: string;
+  toolCallId: string;
+  job: number;
+  access: Access;
+  text: string;
+  prompt: { name: string; source: string; hash: string };
+};
 
 /**
  * What auto-continue does with an automatic Handoff: `start` the new session
@@ -169,6 +189,8 @@ export class Session {
   readonly handoffPrompts: { handoff: PromptText; handoffRules: PromptText };
   /** The permission level, fixed for the session and in its `session_start`; a continued session keeps its recorded one. */
   readonly permissionLevel: PermissionLevel;
+  /** A worker's access, from its `started_from` (ADR-0023): `read` decides its calls at the read-only level. Undefined for any other session. */
+  readonly access: Access | undefined;
   private readonly toolOutputCap: number;
   /** The preview rules asked, in order, what the model sees of a new result (milestone seven); a continued session keeps its recorded ones. */
   private readonly previewRules: readonly string[];
@@ -398,6 +420,25 @@ export class Session {
       ),
       this.shellScan,
     );
+    // A worker (ADR-0023): started from a brief, or continued from a record that was. A read-only job's
+    // calls are decided at the read-only level (`checkPermission`).
+    const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
+    this.access = brief?.access;
+    // `delegate` (milestone ten): a chief's resident tool, last in the tool set, after the lookup's two. Never
+    // a worker's: one level. A continued session has it only when its recorded tool set does (ADR-0006).
+    const delegateOn = !brief && (recorded ? recorded.tools.some((definition) => definition.name === DELEGATE) : settings.workers.enabled);
+    const delegate = delegateOn
+      ? [
+          delegateTool(() => ({
+            sessionId: this.record.sessionId,
+            cwd: this.cwd,
+            settings: this.settings,
+            permissionLevel: this.permissionLevel,
+            model: { provider: this.connection.provider, model: this.model.id },
+            newSession: (workerOptions) => new Session(workerOptions),
+          })),
+        ]
+      : [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -452,7 +493,8 @@ export class Session {
         const tool =
           available.find((t) => t.name === definition.name) ??
           extensionTools.find((t) => t.name === definition.name) ??
-          lookup?.tools.find((t) => t.name === definition.name);
+          lookup?.tools.find((t) => t.name === definition.name) ??
+          delegate.find((t) => t.name === definition.name);
         if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
@@ -466,7 +508,7 @@ export class Session {
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
-        tools: [...available.map((tool) => tool.name), ...lookupNames],
+        tools: [...available.map((tool) => tool.name), ...lookupNames, ...delegate.map((tool) => tool.name)],
         catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
@@ -477,8 +519,8 @@ export class Session {
       const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
       this.lookup =
         lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
-      // Sent in full: the built-ins, the extension tools `tools.core` names, then the lookup's two.
-      this.tools = [...sent, ...(this.lookup?.tools ?? [])];
+      // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, then `delegate`.
+      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(delegate, (name) => descriptions[name]!)];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
@@ -495,7 +537,7 @@ export class Session {
     });
     this.warnings = new TurnWarnings(this.settings.settings.warnings);
     this.handoffSettings = this.settings.settings.handoff;
-    this.autoContinueCount = options.startedFrom?.autoContinueCount ?? 0;
+    this.autoContinueCount = (options.startedFrom?.kind === undefined ? options.startedFrom?.autoContinueCount : undefined) ?? 0;
     if (earlier && recorded) {
       // Reopened, never rewritten (ADR-0003): the conversation, the turns and
       // the requests so far are read back from the record, and it is appended to.
@@ -573,9 +615,14 @@ export class Session {
       send: (by, text, sendOptions) => this.sendMessage(by, text, sendOptions),
       propose: (by, drafts) => this.propose(by, drafts),
     });
-    if (options.startedFrom && !earlier) {
-      const { sessionId, text, autoContinueCount } = options.startedFrom;
-      this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
+    const from = options.startedFrom;
+    if (from && !earlier) {
+      // A worker's: its chief, call, job, access, first message and the prompt file that framed it (ADR-0023).
+      if (from.kind === "brief") this.record.append("started_from", { ...from });
+      else {
+        const { sessionId, text, autoContinueCount } = from;
+        this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
+      }
     }
     // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
     if (!earlier) this.recordWorkspace();
@@ -682,11 +729,27 @@ export class Session {
     this.phase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
       this.emit({ type: "permission_prefix_asked", toolCallId, name, ...via, proposal, ...(problem ? { problem } : {}) });
-    const decision = await decide(
-      { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools },
-      asked,
-      askedArgs,
-    );
+    // A read-only job's worker (ADR-0023) is never asked and never writes: `write` and `edit` are refused, and
+    // anything else runs only when it changes nothing or an "always allow" rule allows it, whatever the level.
+    const readJob = this.access === "read";
+    const decision =
+      readJob && (asked === "write" || asked === "edit")
+        ? undefined
+        : await decide(
+            readJob
+              ? { level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }
+              : { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools },
+            asked,
+            askedArgs,
+          );
+    if (readJob && (!decision || decision.by === "end_of_input")) {
+      this.phase = { during: "tool", toolCallId };
+      const refused: AccessBlock = { decision: "denied", by: "access", how: "access", reason: READ_JOB_REFUSAL };
+      this.record.append("permission", { toolCallId, name, ...via, ...refused });
+      this.emit({ type: "permission_decided", toolCallId, name, ...via, ...refused });
+      return { block: true, reason: READ_JOB_REFUSAL };
+    }
+    if (!decision) throw new Error("unreachable: a call was neither decided nor refused");
     this.phase = { during: "tool", toolCallId };
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...via, ...decision });
@@ -1435,6 +1498,13 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
         ? startedFrom.autoContinueCount
         : 0,
   };
+}
+
+/** A worker's start as its record holds it (ADR-0023); undefined for a session not started from a brief. */
+function recordedBrief(events: readonly SessionEvent[]): { access: Access } | undefined {
+  const from = events.find((event) => event.type === "started_from");
+  if (from?.kind !== "brief") return undefined;
+  return { access: "read" };
 }
 
 /** The last request a record holds, rebuilt and verified from it; undefined when there is none or it does not verify. */

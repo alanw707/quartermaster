@@ -79,6 +79,8 @@ export type Settings = {
   checks: CheckSettings;
   /** Acceptance criteria in words: what "done" means in this project, beside the checks. Replaced whole. */
   acceptance: string[];
+  /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
+  workers: { enabled: boolean };
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -108,6 +110,7 @@ export const DEFAULT_SETTINGS: Settings = {
   retro: { auto: "end", minTurns: 5, autoApply: false },
   checks: DEFAULT_CHECK_SETTINGS,
   acceptance: [],
+  workers: { enabled: true },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -186,6 +189,9 @@ const SCHEMA = {
     knownFailures: names("check names", '["e2e"]'),
   },
   acceptance: names("criteria in words", '["The new endpoint is documented"]'),
+  workers: {
+    enabled: boolean,
+  },
 } satisfies Schema;
 
 type Leaves<S, Prefix extends string = ""> = {
