@@ -1,5 +1,6 @@
 import { formatCost, type Cost, type TurnUsage } from "./cost.ts";
 import type { SentRequest } from "./requests.ts";
+import { cappedLimit, capWords } from "./handoff-settings.ts";
 
 /**
  * Warnings printed after a turn, from its `turn_usage` figures: a turn that
@@ -99,8 +100,8 @@ export class TurnWarnings {
   /** The model changed before the turn now running (ADR-0018): its cache starts over, so its first turn is not warned about. */
   private switched = false;
 
-  /** `settings` is the session's `warnings` setting (settings.ts). */
-  constructor(readonly settings: WarningSettings) {}
+  /** `settings` is the session's `warnings` setting (settings.ts); `contextCap` the share of the limit `contextShare` is measured against. */
+  constructor(readonly settings: WarningSettings, private readonly contextCap = 1) {}
 
   startTurn(): void {
     this.change = null;
@@ -160,14 +161,14 @@ export class TurnWarnings {
 
     const share = this.settings.contextShare;
     const { tokens, limit } = usage.context;
-    if (share !== null && limit && tokens / limit > share && handoff !== "drafting") {
+    if (share !== null && limit && tokens / cappedLimit(limit, this.contextCap) > share && handoff !== "drafting") {
       warnings.push({
         kind: "context_share",
         turn,
         context: usage.context,
         threshold: share,
         text:
-          `warning: turn ${turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%` +
+          `warning: turn ${turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%${capWords(tokens, limit, this.contextCap)}` +
           `${usage.context.countedLocally ? ", counted locally" : ""}), past the ${+(share * 100).toFixed(2)}% threshold. ${handoff === "next" ? "A Handoff is drafted next." : "Time to wrap up this session."}`,
       });
     }

@@ -112,7 +112,7 @@ const threeReads = (usage: { input: number; output: number; cacheRead?: number; 
     { chunks: ["Done."], ...(usage[3] ? { usage: usage[3] } : {}) },
   );
 // Sonnet's limit is 200,000 tokens: past 5% of it (10,000), with the newest result kept.
-const maskingOn = () => writeFileSync(join(box.home, "config.json"), JSON.stringify({ masking: { on: true, contextShare: 0.05, keep: 1 } }));
+const maskingOn = () => writeFileSync(join(box.home, "config.json"), JSON.stringify({ contextCap: 1, masking: { on: true, contextShare: 0.05, keep: 1 } }));
 
 async function session(input: string, args = RUN): Promise<string> {
   const before = new Set(box.recordFiles());

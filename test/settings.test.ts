@@ -69,8 +69,8 @@ test("with no config files every setting is its default, and says so", async () 
     "tools.shell": "true (default)",
     "warnings.turnCost": `{"USD":0.5,"credits":50} (default)`,
     "warnings.contextShare": "0.8 (default)",
-    // The smart-zone defaults (milestone five, ticket 10).
-    "handoff.contextShare": "0.4 (default)",
+    contextCap: "0.9 (default)",
+    "handoff.contextShare": "0.5 (default)",
     "handoff.autoContinue": "true (default)",
     "handoff.autoContinueLimit": "10 (default)",
     "retro.auto": `"end" (default)`,
@@ -173,7 +173,7 @@ test("the permission level comes from the settings when --permissions is left ou
 });
 
 test("a project's warnings and Handoff settings apply over the user's", async () => {
-  writeUser({ warnings: { contextShare: 0.9 }, handoff: { contextShare: null } });
+  writeUser({ contextCap: 1, warnings: { contextShare: 0.9 }, handoff: { contextShare: null } });
   writeProject({ warnings: { contextShare: 0.5 } });
   // 101,000 of 200,000 is 50.5%: past the project's 50%, under the user's 90%.
   fake.script({ chunks: ["A."], usage: { input: 100_000, output: 1000 } });

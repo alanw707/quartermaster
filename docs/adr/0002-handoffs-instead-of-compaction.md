@@ -28,3 +28,11 @@ So the Handoff stays the working state. Three things change:
 - Handoffs come at 40% of the context window, with `handoff.contextShare` 0.4.
 - Auto-continue is on, with a run limit of 10.
 - The Handoff carries the working state, memory the lasting facts, and the task list crosses the Handoff.
+
+## Third amendment (2026-12-11): a context cap, and the default share at 50%
+
+- **`contextCap`, 0.9 by default.** The context shares (`handoff.contextShare`, `warnings.contextShare`, `masking.contextShare`) are measured against this share of the model's context limit, not the whole of it. The top tenth of a window is left as headroom: a turn can grow well past the share before it ends, and the drafting turn still has to fit.
+- **`handoff.contextShare` is 0.5 by default**, up from 0.4. With the cap that is 45% of the model's limit.
+- **The limit itself is unchanged** wherever it is shown or recorded (`turn_usage.context.limit`, the Inspector, the Usage view). Only the thresholds move. A message that names a threshold gives both figures: the share of the limit, and the share of the cap it was judged on.
+- **Rejected: recording a smaller limit.** The record would disagree with what the provider reports, and every view of a session would show a window the model does not have.
+- The cap is read from the settings when a session runs, like the Handoff settings; it is not fixed per session.

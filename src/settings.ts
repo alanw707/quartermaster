@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
+import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
@@ -55,6 +55,11 @@ export type Settings = {
   /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
   search: { gitignore: boolean };
   warnings: WarningSettings;
+  /**
+   * The share of the model's context limit, above 0 and at most 1, that the context shares are measured
+   * against: `handoff.contextShare`, `warnings.contextShare` and `masking.contextShare`. 1 for the whole limit.
+   */
+  contextCap: number;
   handoff: HandoffSettings;
   /**
    * Masking old tool outputs (ADR-0020). `on`: new sessions mask. `contextShare`: the share of the context
@@ -97,6 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
+  contextCap: DEFAULT_CONTEXT_CAP,
   handoff: DEFAULT_HANDOFF_SETTINGS,
   masking: DEFAULT_MASKING_SETTINGS,
   memory: { recall: true, recallCount: 3 },
@@ -151,6 +157,7 @@ const SCHEMA = {
     },
     contextShare: share("none"),
   },
+  contextCap: (v) => (typeof v === "number" && v > 0 && v <= 1 ? undefined : "is not a share above 0 and at most 1, such as 0.9 for 90%"),
   handoff: {
     contextShare: share("off"),
     autoContinue: boolean,

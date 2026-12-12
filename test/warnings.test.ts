@@ -77,8 +77,8 @@ test("without a config file a turn over the default of $0.50 is warned about", a
 // --------------------------------------------------------- context warning
 
 test("a context past the share set in the config file is warned about", async () => {
-  // The automatic Handoff is kept out of the way: its default share of 40% (ticket 10) is under these turns.
-  writeConfig({ warnings: { contextShare: 0.5 }, handoff: { contextShare: 0.8, autoContinue: false } });
+  // The automatic Handoff is kept out of the way: its default share is under these turns. No cap, so a share is of the model's limit.
+  writeConfig({ contextCap: 1, warnings: { contextShare: 0.5 }, handoff: { contextShare: 0.8, autoContinue: false } });
   fake.script(
     { chunks: ["A."], usage: { input: 90_000, output: 1000 } },
     { chunks: ["B."], usage: { input: 10_000, output: 1000, cacheRead: 90_000 } },
@@ -96,19 +96,19 @@ test("a context past the share set in the config file is warned about", async ()
   expect(warning).toMatchObject({ kind: "context_share", turn: 2, context: { tokens: 101_000, limit: 200_000 }, threshold: 0.5 });
 });
 
-test("with no warnings in the config file the context warning starts past 80% of the window", async () => {
-  // Only the automatic Handoff is set, as it was by default before ticket 10, so the turns stay in one session.
-  writeConfig({ handoff: { contextShare: 0.8, autoContinue: false } });
+test("with no warnings in the config file the context warning starts past 80% of the capped window, 90% of the limit", async () => {
+  // Only the automatic Handoff is set, to stay out of the way, so the turns stay in one session.
+  writeConfig({ handoff: { contextShare: 0.95, autoContinue: false } });
   fake.script(
-    { chunks: ["A."], usage: { input: 150_000, output: 1000 } },
-    { chunks: ["B."], usage: { input: 10_000, output: 1000, cacheRead: 151_000 } },
+    { chunks: ["A."], usage: { input: 140_000, output: 1000 } },
+    { chunks: ["B."], usage: { input: 10_000, output: 1000, cacheRead: 141_000 } },
   );
 
   const result = await box.run(RUN, "one\ntwo\n", env);
 
-  // 151,000 is 75.5%: under. 162,000 is 81.0%: over.
+  // The cap is 180,000 tokens, and 80% of it is 144,000. 141,000 is under; 152,000 is over.
   expect(result.stderr).not.toContain("warning: turn 1 context");
-  expect(result.stderr).toContain("warning: turn 2 context is 162,000 of 200,000 tokens (81.0%), past the 80% threshold.");
+  expect(result.stderr).toContain("warning: turn 2 context is 152,000 of 200,000 tokens (76.0%; 84.4% of the 180,000-token cap), past the 80% threshold.");
 });
 
 test("a warning can be turned off in the config file", async () => {
