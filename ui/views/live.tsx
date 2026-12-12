@@ -6,7 +6,7 @@
 import { endStatus } from "../state/session-words.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
-import { fail, go } from "../state/route.ts";
+import { fail } from "../state/route.ts";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
@@ -18,7 +18,7 @@ import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { BudgetPrompt } from "../components/budget-prompt.tsx";
 import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-card.tsx";
-import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
+import { DraftingChoices, HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
@@ -48,10 +48,6 @@ export function LiveView({ id }: { id: string }) {
 export function Live({ session }: { session: LiveSession }) {
   const ended = session.ended.value;
   const continuedIn = session.continuedIn.value;
-  // Auto-continue started the next session from this one's Handoff: follow it.
-  useEffect(() => {
-    if (continuedIn) go({ view: "live", id: continuedIn });
-  }, [continuedIn]);
   const ready = session.handoff.value;
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
   const dialog = session.dialogs.value[0];
@@ -79,11 +75,18 @@ export function Live({ session }: { session: LiveSession }) {
           <WorkflowGate gate={session.gate.value} busy={session.busy.value} answer={(decision) => session.answerGate(session.gate.value!.stage, decision)} />
         )}
         {session.running && <Composer session={session} />}
-        {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
+        {!session.running && !continuedIn && <ContinueOffer id={session.id} endReason={session.endReason} />}
         {/* A session started in a worktree: its removal, or what is left in it (ticket 07). */}
         {!session.running && session.endReason !== undefined && session.start?.worktree && <WorktreeOffer id={session.id} />}
         {/* Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */}
-        <div id="handoff">{ready && <HandoffPanel ready={ready} reveal />}</div>
+        <div id="handoff">
+          {!session.running && session.draft.value && (
+            <label class="unsent-draft">Unsent draft<textarea readOnly value={session.draft.value} /></label>
+          )}
+          {ready && (continuedIn
+            ? <HandoffStarted handoff={{ ...ready.handoff, startedSessionId: continuedIn.id }} />
+            : <HandoffPanel ready={ready} reveal />)}
+        </div>
       </div>
       {dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={(answer) => session.answerDialog(dialog.dialogId, answer)} />}
       <Toasts toasts={session.toasts.value} dismiss={(id) => session.dismissToast(id)} />

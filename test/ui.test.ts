@@ -472,6 +472,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   await page.goto(core.open);
   await liveSession("find the widget", "Found it in src/widget.ts.");
   const first = basename(box.recordFiles()[0]!, ".jsonl");
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private draft for the original model.");
 
   await page.getByRole("button", { name: "Hand off" }).click();
   const live = page.locator("#live");
@@ -500,6 +501,12 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   // Its first message was the edited Handoff, on the model chosen.
   expect(fake.requests[2]!.json.model).toBe("claude-haiku-4-5");
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Rename it to gadget.");
+  expect(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()).toBe("");
+  await page.locator(`#tabs [data-session="${first}"] [role=tab]`).click();
+  await page.locator("#handoff-started").getByRole("link", { name: second }).waitFor();
+  expect(await page.getByLabel("Unsent draft").inputValue()).toBe("Private draft for the original model.");
+  expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
+  expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Private draft");
 }, 30_000);
 
 test("a drafting failure in the app offers retry and the rules; the rule-built Handoff is marked so", async () => {

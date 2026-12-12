@@ -34,6 +34,7 @@ async function withDesktop<T>(check: (page: Page) => Promise<T>): Promise<T> {
     if (process.env.QM_CHECK_SCREEN) await app.page.screenshot({ path: process.env.QM_CHECK_SCREEN });
     throw error;
   } finally {
+    server.release();
     await app.stop();
   }
 }
@@ -92,11 +93,16 @@ try {
     const summary = "## Goal\nRename the widget.\n\n## Next steps\nFinish the remaining checks.";
     server.script(
       call("tasks", "tasks", { items: plan }),
-      { chunks: ["Found it."], usage: { input: 71_900, output: 100 } },
+      { chunks: ["Found", " it."], holdLast: true, usage: { input: 71_900, output: 100 } },
       { chunks: [summary] },
       { chunks: ["Continuing the widget work."] },
     );
     await send("Plan the rename and check the widget.");
+    await done("Found");
+    const input = page.getByRole("textbox", { name: "Message", exact: true });
+    const draft = "Double check the widget before shipping.";
+    await input.fill(draft);
+    server.release();
     await done("Continuing the widget work.");
     await ready();
     const records = box.records();
@@ -108,6 +114,14 @@ try {
     const from = next.find(e => e.type === "started_from")!;
     assert.equal(from.sessionId, first[0]!.sessionId);
     assert.equal(from.autoContinueCount, 1);
+    assert.equal(await input.inputValue(), draft);
+    const picker = page.getByRole("combobox", { name: "Switch open session" });
+    await picker.selectOption(String(first[0]!.sessionId));
+    await page.locator("#handoff-started").getByRole("link", { name: String(next[0]!.sessionId) }).click();
+    await ready();
+    assert.equal(await input.inputValue(), draft);
+    assert(!server.requests.some(request => JSON.stringify(request.json).includes(draft)));
+    console.log("Unsent text survived auto-continue and a round trip to the earlier tab.");
     assert(next.some(e => e.type === "user_message" && e.by === "tasks"));
     assert(messages(-1).includes("[in progress] Rename it"));
     assert(messages(-1).includes("[pending] Run the tests"));

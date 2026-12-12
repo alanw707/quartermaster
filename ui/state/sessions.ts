@@ -163,8 +163,8 @@ export class LiveSession {
   readonly ended = signal<string | undefined>(undefined);
   /** The Handoff, once drafted: its panel stays after the session ends. */
   readonly handoff = signal<ReadyHandoff | undefined>(undefined);
-  /** The session auto-continue started from this one's Handoff, to follow. */
-  readonly continuedIn = signal<string | undefined>(undefined);
+  /** The session started from this Handoff. A manual start can change the project and provider. */
+  readonly continuedIn = signal<{ id: string; auto: boolean } | undefined>(undefined);
   /** The message being written. */
   readonly draft = signal("");
   /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
@@ -564,10 +564,15 @@ export class LiveSession {
           (error) => this.say(error),
         );
         return;
-      case "handoff_started":
-        // Auto-continue started the next session: follow it.
-        this.continuedIn.value = event.startedSessionId;
+      case "handoff_started": {
+        // Follow the event once. Revisiting this tab should show the original exchange.
+        this.continuedIn.value = { id: event.startedSessionId, auto: true };
+        const current = route.peek().route;
+        if (current.view === "live" && current.id === this.id) {
+          go({ view: "live", id: event.startedSessionId });
+        }
         return;
+      }
       case "auto_continue_stopped":
         // Beside the Handoff's panel, which waits for the developer.
         return this.line("warning", event.text);
@@ -1002,7 +1007,7 @@ export const openSessions = signal<ReadonlyMap<string, LiveSession>>(new Map());
  */
 export async function openSession(id: string): Promise<LiveSession> {
   const open = openSessions.value.get(id);
-  if (open) return open;
+  if (open) return recoverDraft(open);
   const body = await api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
   // Opened by another caller while this one fetched.
   const raced = openSessions.value.get(id);
@@ -1011,6 +1016,20 @@ export async function openSession(id: string): Promise<LiveSession> {
   openSessions.value = new Map(openSessions.value).set(id, session);
   if (session.session.status === "running") session.follow();
   else session.loadVerdict(0);
+  return recoverDraft(session);
+}
+
+/** Only an automatic Handoff carries unsent text. Never overwrite a draft in the destination. */
+function recoverDraft(session: LiveSession): LiveSession {
+  if (session.running && !session.draft.peek()) {
+    for (const source of openSessions.peek().values()) {
+      const next = source.continuedIn.peek();
+      if (!next?.auto || next.id !== session.id || !source.draft.peek()) continue;
+      session.draft.value = source.draft.peek();
+      source.draft.value = "";
+      break;
+    }
+  }
   return session;
 }
 
@@ -1053,7 +1072,10 @@ export async function continueSession(id: string): Promise<void> {
   const next = new Map<string, LiveSession>();
   for (const [key, session] of openSessions.value) next.set(key, key === id ? fresh : session);
   next.set(id, fresh);
-  old?.close();
+  if (old) {
+    fresh.draft.value = old.draft.peek();
+    old.close();
+  }
   openSessions.value = next;
   if (fresh.session.status === "running") fresh.follow();
   go({ view: "live", id });

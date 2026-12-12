@@ -809,3 +809,99 @@ test("Usage distinguishes retry attempts from replies and preserves missing usag
   expect(await coverage.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   if (process.env.QM_RETRY_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_RETRY_SHOT });
 }, 45_000);
+
+test("auto-continue keeps an unsent draft, follows once and lets the previous tab stay open", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const a = await startByApi();
+  await item(a).getByRole("link").click();
+  const draft = "  Check this before continuing.\nKeep the whitespace.  ";
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  fake.script(
+    { chunks: ["Working", " on it."], holdLast: true, usage: { input: 120_000, output: 10 } },
+    { chunks: ["## Goal\nUpdate the menu.\n\n## Next steps\nCheck the keyboard."] },
+    { chunks: ["Resumed the menu work."] },
+  );
+  await input.fill("Update the menu");
+  await input.press("Enter");
+  await page.locator("#live").getByText("Working", { exact: true }).waitFor();
+  await input.fill(draft);
+  fake.release();
+  await page.locator("#live").getByText("Resumed the menu work.").waitFor();
+  const b = (await page.locator("#tabs .current").getAttribute("data-session"))!;
+  expect(b).not.toBe(a);
+  const carried = await input.inputValue();
+  await tab(a).click();
+  await page.locator("#handoff-started").waitFor({ timeout: 4000 });
+  expect(await tab(a).getAttribute("aria-selected")).toBe("true");
+  expect(await page.locator("#handoff-panel").count()).toBe(0);
+  await page.locator("#handoff-started").getByRole("link", { name: b }).click();
+  await input.waitFor();
+  expect(carried).toBe(draft);
+  expect(await input.inputValue()).toBe(draft);
+  expect(fake.requests.length).toBe(3);
+  expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Keep the whitespace.");
+}, 30_000);
+
+test("the selected session stays visible as space changes and tabs support keyboard navigation", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await page.goto(core.open);
+  const ids: string[] = [];
+  for (const title of ["Fix the menu", "Check the toolbar", "Review the shortcut", "Document the keyboard flow"]) {
+    const id = await startByApi();
+    ids.push(id);
+    fake.script({ chunks: ["Done."] });
+    await item(id).getByRole("link").click();
+    const input = page.getByLabel("Message", { exact: true });
+    await input.fill(title);
+    await input.press("Enter");
+    await page.locator("#live").getByText("Done.", { exact: true }).waitFor();
+    await item(id).getByText(title, { exact: true }).waitFor();
+  }
+  const first = tab(ids[0]!);
+  const last = tab(ids.at(-1)!);
+  const inView = () => page.locator("#tabs").evaluate(strip => {
+    const outer = strip.getBoundingClientRect();
+    const active = strip.querySelector(".current")!.getBoundingClientRect();
+    return active.left >= outer.left - 1 && active.right <= outer.right + 1;
+  });
+  const settle = () => page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))");
+  await page.locator("#drawer-toggle").click();
+  await page.locator("#drawer").waitFor();
+  await settle();
+  if (process.env.QM_TAB_PROOF) await page.screenshot({ path: process.env.QM_TAB_PROOF });
+  expect(await inView()).toBe(true);
+  expect(await last.textContent()).toContain("Document the keyboard flow");
+  await page.locator("#drawer-toggle").click();
+  for (const width of [720, 410, 360]) {
+    await page.setViewportSize({ width, height: 750 });
+    await settle();
+    expect(await inView()).toBe(true);
+  }
+  const picker = page.getByRole("combobox", { name: "Switch open session" });
+  await picker.selectOption(ids[1]!);
+  await settle();
+  expect(await tab(ids[1]!).getAttribute("aria-selected")).toBe("true");
+  expect(await inView()).toBe(true);
+  await picker.selectOption(ids.at(-1)!);
+  await settle();
+  await last.focus();
+  await page.keyboard.press("ArrowRight");
+  await settle();
+  expect(await first.evaluate(el => el.matches(":focus") && el.getAttribute("aria-selected") === "true")).toBe(true);
+  expect(await inView()).toBe(true);
+  await page.keyboard.press("End");
+  await settle();
+  expect(await last.evaluate(el => el.matches(":focus") && el.getAttribute("aria-selected") === "true")).toBe(true);
+  expect(await inView()).toBe(true);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowLeft");
+  expect(await last.evaluate(el => el.matches(":focus"))).toBe(true);
+  expect(await page.locator("#tabs [role=tab]").evaluateAll(all => all.filter(t => t.tabIndex === 0).length)).toBe(1);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.locator("h2", { hasText: ids[2] }).waitFor();
+  expect(await tab(ids[2]!).evaluate(el => el.matches(":focus"))).toBe(true);
+  expect(fake.requests.length).toBe(4);
+}, 30_000);

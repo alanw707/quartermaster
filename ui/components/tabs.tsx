@@ -4,6 +4,7 @@
  * session's stream. Each tab carries where its session stands, from the
  * session list's stream.
  */
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { endStatus } from "../state/session-words.ts";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
@@ -14,13 +15,65 @@ export function TabBar() {
   const sessions = [...openSessions.value.values()];
   const current = route.value.route;
   const shown = current.view === "live" ? current.id : undefined;
+  const strip = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
+  const tabStop = sessions.some(s => s.id === shown) ? shown : sessions[0]?.id;
+  useLayoutEffect(() => {
+    const row = strip.current!;
+    const active = row.querySelector<HTMLElement>(".current");
+    if (closing.current) {
+      closing.current = false;
+      (row.querySelector<HTMLElement>('[role=tab][tabindex="0"]') ?? document.getElementById("drawer-toggle"))?.focus();
+    }
+    // Scroll this strip only. Opening Details or resizing must not move the reader in the exchange.
+    const reveal = () => {
+      // Fit whole tabs at roughly 11rem each, including after a text size change.
+      const unit = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const slots = Math.max(1, Math.floor(row.clientWidth / (11 * unit)));
+      row.style.setProperty("--slot", 100 / slots + "%");
+      if (!active) return;
+      const bounds = row.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.left < bounds.left) row.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) row.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(row);
+    return () => resize.disconnect();
+  }, [shown, sessions.length]);
   return (
     <div id="tabbar">
-      <div id="tabs" role="tablist" aria-label="Open sessions">
+      <div id="tabs" ref={strip} role="tablist" aria-label="Open sessions" onKeyDown={event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        const index = tabs.findIndex(tab => tab === event.target);
+        if (index < 0) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+          : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+        tabs[next]!.focus({ preventScroll: true });
+        tabs[next]!.click();
+      }}>
         {sessions.map((session) => (
-          <Tab session={session} selected={session.id === shown} />
+          <Tab key={session.id} session={session} selected={session.id === shown} focusable={session.id === tabStop}
+            close={() => { closing.current = true; closeTab(session.id); }} />
         ))}
       </div>
+      {sessions.length > 1 && (
+        <label class="tab-picker" title="Switch between open sessions">
+          <span aria-hidden="true">{sessions.length} ▾</span>
+          <select aria-label="Switch open session" value={shown ?? ""} onChange={event => go({ view: "live", id: event.currentTarget.value })}>
+            <option value="" disabled>Open sessions</option>
+            {sessions.map(session => (
+              <option key={session.id} value={session.id}>
+                {entryOf(session.id)?.title || "Session"} · {session.session.model ?? "?"} · {session.id.slice(-6)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {/*
        * A toggle, not a fifth tab (critique inspector#1): a panel icon and a raised look when
        * open, no underline. With no session shown, the drawer has only Proposals to show, and
@@ -51,10 +104,11 @@ export function TabBar() {
   );
 }
 
-function Tab({ session, selected }: { session: LiveSession; selected: boolean }) {
+function Tab({ session, selected, focusable, close }: { session: LiveSession; selected: boolean; focusable: boolean; close: () => void }) {
   const s = session.session;
   const entry = entryOf(session.id);
   const ended = session.endReason;
+  const title = entry?.title || `Session ${session.id.slice(-6)}`;
   const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.
   const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : session.busy.value ? "busy" : "idle";
@@ -64,13 +118,15 @@ function Tab({ session, selected }: { session: LiveSession; selected: boolean })
         type="button"
         role="tab"
         aria-selected={selected}
+        tabIndex={focusable ? 0 : -1}
         aria-label={`${s.model ?? "Session"}, ${state}, ${entry?.title || session.id}`}
-        title={`${session.id}\n${s.cwd ?? "?"}`}
-        onClick={() => go({ view: "live", id: session.id })}
+        title={`${title}\n${s.model ?? "Session"} · ${state}\n${session.id}\n${s.cwd ?? "?"}`}
+        onClick={() => { if (!selected) go({ view: "live", id: session.id }); }}
       >
-        <span class="model">{s.model ?? "?"}</span> <span class="status">{state}</span>
+        <span class="tab-title">{title}</span>
+        <span class="status">{state} <span class="model">· {s.model ?? "?"}</span></span>
       </button>
-      <button type="button" class="close" aria-label={`Close tab ${session.id}`} title="Close this tab (the session keeps running)" onClick={() => closeTab(session.id)}>
+      <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${session.id}`} title="Close this tab (the session keeps running)" onClick={close}>
         ×
       </button>
     </span>

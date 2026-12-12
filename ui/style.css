@@ -148,12 +148,23 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 
 /* The tab bar over the middle pane, and the drawer's toggle. */
 #tabbar { display: flex; align-items: stretch; background: var(--bg-side); border-bottom: 1px solid var(--line); min-height: 2.25rem; }
-#tabs { flex: 1; display: flex; overflow-x: auto; }
-.tab { display: flex; align-items: center; border-right: 1px solid var(--line); font-size: var(--text-sm); }
+#tabs { flex: 1; display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
+.tab-picker { display: grid; place-items: center; position: relative; align-self: center; min-width: 2.5rem; min-height: 2.25rem; color: var(--muted); font-size: var(--text-sm); border-radius: var(--radius); }
+.tab-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.tab-picker:hover { background: var(--surface-hover); color: var(--text); }
+.tab-picker:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab { box-sizing: border-box; display: flex; flex: 0 0 var(--slot, 100%); scroll-snap-align: start; min-width: 0; align-items: center; border-right: 1px solid var(--line); font-size: var(--text-sm); }
+.tab:only-child { max-width: 16rem; }
 .tab.current { background: var(--bg); box-shadow: inset 0 -2px 0 var(--accent); }
 .tab button, .drawer-tabs button, #drawer-toggle { background: none; border: 0; border-radius: 0; padding: var(--s-2) var(--s-3); font: inherit; color: inherit; cursor: pointer; }
 .tab button:focus-visible, .drawer-tabs button:focus-visible, #drawer-toggle:focus-visible { outline-offset: -2px; }
-.tab .status { color: var(--muted); font-size: var(--text-xs); margin-left: var(--s-1); }
+.tab [role="tab"] { min-width: 0; flex: 1; padding: var(--s-1) 0 var(--s-1) var(--s-3); text-align: left; line-height: 1.4; }
+.tab [role="tab"]:hover { background: var(--surface-hover); }
+.tab-title, .tab .status { display: block; overflow: hidden; text-overflow: ellipsis; }
+.tab.current .tab-title { color: var(--accent); font-weight: 600; }
+.tab .status { color: var(--muted); font-size: var(--text-xs); }
+.tab[data-state="waiting"] .status { color: var(--warn); }
+.tab[data-state="waiting"] .model { display: none; }
 .tab .close { padding: var(--s-2) var(--s-3); color: var(--muted); }
 .tab .close:hover:not(:disabled) { color: inherit; background: var(--surface-hover); }
 .drawer-tabs button { color: var(--muted); font-size: var(--text-sm); }
@@ -363,6 +374,8 @@ td.warning { color: var(--warn); }
 .figures { display: grid; grid-template-columns: max-content auto; gap: 0.125rem var(--s-4); margin: var(--s-1) 0; }
 .figures dd { margin: 0; }
 
+.unsent-draft { display: grid; gap: var(--s-1); margin-block: var(--s-2); font-size: var(--text-sm); color: var(--muted); }
+.unsent-draft textarea { width: 100%; resize: vertical; }
 #handoff-panel textarea { width: 100%; max-width: 60rem; }
 #handoff-panel .field:has(textarea) label { display: block; }
 
@@ -1037,6 +1050,9 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 }
 @media (max-width: 60rem) {
   #sidebar { display: none; }
+  .tab [role="tab"] { display: flex; align-items: center; gap: var(--s-1); min-height: 2.25rem; }
+  .tab .status { flex: none; max-width: 45%; }
+  .tab .model { display: none; }
   .nav-trigger { display: grid; place-items: center; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; width: 2.75rem; background: var(--bg-side); color: var(--text); }
   .nav-trigger:hover { background: var(--surface); }
   .nav-shade { display: block; position: fixed; inset: 0; background: #0005; z-index: 30; border: none; border-radius: 0; }
