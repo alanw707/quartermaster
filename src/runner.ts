@@ -78,6 +78,9 @@ import {
   type StageFields,
   type WorkflowState,
 } from "./workflows/state.ts";
+import { SessionBrowser } from "./browser/session-browser.ts";
+import { BROWSER, browserTool, browserWanted, type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
+import { DEFAULT_ORIGINS } from "./browser/origins.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -505,6 +508,47 @@ export class Session {
     this.emit({ type: "model_changed", ...fields, thinkingLevels: connection.thinkingLevels, contextWindows: connection.contextWindows });
   }
 
+  private sessionBrowser: SessionBrowser | undefined;
+
+  /**
+   * The session's own browser (milestone fourteen, ticket 01; ADR-0028): made on first use, and
+   * Edge itself starts only when something browses. Closed, its profile folder deleted, in `end`.
+   */
+  get browser(): SessionBrowser {
+    this.sessionBrowser ??= new SessionBrowser({
+      sessionId: this.record.sessionId,
+      headless: this.settings.settings.browser.headless,
+      origins: this.browserOrigins,
+      // A link, script or redirect that would leave the approved origins (ticket 02), stopped and recorded.
+      onRefused: (url) => this.recordBrowserAction({ action: "navigation", url, refused: "origin" }),
+      onCrash: (message) => this.recordBrowserAction({ action: "navigation", error: message }),
+    });
+    return this.sessionBrowser;
+  }
+
+  /** The origins the browser may open: the config's `browser.origins`, or localhost's when it names none. */
+  get browserOrigins(): readonly string[] {
+    return this.settings.settings.browser.origins ?? DEFAULT_ORIGINS;
+  }
+
+  /** A `browser_action` (ticket 02): recorded, and told to the client. */
+  private recordBrowserAction(fields: BrowserActionFields): void {
+    if (this.endReason) return;
+    this.record.append("browser_action", { ...fields });
+    this.emit({ type: "browser_action", ...fields });
+  }
+
+  /** What the `browser` tool uses of this session. */
+  private browserHost(): BrowserHost {
+    return {
+      browser: () => this.browser,
+      origins: this.browserOrigins,
+      outputCap: this.toolOutputCap,
+      screenshotsDir: () => outputsDir(this.record.sessionId),
+      record: (fields) => this.recordBrowserAction(fields),
+    };
+  }
+
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
     const earlier = options.continuing;
@@ -628,6 +672,10 @@ export class Session {
         ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
         : discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
     const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
+    // `browser` (milestone fourteen, ADR-0028): resident, right before `delegate`, when the config approves origins or
+    // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
+    const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
+    const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -683,6 +731,7 @@ export class Session {
           available.find((t) => t.name === definition.name) ??
           extensionTools.find((t) => t.name === definition.name) ??
           lookup?.tools.find((t) => t.name === definition.name) ??
+          browser.find((t) => t.name === definition.name) ??
           code.find((t) => t.name === definition.name) ??
           delegate.find((t) => t.name === definition.name) ??
           stageTools.find((t) => t.name === definition.name);
@@ -699,7 +748,7 @@ export class Session {
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
-        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
+        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
         catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
@@ -713,7 +762,7 @@ export class Session {
         lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
       // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
       const describe = (name: string) => descriptions[name]!;
-      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
@@ -1971,6 +2020,8 @@ export class Session {
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
+    // The session's browser, if it was used, closes and its profile folder goes. Not waited for, as above.
+    void this.sessionBrowser?.close();
   }
 
   /**

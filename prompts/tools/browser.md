@@ -1,0 +1,1 @@
+Your own Edge, on the developer's approved origins only. open a url, click or type by selector: each returns the page's text. snapshot reads it again; console gives errors; screenshot saves the page and shows it.

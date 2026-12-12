@@ -11,6 +11,7 @@ import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type Pe
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
 import { DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem, type ModelsSettings } from "./model-roles.ts";
 import { budgetProblem, type BudgetSettings } from "./budgets.ts";
+import { originListProblem } from "./browser/origins.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
 /**
@@ -133,6 +134,13 @@ export type Settings = {
    * `{ amount, unit, notional? }` or null for none. Reaching one pauses new requests across the whole tree.
    */
   budgets: BudgetSettings;
+  /**
+   * The session's browser (milestone fourteen, ADR-0028). `origins`: the origins it may open, such as
+   * `"http://localhost:*"`; null for none set, and then a new session has no `browser` tool unless a check
+   * is `kind: "visual"` (it then may open the default origins, localhost and 127.0.0.1 on any port).
+   * `headless`: no window (default); false shows Edge.
+   */
+  browser: { origins: string[] | null; headless: boolean };
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -170,6 +178,7 @@ export const DEFAULT_SETTINGS: Settings = {
   code: { enabled: true },
   models: DEFAULT_MODELS,
   budgets: { session: null, tree: null, day: null },
+  browser: { origins: null, headless: true },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -280,6 +289,10 @@ const SCHEMA = {
     session: budgetProblem,
     tree: budgetProblem,
     day: budgetProblem,
+  },
+  browser: {
+    origins: (v) => (v === null ? undefined : originListProblem(v)),
+    headless: boolean,
   },
 } satisfies Schema;
 

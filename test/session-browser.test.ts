@@ -1,0 +1,164 @@
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir } from "../src/browser/session-browser.ts";
+
+/**
+ * A session's own browser (milestone fourteen, ticket 01; ADR-0028): the installed Edge through
+ * Playwright, started on first use, a fresh profile per session, closed with its profile deleted,
+ * and a crash reported, then started again.
+ */
+
+let home: string;
+let savedHome: string | undefined;
+let server: ReturnType<typeof Bun.serve>;
+let origin: string;
+const opened: SessionBrowser[] = [];
+
+const PAGE = `<!doctype html><title>Fixture</title><p id="said"></p>
+<script>
+  const stored = localStorage.getItem("mark");
+  document.getElementById("said").textContent = "cookie=" + document.cookie + ";stored=" + stored;
+  localStorage.setItem("mark", "set");
+</script>`;
+
+beforeAll(() => {
+  savedHome = process.env.QM_HOME;
+  home = mkdtempSync(join(tmpdir(), "qm-session-browser-"));
+  process.env.QM_HOME = home;
+  server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/set") return new Response(PAGE, { headers: { "content-type": "text/html", "set-cookie": "mark=one; Path=/" } });
+      if (url.pathname === "/page") return new Response(PAGE, { headers: { "content-type": "text/html" } });
+      // Answers after 3 s, well past the test's navigation timeout, so no request is left open.
+      if (url.pathname === "/slow") return Bun.sleep(3_000).then(() => new Response(PAGE, { headers: { "content-type": "text/html" } }));
+      return new Response("not found", { status: 404 });
+    },
+  });
+  origin = `http://127.0.0.1:${server.port}`;
+});
+
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((browser) => browser.close()));
+});
+
+afterAll(() => {
+  server.stop(true);
+  if (savedHome === undefined) delete process.env.QM_HOME;
+  else process.env.QM_HOME = savedHome;
+  rmSync(home, { recursive: true, force: true });
+});
+
+function session(id: string, options: Partial<ConstructorParameters<typeof SessionBrowser>[0]> = {}) {
+  const browser = new SessionBrowser({ sessionId: id, ...options });
+  opened.push(browser);
+  return browser;
+}
+
+const said = async (browser: SessionBrowser) => (await browser.page()).locator("#said").textContent();
+
+/**
+ * What a promise rejects with. Not `expect(...).rejects`: Bun waits on that promise in a way that
+ * starves Playwright's pipe to Edge on Windows, so a browser launched inside one never starts.
+ */
+const failure = (promise: Promise<unknown>) => promise.then(() => undefined, (error: unknown) => error);
+
+const profiles = () => (existsSync(browserProfilesDir()) ? readdirSync(browserProfilesDir()) : []);
+
+test("nothing starts until the first use; then it opens a local page in its profile under QM_HOME", async () => {
+  const browser = session("lazy");
+  expect(browser.started).toBe(false);
+  expect(profiles()).toEqual([]);
+
+  const shown = await browser.open(`${origin}/page`);
+  expect(shown).toEqual({ url: `${origin}/page`, status: 200, title: "Fixture" });
+  expect(browser.started).toBe(true);
+  expect(browser.profileDir!.startsWith(join(home, "browser-profiles", "lazy-"))).toBe(true);
+  expect(existsSync(browser.profileDir!)).toBe(true);
+  expect(browser.lastStartMs).toBeGreaterThan(0);
+  console.log(`Edge started in ${browser.lastStartMs} ms`);
+
+  // One page: a second use is the same page, and a popup it opens is closed.
+  const page = await browser.page();
+  expect(await browser.page()).toBe(page);
+  await page.evaluate("void window.open('about:blank')");
+  await Bun.sleep(300);
+  expect(page.context().pages()).toEqual([page]);
+});
+
+test("each session has a fresh profile: a cookie and localStorage set in one are absent in the other", async () => {
+  const first = session("first");
+  await first.open(`${origin}/set`);
+  expect(await said(first)).toBe("cookie=mark=one;stored=null");
+  // The same session keeps them, so the check below means something.
+  await first.open(`${origin}/page`);
+  expect(await said(first)).toBe("cookie=mark=one;stored=set");
+
+  const second = session("second");
+  await second.open(`${origin}/page`);
+  expect(await said(second)).toBe("cookie=;stored=null");
+  expect(second.profileDir).not.toBe(first.profileDir);
+});
+
+test("closing it shuts Edge and deletes the profile folder; it cannot be used after", async () => {
+  const browser = session("closing");
+  await browser.open(`${origin}/page`);
+  const dir = browser.profileDir!;
+  const context = (await browser.page()).context();
+  await browser.close();
+  expect(browser.started).toBe(false);
+  expect(existsSync(dir)).toBe(false);
+  expect(context.pages()).toEqual([]);
+  expect(await failure(browser.page())).toBeInstanceOf(BrowserClosed);
+  // Closing again, or one never used, is harmless.
+  await browser.close();
+  await session("never-used").close();
+  expect(profiles()).toEqual([]);
+});
+
+test("a navigation past its timeout fails", async () => {
+  const browser = session("slow", { navigationTimeoutMs: 500 });
+  expect(String(await failure(browser.open(`${origin}/slow`)))).toContain("Timeout 500ms exceeded");
+  // The browser is still there for the next navigation.
+  expect((await browser.open(`${origin}/page`)).status).toBe(200);
+});
+
+test("a crashed browser is reported, then starts again in a new profile", async () => {
+  const crashes: string[] = [];
+  const browser = session("crashing", { onCrash: (message) => crashes.push(message) });
+  await browser.open(`${origin}/set`);
+  const dir = browser.profileDir!;
+
+  killEdge(dir);
+  for (let waited = 0; browser.started && waited < 10_000; waited += 100) await Bun.sleep(100);
+  expect(browser.started).toBe(false);
+  expect(crashes).toHaveLength(1);
+  expect(crashes[0]).toContain("The browser closed unexpectedly");
+  // Its profile folder goes too, once Edge's helper processes have let go of it.
+  for (let waited = 0; existsSync(dir) && waited < 10_000; waited += 100) await Bun.sleep(100);
+  expect(existsSync(dir)).toBe(false);
+
+  // Reported to the next call, once.
+  expect(await failure(browser.open(`${origin}/page`))).toBeInstanceOf(BrowserCrashed);
+
+  // Then started again: a new profile, so the cookie the crashed one had is gone.
+  await browser.open(`${origin}/page`);
+  expect(browser.started).toBe(true);
+  expect(browser.profileDir).not.toBe(dir);
+  expect(await said(browser)).toBe("cookie=;stored=null");
+});
+
+/** End the Edge whose profile is `dir` from outside, as a crash would. */
+function killEdge(dir: string): void {
+  const script =
+    `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ` +
+    `Where-Object { $_.CommandLine -like '*${dir}*' -and $_.CommandLine -notlike '*--type=*' } | ` +
+    `ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }`;
+  const result = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command", script]);
+  expect(result.stdout.toString().trim()).toMatch(/^\d+$/);
+}
+

@@ -56,6 +56,8 @@ import shortDiagnostics from "../prompts/tools/short/diagnostics.md" with { type
 import shortRename from "../prompts/tools/short/rename.md" with { type: "text" };
 // Workflows (milestone thirteen): how the model says a stage is done.
 import builtinStageDone from "../prompts/tools/stage_done.md" with { type: "text" };
+// The session's browser (milestone fourteen, ADR-0028).
+import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -124,6 +126,7 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/short/diagnostics.md": shortDiagnostics,
   "tools/short/rename.md": shortRename,
   "tools/stage_done.md": builtinStageDone,
+  "tools/browser.md": builtinBrowser,
 };
 
 /** The source recorded for a built-in text. */

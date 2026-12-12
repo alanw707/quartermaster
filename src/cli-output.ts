@@ -132,6 +132,12 @@ export function cliText(event: RunnerEvent): CliText {
       return err(`qm: ${stageWords(event)}.\n`);
     case "workflow_gate":
       return err(`qm: ${gateWords(event)}.\n`);
+    case "browser_action":
+      // A refusal and a crash are said; every other action shows as its tool call.
+      if (event.refused) return err(`qm: the browser was refused ${event.url ?? "a page"}: not an approved origin.\n`);
+      if (event.action === "navigation" && event.error) return err(`qm: the browser: ${event.error}\n`);
+      if (event.screenshot) return err(`qm: screenshot saved: ${event.screenshot.path}\n`);
+      return out("");
   }
 }
 
