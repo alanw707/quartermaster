@@ -25,6 +25,12 @@ them. Not adopted: the budget is met without it (spec: "stop when the budget is
 met"). Means 3 (building a folded turn's work on first open) is not needed
 either. Virtualisation is not needed.
 
+## Folded history and desktop packaging
+
+The 200-turn fixture retained a height of 40,084 pixels. Opening older work on demand reduced the initial tool cards from 800 to eight, and DOM elements from 9,405 to 2,871. Expanding an older turn and folding it again preserves the selected diff.
+
+On the extracted `33f7a2e` build, five isolated runs opened the 2,000-entry session in 582, 506, 511, 516 and 383 ms. Each run’s slowest scroll frame measured 7 ms. Worst keypress-to-paint times were 12, 12, 13, 11 and 13 ms. All 25 checks passed.
+
 ## Adopted ideas
 
 | Idea | From | Measured by | Result |

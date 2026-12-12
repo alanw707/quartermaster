@@ -204,7 +204,7 @@ The [existing tickets](lean-context/issues/) cover storage, preview selection an
 
 [Spec and tickets](checkpoints/spec.md)
 
-**Implemented through ticket 09.** Restore previews, stale-file guards, HEAD notices, conflict checks, worktrees, crash reconciliation and collection are in place. Codex changed files by edit and shell while HEAD moved. That trial exposed an LF restoration bug on Windows. After the fix, desktop replay preserved both files byte for byte and retained the developer commit. F5 and Ctrl+R keep three open sessions and drafts. Ticket 10 still needs the other providers. Partial conflict application, opening conflicts in an editor and recovering a shell interrupted by a crash remain open.
+**Implemented through ticket 09.** Restore previews, stale-file guards, HEAD notices, conflict checks, worktrees, crash reconciliation and collection are in place. Codex changed files by edit and shell while HEAD moved. That trial exposed an LF restoration bug on Windows. After the fix, desktop replay preserved both files byte for byte and retained the developer commit. F5 and Ctrl+R keep three open sessions and drafts. Ticket 10 still needs the other providers. A developer can now open a conflict in an editor and opt into restoring matching hunks. Interrupted Git shell calls have a separate review on continuation. Later developer edits may be present, so these differences are excluded from Restore.
 
 Before two agents can write at once, I need to know whose changes I am looking at and be able to undo one agent's work without losing anyone else's.
 
@@ -333,7 +333,7 @@ Use an isolated browser against approved local apps. Attach screenshots, interac
 
 ## Milestone sixteen: A fluid desktop experience
 
-**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. The final isolated runs met typing and opening targets. One of three scroll runs exceeded 50 ms. Packaging coincided with additional delays, and cold graphics stalls remain visible in a heavy fixture. Assistive technology, physical touch and the developer's real-use walkthrough remain open.
+**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. On the extracted `33f7a2e` build, five isolated runs opened the 2,000-entry session in 582, 506, 511, 516 and 383 ms. Each run’s slowest scroll frame measured 7 ms. Worst keypress-to-paint times were 12, 12, 13, 11 and 13 ms. All 25 checks passed. The earlier build missed budgets under load. Cold graphics stalls remain visible in a separate heavy fixture. Assistive technology, physical touch and the developer's real-use walkthrough remain open.
 
 Critique the entire app, not just the Exchange. Keep what works. Use Claude Desktop and Codex as references for perceived responsiveness, visual rhythm and streaming, not as evidence of how they render. Carry forward six's reading position and long-session budget, nine's performance baselines and fifteen's visual checks. Record the reported uneven streaming as a symptom; establish its cause before choosing a fix.
 
