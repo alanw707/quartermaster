@@ -6,4 +6,4 @@
 
 **Covers stories:** 1, 4
 
-**Status:** not started
+**Status:** done (src/code/tools.ts, prompts/tools/definition.md and references.md, test/code-tools.test.ts)

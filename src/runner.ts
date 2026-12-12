@@ -48,6 +48,8 @@ import { verdict, type Verdict } from "./checks/verdict.ts";
 import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 import { DELEGATE, delegateTool } from "./workers/delegate.ts";
 import { RunningWorkers } from "./workers/running.ts";
+import { CodeTools, isCodeTool, RENAME } from "./code/tools.ts";
+import { hasTypeScript, typescriptAdapter } from "./code/typescript.ts";
 import { READ_JOB_REFUSAL, type Access } from "./workers/jobs.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
@@ -214,6 +216,8 @@ export class Session {
   private readonly previewRules: readonly string[];
   /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
   private readonly jobs = new Jobs();
+  /** The code tools (milestone eleven; ADR-0025), when the session has them: their language server, stopped with the session. */
+  private readonly code: CodeTools | undefined;
   /** Every result's full text, outside the record (milestone seven); opened on the first result. */
   private outputStore?: OutputStore;
   private readonly meter: UsageMeter;
@@ -476,6 +480,13 @@ export class Session {
           })),
         ]
       : [];
+    // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
+    // start. A continued session has exactly what it recorded (ADR-0006), its folder's TypeScript gone or not.
+    const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : hasTypeScript(this.cwd);
+    this.code = codeOn
+      ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
+      : undefined;
+    const code = this.code?.tools() ?? [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -531,6 +542,7 @@ export class Session {
           available.find((t) => t.name === definition.name) ??
           extensionTools.find((t) => t.name === definition.name) ??
           lookup?.tools.find((t) => t.name === definition.name) ??
+          code.find((t) => t.name === definition.name) ??
           delegate.find((t) => t.name === definition.name);
         if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
         return { ...tool, description: definition.description, parameters: definition.parameters };
@@ -545,7 +557,7 @@ export class Session {
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
-        tools: [...available.map((tool) => tool.name), ...lookupNames, ...delegate.map((tool) => tool.name)],
+        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...delegate.map((tool) => tool.name)],
         catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
@@ -556,8 +568,9 @@ export class Session {
       const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
       this.lookup =
         lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
-      // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, then `delegate`.
-      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(delegate, (name) => descriptions[name]!)];
+      // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
+      const describe = (name: string) => descriptions[name]!;
+      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(delegate, describe)];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
@@ -770,12 +783,25 @@ export class Session {
     // A read-only job's worker (ADR-0023) is never asked and never writes: `write` and `edit` are refused, and
     // anything else runs only when it changes nothing or an "always allow" rule allows it, whatever the level.
     const readJob = this.access === "read";
+    // A rename (milestone eleven, ticket 04) is worked out before it is decided: the prompt shows its diff per file, and
+    // the call applies exactly those edits. One that cannot be worked out changes nothing, so it is decided as read-only.
+    let description: string | undefined;
+    let readOnly = this.readOnlyTools;
+    if (asked === RENAME && this.code && !readJob) {
+      const plan = await this.code.planRename(toolCallId, askedArgs);
+      if ("error" in plan) readOnly = new Set([...readOnly, RENAME]);
+      else description = plan.description;
+    }
     const decision =
-      readJob && (asked === "write" || asked === "edit")
+      readJob && (asked === "write" || asked === "edit" || asked === RENAME)
         ? undefined
         : readJob
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
-          : await this.decideGated({ level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs);
+          : await this.decideGated(
+              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, ...(description ? { description } : {}) },
+              asked,
+              askedArgs,
+            );
     if (readJob && (!decision || decision.by === "end_of_input")) {
       this.phase = { during: "tool", toolCallId };
       const refused: AccessBlock = { decision: "denied", by: "access", how: "access", reason: READ_JOB_REFUSAL };
@@ -1009,10 +1035,13 @@ export class Session {
         // `change`, a shell command's `changes` (ticket 02), or those of a shell command that failed.
         const { change, changes } = (message.details ?? {}) as { change?: FileChange; changes?: FileChange[] };
         const failed = this.shellScan?.takeFailed(message.toolCallId) ?? [];
-        for (const one of [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed]) {
+        const changedNow = [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed];
+        for (const one of changedNow) {
           this.record.append("file_changed", { toolCallId: message.toolCallId, ...one });
           changedFiles = true;
         }
+        // The language server is told of the session's own changes, or its next answer may miss them (ADR-0025).
+        this.code?.filesChanged(changedNow);
         // A shell change is not `seen`: the model has not read the new content, so the guard refuses an edit until it does.
         // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
         this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
@@ -1462,8 +1491,9 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
-    // Commands still running as jobs end with the session.
+    // Commands still running as jobs end with the session, and so does the language server (ADR-0025).
     this.jobs.stopAll();
+    void this.code?.stop();
     // What a job wrote since the last scan, found once its jobs are stopped: recorded with no tool call.
     for (const change of this.shellScan?.finish() ?? []) this.record.append("file_changed", { ...change });
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.

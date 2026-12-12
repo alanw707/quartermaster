@@ -6,4 +6,4 @@
 
 **Covers stories:** 3
 
-**Status:** not started
+**Status:** done (one prompt with a diff per file; `file_changed` `by: "rename"` per file; nothing written when a file changed after the prompt; `tsc` passes on the fixture after)

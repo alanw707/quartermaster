@@ -56,13 +56,23 @@ export class SeenFiles {
 
   /** Remember what a `read`, `write` or `edit` result says the session saw; `cwd` is the session's folder its path is relative to. */
   noteResult(cwd: string, call: SeenCall | undefined, details: unknown): void {
-    if (!call || !SEEING.has(call.name)) return;
+    if (!call) return;
+    // A rename (milestone eleven) names each file it changed that the session had seen as it was: seen as renamed.
+    if (call.name === "rename") {
+      const files = (details as { seenFiles?: unknown } | undefined)?.seenFiles;
+      if (!Array.isArray(files)) return;
+      for (const file of files as { path?: unknown; fileSha256?: unknown }[]) {
+        if (typeof file?.path === "string" && typeof file.fileSha256 === "string") this.set(resolve(cwd, file.path), file.fileSha256);
+      }
+      return;
+    }
+    if (!SEEING.has(call.name)) return;
     const hash = (details as { fileSha256?: unknown } | undefined)?.fileSha256;
     const path = (call.args as { path?: unknown } | undefined)?.path;
     if (typeof hash === "string" && typeof path === "string") this.set(resolve(cwd, path), hash);
   }
 
-  /** The memory a session's record holds: every `read`, `write` and `edit` result in order, each matched to its call. */
+  /** The memory a session's record holds: every `read`, `write`, `edit` and `rename` result in order, each matched to its call. */
   static fromRecord(events: readonly SessionEvent[], cwd: string): SeenFiles {
     const seen = new SeenFiles();
     const calls = new Map<string, SeenCall>();

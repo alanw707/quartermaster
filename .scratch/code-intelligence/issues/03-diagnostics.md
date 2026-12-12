@@ -6,4 +6,4 @@
 
 **Covers stories:** 2
 
-**Status:** not started
+**Status:** done (errors and warnings listed, hints counted, under the output cap)

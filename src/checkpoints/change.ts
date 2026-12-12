@@ -13,8 +13,9 @@ import type { SeenFiles } from "./seen.ts";
  * `worker`: a Worker's change the developer accepted into its chief's folder (milestone ten, ticket 06).
  * `job`: written by a background job (milestone seven) after its shell call
  * returned, found by the scan of a later call or of the session's end.
+ * `rename`: one file of a rename (milestone eleven, ticket 04), carried in its result's `details.changes`, one per file.
  */
-export type FileChange = { path: string; before: string | null; after: string | null; by: "write" | "edit" | "shell" | "job" | "worker"; stored: boolean };
+export type FileChange = { path: string; before: string | null; after: string | null; by: "write" | "edit" | "shell" | "job" | "worker" | "rename"; stored: boolean };
 
 /** What the file tools are given to checkpoint their changes (`ToolContext.checkpoints`). */
 export type SessionFiles = {

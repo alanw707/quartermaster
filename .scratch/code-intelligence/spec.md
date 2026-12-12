@@ -1,6 +1,6 @@
 # Spec: milestone eleven, Semantic code intelligence
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); ticket 01 done, 02–05 not started. Ticket 01 found TypeScript 7 has no tsserver: the language service is spoken to over the Language Server Protocol (ADR-0025).
+Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–04 done, 05 not started. Ticket 01 found TypeScript 7 has no tsserver: the language service is spoken to over the Language Server Protocol (ADR-0025).
 
 Labels: ready-for-agent
 
@@ -27,7 +27,7 @@ The model finds code by text. A rename across files is a dozen greps and edits, 
 - `src/code/lsp.ts`: a Language Server Protocol client (JSON-RPC over stdio), started lazily, one server per project root, stopped with the session. TypeScript 7 ships no tsserver; its compiler serves LSP (ADR-0025).
 - `src/code/adapter.ts`: `LanguageAdapter { definition, references, diagnostics, rename, filesChanged, stop }`, positions 1-based in code points for the model; `LspAdapter` implements it over any language server.
 - `src/code/typescript.ts`: TypeScript is the only language: present with a tsconfig.json, jsconfig.json or `typescript` in package.json; the server is the project's own TypeScript 7, else the harness's.
-- Tools in `src/tools/` (`definition`, `references`, `diagnostics`, `rename`), prompt files under `prompts/tools/`; included at start when TypeScript is present.
+- Tools in `src/code/tools.ts` (`definition`, `references`, `diagnostics`, `rename`), prompt files under `prompts/tools/`; resident right before `delegate` when TypeScript is present at start; a continued session keeps the tools it recorded (ADR-0006).
 - `rename` returns the edits, goes through the permission check as one write with a diff per file, and is applied with milestone eight's checkpointed writes.
 
 ## Testing Decisions

@@ -52,8 +52,8 @@ export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: st
  */
 // `delegate` too: it only starts workers, whose own calls are each decided (ADR-0023).
 const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job", "delegate"]);
-/** Tools the "allow-edits" level lets through. */
-const EDITS = new Set(["write", "edit"]);
+/** Tools the "allow-edits" level lets through. `rename` (milestone eleven) is a write across files, decided as an edit. */
+const EDITS = new Set(["write", "edit", "rename"]);
 
 /**
  * The "always allow" rules a check consults and adds to (`ruleBook` in
@@ -84,6 +84,8 @@ export type PermissionCheck = {
   signal?: AbortSignal;
   /** Tools besides the built-in read-only ones that run without asking: extension tools registered `readOnly`. */
   readOnly?: ReadonlySet<string>;
+  /** What the prompt shows, in place of `describeCall`: a rename's diff per file, worked out before it is asked about (milestone eleven). */
+  description?: string;
 };
 
 /**
@@ -113,7 +115,7 @@ export async function decide(check: PermissionCheck, toolName: string, args: unk
   const unasked = decideWithoutAsking(check, toolName, args);
   if (unasked) return unasked;
 
-  check.ask(describeCall(toolName, args));
+  check.ask(check.description ?? describeCall(toolName, args));
   const read = async () => {
     const answer = await check.readAnswer?.(check.signal);
     if (check.signal?.aborted) return { denied: { decision: "denied", by: "interrupt", how: "asked" } as PermissionDecision };

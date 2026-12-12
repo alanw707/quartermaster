@@ -28,6 +28,11 @@ import builtinTasksHandoff from "../prompts/TASKS-HANDOFF.md" with { type: "text
 // Delegating (milestone ten): the chief's tool, and the framing of a worker's brief.
 import builtinDelegate from "../prompts/tools/delegate.md" with { type: "text" };
 import builtinWorker from "../prompts/WORKER.md" with { type: "text" };
+// Code intelligence (milestone eleven): resident where the folder holds TypeScript (ADR-0025).
+import builtinDefinition from "../prompts/tools/definition.md" with { type: "text" };
+import builtinReferences from "../prompts/tools/references.md" with { type: "text" };
+import builtinDiagnostics from "../prompts/tools/diagnostics.md" with { type: "text" };
+import builtinRename from "../prompts/tools/rename.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -70,6 +75,10 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/delegate.md": builtinDelegate,
   // Resolved when a `delegate` call starts its workers; each worker's `started_from` records its source and hash.
   "WORKER.md": builtinWorker,
+  "tools/definition.md": builtinDefinition,
+  "tools/references.md": builtinReferences,
+  "tools/diagnostics.md": builtinDiagnostics,
+  "tools/rename.md": builtinRename,
 };
 
 /** The source recorded for a built-in text. */

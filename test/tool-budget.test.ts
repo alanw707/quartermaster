@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { NO_MEMORY_NOTICE, previewPrompts } from "../src/prompt-preview.ts";
 import { sandbox } from "./harness.ts";
 
@@ -69,5 +69,29 @@ test("the default Resident Tools' definitions stay within their budget", async (
   const size = JSON.stringify(preview.tools).length;
   if (size > BUDGET) {
     throw new Error(`The default Resident Tools' definitions are ${size} characters, over the budget of ${BUDGET}: raise the budget on purpose, or trim.`);
+  }
+});
+
+/**
+ * A TypeScript folder (milestone eleven; ADR-0025) adds the four code tools right before `delegate`:
+ * definition, references, diagnostics and rename, short descriptions (183 to 202 characters) and
+ * positions given as line and column or a symbol's name: 2,109 characters, about 527 tokens a request,
+ * paid only where the folder holds TypeScript. The set measures 7,790: 7,850. The default set's budget
+ * above is unchanged: the default folder holds no TypeScript.
+ */
+const TYPESCRIPT_BUDGET = 7_850;
+
+test("in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget", async () => {
+  const box = sandbox();
+  root = dirname(box.work);
+  process.env.QM_HOME = box.home;
+  process.env.QM_AGENTS_HOME = box.agents;
+  writeFileSync(join(box.work, "tsconfig.json"), "{}\n");
+
+  const preview = await previewPrompts(box.work);
+  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "definition", "references", "diagnostics", "rename", "delegate"]);
+  const size = JSON.stringify(preview.tools).length;
+  if (size > TYPESCRIPT_BUDGET) {
+    throw new Error(`In a TypeScript folder the Resident Tools' definitions are ${size} characters, over the budget of ${TYPESCRIPT_BUDGET}: raise the budget on purpose, or trim.`);
   }
 });
