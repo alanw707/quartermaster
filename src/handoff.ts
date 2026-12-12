@@ -15,6 +15,7 @@ import { loadSettings, type ThinkingSetting } from "./settings.ts";
 import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
+import { asOp } from "./tools/file-op.ts";
 
 /**
  * Handoffs (ADR-0002, amended 2026-12-08): the core operations both clients
@@ -205,7 +206,7 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[], template = nor
       const message = event.message as { stopReason?: unknown } | undefined;
       const text = contentText(event.message);
       if (text && message?.stopReason !== "error" && message?.stopReason !== "aborted") doneSoFar = text;
-    } else if (event.type === "tool_call" && WRITING_TOOLS.has(String(event.name))) {
+    } else if (event.type === "tool_call" && WRITING_TOOLS.has(asOp(String(event.name), event.arguments).name)) {
       const path = (event.arguments as { path?: unknown } | undefined)?.path;
       if (typeof path === "string") paths.set(String(event.toolCallId), path);
     } else if (event.type === "tool_result") {

@@ -16,6 +16,7 @@ import type { TurnUsage } from "./cost.ts";
 import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
+import { asOp, FILE } from "./tools/file-op.ts";
 import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
@@ -480,6 +481,9 @@ export class Session {
     // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
     // is offered it and keeps it only if its record has it, as for the memory tools.
     const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
+    // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
+    // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
+    const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;
     // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
     this.repo = gitRepo(this.cwd);
     this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
@@ -489,7 +493,7 @@ export class Session {
     const available = scanShellTools(
       undescribedTools(
         { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
-        { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch },
+        { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
       ),
       this.shellScan,
     );
@@ -602,6 +606,7 @@ export class Session {
         catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
+        shortDescriptions: toolInterface === "short",
       });
       this.handoffPrompts = this.prompts;
       this.systemPrompt = this.prompts.systemPrompt;
@@ -836,7 +841,7 @@ export class Session {
       else description = plan.description;
     }
     const decision =
-      readJob && (asked === "write" || asked === "edit" || asked === RENAME)
+      readJob && (asOp(asked, askedArgs).name === "write" || asOp(asked, askedArgs).name === "edit" || asked === RENAME)
         ? undefined
         : readJob
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
@@ -1020,9 +1025,9 @@ export class Session {
         const via = typeof named?.name === "string" ? { inner: named.name } : {};
         if (via.inner) this.innerNames.set(event.toolCallId, via.inner);
         this.runningCalls.set(event.toolCallId, callOf(event.toolName, via.inner, event.args));
-        const content = via.inner
-          ? previousContent(this.cwd, via.inner, named!.arguments, this.toolOutputCap)
-          : previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
+        // A `file` call (milestone 7B) as the tool its op names: a write's file as it was, as for `write`.
+        const acting = via.inner ? asOp(via.inner, named!.arguments) : asOp(event.toolName, event.args);
+        const content = previousContent(this.cwd, acting.name, acting.args, this.toolOutputCap);
         this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
         const previous = content === undefined ? {} : { previous: content };
         this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });

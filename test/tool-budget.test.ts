@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NO_MEMORY_NOTICE, previewPrompts } from "../src/prompt-preview.ts";
 import { sandbox } from "./harness.ts";
@@ -95,3 +95,37 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
     throw new Error(`In a TypeScript folder the Resident Tools' definitions are ${size} characters, over the budget of ${TYPESCRIPT_BUDGET}: raise the budget on purpose, or trim.`);
   }
 });
+
+/**
+ * The tool-interface comparison's arms (milestone 7B, ticket 05; `tools.interface`), measured as the default set
+ * is, for the report. Today's tools are the `default` arm, held to the budget above. `short` describes the same
+ * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
+ * read, write and edit. Measured when written, in a folder without memory or TypeScript:
+ *
+ *   default  5,681 characters (read, write and edit 1,283)
+ *   short    5,030 (read, write and edit 1,179): 651 fewer, about 163 tokens a request
+ *   file     5,476 (file 1,078): 205 fewer, about 51 tokens a request
+ *
+ * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
+ */
+const ARMS = {
+  default: { size: 5_681, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  short: { size: 5_030, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  file: { size: 5_476, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+} as const;
+
+for (const [arm, { size, names }] of Object.entries(ARMS)) {
+  test(`the ${arm} tool interface's definitions measure ${size.toLocaleString("en-US")} characters`, async () => {
+    const box = sandbox();
+    root = dirname(box.work);
+    process.env.QM_HOME = box.home;
+    process.env.QM_AGENTS_HOME = box.agents;
+    mkdirSync(box.home, { recursive: true });
+    writeFileSync(join(box.home, "config.json"), JSON.stringify({ tools: { interface: arm } }));
+
+    const preview = await previewPrompts(box.work);
+    expect(preview.tools.map((tool) => tool.name)).toEqual([...names]);
+    expect(JSON.stringify(preview.tools).length).toBe(size);
+    expect(size).toBeLessThanOrEqual(BUDGET);
+  });
+}

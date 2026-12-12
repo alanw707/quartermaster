@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compareRuns, CompareError, listRuns, loadRun } from "../src/eval/compare.ts";
+import { compareRuns, CompareError, listRuns, loadRun, recordFigures } from "../src/eval/compare.ts";
 import { costWords } from "../src/eval/outcome.ts";
 import { readRecord } from "../src/record.ts";
 import { EVAL_MODEL, twoRuns, type TwoRuns } from "./eval-fixture.ts";
@@ -91,6 +91,58 @@ test("the total is over the tasks both runs ran unchanged: completion, each outc
   expect(row(total, "Median time")[0]).toMatch(/^\d+\.\d s$/);
   // Nothing notional here, and never a sum across billed and notional.
   expect(markdown).not.toContain("notional");
+});
+
+test("the total's usage rows match the records: requests, cache reads, tool definitions, calls, arguments, errors and retries", () => {
+  const total = section(markdown, "## Total");
+  // The two tasks both runs ran unchanged: each run's first two trials.
+  const shared = (side: TwoRuns["baseline"]) => side.run.trials.slice(0, 2);
+  const sum = (side: TwoRuns["baseline"], of: (t: TwoRuns["baseline"]["run"]["trials"][number]) => number) => shared(side).reduce((n, t) => n + of(t), 0);
+  const events = (t: { record?: string }) => readRecord(t.record!, () => {});
+  const words = (n: number) => Math.round(n).toLocaleString("en-US");
+  const both = (of: (t: TwoRuns["baseline"]["run"]["trials"][number]) => number) => [words(sum(runs.baseline, of)), words(sum(runs.candidate, of))];
+
+  expect(row(total, "Requests").slice(0, 2)).toEqual(both((t) => t.requests));
+  expect(row(total, "Requests").slice(0, 2)).toEqual(both((t) => events(t).filter((e) => e.type === "request").length));
+  expect(row(total, "Cache read tokens").slice(0, 2)).toEqual(both((t) => t.tokens.cacheRead));
+  expect(row(total, "Tool calls").slice(0, 2)).toEqual(both((t) => events(t).filter((e) => e.type === "tool_call").length));
+  expect(row(total, "Tool errors").slice(0, 2)).toEqual(both((t) => events(t).filter((e) => e.type === "tool_result" && (e.message as any).isError === true).length));
+  expect(row(total, "Requests retried").slice(0, 2)).toEqual(both((t) => events(t).filter((e) => e.type === "request_retry").length));
+  const args = (t: { record?: string }) => events(t).filter((e) => e.type === "tool_call").reduce((n, e) => n + JSON.stringify(e.arguments ?? {}).length, 0);
+  expect(row(total, "Tool call arguments (characters)")[0]).toStartWith(`${words(sum(runs.baseline, args))} (about `);
+  // The definitions every request carried, per session: the same tools in both runs.
+  const definitions = JSON.stringify((events(shared(runs.baseline)[0]!).find((e) => e.type === "session_start") as any).tools).length;
+  expect(row(total, "Tool definitions per request (characters)")).toEqual([
+    `${words(definitions)} (about ${words(Math.ceil(definitions / 4))} tokens)`,
+    `${words(definitions)} (about ${words(Math.ceil(definitions / 4))} tokens)`,
+    "same",
+  ]);
+});
+
+test("recordFigures counts a call retried after an error by the tool that acted, a file call by its op", () => {
+  const call = (id: string, name: string, args: unknown) => ({ type: "tool_call", toolCallId: id, name, arguments: args });
+  const result = (id: string, isError: boolean) => ({ type: "tool_result", message: { toolCallId: id, isError } });
+  const events = [
+    { type: "session_start", tools: [{ name: "file", description: "d", parameters: {} }] },
+    call("1", "file", { op: "edit", path: "a", oldText: "x", newText: "y" }),
+    result("1", true),
+    call("2", "file", { op: "read", path: "a" }),
+    result("2", false),
+    call("3", "file", { op: "edit", path: "a", oldText: "z", newText: "y" }),
+    result("3", true),
+    call("4", "file", { op: "edit", path: "a", oldText: "w", newText: "y" }),
+    result("4", false),
+    { type: "request_retry" },
+  ] as any[];
+  expect(recordFigures(events)).toEqual({
+    definitionChars: JSON.stringify(events[0].tools).length,
+    toolCalls: 4,
+    argumentChars: events.filter((e) => e.type === "tool_call").reduce((n, e) => n + JSON.stringify(e.arguments).length, 0),
+    toolErrors: 2,
+    // The edit after the read is not a retry; the edit right after a failed edit is.
+    retriedCalls: 1,
+    requestRetries: 1,
+  });
 });
 
 test("per task: outcomes side by side, the completion change, and a changed task.json says so", () => {

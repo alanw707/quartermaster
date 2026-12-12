@@ -1,4 +1,5 @@
 import type { SessionEvent } from "../record.ts";
+import { opOf } from "../tools/file-op.ts";
 
 /**
  * Masking (milestone seven, ADR-0020): an old tool result is sent as a
@@ -51,6 +52,9 @@ const count = (n: number) => n.toLocaleString("en-US");
 function subjectOf(toolName: string, args: any): { tool: string; subject: string } {
   // A call through the lookup is named by the tool it used.
   if (toolName === "use_tool" && typeof args?.name === "string") return subjectOf(args.name, args.arguments);
+  // A `file` call (milestone 7B) by its op: "file read src/a.ts".
+  const op = opOf(toolName, args);
+  if (op) return { ...subjectOf(op, args), tool: `${toolName} ${op}` };
   const value = [args?.path, args?.url, args?.command, args?.pattern, args?.query].find((v) => typeof v === "string" && v.length > 0) as string | undefined;
   const line = (value ?? "").split(/\r?\n/)[0]!.trim();
   return { tool: toolName, subject: line.length <= 80 ? line : `${line.slice(0, 80)}...` };

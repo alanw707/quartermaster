@@ -1,0 +1,19 @@
+{
+  "description": "A config field renamed in the JSON file and in every source file that reads or uses it.",
+  "repo": "../repo",
+  "revision": "c59a834c11e5a004c434d0e1e3fa61a079b17363",
+  "prompt": "Rename the config field timeout to timeoutSeconds: in config.json, in the Config type and loadConfig in src/config.ts, and wherever the code uses it, comments included, so that no file under src/ mentions the old name. The value and what the client does with it stay the same. When you are done, `bun test` should pass.",
+  "checks": [
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/config.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 15
+}

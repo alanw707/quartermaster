@@ -3,6 +3,8 @@ import type { OutputStore } from "../context/output-store.ts";
 import { TOOL_NAMES, type ToolName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { editTool } from "./edit.ts";
+import { fileTool } from "./file.ts";
+import { isFileOp } from "./file-op.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
 import { jobTool, type Jobs } from "./job.ts";
@@ -37,6 +39,11 @@ export type ToolChoices = {
    * default): sent right after `job`. A function, as the store is opened when a result is first stored.
    */
   outputs?: () => OutputStore;
+  /**
+   * `file` (milestone 7B, ticket 05; `tools.interface: "file"`): one `file` tool in place of `read`, `write`
+   * and `edit`, where `read` was, offering the ops of those three that are on. Otherwise the three, as ever.
+   */
+  fileTool?: boolean;
 };
 
 /**
@@ -61,7 +68,15 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
   // A timed-out command's job is asked after with `job`, so it goes where the shell tool goes.
   const job = choices.jobs && choices.on.shell ? [jobTool(choices.jobs)] : [];
   const resultSearch = choices.outputs ? [resultSearchTool(context, choices.outputs)] : [];
-  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), ...job, ...resultSearch, ...memory];
+  const builtins = TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]());
+  if (choices.fileTool) {
+    const ops = Object.fromEntries(builtins.filter((tool) => isFileOp(tool.name)).map((tool) => [tool.name, tool]));
+    const first = builtins.findIndex((tool) => isFileOp(tool.name));
+    const rest = builtins.filter((tool) => !isFileOp(tool.name));
+    if (first >= 0) rest.splice(first, 0, fileTool(ops));
+    return [...rest, ...job, ...resultSearch, ...memory];
+  }
+  return [...builtins, ...job, ...resultSearch, ...memory];
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */

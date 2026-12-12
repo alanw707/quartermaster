@@ -16,6 +16,7 @@ import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
 import { messageOf, shownCall, type Money } from "../format.ts";
+import { asOp } from "../../src/tools/file-op.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
@@ -274,9 +275,10 @@ export class LiveSession {
     this.asking.value = true;
     const { toolCallId, name, description, arguments: args, previous, proposal, worker } = prompt;
     // A `use_tool` call is asked about as the tool it calls (ticket 02): its arguments are already that tool's.
-    const asked = prompt.inner ?? name;
+    // A `file` call (milestone 7B) as the tool its op names, so a write or an edit shows its diff.
+    const asked = asOp(prompt.inner ?? name, args);
     // A worker's prompt (milestone ten, ticket 03) keeps its label.
-    this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal, ...(worker ? { worker } : {}) }, waiting });
+    this.add({ kind: "prompt", prompt: { toolCallId, name: asked.name, description, arguments: asked.args, previous, proposal, ...(worker ? { worker } : {}) }, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {

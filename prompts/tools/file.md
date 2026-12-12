@@ -1,0 +1,1 @@
+Read, write or edit a text file in the session's folder. op read: path, optional offset and limit. op write: path and content, creating the file or replacing it whole. op edit: path, oldText (exact, occurring once) and newText. Read a file before you write over it or edit it.

@@ -1,0 +1,19 @@
+{
+  "description": "A wrong total with two causes in two files: the cart ignores quantities, and the discount takes a percentage as a fraction.",
+  "repo": "../repo",
+  "revision": "c59a834c11e5a004c434d0e1e3fa61a079b17363",
+  "prompt": "total() in src/cart.ts gives wrong totals: 4 pens at 250 cents and a pad at 100 cents come to 350 instead of 1100, and a 10% discount on two items at 1000 cents gives a negative total instead of 1800. Find and fix the causes; there is more than one, in more than one file under src/. Keep the functions' signatures. When you are done, `bun test` should pass.",
+  "checks": [
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/cart.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 15
+}

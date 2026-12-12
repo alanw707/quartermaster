@@ -1,6 +1,7 @@
 import { countTokensLocally, messageCharacters, type Tokens } from "./cost.ts";
 import { masksInForce } from "./context/masking.ts";
 import type { SessionEvent } from "./record.ts";
+import { opOf } from "./tools/file-op.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
 import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
@@ -266,8 +267,11 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     const id = String(message.toolCallId);
     const call = calls.get(id);
     const via = typeof call?.inner === "string";
-    const tool = via ? String(call!.inner) : String(call?.name ?? message.toolName ?? "?");
+    const name = via ? String(call!.inner) : String(call?.name ?? message.toolName ?? "?");
     const args = via ? (call!.arguments as { arguments?: unknown } | undefined)?.arguments : call?.arguments;
+    // A `file` call (milestone 7B) by its op, so reads and changes are told apart: "file read", "file edit".
+    const op = opOf(name, args);
+    const tool = op ? `${name} ${op}` : name;
     const text = messageCharacters(message);
     const sent = requestsAfter(event.seq);
     const line = lines.get(id);

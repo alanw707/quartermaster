@@ -1,4 +1,5 @@
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import { asOp } from "./tools/file-op.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
 
 /**
@@ -110,8 +111,13 @@ const use = ({ rule, source, file }: SourcedRule): RuleUse => ({ ...rule, source
  *
  * In order: a read-only tool; the yolo level; the allow-edits level for an
  * edit or write; an "always allow" rule; otherwise the developer is asked.
+ *
+ * A `file` call (milestone 7B, ticket 05) is decided exactly as the tool its op names, with that tool's
+ * arguments: a read needs no permission; a write or an edit is asked about, let through by allow-edits,
+ * and matched against and saved as a `write` or `edit` rule.
  */
-export async function decide(check: PermissionCheck, toolName: string, args: unknown): Promise<PermissionDecision> {
+export async function decide(check: PermissionCheck, calledName: string, calledArgs: unknown): Promise<PermissionDecision> {
+  const { name: toolName, args } = asOp(calledName, calledArgs);
   const unasked = decideWithoutAsking(check, toolName, args);
   if (unasked) return unasked;
 
@@ -157,7 +163,8 @@ export async function decide(check: PermissionCheck, toolName: string, args: unk
  * The decision `decide` makes without asking anyone (a read-only tool, the level, a rule), or undefined when
  * it would ask. A Worker's calls (milestone ten, ticket 03) queue for their chief's one prompt only when they ask.
  */
-export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly">, toolName: string, args: unknown): PermissionDecision | undefined {
+export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
+  const { name: toolName, args } = asOp(calledName, calledArgs);
   if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
   if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
   if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
@@ -185,7 +192,8 @@ function longRun(timeout: unknown): string {
 }
 
 /** What the developer is shown before answering: the whole of what will be written or run. */
-export function describeCall(toolName: string, args: unknown): string {
+export function describeCall(calledName: string, calledArgs: unknown): string {
+  const { name: toolName, args } = asOp(calledName, calledArgs);
   const a = (args ?? {}) as Record<string, unknown>;
   if (toolName === "write") {
     return `Permission needed to write ${a.path} (${String(a.content).length} characters):\n${indent(String(a.content))}`;

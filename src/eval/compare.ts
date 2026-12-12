@@ -3,6 +3,9 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { addSplit, costWords, TRIAL_OUTCOMES, type CostSplit, type TrialOutcome } from "./outcome.ts";
 import { runsDirDefault, type RunFile, type Trial } from "./run.ts";
+import { countTokensLocally } from "../cost.ts";
+import { readRecord, type SessionEvent } from "../record.ts";
+import { asOp } from "../tools/file-op.ts";
 
 /**
  * `qm eval compare` (milestone nine, ticket 08): two runs side by side, per
@@ -133,25 +136,88 @@ type Figures = {
   tokens: number;
   cost: CostSplit[];
   unpriced: string[];
+  requests: number;
+  /** Cache read tokens, and all the prompt's tokens (input, cache reads and writes): the cache's reuse. */
+  cacheRead: number;
+  prompt: number;
+  /** What the trials' session records say (`recordFigures`), summed; absent when no trial's record could be read. */
+  records?: RecordFigures & { sessions: number };
 };
 
 const tokenSum = (t: Trial["tokens"]) => t.input + t.output + t.cacheRead + t.cacheWrite;
+
+/**
+ * What a session record says of how its tools were used (milestone 7B, ticket 05: the tool-interface comparison):
+ * the characters of the tool definitions every request carries (`session_start.tools`, as JSON), the tool calls
+ * and their arguments' characters, the calls whose result was an error, the errors the model followed by calling
+ * the same tool again (for `use_tool` and `file`, the tool that acted), and the requests retried after a failure.
+ */
+export type RecordFigures = { definitionChars: number; toolCalls: number; argumentChars: number; toolErrors: number; retriedCalls: number; requestRetries: number };
+
+export function recordFigures(events: readonly SessionEvent[]): RecordFigures {
+  const start = events.find((event) => event.type === "session_start");
+  const figures: RecordFigures = { definitionChars: JSON.stringify(start?.tools ?? []).length, toolCalls: 0, argumentChars: 0, toolErrors: 0, retriedCalls: 0, requestRetries: 0 };
+  const acting = new Map<string, string>();
+  let lastError: string | undefined;
+  for (const event of events) {
+    if (event.type === "request_retry") figures.requestRetries++;
+    if (event.type === "tool_call") {
+      figures.toolCalls++;
+      figures.argumentChars += JSON.stringify(event.arguments ?? {}).length;
+      const via = typeof event.inner === "string" ? asOp(event.inner, (event.arguments as { arguments?: unknown } | undefined)?.arguments) : asOp(String(event.name), event.arguments);
+      acting.set(String(event.toolCallId), via.name);
+      if (lastError !== undefined && lastError === via.name) figures.retriedCalls++;
+      lastError = undefined;
+    }
+    if (event.type === "tool_result") {
+      const message = event.message as { toolCallId?: unknown; isError?: unknown } | undefined;
+      if (message?.isError === true) {
+        figures.toolErrors++;
+        lastError = acting.get(String(message.toolCallId));
+      }
+    }
+  }
+  return figures;
+}
+
+/** A trial's record figures; undefined when it has no record or the record cannot be read. */
+function trialRecordFigures(trial: Trial): RecordFigures | undefined {
+  if (!trial.record || !existsSync(trial.record)) return undefined;
+  try {
+    return recordFigures(readRecord(trial.record, () => {}));
+  } catch {
+    return undefined;
+  }
+}
 
 function figuresOf(trials: readonly Trial[]): Figures {
   const outcomes = Object.fromEntries(TRIAL_OUTCOMES.map((o) => [o, 0])) as Record<TrialOutcome, number>;
   const cost: CostSplit[] = [];
   const unpriced: string[] = [];
   let tokens = 0;
+  let requests = 0;
+  let cacheRead = 0;
+  let prompt = 0;
+  let records: Figures["records"];
   for (const t of trials) {
     outcomes[t.outcome]++;
     tokens += tokenSum(t.tokens);
+    requests += t.requests;
+    cacheRead += t.tokens.cacheRead;
+    prompt += t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite;
+    const recorded = trialRecordFigures(t);
+    if (recorded) {
+      records ??= { sessions: 0, definitionChars: 0, toolCalls: 0, argumentChars: 0, toolErrors: 0, retriedCalls: 0, requestRetries: 0 };
+      records.sessions++;
+      for (const key of Object.keys(recorded) as (keyof RecordFigures)[]) records[key] += recorded[key];
+    }
     for (const split of t.cost) addSplit(cost, split);
     for (const p of t.unpriced) if (!unpriced.includes(p)) unpriced.push(p);
   }
   const times = trials.map((t) => t.durationMs).sort((x, y) => x - y);
   const mid = Math.floor(times.length / 2);
   const medianMs = times.length === 0 ? undefined : times.length % 2 ? times[mid]! : (times[mid - 1]! + times[mid]!) / 2;
-  return { trials: trials.length, outcomes, ...(medianMs !== undefined ? { medianMs } : {}), tokens, cost, unpriced };
+  return { trials: trials.length, outcomes, ...(medianMs !== undefined ? { medianMs } : {}), tokens, cost, unpriced, requests, cacheRead, prompt, ...(records ? { records } : {}) };
 }
 
 // --- Words -------------------------------------------------------------------
@@ -237,6 +303,40 @@ function figureRows(a: Figures, b: Figures, counts = true): Row[] {
     rows.push([`Cost per completed task (${what})`, pa === undefined ? none : words(pa), pb === undefined ? none : words(pb), change(pa, pb, words)]);
   }
   if (a.unpriced.length + b.unpriced.length > 0) rows.push(["Unpriced providers (the cost is part only)", a.unpriced.join(", "), b.unpriced.join(", "), ""]);
+  rows.push(...usageRows(a, b));
+  return rows;
+}
+
+/**
+ * How the tokens were spent (milestone 7B, ticket 05): requests, the cache's reuse as recorded, and from the
+ * trials' session records the tool definitions' size, the calls, their arguments, errors and retries.
+ */
+function usageRows(a: Figures, b: Figures): Row[] {
+  const share = (f: Figures) => (f.prompt === 0 ? undefined : (f.cacheRead / f.prompt) * 100);
+  const percent = (n: number) => `${n.toFixed(0)}%`;
+  const rows: Row[] = [
+    ["Requests", count(a.requests), count(b.requests), change(a.requests, b.requests, count)],
+    ["Cache read tokens", count(a.cacheRead), count(b.cacheRead), change(a.cacheRead, b.cacheRead, count)],
+  ];
+  const sa = share(a);
+  const sb = share(b);
+  rows.push(["Prompt tokens read from cache", sa === undefined ? "" : percent(sa), sb === undefined ? "" : percent(sb), sa === undefined || sb === undefined ? "" : change(sa, sb, (n) => `${n.toFixed(0)} points`).replace(/ \([^)]*\)$/, "")]);
+  if (!a.records && !b.records) return rows;
+  const per = (f: Figures) => (f.records && f.records.sessions > 0 ? f.records.definitionChars / f.records.sessions : undefined);
+  const da = per(a);
+  const db = per(b);
+  const definitions = (n: number) => `${count(n)} (about ${count(countTokensLocally(n))} tokens)`;
+  rows.push(["Tool definitions per request (characters)", da === undefined ? "" : definitions(da), db === undefined ? "" : definitions(db), change(da, db, count)]);
+  const recorded = (key: keyof RecordFigures, label: string, words: (n: number) => string = count) => {
+    const x = a.records?.[key];
+    const y = b.records?.[key];
+    rows.push([label, x === undefined ? "" : words(x), y === undefined ? "" : words(y), change(x, y, count)]);
+  };
+  recorded("toolCalls", "Tool calls");
+  recorded("argumentChars", "Tool call arguments (characters)", (n) => `${count(n)} (about ${count(countTokensLocally(n))} tokens)`);
+  recorded("toolErrors", "Tool errors");
+  recorded("retriedCalls", "Tool calls retried after an error");
+  recorded("requestRetries", "Requests retried");
   return rows;
 }
 

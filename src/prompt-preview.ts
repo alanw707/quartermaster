@@ -111,7 +111,7 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const available = undescribedTools(
       { cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore },
       // `result_search` as `tools.result_search` says; its store is never opened here, as nothing runs.
-      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}) },
+      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}), fileTool: settings.tools.interface === "file" },
     );
     const memoryStart = memory.start(now);
     const found = discoverSkills(cwd, settings.skills.off);
@@ -135,6 +135,7 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
       catalogue,
       skills: found,
       memory: memoryStart.text,
+      shortDescriptions: settings.tools.interface === "short",
       ...(now ? { now } : {}),
     });
     const descriptions = prompts.toolDescriptions;

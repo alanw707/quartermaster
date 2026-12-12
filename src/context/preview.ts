@@ -1,5 +1,6 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { capResult } from "../tools/cap.ts";
+import { asOp } from "../tools/file-op.ts";
 import type { OutputStore, Stored } from "./output-store.ts";
 import { SUMMARISERS } from "./summarisers.ts";
 
@@ -320,7 +321,10 @@ export type Choice = { content: Content; details: Record<string, unknown>; shown
  * already stored; the first that answers decides, and none answering means the
  * whole result. Pure: the runner and a replay reach the same choice.
  */
-export function choose(input: PreviewInput, rules: readonly string[]): Choice {
+export function choose(called: PreviewInput, rules: readonly string[]): Choice {
+  // A `file` call (milestone 7B) is shown as the tool its op names: a whole-file read gets `outline`, as `read`'s does.
+  const acting = asOp(called.toolName, called.args);
+  const input: PreviewInput = { ...called, toolName: acting.name, args: acting.args };
   const { stored } = input;
   for (const name of rules) {
     const rule = PREVIEW_RULES[name];

@@ -1,5 +1,7 @@
 /** How the page writes figures the core sends. */
 
+import { asOp } from "../src/tools/file-op.ts";
+
 /** A whole number with separators, as the command line prints it. */
 export const count = (n: number) => n.toLocaleString("en-US");
 
@@ -25,8 +27,9 @@ export const messageOf = (error: unknown) => String((error as Error)?.message ??
  * tool it calls (`inner`) and that tool's arguments; for any other, the call as made.
  */
 export function shownCall(call: { name: string; inner?: string; arguments?: unknown }): { name: string; args: unknown } {
-  if (!call.inner) return { name: call.name, args: call.arguments };
-  return { name: call.inner, args: (call.arguments as { arguments?: unknown } | undefined)?.arguments };
+  // A `file` call (milestone 7B) is shown as the tool its op names: a read, a write's diff, an edit's.
+  if (!call.inner) return asOp(call.name, call.arguments);
+  return asOp(call.inner, (call.arguments as { arguments?: unknown } | undefined)?.arguments);
 }
 
 /**

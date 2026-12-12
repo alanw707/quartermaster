@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { readEvents, type SessionEvent } from "../record.ts";
+import { asOp } from "../tools/file-op.ts";
 import {
   createWorktree,
   GitFailed,
@@ -85,7 +86,8 @@ export function hasWritten(events: readonly SessionEvent[]): boolean {
   const tools = new Map<string, string>();
   for (const event of events) {
     if (event.type === "tool_call") {
-      const name = String(event.inner ?? event.name);
+      // A `file` call (milestone 7B) as the tool its op names.
+      const name = event.inner === undefined ? asOp(String(event.name), event.arguments).name : String(event.inner);
       if (name === "shell") return true;
       tools.set(String(event.toolCallId), name);
     }

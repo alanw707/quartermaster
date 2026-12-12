@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { SessionEvent } from "../record.ts";
 import { sha256 } from "./store.ts";
+import { asOp } from "../tools/file-op.ts";
 
 /**
  * The stale-file guard's memory (milestone eight, ticket 03): for each file,
@@ -87,8 +88,11 @@ export class SeenFiles {
   }
 }
 
-/** A call as the guard reads it: a `use_tool` call as the tool it calls, with that tool's arguments. */
+/**
+ * A call as the guard reads it: a `use_tool` call as the tool it calls, with that tool's arguments; a `file` call
+ * (milestone 7B) as the tool its op names (`read`, `write` or `edit`), with that tool's arguments.
+ */
 export function callOf(name: string, inner: unknown, args: unknown): SeenCall {
-  if (typeof inner === "string") return { name: inner, args: (args as { arguments?: unknown } | undefined)?.arguments };
-  return { name, args };
+  if (typeof inner === "string") return asOp(inner, (args as { arguments?: unknown } | undefined)?.arguments);
+  return asOp(name, args);
 }
