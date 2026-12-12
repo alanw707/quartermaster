@@ -296,7 +296,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   const ask = page.getByRole("group", { name: "End session?" });
   await ask.getByRole("button", { name: "No" }).click();
   await ask.waitFor({ state: "detached" });
-  expect(await page.locator("#live").textContent()).not.toContain("session ended");
+  expect(await page.locator("#live").getByText("Session ended by user", { exact: true }).count()).toBe(0);
   await page.getByRole("button", { name: "End session" }).click();
   await ask.getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
