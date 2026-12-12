@@ -27,8 +27,22 @@ export type HandoffSettings = {
   autoContinueLimit: number;
 };
 
-/** The smart zone (milestone five; ADR-0002, amended): hand off at 40% of the context window and carry on, up to ten in a row. */
-export const DEFAULT_HANDOFF_SETTINGS: HandoffSettings = { contextShare: 0.4, autoContinue: true, autoContinueLimit: 10 };
+/** ADR-0002, third amendment: hand off at 50% of the capped context window and carry on, up to ten in a row. */
+export const DEFAULT_HANDOFF_SETTINGS: HandoffSettings = { contextShare: 0.5, autoContinue: true, autoContinueLimit: 10 };
+
+/**
+ * `contextCap` in the settings: the share of the model's context limit that the context shares
+ * (`handoff.contextShare`, `warnings.contextShare`, `masking.contextShare`) are measured against.
+ * The model's own limit is still what is shown and recorded.
+ */
+export const DEFAULT_CONTEXT_CAP = 0.9;
+
+/** The tokens the context shares are measured against: `cap` of the model's limit. */
+export const cappedLimit = (limit: number, cap: number) => Math.floor(limit * cap);
+
+/** Beside a context's share of the limit, its share of the cap, which is what a threshold is judged on; nothing when there is no cap. */
+export const capWords = (tokens: number, limit: number, cap: number) =>
+  cap < 1 ? `; ${((tokens / cappedLimit(limit, cap)) * 100).toFixed(1)}% of the ${cappedLimit(limit, cap).toLocaleString("en-US")}-token cap` : "";
 
 /** Why the runner asks for a Handoff on its own: the turn that reached the share, and the figures. */
 export type HandoffTrigger = {
@@ -36,6 +50,8 @@ export type HandoffTrigger = {
   /** The turn's context, as in its `turn_usage`; the limit is always known here. */
   context: TurnUsage["context"] & { limit: number };
   threshold: number;
+  /** `contextCap` when the trigger was judged; left out when it was 1. */
+  cap?: number;
 };
 
 /**
@@ -43,11 +59,11 @@ export type HandoffTrigger = {
  * the context share is at or past the setting and the limit is known,
  * otherwise undefined.
  */
-export function handoffTrigger(settings: HandoffSettings, usage: TurnUsage): HandoffTrigger | undefined {
+export function handoffTrigger(settings: HandoffSettings, usage: TurnUsage, cap = 1): HandoffTrigger | undefined {
   const threshold = settings.contextShare;
   const { tokens, limit } = usage.context;
-  if (threshold === null || !limit || tokens / limit < threshold) return undefined;
-  return { turn: usage.turn, context: { ...usage.context, limit }, threshold };
+  if (threshold === null || !limit || tokens / cappedLimit(limit, cap) < threshold) return undefined;
+  return { turn: usage.turn, context: { ...usage.context, limit }, threshold, ...(cap < 1 ? { cap } : {}) };
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -61,7 +77,7 @@ export function describeAutoContinueStop(limit: number): string {
 export function describeTrigger(trigger: HandoffTrigger): string {
   const { tokens, limit, countedLocally } = trigger.context;
   return (
-    `turn ${trigger.turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%` +
+    `turn ${trigger.turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%${capWords(tokens, limit, trigger.cap ?? 1)}` +
     `${countedLocally ? ", counted locally" : ""}), at or past handoff.contextShare of ${+(trigger.threshold * 100).toFixed(2)}%`
   );
 }

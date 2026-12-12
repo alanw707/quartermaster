@@ -1,5 +1,6 @@
 import { formatCost, type Cost, type TurnUsage } from "./cost.ts";
 import type { SentRequest } from "./requests.ts";
+import { cappedLimit, capWords } from "./handoff-settings.ts";
 
 /**
  * Warnings printed after a turn, from its `turn_usage` figures: a turn that
@@ -46,16 +47,23 @@ function unmarked(message: Json): Json {
  * when the new request repeats all of the earlier one.
  */
 export function prefixChange(before: Json, after: Json): string | null {
-  if (before.model !== after.model) return "the model";
-  if (JSON.stringify(before.tools) !== JSON.stringify(after.tools)) return "the tool definitions";
+  return prefixChangeAt(before, after)?.text ?? null;
+}
+
+/** `prefixChange` with, for a message, its place among the request's messages (from 0) and whether it is no longer sent. */
+export type PrefixChange = { what: "model" | "tools" | "system"; text: string } | { what: "message"; item: number; gone: boolean; text: string };
+
+export function prefixChangeAt(before: Json, after: Json): PrefixChange | null {
+  if (before.model !== after.model) return { what: "model", text: "the model" };
+  if (JSON.stringify(before.tools) !== JSON.stringify(after.tools)) return { what: "tools", text: "the tool definitions" };
   // `instructions` and `input` are the responses format's system prompt and messages (Codex).
-  if (JSON.stringify(before.system ?? before.instructions) !== JSON.stringify(after.system ?? after.instructions)) return "the system prompt";
+  if (JSON.stringify(before.system ?? before.instructions) !== JSON.stringify(after.system ?? after.instructions)) return { what: "system", text: "the system prompt" };
   const history = (body: Json): Json[] => (Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : []);
   const earlier = history(before);
   const later = history(after);
   for (let k = 0; k < earlier.length; k++) {
-    if (k >= later.length) return `message ${k + 1} (no longer sent)`;
-    if (JSON.stringify(unmarked(earlier[k])) !== JSON.stringify(unmarked(later[k]))) return `message ${k + 1}`;
+    if (k >= later.length) return { what: "message", item: k, gone: true, text: `message ${k + 1} (no longer sent)` };
+    if (JSON.stringify(unmarked(earlier[k])) !== JSON.stringify(unmarked(later[k]))) return { what: "message", item: k, gone: false, text: `message ${k + 1}` };
   }
   return null;
 }
@@ -92,8 +100,8 @@ export class TurnWarnings {
   /** The model changed before the turn now running (ADR-0018): its cache starts over, so its first turn is not warned about. */
   private switched = false;
 
-  /** `settings` is the session's `warnings` setting (settings.ts). */
-  constructor(readonly settings: WarningSettings) {}
+  /** `settings` is the session's `warnings` setting (settings.ts); `contextCap` the share of the limit `contextShare` is measured against. */
+  constructor(readonly settings: WarningSettings, private readonly contextCap = 1) {}
 
   startTurn(): void {
     this.change = null;
@@ -153,14 +161,14 @@ export class TurnWarnings {
 
     const share = this.settings.contextShare;
     const { tokens, limit } = usage.context;
-    if (share !== null && limit && tokens / limit > share && handoff !== "drafting") {
+    if (share !== null && limit && tokens / cappedLimit(limit, this.contextCap) > share && handoff !== "drafting") {
       warnings.push({
         kind: "context_share",
         turn,
         context: usage.context,
         threshold: share,
         text:
-          `warning: turn ${turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%` +
+          `warning: turn ${turn} context is ${count(tokens)} of ${count(limit)} tokens (${((tokens / limit) * 100).toFixed(1)}%${capWords(tokens, limit, this.contextCap)}` +
           `${usage.context.countedLocally ? ", counted locally" : ""}), past the ${+(share * 100).toFixed(2)}% threshold. ${handoff === "next" ? "A Handoff is drafted next." : "Time to wrap up this session."}`,
       });
     }

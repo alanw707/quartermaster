@@ -123,6 +123,10 @@ _Avoid_: Context meter, token breakdown
 A per-part token count made by sharing a request's reported token total out in proportion to each part's characters. The total is the provider's figure; only the split is approximate, and it is always labelled as estimated.
 _Avoid_: Token estimate, approximate count
 
+**Tool Result Cost**:
+What one tool result cost a session in input tokens over every request that carried it: a result is sent again in each request after it, so its cost is its size times the requests that resent it, or its mask line's size once it is masked. Counted locally, so always marked as estimated; ranked by tool and by call in the **Inspector**.
+_Avoid_: Tool cost, result size, output cost
+
 **Core**:
 The `qm` process that owns sessions, tools, session records and cost. The CLI runs it directly; the desktop app runs it as `qm serve` and is only a client of it.
 _Avoid_: Backend, server, daemon
@@ -182,3 +186,7 @@ _Avoid_: Attempt, sample
 **Language Server**:
 A process that answers questions about one project's code in one language (where a symbol is declared, where it is used, what errors a file has, what a rename would change) over the Language Server Protocol. One is started per project root on the first question and stopped when the session ends; for TypeScript it is TypeScript 7's own compiler, `tsc --lsp --stdio` (ADR-0025).
 _Avoid_: tsserver, language service, LSP (the protocol, not the process)
+
+**Summariser**:
+A context rule that shows the model the evidence in one kind of command output instead of the whole of it: a test run's counts and failures, a type check's errors by file, `git status`'s paths by state, an install's result and warnings, or any output with its repeated lines collapsed. The whole output stays in the session's stored outputs, and the summary says where. It answers only for output it recognises, and passes anything else on unchanged. Each is switched on by name, for new sessions or in a replay.
+_Avoid_: Filter, compressor, log parser

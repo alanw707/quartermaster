@@ -40,13 +40,13 @@ const writeConfig = (config: unknown) => {
 const ofType = (events: SessionEvent[], type: string) => events.filter((e) => e.type === type) as any[];
 const isDrafting = (request: { json: unknown }) => JSON.stringify(request.json).includes("Write a Handoff");
 
-test("past the default share of 40%, the Handoff is drafted after the turn that passes it, and not before", async () => {
+test("at the default share, 50% of the capped window (90% of the limit), the Handoff is drafted after the turn that reaches it, and not before", async () => {
   // Pinned: the default auto-continue would start a new session; this test is about the share alone.
   writeConfig({ handoff: { autoContinue: false } });
   fake.script(
-    // 61,000 of 200,000 is 30.5%: under.
+    // The cap is 180,000 of the 200,000 limit. 61,000 is 33.9% of it: under.
     { chunks: ["A."], usage: { input: 60_000, output: 1000 } },
-    // 90,000 is 45.0%: past.
+    // 90,000 is 50.0% of the cap: at the share.
     { chunks: ["B."], usage: { input: 9000, output: 1000, cacheRead: 80_000 } },
     { chunks: [HANDOFF] },
   );
@@ -59,7 +59,7 @@ test("past the default share of 40%, the Handoff is drafted after the turn that 
   expect(isDrafting(fake.requests[1]!)).toBe(false);
   expect(isDrafting(fake.requests[2]!)).toBe(true);
   expect(result.stderr).toContain(
-    "qm: turn 2 context is 90,000 of 200,000 tokens (45.0%), at or past handoff.contextShare of 40%: drafting a Handoff.\n",
+    "qm: turn 2 context is 90,000 of 200,000 tokens (45.0%; 50.0% of the 180,000-token cap), at or past handoff.contextShare of 50%: drafting a Handoff.\n",
   );
   // Said once, after turn 2's usage lines.
   expect(result.stderr.split(TRIGGERED)).toHaveLength(2);
@@ -74,10 +74,10 @@ test("past the default share of 40%, the Handoff is drafted after the turn that 
   expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "handoff" });
 });
 
-test("the smart-zone defaults: with no config, a session hands off at 40% and carries on in a new session at once, 1 of 10", async () => {
+test("the defaults: with no config, a session hands off at 50% of the capped window and carries on in a new session at once, 1 of 10", async () => {
   fake.script(
-    // 82,000 of 200,000 is 41.0%: past the default share.
-    { chunks: ["A."], usage: { input: 81_000, output: 1000 } },
+    // 92,000 is 51.1% of the 180,000-token cap: past the default share.
+    { chunks: ["A."], usage: { input: 91_000, output: 1000 } },
     { chunks: [HANDOFF] },
     // The new session's first turn, the Handoff alone, under the share.
     { chunks: ["Carrying on."], usage: { input: 1000, output: 100 } },
@@ -90,16 +90,17 @@ test("the smart-zone defaults: with no config, a session hands off at 40% and ca
   expect(fake.requests).toHaveLength(3);
   expect(isDrafting(fake.requests[1]!)).toBe(true);
   expect(JSON.stringify(fake.requests[2]!.json)).toContain("Rename the widget.");
-  expect(result.stderr).toContain("at or past handoff.contextShare of 40%: drafting a Handoff.");
+  expect(result.stderr).toContain("at or past handoff.contextShare of 50%: drafting a Handoff.");
   expect(result.stderr).toContain("qm: auto-continue: starting a new session from the Handoff (1 of 10 in a row).");
   expect(box.records()).toHaveLength(2);
   const started = box.records().find((events) => events[1]?.type === "started_from")!;
   expect(started[1]).toMatchObject({ type: "started_from", autoContinueCount: 1 });
-  expect(started[0]).toMatchObject({ settings: { handoff: { contextShare: 0.4, autoContinue: true, autoContinueLimit: 10 } } });
+  expect(started[0]).toMatchObject({ settings: { handoff: { contextShare: 0.5, autoContinue: true, autoContinueLimit: 10 } } });
 });
 
 test("a share exactly at the setting triggers the Handoff", async () => {
-  writeConfig({ handoff: { contextShare: 0.5, autoContinue: false } });
+  // No cap, so the share is of the model's limit.
+  writeConfig({ contextCap: 1, handoff: { contextShare: 0.5, autoContinue: false } });
   // 100,000 of 200,000 is 50.0%.
   fake.script({ chunks: ["A."], usage: { input: 99_000, output: 1000 } }, { chunks: [HANDOFF] });
 
@@ -135,7 +136,7 @@ test("the check waits for the turn to end: a request inside the turn past the sh
 });
 
 test("the context warning keeps its own share: warned at 70%, handed off at 85%", async () => {
-  writeConfig({ warnings: { contextShare: 0.7 }, handoff: { contextShare: 0.85, autoContinue: false } });
+  writeConfig({ contextCap: 1, warnings: { contextShare: 0.7 }, handoff: { contextShare: 0.85, autoContinue: false } });
   fake.script(
     // 151,000 is 75.5%: warned, not handed off.
     { chunks: ["A."], usage: { input: 150_000, output: 1000 } },

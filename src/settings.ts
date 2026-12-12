@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
+import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
+import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
+import { SUMMARISER_NAMES } from "./context/summarisers.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
@@ -50,12 +52,31 @@ export type Settings = {
    * Each built-in tool, on (true) or off (false); and which tools are sent in full (ADR-0014).
    * `core`: tools sent in full rather than behind the lookup (an extension tool is behind it otherwise).
    * `lookup`: built-in tools put behind the lookup. Each list replaces the one before it whole.
+   * `result_search`: send the `result_search` tool (milestone 7B); off by default. Not one of `TOOL_NAMES`,
+   * so the default tool set is unchanged until the tool earns its place on measured evidence.
    */
-  tools: Record<ToolName, boolean> & { core: string[]; lookup: string[] };
+  tools: Record<ToolName, boolean> & { result_search: boolean; core: string[]; lookup: string[] };
   /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
   search: { gitignore: boolean };
   warnings: WarningSettings;
+  /**
+   * The share of the model's context limit, above 0 and at most 1, that the context shares are measured
+   * against: `handoff.contextShare`, `warnings.contextShare` and `masking.contextShare`. 1 for the whole limit.
+   */
+  contextCap: number;
   handoff: HandoffSettings;
+  /**
+   * Masking old tool outputs (ADR-0020). `on`: new sessions mask. `contextShare`: the share of the context
+   * limit past which a batch is judged; null for three quarters of `handoff.contextShare` (0.6 with handoffs
+   * off). `keep`: the newest tool results never masked.
+   */
+  masking: MaskingSettings;
+  /**
+   * Summarisers (milestone 7B): preview rules that show the model a command's evidence instead of its
+   * log, by name (`bun-test`, `tsc`, `git-status`, `install`, `collapse`). New sessions ask them in the
+   * order named, after `slice` and before `outline` and `preview`; none by default. Replaced whole.
+   */
+  summarisers: string[];
   /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
   memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
@@ -102,10 +123,13 @@ export const DEFAULT_SETTINGS: Settings = {
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
-  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, core: ["tasks"], lookup: [] },
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
+  contextCap: DEFAULT_CONTEXT_CAP,
   handoff: DEFAULT_HANDOFF_SETTINGS,
+  masking: DEFAULT_MASKING_SETTINGS,
+  summarisers: [],
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
@@ -147,6 +171,7 @@ const SCHEMA = {
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
   tools: {
     ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
+    result_search: boolean,
     core: names("tool names", '["memory_search"]'),
     lookup: names("built-in tool names", '["ls"]'),
   },
@@ -162,11 +187,21 @@ const SCHEMA = {
     },
     contextShare: share("none"),
   },
+  contextCap: (v) => (typeof v === "number" && v > 0 && v <= 1 ? undefined : "is not a share above 0 and at most 1, such as 0.9 for 90%"),
   handoff: {
     contextShare: share("off"),
     autoContinue: boolean,
     autoContinueLimit: positiveInteger,
   },
+  masking: {
+    on: boolean,
+    contextShare: share("a share worked out from handoff.contextShare"),
+    keep: positiveInteger,
+  },
+  summarisers: (v) =>
+    Array.isArray(v) && v.every((name) => typeof name === "string" && SUMMARISER_NAMES.includes(name))
+      ? undefined
+      : `is not a list of summariser names (${SUMMARISER_NAMES.join(", ")}), such as ["bun-test", "tsc"]`,
   memory: {
     recall: boolean,
     recallCount: positiveInteger,

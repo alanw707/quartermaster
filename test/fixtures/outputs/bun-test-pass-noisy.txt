@@ -1,0 +1,133 @@
+Exit code: 0
+
+bun test v1.4.5 (a7733435c)
+[orders] loading order 1 from fixture store
+[orders] loading order 2 from fixture store
+[orders] loading order 3 from fixture store
+[orders] loading order 4 from fixture store
+[orders] loading order 5 from fixture store
+[orders] loading order 6 from fixture store
+[orders] loading order 7 from fixture store
+[orders] loading order 8 from fixture store
+[orders] loading order 9 from fixture store
+[orders] loading order 10 from fixture store
+[orders] loading order 11 from fixture store
+[orders] loading order 12 from fixture store
+[orders] loading order 13 from fixture store
+[orders] loading order 14 from fixture store
+[orders] loading order 15 from fixture store
+[orders] loading order 16 from fixture store
+[orders] loading order 17 from fixture store
+[orders] loading order 18 from fixture store
+[orders] loading order 19 from fixture store
+[orders] loading order 20 from fixture store
+[orders] loading order 21 from fixture store
+[orders] loading order 22 from fixture store
+[orders] loading order 23 from fixture store
+[orders] loading order 24 from fixture store
+[orders] loading order 25 from fixture store
+[orders] loading order 26 from fixture store
+[orders] loading order 27 from fixture store
+[orders] loading order 28 from fixture store
+[orders] loading order 29 from fixture store
+[orders] loading order 30 from fixture store
+[orders] loading order 31 from fixture store
+[orders] loading order 32 from fixture store
+[orders] loading order 33 from fixture store
+[orders] loading order 34 from fixture store
+[orders] loading order 35 from fixture store
+[orders] loading order 36 from fixture store
+[orders] loading order 37 from fixture store
+[orders] loading order 38 from fixture store
+[orders] loading order 39 from fixture store
+[orders] loading order 40 from fixture store
+[orders] loading order 41 from fixture store
+[orders] loading order 42 from fixture store
+[orders] loading order 43 from fixture store
+[orders] loading order 44 from fixture store
+[orders] loading order 45 from fixture store
+[orders] loading order 46 from fixture store
+[orders] loading order 47 from fixture store
+[orders] loading order 48 from fixture store
+[orders] loading order 49 from fixture store
+[orders] loading order 50 from fixture store
+[orders] loading order 51 from fixture store
+[orders] loading order 52 from fixture store
+[orders] loading order 53 from fixture store
+[orders] loading order 54 from fixture store
+[orders] loading order 55 from fixture store
+[orders] loading order 56 from fixture store
+[orders] loading order 57 from fixture store
+[orders] loading order 58 from fixture store
+[orders] loading order 59 from fixture store
+[orders] loading order 60 from fixture store
+[totals] order 1 total 9.99
+[totals] order 2 total 19.98
+[totals] order 3 total 29.97
+[totals] order 4 total 39.96
+[totals] order 5 total 49.95
+[totals] order 6 total 59.94
+[totals] order 7 total 69.93
+[totals] order 8 total 79.92
+[totals] order 9 total 89.91
+[totals] order 10 total 99.90
+[totals] order 11 total 109.89
+[totals] order 12 total 119.88
+[totals] order 13 total 129.87
+[totals] order 14 total 139.86
+[totals] order 15 total 149.85
+[totals] order 16 total 159.84
+[totals] order 17 total 169.83
+[totals] order 18 total 179.82
+[totals] order 19 total 189.81
+[totals] order 20 total 199.80
+[totals] order 21 total 209.79
+[totals] order 22 total 219.78
+[totals] order 23 total 229.77
+[totals] order 24 total 239.76
+[totals] order 25 total 249.75
+[totals] order 26 total 259.74
+[totals] order 27 total 269.73
+[totals] order 28 total 279.72
+[totals] order 29 total 289.71
+[totals] order 30 total 299.70
+[totals] order 31 total 309.69
+[totals] order 32 total 319.68
+[totals] order 33 total 329.67
+[totals] order 34 total 339.66
+[totals] order 35 total 349.65
+[totals] order 36 total 359.64
+[totals] order 37 total 369.63
+[totals] order 38 total 379.62
+[totals] order 39 total 389.61
+[totals] order 40 total 399.60
+[totals] order 41 total 409.59
+[totals] order 42 total 419.58
+[totals] order 43 total 429.57
+[totals] order 44 total 439.56
+[totals] order 45 total 449.55
+[totals] order 46 total 459.54
+[totals] order 47 total 469.53
+[totals] order 48 total 479.52
+[totals] order 49 total 489.51
+[totals] order 50 total 499.50
+[totals] order 51 total 509.49
+[totals] order 52 total 519.48
+[totals] order 53 total 529.47
+[totals] order 54 total 539.46
+[totals] order 55 total 549.45
+[totals] order 56 total 559.44
+[totals] order 57 total 569.43
+[totals] order 58 total 579.42
+[totals] order 59 total 589.41
+[totals] order 60 total 599.40
+
+[stderr]
+
+test\noisy.test.ts:
+
+ 50 pass
+ 1 skip
+ 0 fail
+ 109 expect() calls
+Ran 51 tests across 3 files. [39.00ms]

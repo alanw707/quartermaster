@@ -1,6 +1,7 @@
 import type { SessionEvent } from "./record.ts";
 import { rebuildRequest, requestEvents } from "./requests.ts";
 import { modelInEffect } from "./model-switch.ts";
+import { masksInForce } from "./context/masking.ts";
 
 /**
  * The per-message rebuild check (milestone five, ticket 03; ADR-0013).
@@ -103,6 +104,8 @@ type Target = { provider: string; api: string; model: string } | undefined;
 /** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
 function recordPieces(events: readonly SessionEvent[], before: number, target: Target): RecordPiece[] {
   const pieces: RecordPiece[] = [];
+  // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
+  const masks = masksInForce(events, before);
   // Pi's second pass: a tool call with no result by the next reply or user message is answered for it.
   let pending: { id: string; seq: number }[] = [];
   const answered = new Set<string>();
@@ -150,7 +153,7 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
       }
     } else if (event.type === "tool_result") {
       answered.add(String(message.toolCallId));
-      pieces.push({ kind: "result", text: textOf(message.content), ...at });
+      pieces.push({ kind: "result", text: masks.get(String(message.toolCallId)) ?? textOf(message.content), ...at });
     }
   }
   settle();

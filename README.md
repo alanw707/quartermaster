@@ -65,8 +65,11 @@ Settings come in three layers, the later winning key by key: the built-in defaul
   "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true, "core": [], "lookup": [] },
   "search": { "gitignore": true },
   "warnings": { "turnCost": { "USD": 0.5, "credits": 50 }, "contextShare": 0.8 },
-  "handoff": { "contextShare": 0.8, "autoContinue": false, "autoContinueLimit": 3 } }
+  "contextCap": 0.9,
+  "handoff": { "contextShare": 0.5, "autoContinue": true, "autoContinueLimit": 10 } }
 ```
+
+`contextCap` is the share of the model's context limit that the context shares are measured against: `handoff.contextShare`, `warnings.contextShare` and `masking.contextShare`. At 0.9 on a 200,000-token model the cap is 180,000 tokens, so a Handoff at 0.5 comes at 90,000. Set it to 1 to measure against the whole limit. The limit shown in the app and in the record stays the model's own.
 
 `qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
 
@@ -95,10 +98,50 @@ Quartermaster never compacts a session's context (ADR-0002). When a session gets
 The automatic trigger and auto-continue are set under `handoff` in the settings (see Settings):
 
 ```json
-{ "handoff": { "contextShare": 0.8, "autoContinue": false, "autoContinueLimit": 3 } }
+{ "handoff": { "contextShare": 0.5, "autoContinue": true, "autoContinueLimit": 10 } }
 ```
 
-`contextShare` drafts a Handoff after any turn that ends at or past that share of the model's context limit (`null` turns it off). With `autoContinue`, a Handoff drafted that way starts its new session straight away, at most `autoContinueLimit` times in a row; a message you type starts the count again. These are the defaults.
+`contextShare` drafts a Handoff after any turn that ends at or past that share of the capped context limit (see `contextCap`; `null` turns it off). With `autoContinue`, a Handoff drafted that way starts its new session straight away, at most `autoContinueLimit` times in a row; a message you type starts the count again. These are the defaults.
+
+### Masking old tool outputs
+
+In a long session, old tool outputs can be sent as one-line references to their stored full text (ADR-0020). It is off by default:
+
+```json
+{ "masking": { "on": true, "contextShare": null, "keep": 10 } }
+```
+
+- `contextShare`: the share of the context limit past which old outputs are masked. `null` means three quarters of `handoff.contextShare` (0.6 with handoffs off). Keep it below `handoff.contextShare`, or the Handoff comes first.
+- `keep`: the newest tool results that are never masked.
+- `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
+
+### Summarisers
+
+A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:
+
+```json
+{ "summarisers": ["bun-test", "tsc", "git-status", "install", "collapse"] }
+```
+
+- `bun-test`: the exit code, the counts and each failing test with its error; the tests' own output is left out.
+- `tsc`: the error count and the errors by file (line, column, code, message), capped.
+- `git-status`: the branch, and the paths by state (staged, not staged, untracked), capped.
+- `install`: for `bun install`, `bun add`, `npm install` and `npm ci`, what it did, its warnings and its errors, without progress or a line per package.
+- `collapse`: any tool's output with runs of identical lines, each run shown once with its count.
+
+A summariser answers only for output it recognises, and only when the summary is much shorter; anything else is shown as before. A head or tail the call asked for comes first. A continued session keeps the rules it started with.
+
+`qm replay <session> --on bun-test` shows what a summariser would have saved on a recorded session; `--on` can be given more than once, and `--off` turns one off.
+
+### Searching a stored output
+
+Every tool output's full text is kept in the session's outputs folder, `<home>/sessions/<session>.outputs/`, with an index of which call stored it (`index.db`, rebuilt from the folder and the record when it is missing or damaged; it goes to the trash with the session). The `result_search` tool lets the model search one of them by regex, or read a range of its lines, after it was shortened or not resent. It is off by default (`read` with a range and `grep` reach the same files by their path):
+
+```json
+{ "tools": { "result_search": true } }
+```
+
+`result_search { sha256, pattern?, lines? }` takes the output's sha256, 8 or more characters of it, or the path a notice or a "not resent" line gave. It reaches only the session's own outputs and needs no permission. A session started with it keeps it when continued; one started without it does not get it.
 
 ## The core for the desktop app: `qm serve`
 

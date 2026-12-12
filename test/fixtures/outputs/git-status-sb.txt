@@ -1,0 +1,41 @@
+Exit code: 0
+
+## master...origin/master [ahead 2]
+ M README.txt
+ M docs/guide.txt
+ M src/gen/mod1.ts
+ M src/gen/mod10.ts
+ M src/gen/mod11.ts
+ M src/gen/mod12.ts
+ M src/gen/mod13.ts
+ M src/gen/mod14.ts
+ M src/gen/mod15.ts
+ M src/gen/mod16.ts
+ M src/gen/mod17.ts
+ M src/gen/mod18.ts
+ M src/gen/mod19.ts
+ M src/gen/mod2.ts
+ M src/gen/mod20.ts
+ M src/gen/mod21.ts
+ M src/gen/mod22.ts
+ M src/gen/mod23.ts
+ M src/gen/mod24.ts
+ M src/gen/mod25.ts
+ M src/gen/mod26.ts
+ M src/gen/mod27.ts
+ M src/gen/mod28.ts
+ M src/gen/mod29.ts
+ M src/gen/mod3.ts
+ M src/gen/mod30.ts
+ M src/gen/mod4.ts
+ M src/gen/mod5.ts
+ M src/gen/mod6.ts
+ M src/gen/mod7.ts
+ M src/gen/mod8.ts
+ M src/gen/mod9.ts
+A  src/new.ts
+ D src/old.ts
+ M src/util.ts
+?? notes.txt
+?? scratch.log
+?? tmp/

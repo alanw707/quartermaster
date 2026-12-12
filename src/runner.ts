@@ -3,8 +3,10 @@ import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, ty
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
-import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
+import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
+import { withSummarisers } from "./context/summarisers.ts";
+import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
@@ -24,7 +26,7 @@ import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions 
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
-import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
+import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
@@ -214,6 +216,10 @@ export class Session {
   private readonly toolOutputCap: number;
   /** The preview rules asked, in order, what the model sees of a new result (milestone seven); a continued session keeps its recorded ones. */
   private readonly previewRules: readonly string[];
+  /** Masking old tool outputs (ADR-0020), fixed for the session; null when off. */
+  private readonly masking: Masking | null;
+  /** The masks in force: tool call id to the line sent in its result's place. Each is in a recorded `context_masked`. */
+  private readonly masks = new Map<string, string>();
   /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
   private readonly jobs = new Jobs();
   /** The code tools (milestone eleven; ADR-0025), when the session has them: their language server, stopped with the session. */
@@ -323,6 +329,35 @@ export class Session {
     return { provider: this.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
   }
 
+  /** The session's Output Store, opened on first use. Its index, when rebuilt, reads the record so far. */
+  private outputs(): OutputStore {
+    this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId), { events: () => readRecord(this.record.path, () => {}) });
+    return this.outputStore;
+  }
+
+  /**
+   * The messages a request is sent with (ADR-0020): the conversation, with each masked tool result as its
+   * one-line reference. When the request would pass the masking threshold, the next batch is chosen and
+   * recorded here, before the request goes. Nothing else may change what is sent (ADR-0013).
+   */
+  private maskOld(messages: AgentMessage[]): AgentMessage[] {
+    // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
+    const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
+    if (this.masking && limit) {
+      this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+      const tokens = estimateRequest(applyMasks(messages, this.masks), this.fixedChars);
+      const items = maskItems(messages);
+      const batch = chooseBatch(items, new Set(this.masks.keys()), { tokens, limit, masking: this.masking });
+      if (batch) {
+        this.record.append("context_masked", { toolCallIds: batch.toolCallIds, rule: "mask", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
+        for (const item of items) if (batch.toolCallIds.includes(item.id)) this.masks.set(item.id, item.mask!);
+      }
+    }
+    return applyMasks(messages, this.masks);
+  }
+  /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
+  private fixedChars: number | undefined;
+
   /**
    * What the next request is sent with (ADR-0018): provider, model, wire, thinking level, the context limit
    * the meter measures against (null when unknown), and what the model offers to switch to.
@@ -417,7 +452,9 @@ export class Session {
     }
     this.shell = shell;
     this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
-    this.previewRules = recorded?.previewRules ?? DEFAULT_PREVIEW_RULES;
+    // A new session adds the summarisers the settings name (milestone 7B); a continued one keeps the rules it recorded.
+    this.previewRules = recorded?.previewRules ?? withSummarisers(DEFAULT_PREVIEW_RULES, settings.summarisers);
+    this.masking = recorded ? recorded.masking : resolveMasking(settings.masking, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
@@ -440,6 +477,9 @@ export class Session {
     // Jobs (milestone seven): a new session has the `job` tool; a continued one only if it recorded it,
     // and without it a timed-out command is stopped, as when that session started (ADR-0006).
     const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
+    // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
+    // is offered it and keeps it only if its record has it, as for the memory tools.
+    const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
     // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
     this.repo = gitRepo(this.cwd);
     this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
@@ -449,7 +489,7 @@ export class Session {
     const available = scanShellTools(
       undescribedTools(
         { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
-        { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs },
+        { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch },
       ),
       this.shellScan,
     );
@@ -586,7 +626,7 @@ export class Session {
       tools: toolDefinitions(this.tools),
       contextLimit: connection.contextLimit?.tokens,
     });
-    this.warnings = new TurnWarnings(this.settings.settings.warnings);
+    this.warnings = new TurnWarnings(this.settings.settings.warnings, this.settings.settings.contextCap);
     this.handoffSettings = this.settings.settings.handoff;
     this.autoContinueCount = (options.startedFrom?.kind === undefined ? options.startedFrom?.autoContinueCount : undefined) ?? 0;
     if (earlier && recorded) {
@@ -594,6 +634,7 @@ export class Session {
       // the requests so far are read back from the record, and it is appended to.
       this.record = new SessionRecord(recorded.sessionId, (earlier.at(-1)?.seq ?? -1) + 1);
       this.messages.push(...recorded.messages);
+      for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
       this.meter.carryOn(recorded.turns);
       this.turns = recorded.turns.length;
       this.autoContinueCount = recorded.autoContinueCount;
@@ -624,6 +665,7 @@ export class Session {
         ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
         toolOutputCap: this.toolOutputCap,
         previewRules: this.previewRules,
+        ...(this.masking ? { masking: this.masking } : {}),
         permissionLevel: this.permissionLevel,
         shell: this.shell.recorded,
         projectFiles: this.projectFiles,
@@ -1068,6 +1110,8 @@ export class Session {
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
       ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
       convertToLlm: (messages) => messages as Message[],
+      // Old tool outputs go as references, by decisions recorded before the request (ADR-0020).
+      transformContext: async (sent) => this.maskOld(sent),
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
       // For a provider that keys its prompt cache on it; the gateway decides whether to send it.
@@ -1080,8 +1124,8 @@ export class Session {
       afterToolCall: async ({ toolCall, args, result, isError }) => {
         const changed = await this.changeResult(toolCall.id, toolCall.name, args, result, isError);
         const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
-        this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId));
-        const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store: this.outputStore });
+        const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
+        const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
         return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
@@ -1116,7 +1160,7 @@ export class Session {
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
     // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
-    this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage);
+    this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage, this.settings.settings.contextCap);
     for (const warning of this.warnings.endTurn(usage, marker ? "drafting" : this.due ? "next" : undefined)) {
       this.record.append("warning", warning);
       this.emit({ type: "warning", warning });
@@ -1497,6 +1541,8 @@ export class Session {
     void this.code?.stop();
     // What a job wrote since the last scan, found once its jobs are stopped: recorded with no tool call.
     for (const change of this.shellScan?.finish() ?? []) this.record.append("file_changed", { ...change });
+    // Results stored after the session ended are kept as files only, not indexed.
+    this.outputStore?.close();
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
@@ -1521,6 +1567,8 @@ export class Session {
 
 /** What a continued session runs on, as its record holds it (ticket 06). */
 type Recorded = {
+  /** The masking it was started with; null for off, and for a record from before masking. */
+  masking: Masking | null;
   sessionId: string;
   cwd: string;
   systemPrompt: string;
@@ -1565,6 +1613,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   const lookup = [...names(start.lookup), ...events.filter((event) => event.type === "lookup_added").flatMap((event) => names(event.tools))];
   return {
     lookup,
+    masking: recordedMasking(start),
     sessionId: start.sessionId,
     cwd: start.cwd,
     systemPrompt: start.systemPrompt,

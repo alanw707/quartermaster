@@ -1,0 +1,14 @@
+Exit code: 0
+
+bun add v1.4.5 (a7733435c)
+
+installed typescript@7.0.2 with binaries:
+ - tsc
+installed is-number@7.0.0
+
+3 packages installed [650.00ms]
+
+[stderr]
+Resolving dependencies
+Resolved, downloaded and extracted [4]
+Saved lockfile

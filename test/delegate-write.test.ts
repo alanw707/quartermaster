@@ -274,7 +274,7 @@ test("a worker at the Handoff threshold reports instead of handing off", async (
   s.end("user_exit");
   const [worker] = workers();
   expect(worker!.filter((e) => e.type === "request")).toHaveLength(1);
-  expect(delegateResult(events).text).toContain("Stopped with its context at the Handoff threshold (40%)");
+  expect(delegateResult(events).text).toContain("Stopped with its context at the Handoff threshold (50%)");
   expect(worker!.some((e) => e.type === "started_from" && e.kind !== "brief")).toBe(false);
   expect(worker!.at(-1)).toMatchObject({ type: "session_end", reason: "reported" });
 });

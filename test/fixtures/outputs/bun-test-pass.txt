@@ -1,0 +1,11 @@
+Exit code: 0
+
+bun test v1.4.5 (a7733435c)
+
+[stderr]
+
+ 49 pass
+ 1 skip
+ 0 fail
+ 49 expect() calls
+Ran 50 tests across 2 files. [38.00ms]

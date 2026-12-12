@@ -290,7 +290,7 @@ test("a start with bad settings is refused and starts nothing", async () => {
 }, 30_000);
 
 test("an automatic Handoff in a session from the app is drafted after the turn that reached the share, with the trigger's figures", async () => {
-  writeFileSync(join(box.home, "config.json"), JSON.stringify({ handoff: { contextShare: 0.5 } }));
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ contextCap: 1, handoff: { contextShare: 0.5 } }));
   fake.script({ chunks: ["Big turn."], usage: { input: 110_000, output: 1000 } }, { chunks: [HANDOFF], usage: { input: 112_000, output: 300 } });
   await startCore();
   const { id } = await start();

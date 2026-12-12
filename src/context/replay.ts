@@ -5,6 +5,7 @@ import { rebuildRequest, requestEvents } from "../requests.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
 import type { OutputStore } from "./output-store.ts";
 import { choose, textOf, type PreviewInput } from "./preview.ts";
+import { chooseBatch, maskItems, masksInForce, type Masking } from "./masking.ts";
 
 /**
  * Replay (milestone seven): what a recorded session would have sent with other
@@ -26,6 +27,18 @@ type Content = AgentToolResult<unknown>["content"];
 export type ReplayOptions = {
   /** The preview rules to replay with, in order; the recorded ones when left out. */
   preview?: readonly string[];
+  /** Masking (ADR-0020) to replay with, on top of any the session recorded; none when left out. */
+  masking?: Masking;
+};
+
+/** What masking would have done to a recorded session: each batch, and why none could be judged. */
+export type ReplayedMasking = {
+  contextShare: number;
+  keep: number;
+  /** The context limit the session started with, or its first turn was measured against; null when its record has neither, so no batch can be judged. */
+  limit: number | null;
+  /** Each batch, in order: the request it came before, the results masked, the tokens it took off that request. Each breaks the cache once. */
+  batches: { beforeRequest: number; masked: number; savedTokens: number }[];
 };
 
 export type ReplayedRequest = { index: number; recordedTokens: number; tokens: number };
@@ -44,6 +57,8 @@ export type Replay = {
     /** Tool results the recorded rules, run again, do not reproduce. */
     notReproduced: string[];
   };
+  /** Present when masking was asked for. */
+  masking?: ReplayedMasking;
 };
 
 const estimate = (chars: number) => Math.round(chars / 4);
@@ -81,6 +96,8 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
 
   // Each result's change in characters under `rules`, at the point it entered the record.
   const changes: { seq: number; chars: number }[] = [];
+  // Each result as masking would see it under `rules`: the characters it is sent with, in record order.
+  const sentChars = new Map<string, number>();
   const notReproduced: string[] = [];
   let replayed = 0;
   let missing = 0;
@@ -89,6 +106,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     const message = event.message as { toolCallId?: string; content: Content };
     const args = argsOf.get(String(message.toolCallId));
     const again = shownWith(event, args, cap, store, recordedRules);
+    sentChars.set(String(message.toolCallId), textOf(message.content).length);
     if (!again) {
       missing++;
       continue;
@@ -98,7 +116,20 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     if (textOf(again) !== recordedText) notReproduced.push(String(message.toolCallId));
     const replayedText = textOf(shownWith(event, args, cap, store, rules)!);
     if (replayedText.length !== recordedText.length) changes.push({ seq: event.seq, chars: replayedText.length - recordedText.length });
+    sentChars.set(String(message.toolCallId), replayedText.length);
   }
+
+  // Masking, replayed request by request with the decision a live session makes (`chooseBatch`).
+  // The limit the session started with, or (a limit from the price table is not on `session_start`) the one its first turn was measured against.
+  const measured = (events.find((event) => event.type === "turn_usage")?.context as { limit?: unknown } | undefined)?.limit;
+  const startLimit = (start.contextLimit as { tokens?: unknown } | undefined)?.tokens;
+  const limit = typeof startLimit === "number" ? startLimit : typeof measured === "number" ? measured : null;
+  const masking: ReplayedMasking | undefined = options.masking ? { ...options.masking, limit, batches: [] } : undefined;
+  const results = events.filter((event) => event.type === "tool_result");
+  const messageEvents = events.filter((event) => event.type === "assistant_message" || event.type === "tool_result");
+  const maskOf = new Map(maskItems(messageEvents.map((event) => event.message)).map((item) => [item.id, item.mask]));
+  /** Masked by the replay: tool call id to the characters taken off every later request. */
+  const replayMasked = new Map<string, number>();
 
   const requests: ReplayedRequest[] = [];
   const requestFailures: { index: number; reason: string }[] = [];
@@ -110,7 +141,23 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     if (!rebuilt.ok) requestFailures.push({ index, reason: rebuilt.reason });
     const bytes = typeof request.byteLength === "number" ? request.byteLength : 0;
     const change = changes.filter((c) => c.seq < request.seq).reduce((sum, c) => sum + c.chars, 0);
-    requests.push({ index, recordedTokens: estimate(bytes), tokens: estimate(Math.max(0, bytes + change)) });
+    const saved = () => [...replayMasked.values()].reduce((sum, chars) => sum + chars, 0);
+    if (masking && limit) {
+      // What the session itself masked before this request is already out of its bytes.
+      const already = new Set([...masksInForce(events, request.seq).keys(), ...replayMasked.keys()]);
+      const items = results
+        .filter((event) => event.seq < request.seq)
+        .map((event) => {
+          const id = String((event.message as { toolCallId?: unknown }).toolCallId);
+          return { id, chars: sentChars.get(id) ?? 0, mask: maskOf.get(id) ?? null };
+        });
+      const batch = chooseBatch(items, already, { tokens: estimate(Math.max(0, bytes + change - saved())), limit, masking: options.masking! });
+      if (batch) {
+        for (const item of items) if (batch.toolCallIds.includes(item.id)) replayMasked.set(item.id, item.chars - item.mask!.length);
+        masking.batches.push({ beforeRequest: index, masked: batch.toolCallIds.length, savedTokens: batch.savedTokens });
+      }
+    }
+    requests.push({ index, recordedTokens: estimate(bytes), tokens: estimate(Math.max(0, bytes + change - saved())) });
   }
   for (const failure of checkRecord(events)) {
     if (!requestFailures.some((known) => known.index === failure.index)) requestFailures.push(failure);
@@ -127,5 +174,6 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     },
     results: { replayed, missing },
     verification: { requestFailures, notReproduced },
+    ...(masking ? { masking } : {}),
   };
 }

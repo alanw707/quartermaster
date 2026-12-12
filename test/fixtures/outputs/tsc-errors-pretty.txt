@@ -1,0 +1,33 @@
+Exit code: 1
+
+[96msrc/math.ts[0m:[93m15[0m:[93m41[0m - [91merror[0m[90m TS2552: [0mCannot find name 'hgh'. Did you mean 'high'?
+
+[7m15[0m   return Math.min(Math.max(value, low), hgh);
+[7m  [0m [91m                                        ~~~[0m
+
+  [96msrc/math.ts[0m:[93m14[0m:[93m51[0m - 'high' is declared here.
+    [7m14[0m export function clamp(value: number, low: number, high: number): number {
+    [7m  [0m [96m                                                  ~~~~~~~~~~~~[0m
+
+[96msrc/strings.ts[0m:[93m10[0m:[93m60[0m - [91merror[0m[90m TS2304: [0mCannot find name 'missing'.
+
+[7m10[0m   return name.split(" ").map((part) => part[0]).join("") + missing;
+[7m  [0m [91m                                                           ~~~~~~~[0m
+
+[96msrc/strings.ts[0m:[93m14[0m:[93m9[0m - [91merror[0m[90m TS2322: [0mType 'number' is not assignable to type 'string'.
+
+[7m14[0m   const n: string = text.length;
+[7m  [0m [91m        ~[0m
+
+[96msrc/strings.ts[0m:[93m15[0m:[93m3[0m - [91merror[0m[90m TS2322: [0mType 'string' is not assignable to type 'number'.
+
+[7m15[0m   return n;
+[7m  [0m [91m  ~~~~~~[0m
+
+
+Found 4 errors in 2 files.
+
+Errors  Files
+     1  src/math.ts[90m:15[0m
+     3  src/strings.ts[90m:10[0m
+
