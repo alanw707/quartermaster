@@ -154,6 +154,8 @@ Start measuring before the Lean context changes. A small request is not a win if
 
 ## Milestone eight: Checkpoints and workspace isolation
 
+Spec and tickets: `.scratch/checkpoints/` (grilled 2026-12-12 with every default taken).
+
 Before two agents can write at once, I need to know whose changes I am looking at and be able to undo one agent's work without losing anyone else's.
 
 - Show the branch, worktree and active sessions for each project. Offer a separate Git worktree and branch for each writing session. Flag changes to HEAD or files since the agent read them.
