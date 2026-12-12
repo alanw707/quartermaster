@@ -97,7 +97,12 @@ export function staleMemories(memories: readonly Provenanced[], fileHashes: Read
 }
 
 /** Each memory's flags, by its path: unapproved, stale, and the conflicts on it or naming it. */
-export function memoryFlags(memories: readonly Provenanced[], fileHashes: ReadonlyMap<string, string | null>, now: Date): Map<string, MemoryFlags> {
+export function memoryFlags(
+  memories: readonly Provenanced[],
+  fileHashes: ReadonlyMap<string, string | null>,
+  now: Date,
+  sources: readonly Pick<Provenanced, "id" | "path" | "conflict" | "supersededBy" | "retired">[] = memories,
+): Map<string, MemoryFlags> {
   const flags = new Map<string, MemoryFlags>();
   for (const memory of memories) {
     flags.set(memory.path, {
@@ -107,10 +112,10 @@ export function memoryFlags(memories: readonly Provenanced[], fileHashes: Readon
     });
   }
   // A conflict with another memory flags that one too: the developer decides which holds.
-  for (const memory of memories) {
+  for (const memory of sources) {
     if (!memory.conflict?.with || memory.supersededBy || memory.retired) continue;
     for (const other of memories) {
-      if (other.id !== memory.conflict.with || other === memory) continue;
+      if (other.id !== memory.conflict.with || other.path === memory.path) continue;
       flags.get(other.path)!.conflicts.push({ ...memory.conflict, with: memory.id, from: memory.id });
     }
   }

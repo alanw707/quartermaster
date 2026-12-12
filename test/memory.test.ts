@@ -256,7 +256,7 @@ test("memory_search returns compact matches and memory_get a memory whole, which
   const events = records()[0]!;
   const results = events.filter((e) => e.type === "tool_result").map((e: any) => [e.message.toolName, e.message.isError, textOf(e.message.content)]);
   expect(results).toEqual([
-    ["memory_search", false, "- windows-paths-in-shell-commands-7c9d01 [feedback] Write Windows paths with forward slashes in shell commands (score 8.68)"],
+    ["memory_search", false, `- windows-paths-in-shell-commands-7c9d01 [feedback] Write Windows paths with forward slashes in shell commands${marked("user", "windows-paths-in-shell-commands-7c9d01", "score 8.68; ")}`],
     [
       "memory_get",
       false,
@@ -265,6 +265,7 @@ test("memory_search returns compact matches and memory_get a memory whole, which
         "type: feedback",
         "whose: the user's",
         "description: Write Windows paths with forward slashes in shell commands",
+        `Check before relying on this memory${marked("user", "windows-paths-in-shell-commands-7c9d01")}.`,
         "tags: windows, shell, paths",
         "",
         "Backslashes get eaten by Git Bash. Forward slashes work in PowerShell and Git Bash alike.",

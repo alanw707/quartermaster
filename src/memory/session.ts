@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { sha256 } from "../requests.ts";
 import type { SessionEvent } from "../record.ts";
 import { qmHome } from "../paths.ts";
 import { MemoryIndex, type IndexedDoc, type Match, type MemoryKind } from "./index.ts";
@@ -52,9 +54,9 @@ export const MARKS_NOTE =
   'A memory marked "unapproved" was not approved by the developer; "may be stale" was last verified over 30 days ago or names a file changed since; "in conflict" disagrees with another memory or a session. Check a marked memory before relying on it.';
 
 /** Each memory's flags, worked out now: the files they are about are hashed. */
-export function flagsOf(docs: readonly IndexedDoc[], now = new Date()): Map<string, MemoryFlags> {
-  const memories = docs.filter((doc) => doc.kind === "memory" && doc.layer);
-  return memoryFlags(memories as (IndexedDoc & { layer: "user" | "project" })[], hashFiles(memories as (IndexedDoc & { layer: "user" | "project" })[]), now);
+export function flagsOf(docs: readonly IndexedDoc[], now = new Date(), sources?: ReturnType<MemoryIndex["conflictSources"]>): Map<string, MemoryFlags> {
+  const memories = docs.filter((doc): doc is IndexedDoc & { layer: "user" | "project" } => doc.kind === "memory" && !!doc.layer);
+  return memoryFlags(memories, hashFiles(memories), now, sources);
 }
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
@@ -102,6 +104,16 @@ export type Recall = { text: string; memories: MemoryRef[] };
 export function recallText(matches: readonly Match[], flags?: FlagsByPath): string {
   const lines = matches.map((m) => `- ${m.id}: ${m.description}${marked(m, flags, `score ${m.score.toFixed(2)}; `)}`);
   return `Memories that may bear on the next message (read one whole with memory_get):\n${lines.join("\n")}`;
+}
+
+// Recall is on the message path. Check only the selected descriptions against
+// their source bytes. Explicit search refreshes the folders for new decisions.
+function stillCurrent(match: Match): boolean {
+  try {
+    return sha256(readFileSync(match.path, "utf8")) === match.hash;
+  } catch {
+    return false;
+  }
 }
 
 export type SessionMemoryOptions = {
@@ -181,39 +193,55 @@ export class SessionMemory {
    */
   recall(text: string, now?: Date): Recall | undefined {
     if (!this.usable || !this.options.recall || this.options.recallCount < 1) return undefined;
-    const matches = this.withIndex((index) => index.search(text, { cwd: this.cwd, kind: "memory", limit: 50, ...(now ? { now } : {}) }))
-      // Eligibility is relevance alone; strength only orders what is eligible.
-      .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
-      .slice(0, this.options.recallCount);
-    if (matches.length === 0) return undefined;
-    for (const match of matches) this.seen.add(match.id);
-    const flags = this.flags(matches, now);
-    return { text: recallText(matches, flags), memories: matches.map((match) => ref(match, flags)) };
+    return this.withIndex((index) => {
+      const matches = index.search(text, { cwd: this.cwd, kind: "memory", limit: 50, now })
+        // Eligibility is relevance alone; strength only orders what is eligible.
+        .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
+        .slice(0, this.options.recallCount)
+        .filter(stillCurrent);
+      if (!matches.length) return undefined;
+      const flags = this.flags(matches, now, index);
+      for (const match of matches) this.seen.add(match.id);
+      return { text: recallText(matches, flags), memories: matches.map((match) => ref(match, flags)) };
+    });
   }
 
   /** The flags of what is listed or recalled; none when they cannot be worked out, which must not stop the session. */
-  private flags(docs: readonly IndexedDoc[], now?: Date): FlagsByPath | undefined {
+  private flags(docs: readonly IndexedDoc[], now = new Date(), index?: MemoryIndex): FlagsByPath | undefined {
     try {
-      return flagsOf(docs, now);
+      return flagsOf(docs, now, index?.conflictSources(this.cwd, now));
     } catch {
       return undefined;
     }
   }
 
   /** `memory_search`: the best matches, compact. */
-  search(query: string, kind: MemoryKind = "memory"): Match[] {
+  search(query: string, kind: MemoryKind = "memory"): (Match & { marks?: string[] })[] {
     this.available();
-    return this.withIndex((index) => index.search(query, { cwd: this.cwd, kind, limit: 10 }));
+    return this.withIndex((index) => {
+      if (kind === "memory") index.refresh(this.cwd, { filesOnly: true });
+      const now = new Date();
+      const matches = index.search(query, { cwd: this.cwd, kind, limit: 10, now });
+      if (kind === "handoff" || !matches.length) return matches;
+      const flags = flagsOf(matches, now, index.conflictSources(this.cwd, now));
+      return matches.map((match) => ({ ...match, ...ref(match, flags) }));
+    });
   }
 
-  /** `memory_get`: a memory or Handoff whole. A memory read counts as seen. */
-  get(id: string): ReturnType<MemoryIndex["get"]> {
+  /** `memory_get`: verify the requested file's bytes even when its length and timestamp match. */
+  get(id: string): (ReturnType<MemoryIndex["get"]> & { marks?: string[] }) | undefined {
     this.available();
-    const found = this.withIndex((index) => index.get(id, this.cwd));
-    if (found && "doc" in found) this.seen.add(found.doc.id);
-    return found;
+    return this.withIndex((index) => {
+      index.refresh(this.cwd, { filesOnly: true, checkId: id });
+      const now = new Date();
+      const found = index.get(id, this.cwd, now);
+      if (!found || "gone" in found || found.doc.kind === "handoff") return found;
+      const flags = flagsOf([found.doc], now, index.conflictSources(this.cwd, now));
+      const marks = marksOf(flags.get(found.doc.path));
+      this.seen.add(found.doc.id);
+      return marks.length ? { ...found, marks } : found;
+    });
   }
-
 }
 
 /** The memories a record shows its session has seen: pinned at start, recalled, or fetched. */

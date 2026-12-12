@@ -18,8 +18,8 @@ import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, userMemoryDir, 
  * time and hash).
  */
 
-/** Bumped when the tables change: an index of another version is dropped and rebuilt. */
-const SCHEMA_VERSION = 2;
+/** Bumped when the tables change. Older indexes are migrated or rebuilt from the source files. */
+const SCHEMA_VERSION = 3;
 
 /** How far back a memory's uses count towards its strength. */
 export const STRENGTH_DAYS = 90;
@@ -78,6 +78,7 @@ type DocRow = {
   hash: string;
   size: number;
   mtime: number;
+  ctime: number | null;
   layer: string | null;
   type: string | null;
   description: string;
@@ -181,11 +182,18 @@ export class MemoryIndex {
 
   /** Make the tables when the index is of another version, or always with `afresh`. */
   private ensureSchema(db = this.db, afresh = false): void {
-    const current = () => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version === SCHEMA_VERSION;
-    if (!afresh && current()) return;
+    const version = () => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+    if (!afresh && version() === SCHEMA_VERSION) return;
     db.transaction(() => {
       // Checked again under the write lock: another session may have just made them.
-      if (!afresh && current()) return;
+      if (!afresh && version() === SCHEMA_VERSION) return;
+      // Keep existing Handoffs and usage counts. A null change time forces
+      // a one-time content check when a memory folder is next opened.
+      if (!afresh && version() === 2 && SCHEMA_VERSION === 3) {
+        db.run("ALTER TABLE docs ADD COLUMN ctime REAL");
+        db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        return;
+      }
       for (const table of ["fts", "docs", "records", "hits"]) db.run(`DROP TABLE IF EXISTS ${table}`);
       db.run(`CREATE TABLE docs (
         rowid INTEGER PRIMARY KEY,
@@ -199,6 +207,7 @@ export class MemoryIndex {
         hash TEXT NOT NULL,
         size INTEGER NOT NULL,
         mtime REAL NOT NULL,
+        ctime REAL,
         layer TEXT,
         type TEXT,
         description TEXT NOT NULL,
@@ -237,10 +246,11 @@ export class MemoryIndex {
 
   /**
    * Bring the index up to date for a session in `cwd`: the user's memory
-   * folder, the project's, and every session record. Returns a notice for each
+   * folder, the project's, and unless filesOnly, every session record. checkId
+   * forces a byte check of the requested memory. Returns a notice for each
    * memory file left out for bad frontmatter.
    */
-  refresh(cwd: string): { notices: string[] } {
+  refresh(cwd: string, options: { filesOnly?: boolean; checkId?: string } = {}): { notices: string[] } {
     const dirs: [string, MemoryLayer][] = [
       [userMemoryDir(this.home), "user"],
       [projectMemoryDir(cwd), "project"],
@@ -249,8 +259,10 @@ export class MemoryIndex {
     if (pathKey(dirs[0]![0]) === pathKey(dirs[1]![0])) dirs.pop();
     // IMMEDIATE: a session that reads and then writes waits for another one writing, instead of failing at once.
     this.db.transaction(() => {
-      for (const [dir, layer] of dirs) this.refreshDir(dir, layer);
-      this.refreshRecords();
+      for (const [dir, layer] of dirs) this.refreshDir(dir, layer, options.checkId);
+      // An explicit lookup sees direct edits without re-reading active transcripts
+      // or changing session strengths between calls.
+      if (!options.filesOnly) this.refreshRecords();
     }).immediate();
     const bad: BadMemoryFile[] = [];
     for (const [dir] of dirs) {
@@ -260,31 +272,34 @@ export class MemoryIndex {
     return { notices: bad.map(({ path, problem }) => `warning: the memory file ${path} ${problem}; it was left out.`) };
   }
 
-  private refreshDir(dir: string, layer: MemoryLayer): void {
+  private refreshDir(dir: string, layer: MemoryLayer, checkId?: string): void {
     const dirKey = pathKey(dir);
     const scope = layer === "user" ? USER_SCOPE : dirKey;
-    const known = new Map((this.db.query("SELECT * FROM docs WHERE dir = ?").all(dirKey) as DocRow[]).map((row) => [pathKey(row.path), row]));
+    type Known = Pick<DocRow, "rowid" | "path" | "id" | "size" | "mtime" | "ctime" | "hash">;
+    const rows = this.db.query("SELECT rowid, path, id, size, mtime, ctime, hash FROM docs WHERE dir = ?").all(dirKey) as Known[];
+    const known = new Map(rows.map((row) => [pathKey(row.path), row]));
     for (const file of memoryFilesIn(dir)) {
       // By the path as Windows compares it: a session may name the same folder in other letter case.
       const row = known.get(pathKey(file.path));
       known.delete(pathKey(file.path));
-      if (row && row.size === file.size && row.mtime === file.mtimeMs) continue;
+      if (row && row.id !== checkId && row.size === file.size && row.mtime === file.mtimeMs && row.ctime === file.ctimeMs) continue;
       let text: string;
       try {
         text = readFileSync(file.path, "utf8");
       } catch {
+        if (row) this.remove(row.rowid);
         continue;
       }
       if (row && row.hash === sha256(text)) {
-        this.db.query("UPDATE docs SET size = ?, mtime = ? WHERE rowid = ?").run(file.size, file.mtimeMs, row.rowid);
+        this.db.query("UPDATE docs SET size = ?, mtime = ?, ctime = ? WHERE rowid = ?").run(file.size, file.mtimeMs, file.ctimeMs, row.rowid);
         continue;
       }
       if (row) this.remove(row.rowid);
       const parsed = parseMemory(text, { path: file.path, layer });
       if ("problem" in parsed) {
-        this.insertProblem(file.path, dirKey, scope, sha256(text), file.size, file.mtimeMs, parsed.problem);
+        this.insertProblem(file.path, dirKey, scope, sha256(text), file.size, file.mtimeMs, file.ctimeMs, parsed.problem);
       } else {
-        this.insertMemory(parsed.memory, dirKey, scope, file.size, file.mtimeMs);
+        this.insertMemory(parsed.memory, dirKey, scope, file.size, file.mtimeMs, file.ctimeMs);
       }
     }
     // Files no longer there.
@@ -296,21 +311,21 @@ export class MemoryIndex {
     this.db.query("DELETE FROM docs WHERE rowid = ?").run(rowid);
   }
 
-  private insertProblem(path: string, dir: string, scope: string, hash: string, size: number, mtime: number, problem: string): void {
+  private insertProblem(path: string, dir: string, scope: string, hash: string, size: number, mtime: number, ctime: number, problem: string): void {
     this.db
       .query(
-        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, description, pinned, tags, body, problem)
-         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '', ?)`,
+        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, ctime, description, pinned, tags, body, problem)
+         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '', ?)`,
       )
-      .run(`file:${pathKey(path)}`, scope, dir, basename(path).replace(/\.md$/i, ""), path, hash, size, mtime, problem);
+      .run(`file:${pathKey(path)}`, scope, dir, basename(path).replace(/\.md$/i, ""), path, hash, size, mtime, ctime, problem);
   }
 
-  private insertMemory(memory: Memory, dir: string, scope: string, size: number, mtime: number): void {
+  private insertMemory(memory: Memory, dir: string, scope: string, size: number, mtime: number, ctime: number): void {
     const { lastInsertRowid } = this.db
       .query(
-        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, layer, type, description, pinned, tags, body, expires, superseded_by,
+        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, ctime, layer, type, description, pinned, tags, body, expires, superseded_by,
            created, source, approved, verified, retired, files, conflict)
-         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         `file:${pathKey(memory.path)}`,
@@ -321,6 +336,7 @@ export class MemoryIndex {
         memory.hash,
         size,
         mtime,
+        ctime,
         memory.layer,
         memory.type,
         memory.description,
@@ -538,6 +554,17 @@ export class MemoryIndex {
     return rows
       .map((row) => this.toDoc(row, strengths))
       .sort((x, y) => projectFirst(x, y) || y.strength - x.strength || x.id.localeCompare(y.id));
+  }
+
+  /** Include incoming conflicts even when their sources did not match this query.
+   * Fetch only conflict metadata, never the unrelated bodies or referenced files. */
+  conflictSources(cwd: string, now: Date): { id: string; path: string; conflict: MemoryConflict }[] {
+    const [user, project] = this.scopes(cwd, "memory");
+    const rows = this.db.query(
+      `SELECT id, path, conflict FROM docs WHERE kind = 'memory' AND scope IN (?, ?) AND conflict IS NOT NULL
+       AND problem IS NULL AND superseded_by IS NULL AND retired = 0 AND (expires IS NULL OR expires >= ?)`,
+    ).all(user, project, localDay(now)) as { id: string; path: string; conflict: string }[];
+    return rows.map(({ id, path, conflict }) => ({ id, path, conflict: JSON.parse(conflict) }));
   }
 
   /** Whether a session in `cwd` has any Handoff to find: one of an earlier session in the same folder. */

@@ -250,21 +250,21 @@ export function parseMemory(text: string, where: { path: string; layer: MemoryLa
   };
 }
 
-/** The memory files in `dir` (`*.md`, not in subfolders), with their size and modification time; none when the folder does not exist. */
-export function memoryFilesIn(dir: string): { path: string; size: number; mtimeMs: number }[] {
+/** The memory files in `dir` (`*.md`, not in subfolders), with their size, modification time and change time; none when the folder does not exist. */
+export function memoryFilesIn(dir: string): { path: string; size: number; mtimeMs: number; ctimeMs: number }[] {
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
     return [];
   }
-  const files: { path: string; size: number; mtimeMs: number }[] = [];
+  const files: { path: string; size: number; mtimeMs: number; ctimeMs: number }[] = [];
   for (const name of names.sort()) {
     if (!name.toLowerCase().endsWith(".md")) continue;
     const path = join(dir, name);
     try {
       const stats = statSync(path);
-      if (stats.isFile()) files.push({ path, size: stats.size, mtimeMs: stats.mtimeMs });
+      if (stats.isFile()) files.push({ path, size: stats.size, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs });
     } catch {
       // Gone since the folder was listed.
     }

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nearestMemories } from "../extensions/retro/index.ts";
 import { verifyMemory } from "../src/memory/edit.ts";
 import { parseMemory } from "../src/memory/files.ts";
 import { fileKey, hashFiles, marksOf, memoryFlags, staleMemories, STALE_DAYS, type Provenanced } from "../src/memory/provenance.ts";
+import { memoryGetTool, memorySearchTool } from "../src/tools/memory.ts";
 import { SessionMemory } from "../src/memory/session.ts";
 import { applyProposal, draftProposals, type Proposal } from "../src/proposals.ts";
 import { sha256 } from "../src/requests.ts";
@@ -193,4 +194,66 @@ test("a memory whose file changed is recalled 'may be stale', and the retrospect
 
   const text = nearestMemories(work, [], NOW);
   expect(text).toContain("Memories that may be stale, to update, supersede or leave for the developer to verify:\n- widgets-1a2b3c (project, project): Widgets are built in src/w.ts: src/w.ts changed since");
+});
+
+test("a conflict named only by a non-match still marks the one memory recalled", () => {
+  fillers();
+  write(projectFile("active-111111"), "---\ndescription: Quokka validator\ntype: project\napproved: 2026-12-10\n---\nQuokka validation\n");
+  const outside = projectFile("other-222222");
+  const dispute = { with: "active-111111", session: "s1", why: "Different rule", found: "2026-12-10" };
+  write(outside, "---\ndescription: Packaging\ntype: project\nconflict: " + JSON.stringify(dispute) + "\n---\nBuilding\n");
+  const recall = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 1 }).recall("quokka validator", NOW);
+  expect(recall()?.memories).toEqual([expect.objectContaining({ id: "active-111111", marks: ["in conflict"] })]);
+  write(outside, "---\ndescription: Packaging\ntype: project\nretired: true\nconflict: " + JSON.stringify(dispute) + "\n---\nBuilding\n");
+  expect(recall()?.memories[0]?.marks).toBeUndefined();
+});
+
+test("tools show current warnings even without recall and stop returning retired or removed recipes", async () => {
+  const id = "recipe-111111";
+  const script = join(work, "build.ts");
+  write(script, "before");
+  const header = "---\ndescription: Quokka validator\ntype: project\nfiles: " + JSON.stringify({ "build.ts": sha256("before") }) + "\n";
+  write(projectFile(id), header + "---\nFirst recipe\n");
+  const session = new SessionMemory({ cwd: work, home, recall: false, recallCount: 0 });
+  expect(session.start().recorded.index[0]?.marks).toEqual(["unapproved"]);
+  const read = () => memoryGetTool(session).execute("read", { id });
+  const search = () => memorySearchTool(session).execute("search", { query: "quokka" });
+  write(script, "after!");
+  const first = await read();
+  expect(first.content[0]).toMatchObject({ text: expect.stringContaining("unapproved; may be stale") });
+  expect(first.details).toMatchObject({ id, marks: ["unapproved", "may be stale"] });
+  const list = await search();
+  expect(list.content[0]).toMatchObject({ text: expect.stringContaining("unapproved; may be stale") });
+  expect(list.details).toMatchObject({ matches: [expect.objectContaining({ id, marks: ["unapproved", "may be stale"] })] });
+  write(projectFile(id), header + "---\nCorrected instructions\n");
+  expect((await read()).content[0]).toMatchObject({ text: expect.stringContaining("Corrected instructions") });
+  write(projectFile(id), header + "retired: true\n---\nCorrected instructions\n");
+  await expect(read()).rejects.toThrow("retired");
+  expect((await search()).details).toEqual({ matches: [] });
+  rmSync(projectFile(id));
+  await expect(read()).rejects.toThrow("no memory");
+});
+
+test("a same-size edit with the original modified time does not serve the previous decision", () => {
+  fillers();
+  const id = "recipe-999999";
+  const file = projectFile(id);
+  const stamp = new Date("2026-01-02T03:04:05Z");
+  const change = (word: string) => {
+    write(file, "---\ndescription: Quokka validator " + word + "\ntype: project\n---\nRun " + word + "\n");
+    utimesSync(file, stamp, stamp);
+  };
+  const start = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 1 });
+  change("alpha");
+  const session = start();
+  expect(session.start().text).toContain("Quokka validator alpha");
+  change("bravo");
+  // An ordinary message must not resurrect obsolete text. Explicit search
+  // discovers the change, even though the size and mtime still match.
+  expect(session.recall("quokka validator alpha")?.text ?? "").not.toContain("validator alpha");
+  expect(session.search("quokka validator bravo")[0]?.description).toBe("Quokka validator bravo");
+  change("delta");
+  expect(start().start().text).toContain("Quokka validator delta");
+  change("omega");
+  expect(session.get(id)).toMatchObject({ doc: { body: "Run omega" } });
 });
