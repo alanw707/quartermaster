@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { localTime } from "../ui/format.ts";
-import { endWords, folderLabels } from "../ui/state/session-words.ts";
+import { endWords, folderLabels, sharedCostUnit, shortPath } from "../ui/state/session-words.ts";
 
 /** How the sidebar and the sessions list word a session: its end, its folder's name, its time. */
 
@@ -28,4 +28,23 @@ test("a time is shown in this machine's zone", () => {
   const two = (n: number) => String(n).padStart(2, "0");
   expect(localTime(iso)).toBe(`${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`);
   expect(localTime(undefined)).toBe("?");
+});
+
+test("costs that share a provider and unit say it once, in the heading; mixed ones are kept whole", () => {
+  expect(sharedCostUnit(["$0.016455 (anthropic, USD)", "no turns", "$0.5 (anthropic, USD)", "price unknown (anthropic)"])).toEqual({
+    unit: "anthropic, USD",
+    cells: ["$0.016455", "no turns", "$0.5", "price unknown (anthropic)"],
+  });
+  expect(sharedCostUnit(["$0.1 (anthropic, USD)", "3.000000 (copilot, credits)"]).unit).toBeUndefined();
+  expect(sharedCostUnit(["$0.1 (anthropic, USD, counted locally)", "$0.2 (anthropic, USD)"]).unit).toBeUndefined();
+  expect(sharedCostUnit(["$0.1 (anthropic, USD) + [3.0 (copilot, credits) = $0.03 (copilot, USD)]", "$0.2 (anthropic, USD)"]).unit).toBeUndefined();
+  expect(sharedCostUnit(["no turns"]).unit).toBeUndefined();
+});
+
+test("a long path is cut from the left, keeping its end", () => {
+  expect(shortPath("C:\\short")).toBe("C:\\short");
+  const cut = shortPath("C:\\Users\\someone\\AppData\\Local\\Temp\\qm-test-12345\\work", 30);
+  expect(cut).toHaveLength(30);
+  expect(cut).toStartWith("…");
+  expect(cut).toEndWith("qm-test-12345\\work");
 });

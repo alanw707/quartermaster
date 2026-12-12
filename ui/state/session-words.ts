@@ -29,3 +29,24 @@ export function folderLabels(folders: readonly string[]): Map<string, string> {
   });
   return labels;
 }
+
+/** A path cut from the left when long, so its last parts, the ones that tell it apart, stay; the whole path goes in a tooltip. */
+export function shortPath(path: string, max = 40): string {
+  return path.length <= max ? path : `…${path.slice(path.length - max + 1)}`;
+}
+
+/**
+ * The costs of a list's rows with what they share said once: when every
+ * priced cell is one amount in the same provider and unit (`$0.016455
+ * (anthropic, USD)`), that `(anthropic, USD)` goes to the column's heading
+ * and the cells keep the amounts. Cells with no price (`no turns`, `price
+ * unknown (…)`) are kept as they are. Otherwise every cell is kept whole.
+ */
+export function sharedCostUnit(costTexts: readonly string[]): { unit?: string; cells: string[] } {
+  const one = /^(\$?\d[\d.]*) \(([^()]+)\)$/;
+  const priced = costTexts.map((text) => one.exec(text)).filter((m): m is RegExpExecArray => m !== null);
+  const units = new Set(priced.map((m) => m[2]));
+  const unpricedCell = (text: string) => !/\d/.test(text.split(" (")[0]!);
+  if (priced.length === 0 || units.size !== 1 || costTexts.some((text) => !one.test(text) && !unpricedCell(text))) return { cells: [...costTexts] };
+  return { unit: [...units][0], cells: costTexts.map((text) => one.exec(text)?.[1] ?? text) };
+}
