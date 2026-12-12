@@ -49,13 +49,21 @@ export function Live({ session }: { session: LiveSession }) {
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
   const dialog = session.dialogs.value[0];
   useDetailsKey();
+  /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). */
+  const [jump, setJump] = useState<{ go: () => void } | undefined>(undefined);
   return (
     <div class="live-layout">
       <SessionHead session={session} ended={ended} />
-      <Log session={session} />
+      <Log session={session} onBelow={setJump} />
       <div class="live-foot">
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
+          {/* In the footer, not over the Exchange, where it covered the text under it (live#3). */}
+          {jump && (
+            <button type="button" class="jump-latest" onClick={jump.go}>
+              {session.busy.value ? "Jump to latest · running" : "Jump to latest"}
+            </button>
+          )}
           {/* Only once there is a card to open. */}
           {hasCards(session.entries.value) && (
             <span class="foot-hint">
@@ -210,13 +218,28 @@ const lastTurn = (content: HTMLElement) => content.querySelector<HTMLElement>(":
  * exceptions made once each: a message sent from this page goes to the top; a session
  * opened shows its end; Jump to latest goes to the end. Output arriving never moves it.
  */
-function Log({ session }: { session: LiveSession }) {
+function Log({ session, onBelow }: { session: LiveSession; onBelow: (jump: { go: () => void } | undefined) => void }) {
   const entries = session.entries.value;
   const busy = session.busy.value;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const [below, setBelow] = useState(false);
+  // Jump to latest, offered in the footer while there is more below: the end, once, smoothly.
+  useEffect(() => {
+    onBelow(
+      below
+        ? {
+            go: () => {
+              const element = scroller.current;
+              const inner = content.current;
+              if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
+            },
+          }
+        : undefined,
+    );
+  }, [below]);
+  useEffect(() => () => onBelow(undefined), []);
   /** When the page last scrolled the Exchange itself: scroll events until then are not the developer's. */
   const ours = useRef(0);
 
@@ -336,26 +359,13 @@ function Log({ session }: { session: LiveSession }) {
   }, [lastFinished]);
 
   return (
-    <div class="exchange-pane">
+    <div class={`exchange-pane${below ? " more-below" : ""}`}>
       <div id="live" ref={scroller}>
         <div class="exchange-content" ref={content}>
           <Turns rows={rows} running={busy} />
         </div>
         <div class="exchange-spacer" ref={spacer} aria-hidden="true" />
       </div>
-      {below && (
-        <button
-          type="button"
-          class="jump-latest"
-          onClick={() => {
-            const element = scroller.current;
-            const inner = content.current;
-            if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
-          }}
-        >
-          {busy ? "Jump to latest · running" : "Jump to latest"}
-        </button>
-      )}
     </div>
   );
 }

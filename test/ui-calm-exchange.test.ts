@@ -209,3 +209,25 @@ test("queued chips sit in the composer's column, no wider than it, and show thei
   expect(await chip.locator(".chip-text").getAttribute("title")).toBe(long);
   fake.release();
 });
+
+test("the model menu opens over the Exchange, whole: the footer does not clip it", async () => {
+  await open();
+  await page.locator(".model-button").click();
+  const menu = page.getByRole("menu", { name: "Model" });
+  await menu.getByRole("menuitemradio").nth(2).waitFor();
+  // Every model shown within the menu's own scroll box is the one the page draws at its place: nothing covers or cuts it.
+  const hidden = await page.evaluate(`(() => {
+    const menu = document.getElementById("model-menu");
+    const box = menu.getBoundingClientRect();
+    const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
+    return items.flatMap((item) => {
+      const r = item.getBoundingClientRect();
+      if (r.bottom > box.bottom || r.top < box.top) return [];
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return item.contains(at) ? [] : [item.textContent];
+    });
+  })()`);
+  expect(hidden).toEqual([]);
+  // More than a row and a half of it shows.
+  expect((await menu.boundingBox())!.height).toBeGreaterThan(150);
+}, 30_000);
