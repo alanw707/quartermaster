@@ -23,7 +23,7 @@ import {
 import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
-import { SwitchRefused } from "../runner.ts";
+import { SwitchRefused, WorkflowError } from "../runner.ts";
 import { ChoiceRefused, withStartChoice } from "../model-switch.ts";
 import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
 
@@ -76,6 +76,15 @@ import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../set
  *                                                    Told on the stream as `checks_started`, `check_run` each, `checks_ended` with the verdict.
  *
  * A prompt waiting when a stream opens is in `stream_opened.session.permission`.
+ *
+ * Workflow gates (milestone thirteen, ticket 04): a stage waiting for the developer's approval comes on the stream as
+ * `workflow_stage` with `status: "awaiting_approval"`, `approval: "pending"`; one waiting when a stream opens is in
+ * `stream_opened.session.gate`. Only this route answers it: no tool, message or skill can.
+ *
+ *   POST /api/sessions/:id/workflow/gate             { stage, decision: "approve" | "reject" } → 200 { stage, decision }; recorded as
+ *                                                    `workflow_gate { decision, by: "developer", via: "app" }` and told on the stream.
+ *                                                    Approved, the next stage's turn starts. 400 for another decision; 409 when no gate
+ *                                                    waits, the one waiting is another stage's, or a turn runs.
  *
  * Dialogs (milestone five, ticket 04; dialogs.ts): an extension's `ui.confirm`, `ui.select` and `ui.input`
  * come on the stream as `dialog_asked { dialogId, by, kind, title, message? | options | placeholder? }`,
@@ -214,6 +223,8 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
     // The messages queued for the running turn (milestone five, ticket 05).
     queue: live.queued,
+    // A workflow gate waiting for the developer's approval (milestone thirteen), if any.
+    ...(live.pendingGate ? { gate: live.pendingGate } : {}),
     // The extensions' dialogs waiting for an answer (ticket 04), if any.
     ...(live.pendingDialogs.length > 0 ? { dialogs: live.pendingDialogs } : {}),
     // The model, thinking level and context limit in effect, with what the model offers (ADR-0018).
@@ -385,6 +396,21 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       throw error;
     }
     return json({ dialogId: params.dialogId, ...(answer !== undefined ? { answer } : {}) });
+  });
+
+  // Milestone thirteen, ticket 04: the developer's answer at a workflow gate, the app's only way past one.
+  router.post("/api/sessions/:id/workflow/gate", async ({ request, params }) => {
+    const live = running(params.id!);
+    const { stage, decision } = await body(request);
+    if (decision !== "approve" && decision !== "reject") throw new ApiError(400, 'decision "approve" or "reject"');
+    if (typeof stage !== "string") throw new ApiError(400, "name the stage the gate is for");
+    try {
+      live.answerGate(stage, decision === "approve" ? "approved" : "rejected");
+    } catch (error) {
+      if (error instanceof SessionEnded || error instanceof TurnRunning || error instanceof WorkflowError) throw new ApiError(409, error.message);
+      throw error;
+    }
+    return json({ stage, decision });
   });
 
   // Milestone nine: run the checks, as /verify does → 202 { checks: "started" }; 409 while a turn runs.

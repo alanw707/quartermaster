@@ -22,6 +22,7 @@ import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
 import { useLastContext } from "../components/context-meter.tsx";
 import { notVerifiedMark, VerificationFoot } from "../components/checks.tsx";
+import { WorkflowGate } from "../components/workflow-gate.tsx";
 
 /**
  * The tab of session `id`: the session is opened (its tab added) the first
@@ -71,6 +72,10 @@ export function Live({ session }: { session: LiveSession }) {
             </span>
           )}
         </div>
+        {/* Milestone thirteen: a workflow gate waiting for the developer's approval. */}
+        {session.running && session.gate.value && (
+          <WorkflowGate gate={session.gate.value} busy={session.busy.value} answer={(decision) => session.answerGate(session.gate.value!.stage, decision)} />
+        )}
         {session.running && <Composer session={session} />}
         {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
         {/* A session started in a worktree: its removal, or what is left in it (ticket 07). */}

@@ -25,6 +25,7 @@ import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
 import type { TurnProgress, TurnTokens } from "./working-line.ts";
 import type { VerdictView } from "./verification.ts";
+import type { GateView } from "../components/workflow-gate.tsx";
 
 /**
  * A worker a `delegate` call started (milestone ten, tickets 03 and 05), as its card lists it: running, cancelling,
@@ -141,6 +142,8 @@ export class LiveSession {
   readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
   readonly asking = signal(false);
+  /** A workflow gate waiting for the developer's approval (milestone thirteen, ticket 04): shown above the composer until answered. */
+  readonly gate = signal<GateView | undefined>(undefined);
   /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
   readonly dialogs = signal<AskedDialog[]>([]);
   /** The extensions' notifications shown now, as toasts. */
@@ -317,6 +320,8 @@ export class LiveSession {
         if (event.session.permission) this.ask(event.session.permission);
         // A drafting failure still waiting for the developer's choice.
         if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
+        // A workflow gate pending as the page opened (milestone thirteen), a Handoff's carried one included.
+        this.gate.value = event.session.gate;
         // Dialogs asked before this page opened still wait for their answers.
         this.dialogs.value = event.session.dialogs ?? [];
         this.busy.value = event.session.busy;
@@ -496,8 +501,19 @@ export class LiveSession {
         this.busy.value = false;
         this.loadVerdict(0);
         return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
+      case "workflow_stage": {
+        // Milestone thirteen: a stage waiting at its gate asks the developer; any other move answers or passes it.
+        const { name, stage, index, status, checks, approval } = event;
+        if (approval === "pending") this.gate.value = { name, stage, index, ...(checks ? { checks } : {}) };
+        else if (status !== "claimed" && this.gate.peek()?.name === name) this.gate.value = undefined;
+        return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name, stage, status, ...(approval === "pending" ? { gate: "pending" } : {}) } });
+      }
+      case "workflow_gate":
+        this.gate.value = undefined;
+        return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name: event.name, stage: event.stage, decision: event.decision } });
       case "session_ended":
         this.dialogs.value = [];
+        this.gate.value = undefined;
         this.ended.value = event.reason;
         return this.line("meta ended", `session ended (${event.reason})`);
     }
@@ -717,6 +733,20 @@ export class LiveSession {
       await post(`${this.base}/dialogs/${encodeURIComponent(dialogId)}`, answer === undefined ? {} : { answer });
       return undefined;
     } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  /**
+   * Answer the workflow gate (milestone thirteen, ticket 04), the developer's own press: `POST
+   * /api/sessions/:id/workflow/gate`. Approved, the next stage's turn starts. Returns why the core refused, if it did.
+   */
+  async answerGate(stage: string, decision: "approve" | "reject"): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/workflow/gate`, { stage, decision });
+      return undefined;
+    } catch (error) {
+      this.say(error);
       return messageOf(error);
     }
   }
