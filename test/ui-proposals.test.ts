@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withFrontmatter } from "../src/memory/files.ts";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
@@ -81,7 +82,9 @@ test("the Proposals tab lists an ended session's proposals with their diffs; Acc
   const update = proposals.getByRole("listitem", { name: "Update memory use-bun-1a2b3c" });
   expect(await update.textContent()).toContain("the flag saves time");
   expect(await update.locator("table.diff tr.del").textContent()).toContain("Use `bun test`.");
-  expect(await update.locator("table.diff tr.add").textContent()).toContain("Use `bun test --bail`.");
+  // The update also adds this session to the memory's sources (milestone thirteen).
+  expect((await update.locator("table.diff tr.add").allTextContents()).join("\n")).toContain("Use `bun test --bail`.");
+  expect((await update.locator("table.diff tr.add").allTextContents()).join("\n")).toContain("source: [");
   const added = proposals.getByRole("listitem", { name: `Add memory ${add.memoryId}` });
   expect(await added.locator("table.diff tr.add").count()).toBeGreaterThan(3);
   expect(await added.locator("table.diff tr.del").count()).toBe(0);
@@ -89,7 +92,9 @@ test("the Proposals tab lists an ended session's proposals with their diffs; Acc
   // Accept: the file is written, the decision recorded, and the item leaves the list.
   await added.getByRole("button", { name: "Accept", exact: true }).click();
   await countIs(items, 2);
-  expect(readFileSync(add.target, "utf8")).toBe(add.after);
+  // Accepted by the developer: written approved and verified that day (milestone thirteen), the core's local day.
+  const day = /^approved: "(\d{4}-\d{2}-\d{2})"$/m.exec(readFileSync(add.target, "utf8"))?.[1];
+  expect(readFileSync(add.target, "utf8")).toBe(withFrontmatter(add.after, { approved: day, verified: day }));
 
   // Edit then accept: the edited text is what is written.
   const edit = proposals.getByRole("listitem", { name: "Edit AGENTS.md" });

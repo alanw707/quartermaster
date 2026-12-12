@@ -14,13 +14,15 @@
  *     into the Handoff and the proposals.
  *
  * Before the turn it sends one recorded message: the five nearest memories for
- * each topic of the session (the developer's messages), and the memories
- * unused for 60 days or past their expiry, so the model can reconcile. The
+ * each topic of the session (the developer's messages), the memories that may
+ * be stale (milestone thirteen), and the memories unused for 60 days or past
+ * their expiry, so the model can reconcile, or propose a conflict. The
  * reply's proposals block becomes `improvement_proposal` events (`qm.propose`).
  */
 import type { ExtensionApi } from "../../src/extensions.ts";
 import { localDay, memoryFilesIn, projectMemoryDir, readMemoryFile, userMemoryDir, type Memory } from "../../src/memory/files.ts";
 import { MemoryIndex } from "../../src/memory/index.ts";
+import { hashFiles, staleMemories, type StaleReason } from "../../src/memory/provenance.ts";
 import { textOf } from "../../src/message-text.ts";
 import { draftProposals, splitProposalsBlock } from "../../src/proposals.ts";
 import { resolvePrompt } from "../../src/prompts.ts";
@@ -121,6 +123,17 @@ export function nearestMemories(cwd: string, events: readonly SessionEvent[], no
       const title = topic.split("\n")[0]!.slice(0, 120);
       sections.push(`Topic: ${title}\n${matches.length > 0 ? matches.map(lineOf).join("\n") : "(no memory near it)"}`);
     }
+    const listed = index.listed(cwd, now).filter((doc) => doc.layer !== undefined) as (ReturnType<MemoryIndex["listed"]>[number] & { layer: "user" | "project" })[];
+    const old = staleMemories(listed, hashFiles(listed), now);
+    if (old.length > 0) {
+      const byPath = new Map(listed.map((doc) => [doc.path, doc]));
+      // At most twenty: the ones about changed files first, as they matter most.
+      const lines = [...old]
+        .sort((x, y) => Number(y.reasons.some((r) => r.kind === "file")) - Number(x.reasons.some((r) => r.kind === "file")))
+        .slice(0, 20)
+        .map((each) => `${lineOf(byPath.get(each.path)!)}: ${each.reasons.map(reasonText).join("; ")}`);
+      sections.push(`Memories that may be stale, to update, supersede or leave for the developer to verify:\n${lines.join("\n")}`);
+    }
     const stale = removable(cwd, index.strengths(now, UNUSED_DAYS), now);
     if (stale.length > 0) {
       sections.push(`Memories unused for ${UNUSED_DAYS} days or past their expiry, which may be removed:\n${stale.join("\n")}`);
@@ -134,6 +147,12 @@ export function nearestMemories(cwd: string, events: readonly SessionEvent[], no
   return [head, ...(sections.length > 0 ? sections : ["(no topics)"])].join("\n\n");
 }
 
+/** Why a memory may be stale, in words. */
+export function reasonText(reason: StaleReason): string {
+  if (reason.kind === "age") return `last verified ${reason.since}, ${reason.days} days ago`;
+  return reason.now === null ? `${reason.file} is gone` : `${reason.file} changed since`;
+}
+
 /** The memories a session in `cwd` has that are past their expiry, or older than 60 days and unused for that long. */
 function removable(cwd: string, used: Map<string, number>, now: Date): string[] {
   const today = localDay(now);
@@ -144,7 +163,7 @@ function removable(cwd: string, used: Map<string, number>, now: Date): string[] 
       const read = readMemoryFile(file.path, layer);
       if ("problem" in read) continue;
       const memory: Memory = read.memory;
-      if (memory.supersededBy) continue;
+      if (memory.supersededBy || memory.retired) continue;
       const made = memory.created ?? localDay(new Date(file.mtimeMs));
       if (memory.expires && memory.expires < today) lines.push(`${lineOf(memory)}: past its expiry (${memory.expires})`);
       else if (made < cutoff && !used.get(memory.id)) lines.push(`${lineOf(memory)}: unused for ${UNUSED_DAYS} days`);
