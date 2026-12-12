@@ -57,16 +57,39 @@ export const PREVIEW_RULES: Record<string, PreviewRule> = { [capRule.name]: capR
 /** The rules a new session starts with, in the order they are asked. */
 export const DEFAULT_PREVIEW_RULES = ["cap"];
 
-/** The text of a result's text blocks, joined as the store keeps it. */
+/**
+ * The text of a result's text blocks, run together as the store keeps it. With
+ * no separator, a rule over this one text shows the model the same characters
+ * as over the blocks it came from, so a replay from the store reproduces them.
+ */
 export function textOf(content: Content): string {
-  return content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+  return content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+}
+
+/** The rules' choice for one result: what the model sees, the details the rule adds, and the record of it. */
+export type Choice = { content: Content; details: Record<string, unknown>; shown: ShownRecord };
+
+/**
+ * Ask the rules, in order, what the model sees of a result whose full text is
+ * already stored; the first that answers decides, and none answering means the
+ * whole result. Pure: the runner and a replay reach the same choice.
+ */
+export function choose(input: PreviewInput, rules: readonly string[]): Choice {
+  const { stored } = input;
+  for (const name of rules) {
+    const rule = PREVIEW_RULES[name];
+    if (!rule) throw new Error(`no preview rule "${name}"`);
+    const shown = rule.show(input);
+    if (!shown) continue;
+    return { content: shown.content, details: shown.details ?? {}, shown: { rule: name, reason: shown.reason, sha256: stored.sha256, chars: stored.chars } };
+  }
+  return { content: input.content, details: {}, shown: { rule: "whole", reason: "within every rule's limits", sha256: stored.sha256, chars: stored.chars } };
 }
 
 /**
- * Store a result's full text and ask the session's rules, in order, what the
- * model sees; the first that answers decides, and none answering means the
- * whole result. Returns the result to record, `details.shown` added. A result
- * with no text (an image) is left as it is.
+ * Store a result's full text and let the session's rules choose what the model
+ * sees. Returns the result to record, `details.shown` added. A result with no
+ * text (an image) is left as it is.
  */
 export function preview(
   result: { content: Content; details: unknown; isError: boolean },
@@ -75,15 +98,7 @@ export function preview(
   if (!result.content.some((block) => block.type === "text")) return { content: result.content, details: result.details };
   const stored = context.store.put(textOf(result.content));
   const input: PreviewInput = { content: result.content, isError: result.isError, toolName: context.toolName, args: context.args, cap: context.cap, stored };
+  const choice = choose(input, context.rules);
   const base = typeof result.details === "object" && result.details !== null ? result.details : {};
-  for (const name of context.rules) {
-    const rule = PREVIEW_RULES[name];
-    if (!rule) throw new Error(`no preview rule "${name}"`);
-    const shown = rule.show(input);
-    if (!shown) continue;
-    const record: ShownRecord = { rule: name, reason: shown.reason, sha256: stored.sha256, chars: stored.chars };
-    return { content: shown.content, details: { ...base, ...shown.details, shown: record } };
-  }
-  const record: ShownRecord = { rule: "whole", reason: "within every rule's limits", sha256: stored.sha256, chars: stored.chars };
-  return { content: result.content, details: { ...base, shown: record } };
+  return { content: choice.content, details: { ...base, ...choice.details, shown: choice.shown } };
 }

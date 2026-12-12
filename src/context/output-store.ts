@@ -25,6 +25,8 @@ export interface OutputStore {
   put(text: string): Stored;
   /** The text stored under `sha256`, or undefined when it is not here (a record from before the store). */
   get(sha256: string): string | undefined;
+  /** Where the text stored under `sha256` is (or would be) kept, without writing anything: for a replay. */
+  pathOf(sha256: string): string;
 }
 
 /** A session's outputs folder: `<sessionsDir>/<sessionId>.outputs/`, beside its record. */
@@ -40,7 +42,7 @@ export class FileOutputStore implements OutputStore {
 
   put(text: string): Stored {
     const sha256 = sha256Of(text);
-    const path = join(this.dir, `${sha256}.txt`);
+    const path = this.pathOf(sha256);
     if (!existsSync(path)) {
       mkdirSync(this.dir, { recursive: true });
       // Written whole under another name, then renamed: a reader never sees half an output.
@@ -53,7 +55,11 @@ export class FileOutputStore implements OutputStore {
 
   get(sha256: string): string | undefined {
     if (!/^[0-9a-f]{64}$/.test(sha256)) return undefined;
-    const path = join(this.dir, `${sha256}.txt`);
+    const path = this.pathOf(sha256);
     return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  }
+
+  pathOf(sha256: string): string {
+    return join(this.dir, `${sha256}.txt`);
   }
 }
