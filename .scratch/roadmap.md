@@ -166,6 +166,8 @@ Before two agents can write at once, I need to know whose changes I am looking a
 
 ## Milestone nine: Verification and evaluations
 
+Spec and tickets: `.scratch/verification/` (grilled 2026-12-12 with every default taken).
+
 A model saying it is done and the harness verifying its work are two different things.
 
 - Let a project name its checks (typecheck, tests, build) and acceptance criteria. Run commands under the existing permission rules. Show the command, result and evidence in the app and session record.
