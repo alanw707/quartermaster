@@ -1147,7 +1147,7 @@ export class Session {
     this.endReason = reason;
     // Commands still running as jobs end with the session.
     this.jobs.stopAll();
-    // The outputs' index is let go, so the folder can be moved to the trash (Windows locks an open file).
+    // Results stored after the session ended are kept as files only, not indexed.
     this.outputStore?.close();
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
