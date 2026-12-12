@@ -12,6 +12,7 @@ import { shownSegments } from "../state/bars.ts";
 import { partLabel, requestsPath } from "./inspector.tsx";
 import { BackToSession } from "./session.tsx";
 import { hasTree, TreeTotal } from "../components/tree-total.tsx";
+import { totalWords } from "../state/working-line.ts";
 
 const CATEGORIES: [key: string, label: string][] = [
   ["system_prompt", "system prompt"],
@@ -31,12 +32,14 @@ async function load(id: string) {
 
 type Unpriced = { provider: string; model: string };
 
-/** Codex runs under the ChatGPT plan (ADR-0007): with no price, that is what it costs. */
-const unpricedLabel = (u: Unpriced) => (u.provider === "codex" ? "ChatGPT plan" : "no price");
+/** Ticket 04: an unknown price reads "unknown", never $0 or nothing. Codex runs under the ChatGPT plan (ADR-0007). */
+const unpricedLabel = (u: Unpriced) => (u.provider === "codex" ? "unknown (ChatGPT plan)" : "unknown");
 
 /** A cost cell: the amount at a glance, the core's full cost text on hover; or, with no price, why not. */
-function CostCell({ cost, text, unpriced }: { cost: any; text: string; unpriced?: Unpriced }) {
+function CostCell({ cost, text, unpriced, total }: { cost: any; text: string; unpriced?: Unpriced; total?: any }) {
   if (cost) return <span title={text}>{money(cost)}</span>;
+  // A total that is not one cost: its known parts, then the turns it leaves out ("$0.42 + 2 turns at unknown prices").
+  if (total?.costs) return <span title={text}>{totalWords(total)}</span>;
   if (unpriced) return <span class="muted" title={`No price for ${unpriced.model} (${unpriced.provider})`}>{unpricedLabel(unpriced)}</span>;
   return <span title={text}>{text}</span>;
 }
@@ -193,7 +196,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
               {tokens(all.output)}
             </td>
             <td class="num">
-              <CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} />
+              <CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} total={cost.total} />
             </td>
           </tr>
         </tbody>

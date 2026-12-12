@@ -149,7 +149,7 @@ test("a rejected turn says it had no response instead of a zero cost, and its se
   expect(result.stderr).toMatch(/session cost: \$\d+\.\d+ \(anthropic, USD\) over 2 turns/);
 
   const listing = await box.run(["sessions"]);
-  expect(listing.stdout).not.toContain("price unknown");
+  expect(listing.stdout).not.toContain("unknown (");
   const table = await box.run(["cost", sessionId()]);
   expect(table.stdout).toMatch(/^\s*1\s+0\s+0\s+0\s+0\s+none \(no response\)$/m);
 });

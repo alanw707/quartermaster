@@ -65,11 +65,11 @@ test("a turn whose price is unknown keeps the total unknown, but the known part 
   expect(total.cost).toBeNull();
   expect(total.costs).toEqual([ANTHROPIC]);
   expect(total.unpriced).toEqual(["copilot"]);
-  expect(formatTurnUsage(turns[1]!, total)).toContain("session cost: $0.420000 (anthropic, USD) + price unknown (copilot) over 2 turns\n");
+  expect(formatTurnUsage(turns[1]!, total)).toContain("session cost: $0.420000 (anthropic, USD) + 1 turn at an unknown price (copilot) over 2 turns\n");
   // Nothing priced at all reads as before.
   const none = sessionTotal([turn(1, "copilot", "gpt-4.1", null)]);
   expect(none.costs).toBeUndefined();
-  expect(formatTurnUsage(turns[1]!, none)).toContain("session cost: price unknown (copilot) over 1 turn\n");
+  expect(formatTurnUsage(turns[1]!, none)).toContain("session cost: unknown (1 turn at an unknown price, copilot) over 1 turn\n");
 });
 
 test("totals across sessions take each part of a switched session into its own provider's total", () => {
@@ -81,7 +81,7 @@ test("totals across sessions take each part of a switched session into its own p
     "total: $0.920000 (anthropic, USD) over 3 sessions",
     "total: 3.000000 (copilot, credits) = $0.030000 (copilot, USD) over 1 session",
   ]);
-  expect(unpriced.map((u) => u.text)).toEqual(["price unknown (copilot) for 1 session, not in any total"]);
+  expect(unpriced.map((u) => u.text)).toEqual(["+ 1 turn at an unknown price (copilot) over 1 session, in no total above"]);
 });
 
 test("a turn with no price names the provider and model it has no price for, so a view can say why", () => {

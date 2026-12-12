@@ -101,8 +101,8 @@ test("a model missing from the price table prints its tokens and says the price 
 
   expect(result.code).toBe(0);
   expect(result.stderr).toContain("turn 1 tokens: 1,000 input, 200 output, 0 cached-read, 0 cache-write\n");
-  expect(result.stderr).toContain("turn 1 cost: price unknown for claude-not-in-the-table (anthropic)\n");
-  expect(result.stderr).toContain("session cost: price unknown (anthropic) over 1 turn\n");
+  expect(result.stderr).toContain("turn 1 cost: unknown (no price for claude-not-in-the-table, anthropic)\n");
+  expect(result.stderr).toContain("session cost: unknown (1 turn at an unknown price, anthropic) over 1 turn\n");
   expect(result.stderr).toContain("context: 1,200 tokens (limit unknown for claude-not-in-the-table)\n");
   expect(result.stderr).not.toContain("$");
 

@@ -8,6 +8,7 @@ import type { PreviousContent } from "./tools/previous.ts";
 import { isQueueKind, type QueueKind } from "./queue.ts";
 import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 import { switchedText } from "./model-switch.ts";
+import { budgetAmount, type BudgetScope } from "./budgets.ts";
 import { headMovedText } from "./checkpoints/head.ts";
 import { checkRunWords, isCheckRun } from "./checks/events.ts";
 import { checksNoticeText, checksReportedWords, reportedOf } from "./checks/notice.ts";
@@ -282,6 +283,11 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           text: String(event.text ?? ""),
         });
         break;
+      // Milestone twelve, ticket 03: a budget reached and the developer's answer, as warnings are shown.
+      case "budget_reached":
+      case "budget_decided":
+        items.push({ time, kind: "warning", warning: event.type, text: budgetEventText(event) });
+        break;
       case "turn_usage": {
         const usage = event as unknown as TurnUsage;
         const row = costRow(usage);
@@ -365,4 +371,15 @@ function thinkingOf(content: unknown): string | undefined {
     .map((part) => (typeof part.thinking === "string" ? part.thinking.trim() : ""))
     .filter((text) => text.length > 0)
     .join("\n\n");
+}
+
+/** A recorded `budget_reached` or `budget_decided` in words (milestone twelve, ticket 03). */
+function budgetEventText(event: SessionEvent): string {
+  const e = event as unknown as { type: string; scope: BudgetScope; unit: string; notional?: true; limit: number; spent?: number; decision?: string; by?: number };
+  const budget = { unit: String(e.unit), ...(e.notional ? { notional: true } : {}) };
+  const which = e.scope === "session" ? "the session's" : e.scope === "tree" ? "the Session Tree's" : "today's";
+  if (e.type === "budget_reached") return `qm: ${which} budget of ${budgetAmount(Number(e.limit), budget)} was reached (${budgetAmount(Number(e.spent), budget)} spent): requests paused.`;
+  return e.decision === "raise"
+    ? `qm: ${which} budget raised by ${budgetAmount(Number(e.by), budget)} to ${budgetAmount(Number(e.limit), budget)}.`
+    : `qm: stopped at ${which} budget.`;
 }

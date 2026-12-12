@@ -4,7 +4,7 @@ import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
-import { costOfText, usageWords } from "../state/working-line.ts";
+import { usageCost, usageWords } from "../state/working-line.ts";
 
 /**
  * The results to show inside their call's card, by tool call id: every
@@ -140,7 +140,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       const t = item.tokens;
       return (
         <UsageRow
-          words={usageWords(t, costOfText(item.costText))}
+          words={usageWords(t, usageCost(item.costText))}
           full={`turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`}
         />
       );

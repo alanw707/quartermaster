@@ -20,6 +20,7 @@ import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
 import type { Prompt } from "../components/permission-prompt.tsx";
+import type { BudgetQuestion } from "../components/budget-prompt.tsx";
 import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
@@ -52,9 +53,11 @@ export type LiveEntry =
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
   | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
-  | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money } }
+  | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money | "unknown" } }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
   | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
+  /** A reached budget's question (milestone twelve, ticket 03); `waiting` until it is answered, when its buttons go. */
+  | { kind: "budget"; question: BudgetQuestion; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
 
@@ -63,6 +66,9 @@ export const addedAt = new WeakMap<LiveEntry, number>();
 
 /** A message queued for the running turn (`QueuedMessage` in src/queue.ts; milestone five, ticket 05). */
 export type QueuedMessage = { id: string; text: string; kind: "steer" | "followUp" };
+/** The key a budget's question waits under, beside the permission prompts' tool call ids. */
+const BUDGET_KEY = "budget:";
+
 /** How long a notification shows. */
 const TOAST_MS = 6_000;
 let nextToast = 1;
@@ -286,6 +292,16 @@ export class LiveSession {
     this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal, ...(worker ? { worker } : {}) }, waiting });
   }
 
+  /** A reached budget's question (milestone twelve, ticket 03): one waits at a time, held with the prompts for Enter. */
+  private askBudget(question: BudgetQuestion): void {
+    if (this.waiting.has(BUDGET_KEY)) return;
+    const waiting = signal(true);
+    this.waiting.set(BUDGET_KEY, waiting);
+    this.asking.value = true;
+    const { text, scope, unit, notional, limit, spent, suggested } = question;
+    this.add({ kind: "budget", question: { text, scope, unit, ...(notional ? { notional } : {}), limit, spent, suggested }, waiting });
+  }
+
   private offerChoices(failure: { reason: string; error?: string }): void {
     this.remove((entry) => entry.kind === "choices");
     this.add({ kind: "choices", reason: failure.reason, error: failure.error });
@@ -322,6 +338,8 @@ export class LiveSession {
         if (event.replying) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) this.ask(event.session.permission);
+        // So is a budget's question (milestone twelve, ticket 03).
+        if (event.session.budget) this.askBudget(event.session.budget);
         // A drafting failure still waiting for the developer's choice.
         if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
         // Dialogs asked before this page opened still wait for their answers.
@@ -371,6 +389,19 @@ export class LiveSession {
       }
       case "permission_asked":
         return this.ask(event);
+      // Milestone twelve, ticket 03: a budget reached, its question, the answer, and a turn stopped by it.
+      case "budget_asked":
+        return this.askBudget(event);
+      case "budget_decided": {
+        const waiting = this.waiting.get(BUDGET_KEY);
+        if (waiting) waiting.value = false;
+        this.waiting.delete(BUDGET_KEY);
+        this.asking.value = this.waiting.size > 0;
+        return this.line("meta budget", cliLine(event));
+      }
+      case "budget_reached":
+      case "budget_stopped":
+        return this.line("meta budget", cliLine(event));
       case "worker_started": {
         const { toolCallId, job, workerId, provider, model, access, worktree } = event;
         return this.setWorker({ toolCallId, job, workerId, provider, model, access, ...(worktree ? { worktree } : {}), state: "running" });
@@ -405,7 +436,7 @@ export class LiveSession {
       case "turn_usage":
         // The turn's own account wins over what was counted as it ran.
         this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
-        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : {}) } });
+        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : event.usage.requests > 0 ? { cost: "unknown" as const } : {}) } });
       case "warning":
         return this.line("warning", cliLine(event));
       case "interrupted":
@@ -699,6 +730,19 @@ export class LiveSession {
     } catch (error) {
       // Decided meanwhile, from another page or by a press just before this one: there is nothing left to answer, and nothing wrong.
       if (messageOf(error).includes("has already been decided")) return undefined;
+      this.say(error);
+      return messageOf(error);
+    }
+  }
+
+  /** Answer the budget's question: raise it by an amount, or stop. Returns why the core refused, if it did. */
+  async answerBudget(answer: { raise: number } | "stop"): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/budget`, answer === "stop" ? { answer: "stop" } : { answer: "raise", by: answer.raise });
+      return undefined;
+    } catch (error) {
+      // Answered meanwhile, from another page: nothing is left to answer.
+      if (messageOf(error).includes("no budget question")) return undefined;
       this.say(error);
       return messageOf(error);
     }

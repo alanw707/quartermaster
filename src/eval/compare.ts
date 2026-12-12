@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { addSplit, costWords, TRIAL_OUTCOMES, type CostSplit, type TrialOutcome } from "./outcome.ts";
+import { addSplit, costWords, figuresCostWords, TRIAL_OUTCOMES, type CostSplit, type TrialOutcome } from "./outcome.ts";
 import { runsDirDefault, type RunFile, type Trial } from "./run.ts";
 
 /**
@@ -236,7 +236,7 @@ function figureRows(a: Figures, b: Figures, counts = true): Row[] {
     const pb = perDone(b, cb);
     rows.push([`Cost per completed task (${what})`, pa === undefined ? none : words(pa), pb === undefined ? none : words(pb), change(pa, pb, words)]);
   }
-  if (a.unpriced.length + b.unpriced.length > 0) rows.push(["Unpriced providers (the cost is part only)", a.unpriced.join(", "), b.unpriced.join(", "), ""]);
+  if (a.unpriced.length + b.unpriced.length > 0) rows.push(["Turns at unknown prices (in no cost above)", a.unpriced.join(", "), b.unpriced.join(", "), ""]);
   return rows;
 }
 
@@ -246,7 +246,8 @@ const outcomeList = (trials: readonly Trial[]) => (trials.length === 0 ? "none" 
 
 /** One trial on one line: outcome, why, figures, and its record linked. */
 function trialLine(side: string, trial: Trial, link: (trial: Trial) => string | undefined): string {
-  const cost = trial.cost.length > 0 ? `; ${trial.cost.map(costWords).join("; ")}` : "";
+  const costText = figuresCostWords(trial);
+  const cost = costText ? `; ${costText}` : "";
   const target = trial.sessionId ? link(trial) : undefined;
   const record = trial.sessionId ? (target ? `[${trial.sessionId}](<${target}>)` : `\`${trial.sessionId}\``) : "no session";
   return `- ${side} #${trial.trial}: **${OUTCOME_WORDS[trial.outcome]}** (${esc(trial.why)}); ${seconds(trial.durationMs)}; ${count(tokenSum(trial.tokens))} tokens${cost}; record ${record}`;
