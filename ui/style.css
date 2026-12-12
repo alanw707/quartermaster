@@ -634,3 +634,9 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .context-figure .bar { width: 2.5rem; height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor calc(var(--share) * 100%), color-mix(in srgb, currentColor 25%, transparent) 0); }
 /* One warning colour for the context, from 80% (live#5). */
 .context-figure.warn { color: var(--warn); }
+
+/* Live view (critique live#10): a turn's usage among its work is one quiet line; its full account opens under it. */
+.item.meta.usage > summary { width: fit-content; cursor: pointer; list-style: none; font-variant-numeric: tabular-nums; }
+.item.meta.usage > summary::-webkit-details-marker { display: none; }
+.item.meta.usage > summary:hover { color: var(--text); }
+.item.meta.usage > pre { margin: var(--s-1) 0 0; white-space: pre-wrap; }

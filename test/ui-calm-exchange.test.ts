@@ -108,6 +108,15 @@ test("reads and a search fold into one Explored row; a search with no matches is
   await write.locator("summary").click();
   await write.locator(".diff, pre").first().waitFor();
   expect(await failed.locator("details").getAttribute("open")).toBeNull();
+
+  // No log lines between the cards (critique live#10): yolo's decisions are the head's to say, and the
+  // turn's usage is one quiet line, its full account folded under it.
+  expect(await live.textContent()).not.toContain("(by yolo)");
+  const usage = live.locator("details.item.usage");
+  expect(await usage.count()).toBe(1);
+  expect(await usage.locator("summary").textContent()).toMatch(/^[\d.]+k? tokens · \$[\d.]+$/);
+  expect(await usage.getAttribute("open")).toBeNull();
+  expect(await usage.locator("pre").textContent()).toContain("turn 1 cost: $");
 }, 30_000);
 
 test("Ctrl+O shows every card's details and hides them again, from the composer too; a click still opens one", async () => {

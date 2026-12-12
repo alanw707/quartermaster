@@ -9,7 +9,7 @@ import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } 
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
-import { callRow, ExchangeItem, itemRow, resultsInCards, Who } from "../components/exchange.tsx";
+import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, groupTurns, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -17,7 +17,7 @@ import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-car
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
-import { contextShare, contextWarns, contextWords, tokenWords, type Context } from "../state/working-line.ts";
+import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
 import { useLastContext } from "../components/context-meter.tsx";
 
 /**
@@ -516,6 +516,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
     case "tool":
       return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} />;
     case "line":
+      if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
         <div class={`item ${entry.cls}`}>
           <pre>{entry.text}</pre>

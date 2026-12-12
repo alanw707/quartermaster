@@ -3,7 +3,7 @@
  * has run, what it waits on, its tokens so far and how full the context is.
  * Pure, so bun test reaches it.
  */
-import { tokens as short } from "../format.ts";
+import { money, tokens as short, type Money } from "../format.ts";
 
 export type TurnTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 export type Context = { tokens: number; limit: number | null; countedLocally?: boolean };
@@ -45,3 +45,21 @@ export function tokenWords(progress: TurnProgress): string {
 
 /** The context is at or past where a Handoff is due (the composer meter's "full", 80%). */
 export const contextWarns = (context: Context) => (contextShare(context) ?? 0) >= 0.8;
+
+/**
+ * A turn's usage on one quiet line, where an opened turn lists its work (critique live#10):
+ * "18.4k tokens · $0.062". Its full account (every kind of token, the provider, the unit) is
+ * folded under it. `cost` undefined: priced at nothing known, so the tokens alone.
+ */
+export function usageWords(tokens: TurnTokens, cost?: Money): string {
+  const all = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+  return `${short(all)} tokens${cost ? ` · ${money(cost)}` : ""}`;
+}
+
+/** The cost in a record's cost text ("$0.061800 (anthropic, USD)", "1.500000 (copilot, credits, notional)"); undefined when it names none. */
+export function costOfText(text: string): Money | undefined {
+  const found = /^(\$?)(\d+(?:\.\d+)?) \(([^,)]+), ([^,)]+)([^)]*)\)/.exec(text);
+  if (!found) return undefined;
+  const [, , amount, provider, unit, marks] = found;
+  return { provider: provider!, unit: unit!, amount: Number(amount), ...(marks!.includes("notional") ? { notional: true as const } : {}) };
+}
