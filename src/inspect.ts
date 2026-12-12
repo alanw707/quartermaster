@@ -3,6 +3,7 @@ import type { SessionEvent } from "./record.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
 import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
+import { prefixChangeAt } from "./warnings.ts";
 
 /**
  * The Inspector (GLOSSARY): pure functions of a session's events that list
@@ -352,8 +353,59 @@ export type CachedPrefix =
       shorterThanBefore: boolean;
       /** The request before's cached-read tokens, when it reported its cache. */
       cachedReadTokensBefore?: number;
+      /** Why the cache broke, when it did and an earlier answered request could be rebuilt to compare with. */
+      cause?: CacheMissCause;
     }
   | { reported: false; label: string };
+
+/**
+ * Why a request read less from cache than the answered request before it:
+ * where its prefix first differs from that request's (`prefixChange`), or,
+ * with nothing changed, that the provider no longer held the cache.
+ */
+export type CacheMissCause = {
+  /** The request compared with. */
+  against: number;
+  /** What changed first: "model", "tools", "system", "message", or "nothing". */
+  what: "model" | "tools" | "system" | "message" | "nothing";
+  /** For a changed message that is still sent: its part in this request. */
+  part?: number;
+  /** Milliseconds from that request's answer to this request, when the record has both times. */
+  idleMs?: number;
+  /** The cause in a sentence. */
+  text: string;
+};
+
+const PART_WORDS: Record<PartCategory, string> = {
+  system_prompt: "system prompt",
+  tool_definitions: "tool definitions",
+  user_message: "user message",
+  model_reply: "model reply",
+  tool_result: "tool result",
+};
+
+const idleWords = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`);
+
+/**
+ * The cause of a cache miss, from the two request bodies. `parts` are this
+ * request's (a changed message is named with its part); `idleMs` is the time
+ * between the earlier request's answer and this request, when known.
+ */
+export function cacheMissCause(before: Json, after: Json, against: number, parts: { position: number; category: PartCategory; item?: number }[] = [], idleMs?: number): CacheMissCause {
+  const change = prefixChangeAt(before, after);
+  const idle = idleMs !== undefined ? { idleMs } : {};
+  if (change === null) {
+    const waited = idleMs !== undefined ? ` ${idleWords(idleMs)} passed between the two requests.` : "";
+    return { against, what: "nothing", ...idle, text: `Nothing in the prefix changed against request ${against}, so the provider's cache expired or was evicted.${waited}` };
+  }
+  if (change.what !== "message") {
+    const why = change.what === "model" ? " A model keeps its own cache, so a switch starts over." : " The provider caches them before every message, so nothing after them could be read.";
+    return { against, what: change.what, ...idle, text: `What changed first against request ${against}: ${change.text}.${why}` };
+  }
+  const part = change.gone ? undefined : parts.find((p) => p.item === change.item);
+  const named = part ? `${change.text}, part ${part.position} (${PART_WORDS[part.category]})` : change.text;
+  return { against, what: "message", ...(part ? { part: part.position } : {}), ...idle, text: `What changed first against request ${against}: ${named}. The cache holds only what comes before it.` };
+}
 
 /** How the parts' token figures were made (the Estimated Split, GLOSSARY). */
 export type Split = {
@@ -467,7 +519,7 @@ type PartCache = Pick<SplitPart, "cached" | "partlyCached" | "cachedTokens">;
 
 /** One request analysed on its own, before comparing it with the request before. */
 type Analysis =
-  | { ok: true; hash: string; wire: Wire; parts: (Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens"> & { item?: number })[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number }
+  | { ok: true; hash: string; wire: Wire; parts: (Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens"> & { item?: number })[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number; body: Json }
   | Unverified;
 
 function analyse(events: SessionEvent[], place: Placement): Analysis {
@@ -488,7 +540,7 @@ function analyse(events: SessionEvent[], place: Placement): Analysis {
   const cacheReported = split.basis === "reported" && turnUsage?.cacheReported !== false;
   const cachedReadTokens = cacheReported ? response!.tokens.cacheRead : 0;
   const cache = cachedTokensByPart(parts, cachedReadTokens);
-  return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens };
+  return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens, body: rebuilt.body };
 }
 
 /**
@@ -579,14 +631,26 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     cache = { reported: false, label: "cached tokens not reported" };
   } else {
     const cachedReadTokensBefore = before?.ok && before.cacheReported ? before.cachedReadTokens : undefined;
+    const shorter = cachedReadTokensBefore !== undefined && analysis.cachedReadTokens < cachedReadTokensBefore;
+    // The request the miss is judged against: the nearest earlier one that was answered (as `cacheMiss` judges it).
+    let cause: CacheMissCause | undefined;
+    if (shorter || summary.cacheMiss) {
+      const earlier = all.filter((p) => p.index < index && !p.failed && p.response).at(-1);
+      const compared = earlier ? (earlier.index === index - 1 ? before : analyse(events, earlier)) : undefined;
+      if (earlier && compared?.ok) {
+        const idleMs = earlier.responseTime ? Date.parse(String(place.event.time)) - Date.parse(earlier.responseTime) : NaN;
+        cause = cacheMissCause(compared.body, analysis.body, earlier.index, analysis.parts, Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : undefined);
+      }
+    }
     cache = {
       reported: true,
       cachedReadTokens: analysis.cachedReadTokens,
       parts: prefix,
       endsAfter: prefix > 0 ? prefix - 1 : null,
       endsInside: inside ? { position: inside.position, cachedTokens: inside.cachedTokens } : null,
-      shorterThanBefore: cachedReadTokensBefore !== undefined && analysis.cachedReadTokens < cachedReadTokensBefore,
+      shorterThanBefore: shorter,
       ...(cachedReadTokensBefore !== undefined ? { cachedReadTokensBefore } : {}),
+      ...(cause ? { cause } : {}),
     };
   }
   const { hash, wire, split, response } = analysis;

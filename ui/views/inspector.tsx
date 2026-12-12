@@ -146,7 +146,7 @@ function cacheLine(cache: any, parts: any[]): string {
     ? `${cache.parts === 0 ? "; it" : " and"} ends inside ${label(inside.position)}, about ${count(inside.cachedTokens)} of its ${count(parts[inside.position]?.estimatedTokens ?? 0)} estimated tokens cached`
     : "";
   const broke = cache.shorterThanBefore ? `. Fewer than the request before's ${count(cache.cachedReadTokensBefore)}: the cache broke here` : "";
-  return `Cache: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${partly}${broke}.`;
+  return `Cache: ${count(cache.cachedReadTokens)} tokens read from cache; ${where}${partly}${broke}.${cache.cause ? ` ${cache.cause.text}` : ""}`;
 }
 
 /**
@@ -289,7 +289,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
         </p>
       )}
       <Figures r={r} />
-      <p id="cache" class={r.cache.shorterThanBefore ? "warning" : "facts"}>
+      <p id="cache" class={r.cache.shorterThanBefore || r.cache.cause ? "warning" : "facts"}>
         {cacheLine(r.cache, r.parts)}
       </p>
       <table id="parts">
