@@ -16,6 +16,7 @@ import { useEffect, useState } from "preact/hooks";
 import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
 import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
+import { changesNothing, noChangeWords } from "../state/no-change.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 
@@ -65,6 +66,8 @@ export function useOpen(): [boolean, (event: Event) => void] {
 /** The diff a write or an edit makes, for its card and its permission prompt. */
 export function ChangeDiff({ name, args, previous }: { name: string; args: unknown; previous?: PreviousContent }) {
   const a = argsOf(args);
+  // Nothing would change: said in words, not as a diff of unchanged lines.
+  if (changesNothing(name, a, previous)) return <p class="note no-change">{noChangeWords(name)}</p>;
   if (name === "edit") return <LineDiff before={str(a.oldText) ?? ""} after={str(a.newText) ?? ""} />;
   const content = str(a.content) ?? "";
   if (previous === null) return <LineDiff before="" after={content} numbered />;
@@ -84,6 +87,7 @@ export function ChangeDiff({ name, args, previous }: { name: string; args: unkno
 
 /** "+3 -1" for a write or an edit, when there is something to count against. */
 function changeCounts(name: string, args: Args, previous?: PreviousContent): string | undefined {
+  if (changesNothing(name, args, previous)) return "no change";
   if (name === "edit") return diffCounts(str(args.oldText) ?? "", str(args.newText) ?? "");
   if (previous === null) return diffCounts("", str(args.content) ?? "");
   if (previous && "text" in previous) return diffCounts(previous.text, str(args.content) ?? "");

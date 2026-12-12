@@ -8,8 +8,14 @@
  * core's proposal is offered in a box to confirm or edit first. The rule
  * saved comes back on the stream's `permission_decided` and shows as a line
  * after the prompt.
+ *
+ * Answered from the keyboard too (milestone six critique): a prompt that
+ * arrives takes the focus on Allow, unless the developer is typing a
+ * message, so Enter answers it; Escape denies while the focus is in it.
+ * While a prompt waits, Enter in the composer brings the focus here instead
+ * of steering (composer.tsx, `focusWaitingPrompt`).
  */
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ChangeDiff, type PreviousContent } from "./tool-card.tsx";
 
 export type Prompt = {
@@ -26,6 +32,20 @@ export type Prompt = {
 };
 
 export type Answer = "allow" | "deny" | "always";
+
+/** Put the focus on the waiting prompt's first control (Allow, or the prefix being confirmed); false when none waits. */
+export function focusWaitingPrompt(): boolean {
+  const control = document.querySelector<HTMLElement>(".item.prompt .answer input, .item.prompt .answer button");
+  control?.focus();
+  return control !== null;
+}
+
+/** The focus is where the developer is writing something: a prompt arriving leaves it there. */
+function typing(): boolean {
+  const at = document.activeElement;
+  if (at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && at.type === "text")) return at.value.trim() !== "";
+  return false;
+}
 
 /** Answers the prompt; resolves to why the core refused, if it did. */
 type Answering = (answer: Answer, prefix?: string) => Promise<string | undefined>;
@@ -53,6 +73,16 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
   const [prefix, setPrefix] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const shell = prompt.name === "shell";
+  const box = useRef<HTMLDivElement>(null);
+  // Arrived: Allow takes the focus, so the keyboard answers at once. Gone (answered): the focus goes back to the composer.
+  useLayoutEffect(() => {
+    if (!typing()) box.current?.querySelector<HTMLElement>("button")?.focus();
+    return () => {
+      setTimeout(() => {
+        if (document.activeElement === document.body || document.activeElement === null) document.querySelector<HTMLElement>("#composer textarea")?.focus();
+      });
+    };
+  }, [prompt.toolCallId]);
   // One answer per prompt: a second press before the core's decision comes back would be refused as already decided.
   const [sending, setSending] = useState(false);
   const send = async (choice: Answer, given?: string) => {
@@ -68,6 +98,14 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
     return (
       <form
         class="answer always"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          setPrefix(undefined);
+          setProblem(undefined);
+          // Back on the buttons, the focus on Allow.
+          setTimeout(focusWaitingPrompt);
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           void send("always", prefix.trim());
@@ -75,7 +113,7 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
       >
         <label>
           Always allow commands starting with{" "}
-          <input type="text" name="prefix" value={prefix} size={30} onInput={(event) => setPrefix(event.currentTarget.value)} />
+          <input type="text" name="prefix" value={prefix} size={30} ref={(input) => input?.focus()} onInput={(event) => setPrefix(event.currentTarget.value)} /> in this project
         </label>{" "}
         <button type="submit" disabled={sending || prefix.trim() === ""}>
           Save rule and allow
@@ -88,7 +126,16 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
     );
   }
   return (
-    <div class="answer">
+    <div
+      class="answer"
+      ref={box}
+      onKeyDown={(event) => {
+        // Enter answers with the button that has the focus, as a button does; Escape denies.
+        if (event.key !== "Escape" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+        event.preventDefault();
+        void send("deny");
+      }}
+    >
       <p>
         <button type="button" onClick={() => void send("allow")}>
           Allow
@@ -104,10 +151,14 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
             </button>
           )
         ) : (
-          <button type="button" title={`Allow every ${prompt.name} call in this project from now on`} onClick={() => void send("always")}>
-            {`Always allow ${prompt.name}`}
+          // The rule is saved in the session folder's .quartermaster/permissions.json: every later session there has it.
+          <button type="button" title={`Saves a rule in this folder's .quartermaster/permissions.json: every ${prompt.name} call in this project is allowed from now on`} onClick={() => void send("always")}>
+            {`Always allow ${prompt.name} in this project`}
           </button>
-        )}
+        )}{" "}
+        <span class="keys">
+          <kbd>Enter</kbd> answers · <kbd>Esc</kbd> denies
+        </span>
       </p>
       {problem && <p class="error">{problem}</p>}
     </div>
