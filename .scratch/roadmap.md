@@ -174,6 +174,8 @@ Before two agents can write at once, I need to know whose changes I am looking a
 
 Spec and tickets: `.scratch/verification/` (grilled 2026-12-12 with every default taken).
 
+Status: built on `milestone-nine`, tickets 01–08. Checks named in config run under the shell's permission check, after every turn that changes files and on /verify or the Verify button, recorded as `check_run` tied to a file state. A pure verdict (pass, fail-new, fail-known, fail-preexisting, timeout, skipped, missing, stale) decides "verified"; bun, TAP and JUnit output name failing tests; the model is told at its next turn. The footer line, the Checks tab, the Not verified mark, `qm verify`, `qm eval run` and `qm eval compare` (also under Suggestions) are in. The done-when test (`test/verification.test.ts`) passes. Left: ticket 09, the manual check (this repository's own checks, three tasks on two real models). Not built: asking once when the baseline is over two minutes.
+
 A model saying it is done and the harness verifying its work are two different things.
 
 - Let a project name its checks (typecheck, tests, build) and acceptance criteria. Run commands under the existing permission rules. Show the command, result and evidence in the app and session record.
@@ -185,6 +187,8 @@ A model saying it is done and the harness verifying its work are two different t
 ## Milestone ten: Chief and workers
 
 Spec and tickets: `.scratch/chief-workers/` (grilled 2026-12-12 with every default taken).
+
+Status: built on `milestone-ten`, tickets 01–08. `delegate` (resident, last in the tool set) runs 1–4 workers at once on chosen models, read-only in the chief's folder or writing in their own worktrees; their permission prompts reach the chief one at a time, labelled; each reports its reply, diff and verdict, within time, token and context limits, and can be cancelled. Workers nest under their chief in the sidebar; `qm cost --tree` and the Usage tab total a tree by unit; the Workers tab (the Combined view) accepts a worker's changes by three-way patch, conflicts left alone, then runs the chief's checks, or discards its worktree. The done-when test (`test/workers.test.ts`) passes. Left: ticket 09, the manual check with real models. Gaps: a chief continued or started from a Handoff shows its workers only on the next list snapshot; after accepting into an ended chief its checks are not run.
 
 Moved after workspace isolation and verification: parallel work should be reversible and independently checked before it is integrated.
 
