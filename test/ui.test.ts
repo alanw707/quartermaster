@@ -218,12 +218,18 @@ test("a session started from the form streams its reply and shows the turn's usa
   await row.getByRole("link", { name: id }).click();
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
+  // End session asks in place first (critique live#7): No keeps the session, and nothing was ended.
   await page.getByRole("button", { name: "End session" }).click();
-  await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
+  const ask = page.getByRole("group", { name: "End session?" });
+  await ask.getByRole("button", { name: "No" }).click();
+  await ask.waitFor({ state: "detached" });
+  expect(await page.locator("#live").textContent()).not.toContain("session ended");
+  await page.getByRole("button", { name: "End session" }).click();
+  await ask.getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await page.locator("#live").getByText("session ended (user_exit)").waitFor();
   // The header says so too: it was written while the session ran.
-  expect(await page.locator(".facts").textContent()).toEndWith(", ended (user_exit)");
+  expect(await page.locator(".facts").textContent()).toEndWith(" · ended (user_exit)");
 }, 30_000);
 
 test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
@@ -253,6 +259,9 @@ test("a write asked about in a session from the app is allowed from the page, an
   await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   await live.getByText("File written.").waitFor();
+  // Milestone six: the work is folded under "Worked for", and a card shows its result once opened (Ctrl+O).
+  await live.locator("details.worked > summary").click();
+  await page.keyboard.press("Control+o");
   expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
   expect(await live.textContent()).toContain("write: allowed (by user)");
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
@@ -394,7 +403,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   expect(await text.inputValue()).toBe(HANDOFF);
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.getByText("session ended (handoff)").waitFor();
-  expect(await page.locator(".facts").first().textContent()).toEndWith(", ended (handoff)");
+  expect(await page.locator(".facts").first().textContent()).toEndWith(" · ended (handoff)");
   // The defaults are the old session's; another model is offered with its context limit.
   expect(await page.getByLabel("Model").inputValue()).toBe("claude-sonnet-4-5");
   expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);
