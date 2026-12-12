@@ -1,6 +1,6 @@
 # Spec: Chief and workers (milestone ten)
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–05 done, 06–09 not started. Builds on milestones eight (worktrees, checkpoints, restore) and nine (checks, verdict).
+Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–08 done (08, the done-when test, is `test/workers.test.ts`), 09 (the manual check) not started. Builds on milestones eight (worktrees, checkpoints, restore) and nine (checks, verdict).
 
 Labels: ready-for-agent
 
