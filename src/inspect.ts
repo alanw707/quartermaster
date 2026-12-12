@@ -179,13 +179,18 @@ const HEAD_CHARACTERS = 160;
  */
 export function turnHeads(events: SessionEvent[]): TurnHead[] {
   const heads: TurnHead[] = [];
+  const seen = new Set<number>();
   let turn = 1;
   for (const event of events) {
     if (event.type === "turn_usage") {
       turn = Number(event.turn) + 1;
       continue;
     }
-    if (event.type !== "user_message" || event.by !== undefined || heads.some((h) => h.turn === turn)) continue;
+    if (event.type !== "user_message" || seen.has(turn)) continue;
+    const workflow = event.workflow as { name?: unknown; stage?: unknown } | undefined;
+    const stage = typeof workflow?.name === "string" && typeof workflow.stage === "string" ? "Workflow " + workflow.name + " · " + workflow.stage : undefined;
+    if (event.by !== undefined && !stage) continue;
+    seen.add(turn);
     const content = (event.message as { content?: unknown } | undefined)?.content;
     const text =
       typeof content === "string"
@@ -193,7 +198,7 @@ export function turnHeads(events: SessionEvent[]): TurnHead[] {
         : Array.isArray(content)
           ? content.map((block: any) => (block?.type === "text" && typeof block.text === "string" ? block.text : "")).join(" ")
           : "";
-    const line = text.replace(/\s+/g, " ").trim();
+    const line = stage ?? text.replace(/\s+/g, " ").trim();
     heads.push({ turn, message: line === "" ? null : line.length > HEAD_CHARACTERS ? `${line.slice(0, HEAD_CHARACTERS)}…` : line });
   }
   return heads;

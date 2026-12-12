@@ -1,3 +1,4 @@
+import { visualProblem, type Visual } from "../browser/visual.ts";
 /**
  * Checks in the config (milestone nine, ticket 01; ADR-0022): what a project
  * names as its checks, and how a config file's entries are told right or wrong.
@@ -18,6 +19,7 @@ export type CheckFormat = (typeof CHECK_FORMATS)[number];
 
 /** One check, as the settings hold it: every field filled in. */
 export type CheckConfig = {
+  visual?: Visual;
   /** How the check is named in the record, the verdict and the app: unique in the list. */
   name: string;
   /** The command line, run in the session's shell in the session's folder. */
@@ -67,12 +69,17 @@ export function checkListProblem(value: unknown): string | undefined {
     const which = `has a check ${entryName(entry, index)}`;
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `${which} that is not an object with a "name" and a "command"`;
     const e = entry as Record<string, unknown>;
-    const stranger = Object.keys(e).find((key) => !FIELDS.includes(key));
-    if (stranger !== undefined) return `${which} with "${stranger}", which a check does not have (it has ${FIELDS.map((f) => `"${f}"`).join(", ")})`;
+    const visual = e.kind === "visual";
+    const allowed = visual ? ["name", "kind", "url", "steps", "expectText", "baseline", "threshold", "viewport", "required", "timeoutSeconds"] : FIELDS;
+    const stranger = Object.keys(e).find((key) => !allowed.includes(key));
+    if (stranger !== undefined) return `${which} with "${stranger}", which a check does not have (it has ${allowed.map((f) => `"${f}"`).join(", ")})`;
     if (typeof e.name !== "string" || !e.name.trim()) return `${which} with no "name"`;
     if (seen.has(e.name)) return `has two checks named "${e.name}"`;
     seen.add(e.name);
-    if (typeof e.command !== "string" || !e.command.trim()) return `${which} whose "command" is not a command line`;
+    if (visual) {
+      const issue = visualProblem(e);
+      if (issue) return which + " that " + issue;
+    } else if (typeof e.command !== "string" || !e.command.trim()) return `${which} whose "command" is not a command line`;
     if (e.required !== undefined && typeof e.required !== "boolean") return `${which} whose "required" is not true or false`;
     if (
       e.timeoutSeconds !== undefined &&
@@ -91,7 +98,8 @@ export function checkListProblem(value: unknown): string | undefined {
 export function filledCheck(entry: Record<string, unknown>): CheckConfig {
   return {
     name: String(entry.name),
-    command: String(entry.command),
+    ...(entry.kind === "visual" ? {visual: entry as Visual} : {}),
+    command: entry.kind === "visual" ? "Visual check " + entry.url : String(entry.command),
     required: entry.required === undefined ? true : Boolean(entry.required),
     timeoutSeconds: typeof entry.timeoutSeconds === "number" ? entry.timeoutSeconds : DEFAULT_CHECK_TIMEOUT_SECONDS,
     format: (entry.format as CheckFormat | undefined) ?? "none",

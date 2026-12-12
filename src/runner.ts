@@ -1,3 +1,4 @@
+import { runVisual } from "./browser/visual.ts";
 import { dirname } from "node:path";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
@@ -546,6 +547,15 @@ export class Session {
       outputCap: this.toolOutputCap,
       screenshotsDir: () => outputsDir(this.record.sessionId),
       record: (fields) => this.recordBrowserAction(fields),
+      evidenceTarget: (target) => {
+        const { checks, acceptance } = this.settings.settings;
+        const name = target.trim();
+        if (checks.list.some(check => check.name === name)) return {kind: "check", name};
+        const n = Number(name);
+        const text = acceptance[n - 1];
+        if (/^[1-9]\d*$/.test(name) && text) return {kind: "criterion", number: n, text};
+        return "Choose a configured check name or acceptance criterion number.";
+      },
     };
   }
 
@@ -1950,27 +1960,28 @@ export class Session {
   private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<void> {
     const started = Date.now();
     const toolCallId = `check-${++this.checkCount}-${this.record.sessionId}`;
-    const args = { command: check.command, timeout: check.timeoutSeconds };
+    const tool = check.visual ? "browser" : "shell";
+    const args = check.visual ?? { command: check.command, timeout: check.timeoutSeconds };
     let permission: CheckRun["permission"];
     if (signal.aborted) {
       permission = { decision: "denied", by: "interrupt", how: "asked" };
     } else {
-      const proposal = proposePrefix(check.command);
+      const proposal = check.visual ? undefined : proposePrefix(check.command);
       const decision = await this.decideGated(
         {
           level: this.permissionLevel,
           ask: (description) =>
-            this.emit({ type: "permission_asked", toolCallId, name: "shell", arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
-          askPrefix: (proposal, problem) => this.emit({ type: "permission_prefix_asked", toolCallId, name: "shell", proposal, ...(problem ? { problem } : {}) }),
+            this.emit({ type: "permission_asked", toolCallId, name: tool, arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
+          askPrefix: (proposal, problem) => this.emit({ type: "permission_prefix_asked", toolCallId, name: tool, proposal, ...(problem ? { problem } : {}) }),
           readAnswer: this.options.readAnswer,
           rules: this.rules,
           signal,
           readOnly: this.readOnlyTools,
         },
-        "shell",
+        tool,
         args,
       );
-      this.emit({ type: "permission_decided", toolCallId, name: "shell", ...decision });
+      this.emit({ type: "permission_decided", toolCallId, name: tool, ...decision });
       permission = decision;
     }
     const head = this.repo ? headOf(this.cwd) : null;
@@ -1982,7 +1993,7 @@ export class Session {
       fields = { ...base, skipped: permission.by === "interrupt" ? "interrupted" : "denied", durationMs: Date.now() - started };
     } else {
       this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId));
-      const result = await runCheck(check, this.cwd, { shell: this.shell, store: this.outputStore, signal });
+      const result = check.visual ? await runVisual(check, this.cwd, {dir: outputsDir(this.record.sessionId), store: this.outputStore, origins: this.browserOrigins, signal}) : await runCheck(check, this.cwd, { shell: this.shell, store: this.outputStore, signal });
       fields = {
         ...base,
         ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
@@ -1990,6 +2001,7 @@ export class Session {
         ...(result.missing ? { missing: true as const } : {}),
         ...(result.interrupted ? { skipped: "interrupted" as const } : {}),
         durationMs: result.durationMs,
+        ...(result.visual ? {visual: result.visual} : {}),
         outputRef: result.outputRef,
         tail: result.tail,
       };

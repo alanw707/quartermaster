@@ -14,7 +14,7 @@ const PATTERN = /^(https?):\/\/(\*\.)?([a-z0-9.-]+|\[[0-9a-f:]+\])(?::(\*|\d{1,5
 
 function parsePattern(text: string): Pattern | undefined {
   const match = PATTERN.exec(text.trim());
-  if (!match) return undefined;
+  if (!match || (match[4] && match[4] !== "*" && Number(match[4]) > 65535)) return undefined;
   const scheme = match[1]!.toLowerCase();
   return { scheme, host: `${match[2] ?? ""}${match[3]!.toLowerCase()}`, port: match[4] ?? (scheme === "https" ? "443" : "80") };
 }
@@ -37,6 +37,7 @@ export function originAllowed(url: string, patterns: readonly string[]): boolean
   } catch {
     return false;
   }
+  if (parsed.username || parsed.password) return false;
   const scheme = parsed.protocol.replace(/:$/, "");
   if (scheme !== "http" && scheme !== "https") return false;
   const host = parsed.hostname.toLowerCase();

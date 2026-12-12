@@ -116,6 +116,10 @@ export class SessionBrowser {
 
   /** Go to `url` in the session's page. Returns where it ended up, its HTTP status and title. */
   async open(url: string): Promise<{ url: string; status: number | undefined; title: string }> {
+    if (this.options.origins && !originAllowed(url, this.options.origins)) {
+      this.options.onRefused?.(url);
+      throw Error("Origin not approved");
+    }
     const page = await this.page();
     try {
       const response = await page.goto(url, { waitUntil: "load" });
@@ -188,6 +192,7 @@ export class SessionBrowser {
         channel: "msedge",
         headless: this.options.headless ?? true,
         acceptDownloads: false,
+        serviceWorkers: "block",
         viewport: this.options.viewport ?? { width: 1280, height: 800 },
       });
     } catch (error) {
@@ -209,6 +214,19 @@ export class SessionBrowser {
     }
     context.setDefaultNavigationTimeout(this.options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS);
     const page = context.pages()[0] ?? (await context.newPage());
+    // Playwright route handlers see only the first URL of a redirect chain.
+    // Edge's document interception checks each hop before the request leaves.
+    if (origins) {
+      const client = await context.newCDPSession(page);
+      client.on("Fetch.requestPaused", ({requestId, request}) => {
+        const allowed = originAllowed(request.url, origins);
+        if (!allowed) this.options.onRefused?.(request.url);
+        const result = allowed ? client.send("Fetch.continueRequest", {requestId})
+          : client.send("Fetch.failRequest", {requestId, errorReason: "BlockedByClient"});
+        void result.catch(() => {});
+      });
+      await client.send("Fetch.enable", {patterns:[{resourceType:"Document", requestStage:"Request"}]});
+    }
     this.lastStartMs = Math.round(performance.now() - startedMs);
     if (this.closed) {
       // The session ended while Edge was starting.
@@ -299,4 +317,14 @@ async function removeProfile(dir: string): Promise<void> {
   } catch {
     // Left behind: under QM_HOME, named for its session, and never read again.
   }
+}
+
+/** The browser tool is for ordinary UI input. Authentication remains with the developer. */
+export async function fillPlainText(element: import("playwright-core").Locator, text: string, timeout = 10000) {
+  const handle = await element.elementHandle({ timeout });
+  try {
+    const sensitive = await handle.evaluate(node => node.matches('input[type=password], input[type=file], [autocomplete*=password], [autocomplete=one-time-code], [autocomplete^=cc-]'));
+    if (sensitive) throw Error("Credentials, payment fields and file uploads require the developer.");
+    await handle.fill(text, { timeout });
+  } finally { await handle.dispose(); }
 }

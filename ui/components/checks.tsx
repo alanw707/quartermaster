@@ -1,3 +1,4 @@
+import { BrowserEvidence, CheckEvidence } from "./evidence.tsx";
 /**
  * Verification in the app (milestone nine, ticket 05): the footer's Verification line, the
  * "Not verified" mark under a turn's final reply, and the drawer's Checks tab, with each
@@ -101,6 +102,7 @@ export function ChecksPanel({ id }: { id: string }) {
   const busy = open?.busy.value === true;
   return (
     <div class="checks-panel">
+      {view.evidence?.map((action,i)=><BrowserEvidence id={id} key={action.toolCallId ?? i} action={action} />)}
       {view.checks.length === 0 ? (
         <p class="muted">No checks in this session. Name them under "checks" in .quartermaster/config.json, and sessions started after run them.</p>
       ) : (
@@ -136,6 +138,7 @@ function CheckRow({ id, check }: { id: string; check: CheckView }) {
       </div>
       <code class="check-command">{check.command}</code>
       <p class="check-baseline muted">{baseline ? `Baseline: ${resultWords(baseline)}${baseline === latest || sameRun(baseline, latest) ? " (the latest run)" : ""}` : "No baseline"}</p>
+      {latest?.visual && <CheckEvidence id={id} visual={latest.visual} />}
       {latest?.outputRef && <FoldedOutput id={id} run={latest} label="Output" />}
       {baseline?.outputRef && !sameRun(baseline, latest) && <FoldedOutput id={id} run={baseline} label="Baseline output" />}
     </li>

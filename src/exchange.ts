@@ -55,6 +55,7 @@ export type ExchangeItem = { time: string } & (
   | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[] }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
+  | ({ kind: "browser_action"; sessionId: string } & import("./browser/tool.ts").BrowserActionFields)
   | { kind: "warning"; warning?: string; turn?: number; text: string }
   | { kind: "turn_usage"; turn: number; tokens: Tokens; costText: string; context?: TurnUsage["context"] }
   | { kind: "session_end"; reason: string }
@@ -352,6 +353,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         items.push({ time, kind: "checks_reported", text: checksReportedWords(reported), notice: checksNoticeText(reported), verified: reported.verified });
         break;
       }
+      case "browser_action":
+        if (event.screenshot || event.console || event.refused) items.push({...(event as unknown as import("./browser/tool.ts").BrowserActionFields),time,kind:"browser_action",sessionId:String(events[0]?.sessionId ?? "")});
+        break;
       case "check_run":
         if (!isCheckRun(event)) break;
         items.push({

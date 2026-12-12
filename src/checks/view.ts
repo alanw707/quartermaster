@@ -13,6 +13,7 @@ import { outcomeWords, verdict, type CheckOutcome, type Verdict, type VerdictOpt
 
 /** One run of a check, as shown: what the record holds, less the permission, with its words. */
 export type CheckRunView = {
+  visual?: import("../browser/visual.ts").VisualEvidence;
   /** `check typecheck: failed, exit 2 (3.1s)`, as `qm run` prints it. */
   words: string;
   exitCode?: number;
@@ -42,6 +43,7 @@ export type CheckView = {
 export type TurnVerdict = { toolCallIds: string[]; verified: boolean; whyNot: string[] };
 
 export type VerdictView = {
+  evidence?: import("../browser/tool.ts").BrowserActionFields[];
   verified: boolean;
   whyNot: string[];
   checks: CheckView[];
@@ -53,6 +55,7 @@ export type VerdictView = {
 
 function runView(run: CheckRunEvent): CheckRunView {
   return {
+    ...(run.visual ? {visual: run.visual} : {}),
     words: checkRunWords(run),
     ...(typeof run.exitCode === "number" ? { exitCode: run.exitCode } : {}),
     ...(run.timedOut ? { timedOut: true as const } : {}),
@@ -103,6 +106,7 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
       ...(check.latest ? { latest: runView(check.latest) } : {}),
       ...(check.baseline ? { baseline: runView(check.baseline) } : {}),
     })),
+    ...browserEvidence(events),
     changed: turns.length > 0,
     turns: turns.map((turn, n) => {
       const next = turns[n + 1];
@@ -127,4 +131,9 @@ export function verdictLines(view: Pick<VerdictView, "checks">): string[] {
     parts.push(check.baseline ? `baseline ${resultWords(check.baseline)}` : "no baseline");
     return `  ${parts.join(" · ")}`;
   });
+}
+
+function browserEvidence(events: readonly SessionEvent[]) {
+  const evidence = events.filter(e => e.type === "browser_action" && (e.screenshot || e.console || e.refused)) as unknown as import("../browser/tool.ts").BrowserActionFields[];
+  return evidence.length ? { evidence } : {};
 }

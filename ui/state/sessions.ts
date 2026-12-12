@@ -476,6 +476,7 @@ export class LiveSession {
         this.progress.value = { turn: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: this.progress.value?.context, streamed: 0 };
         return;
       case "turn_ended":
+        this.stopping.value = false;
         this.busy.value = false;
         this.loadVerdict();
         if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
@@ -529,6 +530,10 @@ export class LiveSession {
         // Milestone nine: the checks run between turns; the session is busy meanwhile, as in a turn.
         this.busy.value = true;
         return this.line("meta checks", cliLine(event));
+      case "browser_action":
+        this.loadVerdict();
+        if (event.screenshot || event.console || event.refused) return this.add({kind:"exchange", item:{...event,kind:"browser_action",sessionId:this.id}});
+        return;
       case "check_run": {
         this.loadVerdict();
         const { type: _type, cli: _cli, ...run } = event;
@@ -547,6 +552,7 @@ export class LiveSession {
         });
       }
       case "checks_ended":
+        this.stopping.value = false;
         this.busy.value = false;
         this.loadVerdict(0);
         return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
@@ -840,10 +846,14 @@ export class LiveSession {
     }
   }
 
+  readonly stopping = signal(false);
   async interrupt(): Promise<void> {
+    if (this.stopping.peek()) return;
+    this.stopping.value = true;
     try {
       await post(`${this.base}/interrupt`, {});
     } catch (error) {
+      this.stopping.value = false;
       this.say(error);
     }
   }

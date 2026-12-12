@@ -1,3 +1,4 @@
+import { go } from "../state/route.ts";
 /** The sessions list: every recorded session, newest first, with the totals by provider and unit. */
 import { api } from "../api.ts";
 import { localTime } from "../format.ts";
@@ -10,10 +11,12 @@ export function SessionsView() {
   if (!list) return null;
   if (list.sessions.length === 0)
     return (
-      <>
-        <h2>Sessions</h2>
-        <p>{`No sessions yet in ${list.dir}.`}</p>
-      </>
+      <section class="session-welcome">
+        <h2>Start a session</h2>
+        <p>Choose a project folder and a model, then describe what you want to change.</p>
+        <button type="button" onClick={() => go({view:"new"})}>Choose a project</button>
+        <details><summary>Where sessions are stored</summary><code>{list.dir}</code></details>
+      </section>
     );
   const statusOf = new Map<string, string>(list.sessions.map((s: any) => [s.id, s.status]));
   // The provider and unit every cost shares, said once in the heading.

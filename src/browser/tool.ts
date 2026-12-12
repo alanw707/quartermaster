@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
 import { originAllowed, originOf } from "./origins.ts";
-import type { ConsoleEntry, SessionBrowser } from "./session-browser.ts";
+import { fillPlainText, type ConsoleEntry, type SessionBrowser } from "./session-browser.ts";
 
 /**
  * `browser` (milestone fourteen, ticket 02; ADR-0028): the model's view of the app it builds, in the
@@ -146,7 +146,7 @@ export function browserTool(host: () => BrowserHost): UndescribedTool<typeof BRO
         if (action === "click" || action === "type") {
           const element = page.locator(args.selector!).first();
           if (action === "click") await element.click({ timeout: ACTION_TIMEOUT_MS });
-          else await element.fill(args.text!, { timeout: ACTION_TIMEOUT_MS });
+          else await fillPlainText(element, args.text!, ACTION_TIMEOUT_MS);
           // What the click started: a navigation, or a script's change, given a moment.
           await page.waitForLoadState("load", { timeout: ACTION_TIMEOUT_MS }).catch(() => {});
           fields.url = page.url();

@@ -266,8 +266,9 @@ export function Composer({ session }: { session: LiveSession }) {
           <span class="buttons">
             {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
             {busy && (
-              <button type="button" onClick={() => void session.interrupt()}>
-                Interrupt
+              <button class="stop-turn" type="button" aria-label={session.stopping.value ? "Interrupting" : "Interrupt"} title="Stop response (Esc)" disabled={session.stopping.value} onClick={() => void session.interrupt()}>
+                <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="2" width="12" height="12" rx="2" fill="currentColor" /></svg>
+                {session.stopping.value && "Stopping…"}
               </button>
             )}
             {busy && (

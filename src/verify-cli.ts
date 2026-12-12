@@ -1,3 +1,4 @@
+import { runVisual } from "./browser/visual.ts";
 import { parseArgs } from "node:util";
 import { printEvent } from "./cli-output.ts";
 import { checkRunWords, fileStateOf, type CheckRun } from "./checks/events.ts";
@@ -111,26 +112,27 @@ async function runAll(path: string, id: string, cwd: string, start: SessionEvent
   for (const check of checks) {
     const started = Date.now();
     const toolCallId = `check-verify-${++n}-${id}`;
-    const args = { command: check.command, timeout: check.timeoutSeconds };
+    const tool = check.visual ? "browser" : "shell";
+    const args = check.visual ?? { command: check.command, timeout: check.timeoutSeconds };
     let permission: CheckRun["permission"];
     if (io.signal?.aborted) {
       permission = { decision: "denied", by: "interrupt", how: "asked" };
     } else {
-      const proposal = proposePrefix(check.command);
+      const proposal = check.visual ? undefined : proposePrefix(check.command);
       const decision = await decide(
         {
           level,
           ask: (description) =>
-            print({ type: "permission_asked", toolCallId, name: "shell", arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
-          askPrefix: (proposal, problem) => print({ type: "permission_prefix_asked", toolCallId, name: "shell", proposal, ...(problem ? { problem } : {}) }),
+            print({ type: "permission_asked", toolCallId, name: tool, arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
+          askPrefix: (proposal, problem) => print({ type: "permission_prefix_asked", toolCallId, name: tool, proposal, ...(problem ? { problem } : {}) }),
           readAnswer: io.readAnswer,
           rules,
           ...(io.signal ? { signal: io.signal } : {}),
         },
-        "shell",
+        tool,
         args,
       );
-      print({ type: "permission_decided", toolCallId, name: "shell", ...decision });
+      print({ type: "permission_decided", toolCallId, name: tool, ...decision });
       permission = decision;
     }
     const head = headOf(cwd);
@@ -139,7 +141,7 @@ async function runAll(path: string, id: string, cwd: string, start: SessionEvent
     if (permission.decision === "denied") {
       fields = { ...base, skipped: permission.by === "interrupt" ? "interrupted" : "denied", durationMs: Date.now() - started };
     } else {
-      const result = await runCheck(check, cwd, { shell, store, ...(io.signal ? { signal: io.signal } : {}) });
+      const result = check.visual ? await runVisual(check, cwd, {dir: store.dir, store, origins: (start.settings as {browser?: {origins?: string[]}})?.browser?.origins ?? null, ...(io.signal ? {signal: io.signal} : {})}) : await runCheck(check, cwd, { shell, store, ...(io.signal ? { signal: io.signal } : {}) });
       fields = {
         ...base,
         ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
@@ -147,6 +149,7 @@ async function runAll(path: string, id: string, cwd: string, start: SessionEvent
         ...(result.missing ? { missing: true as const } : {}),
         ...(result.interrupted ? { skipped: "interrupted" as const } : {}),
         durationMs: result.durationMs,
+        ...(result.visual ? {visual: result.visual} : {}),
         outputRef: result.outputRef,
         tail: result.tail,
       };

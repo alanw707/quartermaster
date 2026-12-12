@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { FileOutputStore, outputsDir } from "../context/output-store.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
 import type { LiveSessions } from "./live-sessions.ts";
@@ -23,6 +25,17 @@ export function addCheckRoutes(router: Router, live: LiveSessions): void {
     const running = live.get(record.session.id);
     const view = running ? verdictView(record.events, {}, running.verdict()) : verdictView(record.events);
     return json(view satisfies VerdictView);
+  });
+
+  router.get("/api/sessions/:id/screenshot/:ref", async ({ params }) => {
+    const ref = params.ref!;
+    if (!/^[0-9a-f]{64}$/.test(ref)) throw new ApiError(404, "No such image");
+    const {session} = await openRecord(params.id!, live);
+    const file = Bun.file(join(outputsDir(session.id), ref + ".png"));
+    if (!(await file.exists())) throw new ApiError(404, "Screenshot unavailable");
+    const bytes = await file.bytes();
+    if (createHash("sha256").update(bytes).digest("hex") !== ref) throw new ApiError(409, "Screenshot content changed");
+    return json({png: Buffer.from(bytes).toString("base64")});
   });
 
   router.get("/api/sessions/:id/check-output/:ref", async ({ params }) => {

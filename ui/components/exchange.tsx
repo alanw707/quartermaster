@@ -1,3 +1,4 @@
+import { BrowserEvidence } from "./evidence.tsx";
 /** One item of a session's exchange, as the record holds it. */
 import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
@@ -177,6 +178,8 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       // ADR-0018: the model, thinking level or context window changed from the next request on.
       // Milestone twelve: a fallback after a rate limit or overload is marked, still a quiet line.
       return <div class={`item meta model-changed${item.reason?.kind === "fallback" ? " fallback" : ""}`}>{item.text}</div>;
+    case "browser_action":
+      return <BrowserEvidence id={item.sessionId} action={item} />;
     case "check_run":
       // Milestone nine: a check's result, its output's end folded under it.
       return (

@@ -31,6 +31,7 @@ const TAIL_CHARS = 2_000;
 
 /** What a check did: its exit code, or that it timed out, was stopped, or could not be found. */
 export type CheckResult = {
+  visual?: import("../browser/visual.ts").VisualEvidence;
   exitCode?: number;
   timedOut?: true;
   interrupted?: true;

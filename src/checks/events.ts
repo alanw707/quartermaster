@@ -9,6 +9,7 @@ import type { TestResult } from "./parsers.ts";
  * (ADR-0013) passes as before.
  */
 export type CheckRun = {
+  visual?: import("../browser/visual.ts").VisualEvidence;
   name: string;
   command: string;
   /** The command's exit code; absent when it did not run, timed out or was stopped. */
