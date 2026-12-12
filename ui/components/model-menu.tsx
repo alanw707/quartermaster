@@ -93,7 +93,7 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         aria-expanded={open}
         aria-controls="model-menu"
         disabled={busy}
-        title={busy ? "The model can be switched when the turn ends" : "Switch the model from the next message"}
+        title={`${modelName(choice.provider, choice.model)}. ${busy ? "The model can be switched when the turn ends" : "Switch the model from the next message"}`}
         onClick={() => {
           if (!open) void loadCatalogue();
           setOpen(!open);
@@ -106,7 +106,8 @@ export function ModelMenu({ session }: { session: LiveSession }) {
           }
         }}
       >
-        {modelName(choice.provider, choice.model)} <span class="caret" aria-hidden="true">⌄</span>
+        {/* The id, as the head and the tab name it: the listed name came only once the menu had loaded, so the label changed under the developer (critique live#11). */}
+        {choice.model} <span class="caret" aria-hidden="true">⌄</span>
       </button>
       {open && (
         <div id="model-menu" ref={menu} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
@@ -120,12 +121,14 @@ export function ModelMenu({ session }: { session: LiveSession }) {
 type RowProps = { choice: ModelChoice; pick: (change: ModelSwitch) => void };
 
 /** One radio item of the menu. */
-function Item({ checked, label, detail, onPick }: { checked: boolean; label: string; detail?: string; onPick: () => void }) {
+function Item({ checked, label, id, detail, onPick }: { checked: boolean; label: string; id: string; detail?: string; onPick: () => void }) {
   return (
     <div
       role="menuitemradio"
       aria-checked={checked}
       data-current={checked ? "true" : undefined}
+      data-model={id}
+      title={id}
       tabIndex={-1}
       class="model-item"
       onClick={onPick}
@@ -165,6 +168,7 @@ function Models({ choice, pick }: RowProps) {
               <Item
                 checked={current}
                 label={model.name}
+                id={model.id}
                 detail={top ? shortTokens(top.tokens) : undefined}
                 // Thinking and context are the server's to fit to the new model: the level as near as it allows, its default window.
                 onPick={() => (current ? undefined : pick({ provider: group.provider, model: model.id }))}

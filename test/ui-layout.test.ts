@@ -388,12 +388,14 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   const menu = page.getByRole("menu", { name: "Model" });
   const focused = () => page.evaluate("document.activeElement?.querySelector('.label')?.textContent ?? document.activeElement?.className");
   const names = async () => menu.getByRole("group", { name: "Anthropic" }).locator(".label").allTextContents();
+  const ids = async () => menu.getByRole("group", { name: "Anthropic" }).getByRole("menuitemradio").evaluateAll((items) => items.map((item) => (item as any).dataset.model as string));
 
   // The arrow keys open it from the button, with the session's own model in focus.
   await button.focus();
   await page.keyboard.press("ArrowDown");
   const current = await menu.getByRole("group", { name: "Anthropic" }).getByRole("menuitemradio", { checked: true }).locator(".label").textContent();
   const models = await names();
+  const modelIds = await ids();
   // The focus moves to it once the models are listed.
   await page.waitForFunction("document.activeElement?.closest('.model-group') !== null");
   expect(await focused()).toBe(current);
@@ -417,7 +419,7 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   expect(await focused()).toBe("model-button");
   expect(box.records()[0]!.some((event) => event.type === "model_changed")).toBe(false);
 
-  // Enter picks the model in focus: the session switches, and the button says so.
+  // Enter picks the model in focus: the session switches, and the button says so, by its id as the head and the tab do.
   await page.keyboard.press("ArrowUp");
   await menu.waitFor();
   await page.keyboard.press("Home");
@@ -426,7 +428,7 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   const target = 0;
   await page.keyboard.press("Enter");
   await menu.waitFor({ state: "detached" });
-  await button.filter({ hasText: models[target]! }).waitFor();
+  await button.filter({ hasText: modelIds[target]! }).waitFor();
   expect(box.records()[0]!.filter((event) => event.type === "model_changed")).toHaveLength(1);
   expect(await focused()).toBe("model-button");
 
@@ -436,7 +438,7 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Space");
   await menu.waitFor({ state: "detached" });
-  await button.filter({ hasText: models[1]! }).waitFor();
+  await button.filter({ hasText: modelIds[1]! }).waitFor();
   expect(box.records()[0]!.filter((event) => event.type === "model_changed")).toHaveLength(2);
   await page.keyboard.press("ArrowDown");
   await menu.waitFor();
