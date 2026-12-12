@@ -23,6 +23,27 @@ Only GPT-6 Luna used the rename operation, once. Availability coincided with 12 
 
 **Restore trial.** Session `20261212-181657-5c75b0` encountered a new developer commit and changed one file by edit and one via shell. Checks passed. The shell file came back with different line endings during Restore. After the fix, an isolated desktop replay with the local provider restored exact bytes and retained the developer commit. The live subscription run was not repeated. Mixed line endings and custom Git filters warrant caution. Interrupted shell differences require manual review.
 
+## Worker review · 33546cd
+
+**Why the review changed.** A reproduced stale preview returned success after the file in the worker changed. A failed startup could leave a job missing from the list. The Workers tab now counts each path once, identifies jobs that could not start, shows conflicts and distinguishes the chief's verification from each worker's checks. Discard focuses No and Escape cancels the prompt. The desktop test exercised a real edit between preview and confirmation and confirmed the refreshed content. Separate layout checks covered 410, 768 and 1,400 pixel widths.
+
+**What confirmation covers.** The core compares the sorted Git paths and the SHA-256 of both versions of each changed file when accepting or discarding. Confirming twice produces a single accept and check. Discard invalidates outstanding previews. API clients need the worker's `revision` from the combined view alongside `workerId` for discard. Review covers working files relative to the starting commit and non-ignored new files. It does not capture separate index-only changes or ignored files. Discard removes the whole worktree, including ignored files. Avoid editing a worktree during confirmation. The filesystem is not locked against external writers.
+
+**Reading a diff.** In a temporary Git repository with eight modified and sixteen new text files, the previous implementation took 1,404, 1,382, 1,375, 1,585 and 1,394 ms to collect the files. The revised implementation took 238, 272, 276, 296 and 280 ms. Each series excludes one warmup. The median fell from **1,394 to 276 ms**. The new code skips base lookups for new files and reads up to four tracked originals together. Every read checked both sides of the change. `bun scripts/bench-worker-files.ts` repeated the check at 267 ms median. These times exclude rendering and model work.
+
+**One session or two workers.** `bun scripts/bench-workers.ts 4` replayed the worker review summary and its tests on the packaged CLI. A local provider wrote identical source and test bytes in small temporary Git projects, alternating which mode ran first. There was no inference or remote latency. Each delegated run put the implementation and tests on separate branches, checked both, reviewed each patch, ran the chief's checks after each acceptance and then removed both branches. All eight final states passed the same tests and record replay. Timing starts with the task message after the core and session start. The cleanup column measures the two discard calls. CPU and peak working set cover the core process lifetime, excluding Git, test subprocesses and the desktop.
+
+| Median of four runs | Requests | Request bytes | Checks after baseline | Report | Time to verification | Cleanup | Core CPU | Peak memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single session | 3 | 27,444 | 1 | 1.26 s | 1.365 s | 0.00 s | 0.69 s | 96.9 MiB |
+| Chief and two workers | 6 | 49,987 | 4 | 3.17 s | 5.210 s | 0.70 s | 1.59 s | 99.4 MiB |
+
+For this small, coupled change, keep one session. Splitting the test from its implementation adds checks and the worktrees cannot verify independently. Use delegation where the jobs can be checked on their own. This comparison measures local overhead. The two-model feature trial on Quartermaster's own repository with a matched solo run is still open.
+
+**Release checks.** The extracted CLI passed 80 tests in 15 files with 627 assertions. A test initially assumed concurrent workers start in job order. It now checks worker identity and depth in the documented order by recorded start time, with job number breaking ties. A separate regression covers job 2 starting first. The native app passed four launches, graphics setting changes and restart, draft retention and byte-exact restore with a separate developer commit. Both executables matched the release files by SHA-256. The unsigned installer was built and hashed only. The full suite was not repeated on this build.
+
+**Responsiveness.** Five isolated Edge runs against the extracted CLI passed all 25 checks. The 2,000-entry session opened in 473, 539, 515, 500 and 492 ms. Every run's slowest scroll frame was 7 ms. Worst keypress to paint took 13, 14, 13, 13 and 14 ms while streaming. Each run preserved the final Markdown and draft. The native graphics comparison below used the earlier build.
+
 ## Desktop rendering and Settings · 43cd611
 
 **Decision.** Use Smooth streaming by default for this Windows build. The main window requests the GPU renderer without Skia Graphite. System default is available under Settings → General → desktop.graphics, or for one launch with `quartermaster.exe --system-graphics`. The choice is user-only. The window honours existing WebView2 graphics switches and restores its original environment before launching the sidecar.

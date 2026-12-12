@@ -6,4 +6,4 @@
 
 **Covers stories:** all
 
-**Status** — Partial. Two real Luna workers completed a translation fixture. The combined check passed. A live change to Quartermaster itself remains open.
+**Status** — Partial. Two real Luna workers completed a translation fixture. The combined check passed. Four local pairs replayed the same worker review helper and test file with a scripted provider. The single session used half as many requests. A live change to Quartermaster itself and a matched single-session trial remain open. See the [evaluation](../../evaluation.md) for timings and the review fixes.
