@@ -289,3 +289,28 @@ test("accept respects the chief checkout's line endings, and still rejects an ov
     expect(planAccept(files, work).files[0]!.result).toBe("conflict");
   }
 });
+
+test("a job that never got a session still appears with its failure reason", async () => {
+  const workers = [{ job: 1, provider: "test", model: "small", ok: false, problem: "Could not start" }];
+  const event: SessionEvent = { seq: 1, time: new Date().toISOString(), type: "tool_result", message: { toolName: "delegate", toolCallId: "call_failed", details: { workers } } };
+  expect(await combinedView([event], "call_failed")).toMatchObject({
+    pending: false, workers: [], unstarted: [{ job: 1, problem: "Could not start" }],
+  });
+});
+
+test("worker files keep the right base for staged additions, recreated deletions and loose files", async () => {
+  const head = git("rev-parse", "HEAD");
+  const original = readFileSync(join(work, "app.txt"), "utf8");
+  git("rm", "app.txt");
+  writeFileSync(join(work, "app.txt"), "recreated");
+  writeFileSync(join(work, "empty file.txt"), "");
+  git("add", "empty file.txt");
+  for (let n = 0; n < 6; n++) writeFileSync(join(work, n + ".txt"), String(n));
+  const text = (value: Uint8Array | null) => value && Buffer.from(value).toString();
+  const changes = (await workerFiles(work, head)).map((f) => [f.path, text(f.base), text(f.theirs)]);
+  expect(changes).toEqual([
+    ...Array.from({ length: 6 }, (_, i) => [i + ".txt", null, String(i)]),
+    ["app.txt", original, "recreated"],
+    ["empty file.txt", null, ""],
+  ]);
+});

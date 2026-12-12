@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { sha256 } from "../checkpoints/store.ts";
 import { sessionStore } from "../checkpoints/session-store.ts";
 import type { RestoredFile } from "../checkpoints/restore.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
@@ -39,7 +40,7 @@ import { openRecord } from "./sessions-api.ts";
  *                                                           `worker_accepted` in the chief's record, then starts the chief's
  *                                                           checks (a chief running here with checks) → `AcceptDone`.
  *                                                           409 while the chief's turn runs.
- *   POST /api/sessions/:id/combined/:callId/discard         { workerId } → removes the worker's worktree and its branch, its
+ *   POST /api/sessions/:id/combined/:callId/discard         { workerId, revision } → removes the worker's worktree and its branch, its
  *                                                           changes with them (the app asks first), and records `worker_discarded`.
  *
  * A plan is kept in memory for half an hour, and used once.
@@ -57,6 +58,8 @@ export type CombinedWorker = {
   state: "reported" | "stopped" | "cancelled" | "failed";
   worktree?: { path: string; branch: string; startHead: string; exists: boolean };
   files: CombinedFile[];
+  /** Identifies the reviewed Git changes, including binary files. */
+  revision?: string;
   /** Why its files could not be read, when they could not. */
   note?: string;
   verdict?: VerdictView;
@@ -66,7 +69,8 @@ export type CombinedWorker = {
   discarded?: boolean;
 };
 
-export type CombinedView = { toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
+type Unstarted = { job: number; problem: string; worktree?: string };
+export type CombinedView = { unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
 
 export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
 
@@ -78,6 +82,7 @@ type DetailsWorker = {
   provider: string;
   model: string;
   ok: boolean;
+  problem?: string;
   access?: "read" | "write";
   worktree?: { path: string; branch: string; startHead: string };
   stopped?: string;
@@ -87,7 +92,7 @@ type DetailsWorker = {
 const PLAN_LIFETIME_MS = 30 * 60 * 1000;
 const MAX_PLANS = 50;
 
-type HeldPlan = { sessionId: string; toolCallId: string; workerId: string; job: number; plan: AcceptPlan; made: number };
+type HeldPlan = { sessionId: string; toolCallId: string; workerId: string; job: number; plan: AcceptPlan; revision: string; made: number };
 
 /** The workers a `delegate` call's result names (`details.workers`); undefined while the call has no result. */
 export function delegateWorkers(events: readonly SessionEvent[], toolCallId: string): DetailsWorker[] | undefined {
@@ -117,8 +122,12 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
   if (!listed) return { toolCallId, pending: true, workers: [], conflicts: [] };
   const filesOf = new Map<string, WorkerFile[]>();
   const workers: CombinedWorker[] = [];
+  const unstarted: Unstarted[] = [];
   for (const w of listed) {
-    if (!w.sessionId) continue;
+    if (!w.sessionId) {
+      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path });
+      continue;
+    }
     const id = w.sessionId;
     let workerEvents: SessionEvent[] = [];
     let cost = "";
@@ -131,7 +140,7 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     }
     const accepts = events.filter((event) => event.type === "worker_accepted" && event.workerId === id);
     const discarded = events.some((event) => event.type === "worker_discarded" && event.workerId === id);
-    const exists = w.worktree ? existsSync(w.worktree.path) : false;
+    const exists = w.worktree && !discarded ? existsSync(w.worktree.path) : false;
     const worker: CombinedWorker = {
       workerId: id,
       job: w.job,
@@ -149,6 +158,7 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     if (w.worktree && exists) {
       try {
         const files = await workerFiles(w.worktree.path, w.worktree.startHead);
+        worker.revision = revisionOf(files);
         filesOf.set(id, files);
         worker.files = files.map((file) => {
           const c = compared(file);
@@ -171,13 +181,29 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       for (const file of worker.files) if (key(file.path) === key(conflict.path)) file.conflict = true;
     }
   }
-  return { toolCallId, pending: false, workers, conflicts };
+  return { toolCallId, pending: false, workers, conflicts, ...(unstarted.length ? { unstarted } : {}) };
 }
 
 function cwdOf(events: readonly SessionEvent[]): string {
   const start = events.find((event) => event.type === "session_start");
   if (!start) throw new ApiError(422, "the record has no session_start");
   return String(start.cwd);
+}
+
+// workerFiles returns sorted paths. Hash raw bytes so an empty file and a deletion differ.
+function revisionOf(files: WorkerFile[]): string {
+  return sha256(JSON.stringify(files.map(({ path, base, theirs }) => [path, base && sha256(base), theirs && sha256(theirs)])));
+}
+
+type WritingWorker = DetailsWorker & { sessionId: string; worktree: NonNullable<DetailsWorker["worktree"]> };
+
+async function changesOf(worker: WritingWorker): Promise<WorkerFile[]> {
+  try {
+    return await workerFiles(worker.worktree.path, worker.worktree.startHead);
+  } catch (error) {
+    if (error instanceof GitFailed) throw new ApiError(409, error.message);
+    throw error;
+  }
 }
 
 function forgetOld(plans: Map<string, HeldPlan>): void {
@@ -189,6 +215,21 @@ function forgetOld(plans: Map<string, HeldPlan>): void {
 export function addCombinedRoutes(router: Router, live: LiveSessions): void {
   const plans = new Map<string, HeldPlan>();
 
+  // Exclude concurrent confirmations across tabs, including discard during an accept.
+  const changing = new Set<string>();
+  async function withReviewedChanges(id: string, worker: WritingWorker, revision: unknown, act: () => Promise<Response>) {
+    if (changing.has(id)) throw new ApiError(409, "Another worker review is in progress. Refresh the Workers tab.");
+    if (typeof revision !== "string") throw new ApiError(409, "Review the worker’s changes before continuing.");
+    changing.add(id);
+    try {
+      if (revisionOf(await changesOf(worker)) !== revision) throw new ApiError(409, "The worker’s files changed. Review the latest changes and try again.");
+      if (live.workerRunning(worker.sessionId) || live.get(id)?.busy) throw new ApiError(409, "A turn is running. Try again when it ends.");
+      return await act();
+    } finally {
+      changing.delete(id);
+    }
+  }
+
   /** The chief's record, the call's workers, and the one asked for; 404s for a call or worker it does not have. */
   const workerOf = async (id: string, callId: string, workerId: unknown) => {
     const record = await openRecord(id, live);
@@ -198,8 +239,11 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     const worker = listed.find((w) => w.sessionId === workerId);
     if (!worker) throw new ApiError(404, `no worker "${workerId}" in delegate call ${callId}`);
     if (!worker.worktree) throw new ApiError(409, `worker ${workerId} was a read-only job: it has no changes to accept or discard`);
+    if (record.events.some((event) => event.type === "worker_discarded" && event.workerId === workerId)) {
+      throw new ApiError(409, "This worker has already been discarded.");
+    }
     if (!existsSync(worker.worktree.path)) throw new ApiError(409, `the worktree of worker ${workerId} is gone (${worker.worktree.path})`);
-    return { record, worker: worker as DetailsWorker & { sessionId: string; worktree: NonNullable<DetailsWorker["worktree"]> } };
+    return { record, worker: worker as WritingWorker };
   };
 
   /** Record events in the chief's record: through its live session between turns, else as an idle record's. */
@@ -236,18 +280,12 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     const body = (await request.json().catch(() => ({}))) as { workerId?: unknown };
     const { record, worker } = await workerOf(params.id!, params.callId!, body.workerId);
     if (live.workerRunning(worker.sessionId)) throw new ApiError(409, `worker ${worker.sessionId} is still running`);
-    let files: WorkerFile[];
-    try {
-      files = await workerFiles(worker.worktree.path, worker.worktree.startHead);
-    } catch (error) {
-      if (error instanceof GitFailed) throw new ApiError(409, error.message);
-      throw error;
-    }
+    const files = await changesOf(worker);
     if (files.length === 0) throw new ApiError(404, `worker ${worker.sessionId} changed nothing, so there is nothing to accept`);
     const plan = planAccept(files, cwdOf(record.events));
     forgetOld(plans);
     const planToken = randomBytes(16).toString("hex");
-    plans.set(planToken, { sessionId: record.session.id, toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, plan, made: Date.now() });
+    plans.set(planToken, { sessionId: record.session.id, toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, plan, revision: revisionOf(files), made: Date.now() });
     return json({ planToken, workerId: worker.sessionId, job: worker.job, files: plan.files } satisfies AcceptPlanView);
   });
 
@@ -259,52 +297,57 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     if (!held || held.sessionId !== record.session.id || held.toolCallId !== params.callId || Date.now() - held.made > PLAN_LIFETIME_MS) {
       throw new ApiError(409, "This preview is out of date. Preview the accept again.");
     }
-    const cwd = cwdOf(record.events);
-    const running = live.get(record.session.id);
-    const done: AcceptDone = await acceptWorker(
-      held.plan,
-      { workerId: held.workerId, job: held.job, toolCallId: held.toolCallId },
-      {
-        cwd,
-        store: sessionStore(record.events, cwd),
-        record: (make) => recordInChief(record.session.id, make),
-        // The chief's checks run on the combined state, as Verify runs them: told on its stream, recorded in its record.
-        ...(running?.hasChecks
-          ? {
-              runChecks: () => {
-                try {
-                  running.verify();
-                  return "started" as const;
-                } catch (error) {
-                  // A turn began, or the session ended, since the accept was recorded: the checks wait for Verify.
-                  if (error instanceof TurnRunning || error instanceof SessionEnded) return "not run" as const;
-                  throw error;
-                }
-              },
-            }
-          : {}),
-      },
-    );
     plans.delete(token);
-    return json({ workerId: held.workerId, ...done });
+    const { worker } = await workerOf(record.session.id, held.toolCallId, held.workerId);
+    return withReviewedChanges(record.session.id, worker, held.revision, async () => {
+      const cwd = cwdOf(record.events);
+      const running = live.get(record.session.id);
+      const done: AcceptDone = await acceptWorker(
+        held.plan,
+        { workerId: held.workerId, job: held.job, toolCallId: held.toolCallId },
+        {
+          cwd,
+          store: sessionStore(record.events, cwd),
+          record: (make) => recordInChief(record.session.id, make),
+          // The chief's checks run on the combined state, as Verify runs them: told on its stream, recorded in its record.
+          ...(running?.hasChecks
+            ? {
+                runChecks: () => {
+                  try {
+                    running.verify();
+                    return "started" as const;
+                  } catch (error) {
+                    // A turn began, or the session ended, since the accept was recorded: the checks wait for Verify.
+                    if (error instanceof TurnRunning || error instanceof SessionEnded) return "not run" as const;
+                    throw error;
+                  }
+                },
+              }
+            : {}),
+        },
+      );
+      return json({ workerId: held.workerId, ...done });
+    });
   });
 
   router.post("/api/sessions/:id/combined/:callId/discard", async ({ params, request }) => {
-    const body = (await request.json().catch(() => ({}))) as { workerId?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { workerId?: unknown; revision?: unknown };
     const { record, worker } = await workerOf(params.id!, params.callId!, body.workerId);
     if (live.workerRunning(worker.sessionId)) throw new ApiError(409, `worker ${worker.sessionId} is still running; cancel it first`);
-    const user = live.list().find((session) => isInside(session.cwd, worker.worktree.path));
-    if (user) throw new ApiError(409, `session ${user.id} is working in ${worker.worktree.path}`);
-    if (live.get(record.session.id)?.busy) throw new ApiError(409, "A turn is running in the chief. Try again when it ends.");
-    let branchRemoved: boolean;
-    try {
-      ({ branchRemoved } = await removeWorktree(worker.worktree.path, worker.worktree.branch, { force: true }));
-    } catch (error) {
-      if (error instanceof GitFailed) throw new ApiError(409, error.message);
-      throw error;
-    }
-    const fields = { toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, worktree: worker.worktree.path, branch: worker.worktree.branch, branchRemoved };
-    await recordInChief(record.session.id, () => [{ type: "worker_discarded", fields }]);
-    return json({ workerId: worker.sessionId, removed: worker.worktree.path, branchRemoved });
+    return withReviewedChanges(record.session.id, worker, body.revision, async () => {
+      const user = live.list().find((session) => isInside(session.cwd, worker.worktree.path));
+      if (user) throw new ApiError(409, `session ${user.id} is working in ${worker.worktree.path}`);
+      let branchRemoved: boolean;
+      try {
+        ({ branchRemoved } = await removeWorktree(worker.worktree.path, worker.worktree.branch, { force: true }));
+      } catch (error) {
+        if (error instanceof GitFailed) throw new ApiError(409, error.message);
+        throw error;
+      }
+      for (const [token, held] of plans) if (held.workerId === worker.sessionId) plans.delete(token);
+      const fields = { toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, worktree: worker.worktree.path, branch: worker.worktree.branch, branchRemoved };
+      await recordInChief(record.session.id, () => [{ type: "worker_discarded", fields }]);
+      return json({ workerId: worker.sessionId, removed: worker.worktree.path, branchRemoved });
+    });
   });
 }

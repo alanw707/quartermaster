@@ -68,17 +68,6 @@ export function workerRows(chief: string, toolCallId: string, live: readonly Wor
   return [...rows.values()].sort((a, b) => a.job - b.job);
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-/** What an accept did, in a line: "Accepted: 2 files applied, 1 left in conflict". */
-export function acceptedWords(counts: { applied: number; conflict: number; skipped: number; changed: number }): string {
-  const parts = [`${plural(counts.applied, "file")} applied`];
-  if (counts.conflict > 0) parts.push(`${counts.conflict} left in conflict`);
-  if (counts.skipped > 0) parts.push(`${counts.skipped} skipped`);
-  if (counts.changed > 0) parts.push(`${counts.changed} changed meanwhile and left as ${counts.changed === 1 ? "it is" : "they are"}`);
-  return `Accepted: ${parts.join(", ")}`;
-}
-
 /** An accept's outcome counted, as `acceptedWords` takes it. */
 export function countFiles(files: readonly RestoredFile[]): { applied: number; conflict: number; skipped: number; changed: number } {
   const count = (result: RestoredFile["result"]) => files.filter((file) => file.result === result).length;

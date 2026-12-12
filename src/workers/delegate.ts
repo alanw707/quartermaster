@@ -151,6 +151,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
             provider,
             model,
             ok: !problem,
+            ...(problem ? { problem } : {}),
             ...(access ? { access } : {}),
             ...(worktree ? { worktree } : {}),
             ...(stopped ? { stopped } : {}),

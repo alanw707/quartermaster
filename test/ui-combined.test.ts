@@ -107,6 +107,13 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   const jobs = drawer.locator(".combined-worker");
   await jobs.nth(1).waitFor();
   expect(await jobs.locator("h3").allTextContents()).toEqual(["Job 1", "Job 2"]);
+  expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 reported · 3 files · 1 in conflict");
+  for (const width of [410, 768, 1400]) {
+    await page.setViewportSize({ width, height: 900 });
+    await jobs.first().waitFor();
+    expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    if (process.env.QM_REVIEW_SHOT) await drawer.screenshot({ path: join(process.env.QM_REVIEW_SHOT, "review-" + width + ".png") });
+  }
   // The conflict: app.txt, both changed line 1; marked on both workers' files.
   await drawer.locator(".combined-conflicts li", { hasText: "app.txt" }).waitFor();
   expect(await drawer.locator(".combined-conflicts li").textContent()).toContain("Job 1 and Job 2 both changed the same lines");
@@ -119,9 +126,20 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect((await one.locator(".cost").textContent())!.length).toBeGreaterThan(0);
 
   // Accept job 1: previewed, nothing written yet; confirmed, both files are in, the chief's checks run and verify.
+  const firstFile = join((await one.locator(".combined-where code").textContent())!, "a.txt");
   await one.getByRole("button", { name: "Accept" }).click();
   const preview = drawer.locator(".accept-preview");
   await preview.waitFor();
+  await preview.locator("h3:focus").waitFor();
+  // An external edit after preview must remain in the worker and get a fresh review.
+  writeFileSync(firstFile, "updated by hand\n");
+  await preview.getByRole("button", { name: "Accept 2 files" }).click();
+  await drawer.getByRole("alert").filter({ hasText: "files changed" }).waitFor();
+  await one.locator(".combined-file", { hasText: "updated by hand" }).waitFor();
+  expect(await drawer.locator('[role="alert"]:focus').count()).toBe(1);
+  expect(existsSync(join(box.work, "a.txt"))).toBe(false);
+  await one.getByRole("button", { name: "Accept" }).click();
+  await preview.getByText("updated by hand", { exact: true }).first().waitFor();
   const planned = preview.locator(".changes-file");
   expect(await Promise.all([0, 1].map(async (n) => `${await planned.nth(n).getAttribute("data-path")} ${await planned.nth(n).getAttribute("data-result")}`))).toEqual([
     "a.txt applied",
@@ -131,7 +149,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   await preview.getByRole("button", { name: "Accept 2 files" }).click();
   await drawer.locator(".combined-told", { hasText: "Job 1: Accepted: 2 files applied." }).waitFor();
   expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE.replace("one", "ONE"));
-  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe("from one\n");
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe("updated by hand\n");
   await drawer.locator(".combined-chief-verdict", { hasText: "The chief's files: Verified" }).waitFor();
   await jobs.nth(0).locator(".combined-accepted", { hasText: "Accepted: 2 files applied" }).waitFor();
 
@@ -157,6 +175,11 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   const worktree = (await two.locator(".combined-where code").textContent())!;
   const branch = (await two.locator(".combined-where").textContent())!.match(/Branch (\S+) in/)![1]!;
   await two.getByRole("button", { name: "Discard" }).click();
+  await two.locator(".discard-confirm button:focus").waitFor();
+  expect(await two.locator(":focus").textContent()).toBe("No");
+  await page.keyboard.press("Escape");
+  await two.locator(".discard-worker:focus").waitFor();
+  await two.getByRole("button", { name: "Discard" }).click();
   await two.getByRole("button", { name: "No" }).click();
   expect(existsSync(worktree)).toBe(true);
   await two.getByRole("button", { name: "Discard" }).click();
@@ -165,6 +188,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect(existsSync(worktree)).toBe(false);
   expect(git("branch", "--list", branch)).toBe("");
   await jobs.nth(1).locator(".combined-note", { hasText: "Discarded" }).waitFor();
+  expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 reported · 2 files");
 
   // The chief's record: the accepts and the discard, the applied files as file_changed by "worker", checks after.
   const chief = box.records().find((events) => events[0]!.sessionId === id)!;

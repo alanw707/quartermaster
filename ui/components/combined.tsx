@@ -6,12 +6,12 @@
  * left as it is, or skipped), and once confirmed the chief's checks run on the combined state, their verdict
  * shown here. Discard asks first, then removes the worker's worktree and branch.
  */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
+import { acceptedWords, reviewSummary } from "../state/worker-review.ts";
 import { hunkRows } from "../state/changes.ts";
 import {
-  acceptedWords,
   combinedCall,
   combinedTold,
   countFiles,
@@ -111,7 +111,12 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
   const [view, setView] = useState<CombinedView>();
   const [loads, setLoads] = useState(0);
   const [problem, setProblem] = useState<string>();
+  const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<AcceptPlanView>();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (problem) alert.current?.focus();
+  }, [problem]);
   const toldKey = `${id} ${callId}`;
   const told = combinedTold.value.get(toldKey);
   const setTold = (words: string | undefined) => {
@@ -131,24 +136,35 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
     };
   }, [id, callId, loads]);
   const reload = () => setLoads((n) => n + 1);
+  const reviewFailed = (error: unknown) => {
+    setPreview(undefined);
+    setProblem(messageOf(error));
+    reload();
+  };
   const accept = async (worker: CombinedWorker) => {
     setProblem(undefined);
     setTold(undefined);
+    setPending(true);
     try {
       setPreview((await post(path(id, `combined/${encodeURIComponent(callId)}/accept/plan`), { workerId: worker.workerId })) as AcceptPlanView);
     } catch (error) {
-      setProblem(messageOf(error));
+      reviewFailed(error);
+    } finally {
+      setPending(false);
     }
   };
   const discard = async (worker: CombinedWorker) => {
     setProblem(undefined);
     setTold(undefined);
+    setPending(true);
     try {
-      const done = (await post(path(id, `combined/${encodeURIComponent(callId)}/discard`), { workerId: worker.workerId })) as { branchRemoved: boolean };
-      setTold(`Discarded job ${worker.job}: its worktree is removed${done.branchRemoved ? `, and its branch ${worker.worktree?.branch}` : `; its branch ${worker.worktree?.branch} is kept`}.`);
+      const done = (await post(path(id, `combined/${encodeURIComponent(callId)}/discard`), { workerId: worker.workerId, revision: worker.revision })) as { branchRemoved: boolean };
+      setTold(`Discarded job ${worker.job}. Removed the worktree and ${done.branchRemoved ? "deleted" : "kept"} branch ${worker.worktree?.branch}.`);
       reload();
     } catch (error) {
-      setProblem(messageOf(error));
+      reviewFailed(error);
+    } finally {
+      setPending(false);
     }
   };
   if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
@@ -159,6 +175,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
         id={id}
         callId={callId}
         plan={preview}
+        failed={reviewFailed}
         cancel={() => setPreview(undefined)}
         done={(words) => {
           setPreview(undefined);
@@ -169,6 +186,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
     );
   return (
     <>
+      <p class="combined-summary" role="status">{reviewSummary(view)}</p>
       <ChiefVerdict id={id} loads={loads} />
       {told && (
         <p class="combined-told" role="status">
@@ -176,13 +194,21 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
         </p>
       )}
       {problem && (
-        <p class="error" role="alert">
+        <p ref={alert} tabIndex={-1} class="error" role="alert">
           {problem}
         </p>
       )}
+      {view.unstarted?.map((job) => (
+        <p class="error combined-note" role="alert" key={job.job}>
+          <strong>{`Job ${job.job} did not start. `}</strong>
+          {job.problem}
+          {job.worktree && <> Check the remaining worktree at <code>{job.worktree}</code>.</>}
+        </p>
+      ))}
+      {!view.workers.length && !view.unstarted?.length && <p class="muted">No worker reports. Check the delegate result for details.</p>}
       {view.conflicts.length > 0 && <Conflicts conflicts={view.conflicts} workers={view.workers} />}
       {view.workers.map((worker) => (
-        <WorkerSection worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
+        <WorkerSection key={worker.workerId + (worker.revision ?? "")} pending={pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
       ))}
     </>
   );
@@ -199,21 +225,29 @@ function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; worker
           <li data-path={conflict.path}>
             <code>{conflict.path}</code>
             {`: ${jobOf(workers, conflict.workers[0])} and ${jobOf(workers, conflict.workers[1])} ${conflict.reason}`}
-            {conflict.lines && ` (lines ${conflict.lines.map(({ a, b }) => `${range(a)} and ${range(b)}`).join("; ")})`}
+            {conflict.lines && ` (${conflict.lines.map(({ a, b }) => range(a) === range(b) ? `${a[0] === a[1] ? "line" : "lines"} ${range(a)}` : `lines ${range(a)} and ${range(b)}`).join("; ")})`}
           </li>
         ))}
       </ul>
-      <p class="muted">Accept one first; the other's change to those lines will stop as a conflict, and nothing is written for that file.</p>
+      <p class="muted">Choose which change to accept first. The next preview will skip any file that still conflicts.</p>
     </section>
   );
 }
 
 const range = ([from, to]: [number, number]) => (from === to ? String(from) : `${from}–${to}`);
 
-function WorkerSection({ worker, accept, discard }: { worker: CombinedWorker; accept: () => void; discard: () => void }) {
+function WorkerSection({ worker, accept, discard, pending }: { pending: boolean; worker: CombinedWorker; accept: () => void; discard: () => void }) {
   const [asking, setAsking] = useState(false);
+  const discardButton = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (asking) keepButton.current?.focus();
+    else if (wasAsking.current) discardButton.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
   const line = worker.verdict && verificationLine(worker.verdict);
-  const open = worker.worktree?.exists === true;
+  const open = worker.worktree?.exists === true && !!worker.revision;
   return (
     <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={`Job ${worker.job}`}>
       <div class="combined-worker-head">
@@ -222,7 +256,7 @@ function WorkerSection({ worker, accept, discard }: { worker: CombinedWorker; ac
         <span class="muted state">{STATE_WORDS[worker.state]}</span>
         <span class="muted cost">{worker.cost}</span>
       </div>
-      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only: no changes." : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
+      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only: no changes." : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
       {worker.worktree && (
         <p class="muted combined-where">
           {`Branch ${worker.worktree.branch} in `}
@@ -246,23 +280,29 @@ function WorkerSection({ worker, accept, discard }: { worker: CombinedWorker; ac
       {open && (
         <div class="combined-actions">
           {worker.files.length > 0 && (
-            <button type="button" class="accept-worker" onClick={accept}>
+            <button type="button" class="accept-worker" disabled={pending || asking} onClick={accept}>
               Accept
             </button>
           )}
           {!asking && (
-            <button type="button" class="discard-worker" onClick={() => setAsking(true)}>
+            <button type="button" ref={discardButton} class="discard-worker" disabled={pending} onClick={() => setAsking(true)}>
               Discard
             </button>
           )}
         </div>
       )}
       {open && asking && (
-        <div class="discard-confirm" role="alertdialog" aria-label={`Discard job ${worker.job}?`}>
-          <p>{`Discard job ${worker.job}? Its worktree and branch ${worker.worktree!.branch} are removed, with every change in them. This cannot be undone.`}</p>
+        <div class="discard-confirm" role="alertdialog" onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            setAsking(false);
+          }
+        }} aria-label={`Discard job ${worker.job}?`}>
+          <p>{`Discard job ${worker.job}? This removes branch ${worker.worktree!.branch} and its worktree, including ignored files. This cannot be undone.`}</p>
           <button
             type="button"
             class="danger"
+            disabled={pending}
             onClick={() => {
               setAsking(false);
               discard();
@@ -270,7 +310,7 @@ function WorkerSection({ worker, accept, discard }: { worker: CombinedWorker; ac
           >
             Yes, discard
           </button>
-          <button type="button" onClick={() => setAsking(false)}>
+          <button ref={keepButton} type="button" onClick={() => setAsking(false)}>
             No
           </button>
         </div>
@@ -286,26 +326,28 @@ function plannedWords(file: AcceptFile): string {
   return `Skipped: ${file.reason}.`;
 }
 
-function AcceptPreview({ id, callId, plan, cancel, done }: { id: string; callId: string; plan: AcceptPlanView; cancel: () => void; done: (words: string) => void }) {
-  const [problem, setProblem] = useState<string>();
+function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (error: unknown) => void; id: string; callId: string; plan: AcceptPlanView; cancel: () => void; done: (words: string) => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+    heading.current?.scrollIntoView({ block: "start" });
+  }, [plan.planToken]);
   const [writing, setWriting] = useState(false);
   const busy = openSessions.value.get(id)?.busy.value ?? false;
   const applying = plan.files.filter((file) => file.result === "applied").length;
   const confirm = async () => {
     setWriting(true);
-    setProblem(undefined);
     try {
       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
       const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. To verify the combined files, run qm verify " + id + "." : "";
       done(`Job ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
     } catch (error) {
-      setProblem(messageOf(error));
-      setWriting(false);
+      failed(error);
     }
   };
   return (
     <section class="accept-preview" aria-label="Accept preview">
-      <h3>{`Accept job ${plan.job}`}</h3>
+      <h3 ref={heading} tabIndex={-1}>{`Accept job ${plan.job}`}</h3>
       <p class="muted">Nothing is written until you confirm. Files in conflict are left as they are.</p>
       {plan.files.map((file) => (
         <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
@@ -340,11 +382,6 @@ function AcceptPreview({ id, callId, plan, cancel, done }: { id: string; callId:
             ))}
         </div>
       ))}
-      {problem && (
-        <p class="error" role="alert">
-          {problem}
-        </p>
-      )}
       {applying === 0 && <p class="muted">Nothing here can be applied.</p>}
       <div class="restore-actions">
         {applying > 0 && (
@@ -352,7 +389,7 @@ function AcceptPreview({ id, callId, plan, cancel, done }: { id: string; callId:
             {`Accept ${applying} ${applying === 1 ? "file" : "files"}`}
           </button>
         )}
-        <button type="button" onClick={cancel}>
+        <button type="button" disabled={writing} onClick={cancel}>
           Cancel
         </button>
       </div>

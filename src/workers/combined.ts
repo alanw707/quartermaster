@@ -39,15 +39,26 @@ const names = (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8").split("
  * change) is left out. `GitFailed` when git cannot say.
  */
 export async function workerFiles(worktree: string, startHead: string): Promise<WorkerFile[]> {
-  const tracked = await git(worktree, ["diff", "--name-only", "-z", "--no-renames", startHead, "--"]);
+  const [tracked, untracked] = await Promise.all([
+    git(worktree, ["diff", "--name-status", "-z", "--no-renames", startHead, "--"]),
+    git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]),
+  ]);
   if (tracked.code !== 0) throw new GitFailed(`git diff ${startHead} failed in ${worktree}: ${tracked.err.trim() || `exit code ${tracked.code}`}`);
-  const untracked = await git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]);
   if (untracked.code !== 0) throw new GitFailed(`git ls-files failed in ${worktree}: ${untracked.err.trim() || `exit code ${untracked.code}`}`);
-  const paths = [...new Set([...names(tracked.out), ...names(untracked.out)])].sort();
-  const files: WorkerFile[] = [];
-  for (const path of paths) {
-    const shown = await git(worktree, ["cat-file", "--filters", `${startHead}:${path}`]);
-    const base = shown.code === 0 ? shown.out : null;
+
+  // No renames means exactly one path per status. A staged deletion recreated as
+  // untracked still has a base, so let the diff take precedence over ls-files.
+  const hasBase = new Map(names(untracked.out).map((path) => [path, false]));
+  const entries = names(tracked.out);
+  for (let i = 0; i < entries.length; i += 2) hasBase.set(entries[i + 1]!, entries[i] !== "A");
+
+  async function read(path: string): Promise<WorkerFile | null> {
+    let base: Uint8Array | null = null;
+    if (hasBase.get(path)) {
+      const shown = await git(worktree, ["cat-file", "--filters", `${startHead}:${path}`]);
+      if (shown.code !== 0) throw new GitFailed(`Could not read the original ${path} in ${worktree}: ${shown.err.trim()}`);
+      base = shown.out;
+    }
     let theirs: Uint8Array | null;
     try {
       theirs = readFileSync(join(worktree, path));
@@ -55,9 +66,16 @@ export async function workerFiles(worktree: string, startHead: string): Promise<
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       theirs = null;
     }
-    if (base !== null && theirs !== null && Buffer.from(base).equals(Buffer.from(theirs))) continue;
-    if (base === null && theirs === null) continue;
-    files.push({ path, base, theirs });
+    if (base === null ? theirs === null : theirs !== null && Buffer.from(base).equals(theirs)) return null;
+    return { path, base, theirs };
+  }
+
+  const paths = [...hasBase.keys()].sort();
+  const files: WorkerFile[] = [];
+  // Preserve stable path order and bound concurrent checkout filters on large diffs.
+  for (let i = 0; i < paths.length; i += 4) {
+    const batch = await Promise.all(paths.slice(i, i + 4).map(read));
+    for (const file of batch) if (file) files.push(file);
   }
   return files;
 }

@@ -276,7 +276,11 @@ test("three workers at once: two finish independent parts and are accepted into 
   for (const [n, w] of [alpha!, bravo!].entries()) {
     const plan = await postOk(`/api/sessions/${id}/combined/call_w/accept/plan`, { workerId: w.id });
     expect(plan.files.map((f: any) => f.result)).toEqual(["applied", "applied"]);
-    const done = await postOk(`/api/sessions/${id}/combined/call_w/accept`, { planToken: plan.planToken });
+    // Two rapid confirmations of one preview must produce only one record and one verification.
+    const confirm = () => post(`/api/sessions/${id}/combined/call_w/accept`, { planToken: plan.planToken });
+    const replies = await Promise.all([confirm(), confirm()]);
+    expect(replies.map((reply) => reply.status).sort()).toEqual([200, 409]);
+    const done = (await replies.find((reply) => reply.ok)!.json()) as any;
     expect(done).toMatchObject({ workerId: w.id, checks: "started" });
     expect(done.files.map((f: any) => f.result)).toEqual(["applied", "applied"]);
     // The chief's checks run on the combined state, told on its stream.
@@ -317,7 +321,21 @@ test("three workers at once: two finish independent parts and are accepted into 
   expect(plan.files.map((f: any) => [f.path, f.result])).toEqual([["notes/parser.md", "applied"]]);
   // Nothing is written by a plan.
   expect(existsSync(join(box.work, "notes"))).toBe(false);
-  expect(await postOk(`/api/sessions/${id}/combined/call_w/discard`, { workerId: charlie!.id })).toEqual({ workerId: charlie!.id, removed: charlie!.worktree.path, branchRemoved: true });
+  const route = `/api/sessions/${id}/combined/call_w`;
+  const workerId = charlie!.id;
+  const revision = after.workers.find((w: any) => w.workerId === workerId).revision;
+  const note = join(charlie!.worktree.path, "notes/parser.md");
+  const original = readFileSync(note);
+  writeFileSync(note, "newer work");
+  expect((await post(route + "/accept", { planToken: plan.planToken })).status).toBe(409);
+  expect((await post(route + "/discard", { workerId, revision })).status).toBe(409);
+  expect(readFileSync(note, "utf8")).toBe("newer work");
+  expect(existsSync(join(box.work, "notes"))).toBe(false);
+  writeFileSync(note, original);
+  const second = await postOk(route + "/accept/plan", { workerId });
+  expect((await post(route + "/discard", { workerId })).status).toBe(409);
+  expect(await postOk(route + "/discard", { workerId, revision })).toEqual({ workerId: charlie!.id, removed: charlie!.worktree.path, branchRemoved: true });
+  expect((await post(route + "/accept", { planToken: second.planToken })).status).toBe(409);
   expect(existsSync(charlie!.worktree.path)).toBe(false);
   expect(git("branch", "--list", charlie!.worktree.branch)).toBe("");
   expect(existsSync(join(box.work, "notes"))).toBe(false);

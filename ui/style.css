@@ -911,16 +911,19 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .delegate-workers .worker.cancelled .worker-status, .delegate-workers .worker.failed .worker-status { color: var(--warn, var(--muted)); }
 .combined-calls { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-3); }
 .combined-calls button.current { font-weight: 600; }
+.combined-summary { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--s-1); font-variant-numeric: tabular-nums; }
 .combined-chief-verdict { margin: 0 0 var(--s-3); font-size: var(--text-sm); }
 .combined-chief-verdict.verified, .combined-verdict.verified { color: var(--ok, var(--accent)); }
 .combined-chief-verdict.failing, .combined-verdict.failing { color: var(--warn, var(--muted)); }
 .combined-told { font-size: var(--text-sm); }
-.combined-conflicts { border-left: 3px solid var(--warn, var(--accent)); padding: var(--s-1) var(--s-3); margin-bottom: var(--s-3); }
-.combined-conflicts h3 { margin: 0 0 var(--s-1); font-size: var(--text-sm); }
+.combined-conflicts { border: 1px solid var(--warn); border-radius: var(--radius, 6px); padding: var(--s-3); margin-bottom: var(--s-3); }
+#drawer .combined-conflicts h3 { margin: 0 0 var(--s-1); font-size: var(--text-sm); }
+.combined-conflicts p { margin: var(--s-2) 0 0; }
 .combined-conflicts ul { margin: 0; padding-left: var(--s-4); font-size: var(--text-sm); }
 .combined-worker { border-top: 1px solid var(--border, var(--muted)); padding-top: var(--s-2); margin-bottom: var(--s-4); }
 .combined-worker-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); }
-.combined-worker-head h3 { margin: 0; font-size: var(--text-base, 1rem); }
+#drawer .combined-worker-head h3 { margin: 0; font-size: var(--text-base, 1rem); }
+.combined-where, .combined-note, .combined-conflicts, .combined-worker-head > *, .combined .changes-file-head code { overflow-wrap: anywhere; min-width: 0; }
 .combined-worker-head .model { font-size: var(--text-xs); color: var(--muted); }
 .combined-verdict, .combined-where, .combined-accepted, .combined-note { margin: var(--s-1) 0; font-size: var(--text-sm); }
 .combined-file.conflict { outline: 2px solid var(--warn, var(--accent)); outline-offset: 2px; }
