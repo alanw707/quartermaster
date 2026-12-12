@@ -187,6 +187,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
 
   // Ended again in its tab, it offers Continue there, and continues in the same tab.
   await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // The live line, not the first ending's, which the history shows above it.
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.locator(".item.meta pre", { hasText: "session ended (user_exit)" }).waitFor();
@@ -549,6 +550,7 @@ test("a session's header shows its project files and its permission level; yolo 
 
   // The past view of the ended session says the same; an "ask" session says its level plainly, and a folder with no project files lists none.
   await page.getByRole("button", { name: "End session", exact: true }).click();
+  await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await live.getByText("session ended").first().waitFor();
   const yolo = basename(box.recordFiles().at(-1)!, ".jsonl");

@@ -79,7 +79,7 @@ export function shortFolder(path: string, max = 40): string {
 /**
  * The session's head, one line: `Session <id> · <model> · <folder>`, with Hand off and End
  * session at its right. The start's facts (project files, permission level, extensions) are
- * behind Details; yolo stays said on the line, as it must be said loudly.
+ * behind Session details; yolo stays said on the line, as it must be said loudly.
  */
 function SessionHead({ session, ended }: { session: LiveSession; ended: string | undefined }) {
   const s = session.session;
@@ -99,7 +99,8 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
         {yolo && <span class="yolo-badge">yolo</span>}
         {session.start && (
           <details class="head-details">
-            <summary>Details</summary>
+            {/* Not "Details": the tab bar's Details opens the drawer, a different thing. */}
+            <summary>Session details</summary>
             <div class="head-details-body">
               <p class="start-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}</p>
               <StartFacts start={session.start} />
@@ -118,12 +119,54 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
           >
             Hand off
           </button>
-          <button type="button" class="danger" onClick={() => void session.end()}>
-            End session
-          </button>
+          <EndSession session={session} />
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * End session, asked in place: the first press turns it into "End session? Yes No" (no browser
+ * confirm: the app runs in a webview), as the sidebar's Delete does. The focus follows the control.
+ */
+function EndSession({ session }: { session: LiveSession }) {
+  const [asking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const yes = useRef<HTMLButtonElement>(null);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (pressed.current) (asking ? yes : button).current?.focus();
+  }, [asking]);
+  const ask = (now: boolean) => {
+    pressed.current = true;
+    setAsking(now);
+  };
+  if (!asking) {
+    return (
+      <button ref={button} type="button" class="danger" onClick={() => ask(true)}>
+        End session
+      </button>
+    );
+  }
+  return (
+    <span class="end-confirm" role="group" aria-label="End session?" onKeyDown={(event) => event.key === "Escape" && ask(false)}>
+      End session?
+      <button
+        ref={yes}
+        type="button"
+        class="danger"
+        onClick={() => {
+          setAsking(false);
+          void session.end();
+        }}
+      >
+        Yes
+      </button>
+      <button type="button" onClick={() => ask(false)}>
+        No
+      </button>
+    </span>
   );
 }
 

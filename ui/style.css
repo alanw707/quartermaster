@@ -209,6 +209,9 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .session-actions button { background: none; border-color: transparent; color: var(--muted); padding: var(--s-1) var(--s-2); }
 .session-actions button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
 .session-actions button.danger:hover:not(:disabled) { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
+/* End session, asked in place (live#7): the question and its Yes in the danger colour. */
+.end-confirm { display: inline-flex; align-items: baseline; gap: var(--s-1); font-size: var(--text-sm); color: var(--bad); }
+.session-actions .end-confirm button.danger { color: var(--bad); }
 /* The Exchange: it scrolls, and only the developer moves it (no scroll anchoring either). */
 .exchange-pane { flex: 1; min-height: 0; position: relative; display: flex; }
 #live { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
