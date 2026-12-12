@@ -1342,7 +1342,7 @@ export class Session {
 
     // How long the reply being streamed thought: kept beside its `assistant_message`, never sent (ADR-0017).
     let thinkingSince: number | undefined;
-    let thinkingMs = 0;
+    let thinkingMs: number | undefined;
     // Whether the turn recorded a `file_changed`: then the checks run after it (ticket 03).
     let changedFiles = false;
     // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
@@ -1372,7 +1372,7 @@ export class Session {
         } else if (piece.type === "thinking_end" && thinkingSince !== undefined) {
           const ms = Date.now() - thinkingSince;
           thinkingSince = undefined;
-          thinkingMs += ms;
+          thinkingMs = (thinkingMs ?? 0) + ms;
           this.emit({ type: "thinking_end", ms });
         }
       }
@@ -1430,12 +1430,12 @@ export class Session {
           this.emit({ type: "message_delivered", text: textOf(message.content), delivery: "nextTurn", by: fields.by });
         }
       } else if (message.role === "assistant") {
-        this.record.append("assistant_message", { message, ...(thinkingMs > 0 ? { thinkingMs } : {}) });
+        this.record.append("assistant_message", { message, ...(thinkingMs !== undefined ? { thinkingMs } : {}) });
         if (this.reservation !== undefined) {
           const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
           this.finishReservation(!this.attemptSent || measured);
         }
-        thinkingMs = 0;
+        thinkingMs = undefined;
         this.streaming = "";
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
       } else if (message.role === "toolResult") {

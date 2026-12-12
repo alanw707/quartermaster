@@ -273,11 +273,11 @@ export function Composer({ session }: { session: LiveSession }) {
               </button>
             )}
             {busy && (
-              <button type="button" onClick={() => void session.submit(true)}>
+              <button type="button" disabled={session.submitting.value} onClick={() => void session.submit(true)}>
                 Follow up
               </button>
             )}
-            <button type="submit" disabled={session.switching.value} title={session.switching.value ? "Waiting for the model change" : undefined} onClick={event => {
+            <button type="submit" disabled={session.switching.value || session.submitting.value} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : undefined} onClick={event => {
               // A second pointer click at Stop must not send a draft as the controls move.
               if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
             }}>{busy ? "Steer" : "Send"}</button>

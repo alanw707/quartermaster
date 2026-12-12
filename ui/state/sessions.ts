@@ -670,15 +670,15 @@ export class LiveSession {
    * command waits unless it may run meanwhile (`/end`). With no turn running,
    * `followUp` changes nothing: the message is sent.
    */
-  private submitting = false;
+  readonly submitting = signal(false);
   async submit(followUp = false): Promise<void> {
     if (this.switching.peek()) { this.problem.value = "Message not sent. Send your draft after the model change finishes."; return; }
-    if (this.submitting || this.stopping.peek()) return;
-    this.submitting = true;
+    if (this.submitting.peek() || this.stopping.peek()) return;
+    this.submitting.value = true;
     try {
       await this.submitOnce(followUp);
     } finally {
-      this.submitting = false;
+      this.submitting.value = false;
     }
   }
 
@@ -702,6 +702,19 @@ export class LiveSession {
     return this.send();
   }
 
+  // Detach a submitted draft before the first network wait. The next
+  // keystroke belongs to a new draft, even when its text happens to match.
+  private takeDraft(): string {
+    const original = this.draft.peek();
+    this.draft.value = "";
+    return original;
+  }
+
+  private returnDraft(original: string): void {
+    const next = this.draft.peek();
+    this.draft.value = next ? original + "\n\n" + next : original;
+  }
+
   /**
    * Queue the draft for the running turn (`POST /api/sessions/:id/queue`); its
    * chip comes with the stream's `queue_changed`. Refused because the turn
@@ -711,16 +724,17 @@ export class LiveSession {
     const text = this.draft.value.trim();
     if (!text) return;
     this.problem.value = undefined;
+    const original = this.takeDraft();
     try {
       await post(`${this.base}/queue`, { text, kind });
-      batch(() => {
-        this.remember(text);
-        if (this.draft.peek().trim() === text) this.draft.value = "";
-      });
+      this.remember(text);
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.
-      if (this.busy.value && messageOf(error).startsWith("no turn is running")) await this.turnOver();
-      if (!this.busy.value) return this.send(text);
+      if (messageOf(error).startsWith("no turn is running")) {
+        if (this.busy.value) await this.turnOver();
+        return this.send(original);
+      }
+      this.returnDraft(original);
       this.say(error);
     }
   }
@@ -760,7 +774,8 @@ export class LiveSession {
    * showing it if the core refuses.
    */
   async runCommand(command: SlashCommand, argument?: string): Promise<void> {
-    const text = this.draft.value.trim();
+    const original = this.takeDraft();
+    const text = original.trim();
     // A skill (ticket 06) is the developer's message: shown as typed before it goes, as Send shows one.
     const mine: LiveEntry | undefined = command.sendsMessage ? { kind: "exchange", item: { kind: "user", text } } : undefined;
     batch(() => {
@@ -774,12 +789,10 @@ export class LiveSession {
     });
     try {
       await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
-      batch(() => {
-        this.remember(text);
-        if (this.draft.peek().trim() === text) this.draft.value = "";
-      });
+      this.remember(text);
     } catch (error) {
       batch(() => {
+        this.returnDraft(original);
         if (mine) this.remove((entry) => entry === mine);
         if (command.startsTurn) this.busy.value = false;
         this.say(error);
@@ -788,7 +801,8 @@ export class LiveSession {
   }
 
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
-  async send(text = this.draft.value.trim()): Promise<void> {
+  private async send(original = this.takeDraft()): Promise<void> {
+    const text = original.trim();
     if (!text) return;
     const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text } };
     batch(() => {
@@ -800,12 +814,10 @@ export class LiveSession {
     });
     try {
       await post(`${this.base}/messages`, { text });
-      batch(() => {
-        this.remember(text);
-        if (this.draft.peek().trim() === text) this.draft.value = "";
-      });
+      this.remember(text);
     } catch (error) {
       batch(() => {
+        this.returnDraft(original);
         this.remove((entry) => entry === mine);
         this.busy.value = false;
         this.say(error);

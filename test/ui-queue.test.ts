@@ -63,7 +63,7 @@ async function openLive(): Promise<string> {
   return id;
 }
 
-const composer = () => page.getByLabel("Message");
+const composer = () => page.getByRole("textbox", { name: "Message", exact: true });
 const chips = () => page.locator("#queue .chip");
 const lastUserText = (n: number) => {
   const messages = fake.requests[n]!.json.messages as any[];
@@ -154,3 +154,41 @@ test("with no turn running, Ctrl+Enter sends as Enter does", async () => {
   expect(lastUserText(0)).toBe("hello");
   expect(await chips().count()).toBe(0);
 }, 30_000);
+
+for (const accepted of [true, false]) {
+  test("typing during a delayed " + (accepted ? "queue acknowledgement" : "queue refusal") + " keeps the next draft separate", async () => {
+    fake.script({ chunks: ["Working ", "on it."], holdLast: true });
+    await openLive();
+    await enter("start");
+    await page.locator("#live").getByText("Working").waitFor();
+    const gate = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<void>();
+    await page.route("**/queue", async route => {
+      const response = accepted ? await route.fetch() : undefined;
+      pending.resolve();
+      await gate.promise;
+      if (response) await route.fulfill({ response });
+      else await route.fulfill({ status: 409, json: { error: "Queue refused this message" } });
+    });
+    const ack = page.waitForResponse(r => r.url().endsWith("/queue"));
+    try {
+      await enter("first message", "Control+Enter");
+      await pending.promise;
+      await composer().click();
+      await page.keyboard.type("next draft");
+      expect(await composer().inputValue()).toBe("next draft");
+      await composer().press("Enter");
+    } finally {
+      gate.resolve();
+      await ack;
+    }
+    if (accepted) {
+      await chipsRead(["first message"]);
+    } else {
+      await page.getByText("Queue refused this message", { exact: true }).waitFor();
+      expect(await chips().count()).toBe(0);
+    }
+    expect(await composer().inputValue()).toBe(accepted ? "next draft" : "first message\n\nnext draft");
+    expect(fake.requests).toHaveLength(1);
+  }, 30_000);
+}
