@@ -178,6 +178,8 @@ A model saying it is done and the harness verifying its work are two different t
 
 ## Milestone ten: Chief and workers
 
+Spec and tickets: `.scratch/chief-workers/` (grilled 2026-12-12 with every default taken).
+
 Moved after workspace isolation and verification: parallel work should be reversible and independently checked before it is integrated.
 
 - A **Chief** (the session the user talks to) can delegate a job to a **Worker**: a session of its own, with its own record, model and cost, that does the job, returns a report and ends (GLOSSARY.md).
