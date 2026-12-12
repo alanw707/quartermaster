@@ -3,17 +3,25 @@
  * Edge process, two identical sessions. Repeat the command for cold samples.
  * --composer types the initiating message before measuring reply latency.
  * QM_CLI may point to an extracted qm.exe.
- * --raster-off or --software passes a diagnostic switch only to test Edge.
+ * --desktop uses the Windows app beside QM_CLI. Add --system-graphics for the baseline.
+ * --graphite-off, --raster-off or --software affects only this test process.
  */
 import assert from "node:assert/strict";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { desktopWindow } from "./bench-webview.ts";
 import { startFakeProvider } from "../test/fake-provider.ts";
 import { sandbox, serve, type Served } from "../test/harness.ts";
 
-const software = process.argv.includes("--software");
-const rasterOff = process.argv.includes("--raster-off");
-assert.ok(!(software && rasterOff), "Use one graphics diagnostic at a time");
-const args = software ? ["--disable-gpu"] : rasterOff ? ["--disable-gpu-rasterization"] : [];
+const switches = [
+  ["--software", "--disable-gpu"],
+  ["--raster-off", "--disable-gpu-rasterization"],
+  ["--graphite-off", "--disable-features=SkiaGraphite"],
+] as const;
+const flags = new Set<string>(["--desktop", "--system-graphics", "--composer", ...switches.map(([key]) => key)]);
+for (const option of process.argv.slice(2)) assert.ok(flags.has(option), "Unknown benchmark argument " + option);
+const selected = switches.filter(([option]) => process.argv.includes(option));
+assert.ok(selected.length <= 1, "Use one graphics diagnostic at a time");
+const args = selected.map(([, arg]) => arg);
 const composer = process.argv.includes("--composer");
 const draft = "checking input responsiveness during a streaming reply";
 const code = Array.from({ length: 300 }, (_, i) => "export const value" + i + " = { id: " + i + ", name: 'Example' };\n");
@@ -105,7 +113,7 @@ function report(trace: Trace) {
   };
 }
 
-async function measure(page: Page, core: Served, box: ReturnType<typeof sandbox>, fake: ReturnType<typeof startFakeProvider>) {
+async function measure(page: Page, core: Pick<Served, "api">, box: ReturnType<typeof sandbox>, fake: ReturnType<typeof startFakeProvider>) {
   const post = (path: string, body: object) => core.api(path, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
@@ -138,27 +146,44 @@ async function measure(page: Page, core: Served, box: ReturnType<typeof sandbox>
   return report(trace);
 }
 
+const desktop = process.argv.includes("--desktop");
+const system = process.argv.includes("--system-graphics");
+assert.ok(!system || desktop, "--system-graphics requires --desktop");
+assert.ok(!desktop || !args.length, "Use --system-graphics to compare desktop modes");
+assert.ok(!desktop || process.env.QM_CLI, "Set QM_CLI to the portable qm.exe first");
 const box = sandbox();
 const fake = startFakeProvider();
-let core: Served | undefined;
+let core: Served | Awaited<ReturnType<typeof desktopWindow>> | undefined;
 let browser: Browser | undefined;
 try {
   assert.equal((await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n")).code, 0);
-  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
-  browser = await chromium.launch({ channel: "msedge", args });
-  const page = await browser.newPage({ viewport: { width: 1360, height: 840 } });
-  page.setDefaultTimeout(30000);
-  await page.goto(core.open);
-  await page.locator("#sidebar").waitFor();
+  let page: Page;
+  let edge: string;
+  let graphics: unknown;
+  if (desktop) {
+    core = await desktopWindow(box, fake.url, system);
+    ({ page, edge, graphics } = core);
+  } else {
+    core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    browser = await chromium.launch({ channel: "msedge", args });
+    page = await browser.newPage({ viewport: { width: 1360, height: 840 } });
+    await page.goto(core.open);
+    await page.locator("#sidebar").waitFor();
+    edge = browser.version();
+    graphics = selected[0]?.[0] ?? "default";
+  }
   for (const run of ["first", "repeat"]) {
     const result = await measure(page, core, box, fake);
-    console.log(JSON.stringify({ run, edge: browser.version(), software, rasterOff, composer, ...result }));
+    console.log(JSON.stringify({ run, edge, graphics, composer, ...result }));
   }
   assert.equal(fake.requests.length, 2);
 } finally {
   await browser?.close();
   fake.release();
-  await core?.stop();
-  await fake.stop();
-  box.cleanup();
+  try {
+    await core?.stop();
+  } finally {
+    await fake.stop();
+    box.cleanup();
+  }
 }
