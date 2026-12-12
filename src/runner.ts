@@ -36,6 +36,7 @@ import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from ".
 import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
 import type { FileChange } from "./checkpoints/change.ts";
 import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
+import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -135,6 +136,8 @@ export class Session {
   readonly checkpoints: CheckpointStore;
   /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
   private readonly seen: SeenFiles;
+  /** The scan around each shell command (ticket 02): in git only, undefined outside it. */
+  private readonly shellScan: ShellScan | undefined;
   /** Each running call's tool and arguments, by call id, for the guard to read its result. */
   private readonly runningCalls = new Map<string, SeenCall>();
   /** The last HEAD the model was told of (ticket 04): the `workspace` event's at start, then each `head_moved`'s; null outside git. */
@@ -363,9 +366,14 @@ export class Session {
     this.repo = gitRepo(this.cwd);
     this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
     this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
-    const available = undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
-      { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
+    // In git, the shell tool scanned around each command (ticket 02); `use_tool` calls the same object.
+    this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints) : undefined;
+    const available = scanShellTools(
+      undescribedTools(
+        { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
+        { on: recorded ? allOn : settings.tools, shell, ...memoryTools },
+      ),
+      this.shellScan,
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
@@ -817,9 +825,12 @@ export class Session {
         // Recorded before the loop sends it back to the model in the next request; with the extensions that changed it.
         const changedBy = this.changedResults.get(message.toolCallId);
         this.changedResults.delete(message.toolCallId);
-        // A file the call changed (`write`, `edit`), recorded right before its result (milestone eight).
-        const change = (message.details as { change?: FileChange } | undefined)?.change;
-        if (change) this.record.append("file_changed", { toolCallId: message.toolCallId, ...change });
+        // The files the call changed, recorded right before its result (milestone eight): `write`'s or `edit`'s
+        // `change`, a shell command's `changes` (ticket 02), or those of a shell command that failed.
+        const { change, changes } = (message.details ?? {}) as { change?: FileChange; changes?: FileChange[] };
+        const failed = this.shellScan?.takeFailed(message.toolCallId) ?? [];
+        for (const one of [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed]) this.record.append("file_changed", { toolCallId: message.toolCallId, ...one });
+        // A shell change is not `seen`: the model has not read the new content, so the guard refuses an edit until it does.
         // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
         this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
         this.runningCalls.delete(message.toolCallId);

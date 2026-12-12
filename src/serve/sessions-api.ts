@@ -73,9 +73,11 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  * level (yolo said so, story 22) and the project files that applied
  * (story 13), and the extensions it loaded (milestone five, ticket 01).
  * `permissionLevel` is null for a record without one. `worktree`: the worktree
- * made for the session to work in, with its branch (milestone eight, ticket 07).
+ * made for the session to work in, with its branch (milestone eight, ticket 07). `shellUntracked`: the
+ * folder is not in a git repository (its last `workspace` event has no `git`), so shell changes are not
+ * tracked (ticket 02); absent in git, and for a record written before milestone eight.
  */
-export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree };
+export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
 export type SessionDetail = { session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
@@ -84,6 +86,7 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const level = start?.permissionLevel;
   const files = start?.projectFiles;
   const worktree = recordedWorktree(events);
+  const workspace = events.findLast((e) => e.type === "workspace");
   return {
     permissionLevel: typeof level === "string" ? level : null,
     projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],
@@ -93,6 +96,7 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
           .map(({ name, layer }) => ({ name, layer }))
       : [],
     ...(worktree ? { worktree } : {}),
+    ...(workspace && workspace.git === undefined ? { shellUntracked: true as const } : {}),
   };
 }
 

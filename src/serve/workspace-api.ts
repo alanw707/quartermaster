@@ -75,10 +75,12 @@ export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void
 }
 
 /**
- * Whether a session's record shows it has changed files: a successful `write` or `edit`, or any `shell` call.
- * Ticket 01 replaces this with the record's `file_changed` events.
+ * Whether a session's record shows it has changed files: any `file_changed` event (milestone eight).
+ * A record written before milestone eight (no `workspace` event) has none, so for it the old rule
+ * stands: a successful `write` or `edit`, or any `shell` call.
  */
 export function hasWritten(events: readonly SessionEvent[]): boolean {
+  if (events.some((event) => event.type === "workspace")) return events.some((event) => event.type === "file_changed");
   // The tool each call ran: a `use_tool` call's inner tool (ADR-0014).
   const tools = new Map<string, string>();
   for (const event of events) {
