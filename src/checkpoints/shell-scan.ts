@@ -1,0 +1,228 @@
+import { readFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { UndescribedTool } from "../tools/context.ts";
+import type { FileChange } from "./change.ts";
+import { git, headOf, statusPaths, type GitRepo } from "./git.ts";
+import type { CheckpointStore, Kept } from "./store.ts";
+
+/**
+ * Changes made by shell commands (milestone eight, ticket 02; ADR-0021): in a
+ * git repository, a status snapshot is taken before and after each `shell`
+ * command, and every file whose content changed, appeared or vanished is
+ * reported as a `FileChange` with `by: "shell"`, in the result's `details.changes`.
+ * The runner records each as `file_changed` right before the call's `tool_result`,
+ * as it does `write`'s and `edit`'s `details.change`.
+ *
+ * Only files git lists are scanned: modified, deleted and untracked ones inside
+ * the session's folder. Ignored files are never listed, so build output never
+ * floods the record. Outside git nothing is scanned: the session's facts say so.
+ *
+ * A change's before-image is the file as it was right before the command: its
+ * hash from the first snapshot (stored then), or HEAD's content for a file git
+ * did not list (it was clean). That is the last one known (an earlier change of
+ * the session's, the `workspace` event's dirty file, HEAD's content), unless
+ * someone else changed the file between commands; then only the command's own
+ * change is attributed to it.
+ *
+ * What a scan cannot see:
+ * - a file clean before and clean after whose content changed (a `git checkout`
+ *   or `git reset --hard` of clean files): HEAD moved, and the model is told (ticket 04);
+ * - a change made during the command by someone else (another session, the
+ *   developer) is attributed to the command;
+ * - what a process the command left running changes after the command ends.
+ *
+ * The stale-file guard (`SeenFiles`) is deliberately not told of shell changes:
+ * the model did not see the file's new content through `read`, so an `edit` or
+ * `write` after a shell command changed the file is refused until it reads it again.
+ */
+
+/** A file as a snapshot lists it: its content's SHA-256 and whether the store kept it, or null for a listed file that is gone. */
+export type Listed = Kept | null;
+
+/** What git lists in the session's folder at one moment: HEAD then, and each listed file by its path relative to the folder. */
+export type Snapshot = { head: string | null; files: Map<string, Listed> };
+
+/**
+ * A file that may have changed between two snapshots: its listing before and
+ * after, `undefined` on a side where git did not list it (the file was clean:
+ * its content is HEAD's).
+ */
+export type Candidate = { path: string; before?: Listed; after?: Listed };
+
+const hashOf = (listed: Listed) => (listed === null ? null : listed.sha256);
+
+/**
+ * The files whose content may have changed between `before` and `after`: listed
+ * on both sides with a different hash (or present on one and gone on the other),
+ * or listed on one side only. A file listed on one side only is clean on the
+ * other, so whether its content changed is decided by HEAD's content
+ * (`ShellScan.changes` reads it). Pure; in the order of `before`, then `after`'s new paths.
+ */
+export function diffSnapshots(before: Snapshot, after: Snapshot): Candidate[] {
+  const candidates: Candidate[] = [];
+  for (const [path, was] of before.files) {
+    if (!after.files.has(path)) {
+      candidates.push({ path, before: was });
+      continue;
+    }
+    const now = after.files.get(path)!;
+    if (hashOf(was) !== hashOf(now)) candidates.push({ path, before: was, after: now });
+  }
+  for (const [path, now] of after.files) {
+    if (!before.files.has(path)) candidates.push({ path, after: now });
+  }
+  return candidates;
+}
+
+const inside = (root: string, full: string) => {
+  const rel = relative(root, full);
+  return !(rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel));
+};
+
+/** Read a file; null when it is not there, undefined when it cannot be read as a file (a folder: a submodule). */
+function readOrNull(full: string): Buffer | null | undefined {
+  try {
+    return readFileSync(full);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+  }
+}
+
+/** Run git and keep its stdout as bytes (a file's content), or undefined when it fails. */
+function gitBytes(cwd: string, args: string[]): Buffer | undefined {
+  try {
+    const run = Bun.spawnSync(["git", ...args], {
+      cwd,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+    });
+    return run.exitCode === 0 ? Buffer.from(run.stdout) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The shell scan of one session: its folder, its repository and its store. */
+export class ShellScan {
+  private readonly cwd: string;
+  /** The changes of a call whose command failed (timed out, interrupted): a failed call's result has no details to carry them. */
+  private readonly failed = new Map<string, FileChange[]>();
+
+  constructor(
+    cwd: string,
+    private readonly repo: GitRepo,
+    private readonly store: CheckpointStore,
+  ) {
+    this.cwd = resolve(cwd);
+  }
+
+  /**
+   * What git lists in the folder now, each listed file hashed and its content
+   * stored, so a change found after the command has its before-image in the store.
+   * Undefined when git cannot say (the status failed).
+   */
+  snapshot(): Snapshot | undefined {
+    // Run from the top with the folder as pathspec, as `workspaceState` does, so only the folder's files are listed.
+    const pathspec = relative(this.repo.top, this.cwd).split(sep).join("/") || ".";
+    const status = git(this.repo.top, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", pathspec]);
+    if (!status.ok) return undefined;
+    const files = new Map<string, Listed>();
+    for (const path of statusPaths(status.stdout)) {
+      const full = join(this.repo.top, path);
+      if (!inside(this.cwd, full)) continue;
+      const shown = relative(this.cwd, full).split(sep).join("/");
+      if (files.has(shown)) continue;
+      const bytes = readOrNull(full);
+      if (bytes === undefined) continue;
+      files.set(shown, bytes === null ? null : this.store.keep(bytes));
+    }
+    return { head: headOf(this.cwd), files };
+  }
+
+  /**
+   * A clean file's content at `head`, as a checkout would write it (git's
+   * filters, line endings included, so it hashes as the file did on disk),
+   * stored. Null when `head` has no such file, or there is no HEAD.
+   */
+  private atHead(head: string | null, path: string): Listed {
+    if (head === null) return null;
+    const fromTop = relative(this.repo.top, join(this.cwd, path)).split(sep).join("/");
+    const bytes = gitBytes(this.repo.top, ["cat-file", "--filters", `${head}:${fromTop}`]) ?? gitBytes(this.repo.top, ["cat-file", "blob", `${head}:${fromTop}`]);
+    return bytes === undefined ? null : this.store.keep(bytes);
+  }
+
+  /**
+   * The changes between two snapshots: each candidate's unlisted side read
+   * (before: HEAD's content at the first snapshot; after: the file as it is
+   * now, which is HEAD's), and those whose content did not change dropped.
+   */
+  changes(before: Snapshot, after: Snapshot): FileChange[] {
+    const changes: FileChange[] = [];
+    for (const candidate of diffSnapshots(before, after)) {
+      const was = candidate.before !== undefined ? candidate.before : this.atHead(before.head, candidate.path);
+      let now: Listed;
+      if (candidate.after !== undefined) now = candidate.after;
+      else {
+        const bytes = readOrNull(join(this.cwd, candidate.path));
+        if (bytes === undefined) continue;
+        now = bytes === null ? null : this.store.keep(bytes);
+      }
+      if (hashOf(was) === hashOf(now)) continue;
+      changes.push({
+        path: candidate.path,
+        before: hashOf(was),
+        after: hashOf(now),
+        by: "shell",
+        stored: (was?.stored ?? true) && (now?.stored ?? true),
+      });
+    }
+    return changes;
+  }
+
+  /**
+   * The shell tool with its commands scanned: a snapshot before, the command,
+   * a snapshot after, and the changes in the result's `details.changes`. A
+   * command that fails (throws) keeps its changes for `takeFailed`. Any other
+   * tool is returned as it is. `use_tool` calls the same tool object, so a
+   * shell reached through the lookup is scanned too.
+   */
+  wrap<T extends UndescribedTool<any>>(tool: T): T {
+    if (tool.name !== "shell") return tool;
+    const execute = tool.execute;
+    const scanned: UndescribedTool<any>["execute"] = async (id, args, signal, onUpdate) => {
+      const before = this.snapshot();
+      const changesNow = () => {
+        if (!before) return [];
+        const now = this.snapshot();
+        return now ? this.changes(before, now) : [];
+      };
+      let result;
+      try {
+        result = await execute(id, args, signal, onUpdate);
+      } catch (error) {
+        const changes = changesNow();
+        if (changes.length > 0) this.failed.set(id, changes);
+        throw error;
+      }
+      const changes = changesNow();
+      if (changes.length === 0) return result;
+      const details = typeof result.details === "object" && result.details !== null ? result.details : {};
+      return { ...result, details: { ...details, changes } };
+    };
+    return { ...tool, execute: scanned };
+  }
+
+  /** The changes of the failed call `toolCallId`, once; empty when it had none. */
+  takeFailed(toolCallId: string): FileChange[] {
+    const changes = this.failed.get(toolCallId) ?? [];
+    this.failed.delete(toolCallId);
+    return changes;
+  }
+}
+
+/** A session's shell tool scanned in a git repository (`ShellScan.wrap`); outside git, as it is. */
+export function scanShellTools<T extends UndescribedTool<any>>(tools: T[], scan: ShellScan | undefined): T[] {
+  return scan ? tools.map((tool) => scan.wrap(tool)) : tools;
+}
