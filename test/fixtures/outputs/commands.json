@@ -1,0 +1,98 @@
+{
+  "bun-add": {
+    "command": "bun add typescript@7.0.2 is-number@7.0.0",
+    "exitCode": 0
+  },
+  "bun-install": {
+    "command": "bun install",
+    "exitCode": 0
+  },
+  "bun-install-again": {
+    "command": "bun install",
+    "exitCode": 0
+  },
+  "bun-add-missing": {
+    "command": "bun add this-package-does-not-exist-qm-capture",
+    "exitCode": 1
+  },
+  "bun-test-pass": {
+    "command": "bun test",
+    "exitCode": 0
+  },
+  "bun-test-fail": {
+    "command": "bun test",
+    "exitCode": 1
+  },
+  "bun-test-one-file": {
+    "command": "bun test test/strings.test.ts",
+    "exitCode": 1
+  },
+  "tsc-clean": {
+    "command": "bun run typecheck",
+    "exitCode": 0
+  },
+  "tsc-errors": {
+    "command": "bun run typecheck",
+    "exitCode": 1
+  },
+  "tsc-errors-pretty": {
+    "command": "bunx tsc --noEmit --pretty",
+    "exitCode": 1
+  },
+  "git-status": {
+    "command": "git status",
+    "exitCode": 0
+  },
+  "git-status-short": {
+    "command": "git status --short",
+    "exitCode": 0
+  },
+  "git-status-sb": {
+    "command": "git status -sb",
+    "exitCode": 0
+  },
+  "git-status-porcelain": {
+    "command": "git status --porcelain",
+    "exitCode": 0
+  },
+  "git-status-untracked": {
+    "command": "git status -uall",
+    "exitCode": 0
+  },
+  "npm-install": {
+    "command": "npm install is-number@7.0.0 left-pad@1.3.0",
+    "exitCode": 0
+  },
+  "npm-ci": {
+    "command": "npm ci",
+    "exitCode": 0
+  },
+  "bun-test-pass-noisy": {
+    "command": "bun test",
+    "exitCode": 0
+  },
+  "bun-test-fail-noisy": {
+    "command": "bun test",
+    "exitCode": 1
+  },
+  "tsc-many-errors": {
+    "command": "bunx tsc --noEmit",
+    "exitCode": 1
+  },
+  "bun-install-many": {
+    "command": "bun install",
+    "exitCode": 0
+  },
+  "npm-install-many": {
+    "command": "npm install",
+    "exitCode": 0
+  },
+  "npm-install-missing": {
+    "command": "npm install this-package-does-not-exist-qm-capture",
+    "exitCode": 1
+  },
+  "repeated-lines": {
+    "command": "bun server.ts",
+    "exitCode": 1
+  }
+}

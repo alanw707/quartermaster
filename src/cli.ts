@@ -61,7 +61,8 @@ const USAGE = `qm, the Quartermaster command line
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
   qm replay <session> [--off <rule>]       what a past session sent, and would have sent with other context rules,
-            [--only <rule>]                from its record and stored outputs alone (no tools, no provider), verified
+            [--on <summariser>]            from its record and stored outputs alone (no tools, no provider), verified
+            [--only <rule>]
   qm sessions                              list past sessions, newest first, with their cost
   qm sessions delete <session>             move a session's record to QM_HOME's trash/sessions (not a running
                                            session); empty that folder to remove records for good

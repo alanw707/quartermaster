@@ -115,6 +115,24 @@ In a long session, old tool outputs can be sent as one-line references to their 
 - `keep`: the newest tool results that are never masked.
 - `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
 
+### Summarisers
+
+A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:
+
+```json
+{ "summarisers": ["bun-test", "tsc", "git-status", "install", "collapse"] }
+```
+
+- `bun-test`: the exit code, the counts and each failing test with its error; the tests' own output is left out.
+- `tsc`: the error count and the errors by file (line, column, code, message), capped.
+- `git-status`: the branch, and the paths by state (staged, not staged, untracked), capped.
+- `install`: for `bun install`, `bun add`, `npm install` and `npm ci`, what it did, its warnings and its errors, without progress or a line per package.
+- `collapse`: any tool's output with runs of identical lines, each run shown once with its count.
+
+A summariser answers only for output it recognises, and only when the summary is much shorter; anything else is shown as before. A head or tail the call asked for comes first. A continued session keeps the rules it started with.
+
+`qm replay <session> --on bun-test` shows what a summariser would have saved on a recorded session; `--on` can be given more than once, and `--off` turns one off.
+
 ### Searching a stored output
 
 Every tool output's full text is kept in the session's outputs folder, `<home>/sessions/<session>.outputs/`, with an index of which call stored it (`index.db`, rebuilt from the folder and the record when it is missing or damaged; it goes to the trash with the session). The `result_search` tool lets the model search one of them by regex, or read a range of its lines, after it was shortened or not resent. It is off by default (`read` with a range and `grep` reach the same files by their path):

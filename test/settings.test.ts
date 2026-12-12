@@ -73,6 +73,7 @@ test("with no config files every setting is its default, and says so", async () 
     "handoff.contextShare": "0.5 (default)",
     "handoff.autoContinue": "true (default)",
     "handoff.autoContinueLimit": "10 (default)",
+    summarisers: "[] (default)",
     "retro.auto": `"end" (default)`,
     "retro.minTurns": "5 (default)",
     "retro.autoApply": "false (default)",

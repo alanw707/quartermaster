@@ -1,0 +1,8 @@
+Exit code: 0
+
+bun install v1.4.5 (a7733435c)
+
++ is-number@7.0.0
++ typescript@7.0.2
+
+3 packages installed [372.00ms]

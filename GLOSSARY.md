@@ -142,3 +142,7 @@ _Avoid_: Rules file, memory, context file
 **Network Log**:
 The append-only list, kept on this machine, of every call to a provider that is not a model request: logins, token exchange and renewal, model listings. Each line has the time, method, address with secrets masked, status, duration and size, never headers or bodies. Model requests are in **Session Records**, not here.
 _Avoid_: Request log, traffic log
+
+**Summariser**:
+A context rule that shows the model the evidence in one kind of command output instead of the whole of it: a test run's counts and failures, a type check's errors by file, `git status`'s paths by state, an install's result and warnings, or any output with its repeated lines collapsed. The whole output stays in the session's stored outputs, and the summary says where. It answers only for output it recognises, and passes anything else on unchanged. Each is switched on by name, for new sessions or in a replay.
+_Avoid_: Filter, compressor, log parser

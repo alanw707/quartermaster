@@ -1,0 +1,48 @@
+Exit code: 1
+
+bun test v1.4.5 (a7733435c)
+
+[stderr]
+
+test\math.test.ts:
+error: expect(received).toBe(expected)
+
+Expected: -6
+Received: -5
+
+(fail) add > adds negatives [0.28ms]
+error: expect(received).toBe(expected)
+
+Expected: 0
+Received: NaN
+
+(fail) average of none is zero [0.23ms]
+
+test\strings.test.ts:
+error: expect(received).toEqual(expected)
+
+@@ -4,3 +4,2 @@
+    "c",
+-   "",
+  ]
+
+- Expected  - 1
++ Received  + 0
+
+(fail) splits words [0.58ms]
+2 | import { shout, words } from "../src/strings.ts";
+3 | 
+4 | for (let i = 0; i < 20; i++) test(`shouts word ${i}`, () => expect(shout(`w${i}`)).toBe(`W${i}!`));
+5 | test("splits words", () => expect(words("a b  c")).toEqual(["a", "b", "c", ""]));
+6 | test("reads a config", () => {
+7 |   const config = JSON.parse("{ not json");
+                          ^
+SyntaxError: JSON Parse error: Expected '}'
+      at <anonymous> (C:\Users\dev\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\strings.test.ts:7:23)
+(fail) reads a config [0.33ms]
+
+ 47 pass
+ 1 skip
+ 4 fail
+ 50 expect() calls
+Ran 52 tests across 2 files. [63.00ms]

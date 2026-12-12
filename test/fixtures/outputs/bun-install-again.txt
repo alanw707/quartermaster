@@ -1,0 +1,5 @@
+Exit code: 0
+
+bun install v1.4.5 (a7733435c)
+
+Checked 3 installs across 23 packages (no changes) [6.00ms]

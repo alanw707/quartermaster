@@ -1,0 +1,264 @@
+Exit code: 1
+
+bun test v1.4.5 (a7733435c)
+[orders] loading order 1 from fixture store
+[orders] loading order 2 from fixture store
+[orders] loading order 3 from fixture store
+[orders] loading order 4 from fixture store
+[orders] loading order 5 from fixture store
+[orders] loading order 6 from fixture store
+[orders] loading order 7 from fixture store
+[orders] loading order 8 from fixture store
+[orders] loading order 9 from fixture store
+[orders] loading order 10 from fixture store
+[orders] loading order 11 from fixture store
+[orders] loading order 12 from fixture store
+[orders] loading order 13 from fixture store
+[orders] loading order 14 from fixture store
+[orders] loading order 15 from fixture store
+[orders] loading order 16 from fixture store
+[orders] loading order 17 from fixture store
+[orders] loading order 18 from fixture store
+[orders] loading order 19 from fixture store
+[orders] loading order 20 from fixture store
+[orders] loading order 21 from fixture store
+[orders] loading order 22 from fixture store
+[orders] loading order 23 from fixture store
+[orders] loading order 24 from fixture store
+[orders] loading order 25 from fixture store
+[orders] loading order 26 from fixture store
+[orders] loading order 27 from fixture store
+[orders] loading order 28 from fixture store
+[orders] loading order 29 from fixture store
+[orders] loading order 30 from fixture store
+[orders] loading order 31 from fixture store
+[orders] loading order 32 from fixture store
+[orders] loading order 33 from fixture store
+[orders] loading order 34 from fixture store
+[orders] loading order 35 from fixture store
+[orders] loading order 36 from fixture store
+[orders] loading order 37 from fixture store
+[orders] loading order 38 from fixture store
+[orders] loading order 39 from fixture store
+[orders] loading order 40 from fixture store
+[orders] loading order 41 from fixture store
+[orders] loading order 42 from fixture store
+[orders] loading order 43 from fixture store
+[orders] loading order 44 from fixture store
+[orders] loading order 45 from fixture store
+[orders] loading order 46 from fixture store
+[orders] loading order 47 from fixture store
+[orders] loading order 48 from fixture store
+[orders] loading order 49 from fixture store
+[orders] loading order 50 from fixture store
+[orders] loading order 51 from fixture store
+[orders] loading order 52 from fixture store
+[orders] loading order 53 from fixture store
+[orders] loading order 54 from fixture store
+[orders] loading order 55 from fixture store
+[orders] loading order 56 from fixture store
+[orders] loading order 57 from fixture store
+[orders] loading order 58 from fixture store
+[orders] loading order 59 from fixture store
+[orders] loading order 60 from fixture store
+[totals] order 1 total 9.99
+[totals] order 2 total 19.98
+[totals] order 3 total 0.00
+[orders] loading order 1 from fixture store
+[orders] loading order 2 from fixture store
+[orders] loading order 3 from fixture store
+[orders] loading order 4 from fixture store
+[orders] loading order 5 from fixture store
+[orders] loading order 6 from fixture store
+[orders] loading order 7 from fixture store
+[orders] loading order 8 from fixture store
+[orders] loading order 9 from fixture store
+[orders] loading order 10 from fixture store
+[orders] loading order 11 from fixture store
+[orders] loading order 12 from fixture store
+[orders] loading order 13 from fixture store
+[orders] loading order 14 from fixture store
+[orders] loading order 15 from fixture store
+[orders] loading order 16 from fixture store
+[orders] loading order 17 from fixture store
+[orders] loading order 18 from fixture store
+[orders] loading order 19 from fixture store
+[orders] loading order 20 from fixture store
+[orders] loading order 21 from fixture store
+[orders] loading order 22 from fixture store
+[orders] loading order 23 from fixture store
+[orders] loading order 24 from fixture store
+[orders] loading order 25 from fixture store
+[orders] loading order 26 from fixture store
+[orders] loading order 27 from fixture store
+[orders] loading order 28 from fixture store
+[orders] loading order 29 from fixture store
+[orders] loading order 30 from fixture store
+[orders] loading order 31 from fixture store
+[orders] loading order 32 from fixture store
+[orders] loading order 33 from fixture store
+[orders] loading order 34 from fixture store
+[orders] loading order 35 from fixture store
+[orders] loading order 36 from fixture store
+[orders] loading order 37 from fixture store
+[orders] loading order 38 from fixture store
+[orders] loading order 39 from fixture store
+[orders] loading order 40 from fixture store
+[orders] loading order 41 from fixture store
+[orders] loading order 42 from fixture store
+[orders] loading order 43 from fixture store
+[orders] loading order 44 from fixture store
+[orders] loading order 45 from fixture store
+[orders] loading order 46 from fixture store
+[orders] loading order 47 from fixture store
+[orders] loading order 48 from fixture store
+[orders] loading order 49 from fixture store
+[orders] loading order 50 from fixture store
+[orders] loading order 51 from fixture store
+[orders] loading order 52 from fixture store
+[orders] loading order 53 from fixture store
+[orders] loading order 54 from fixture store
+[orders] loading order 55 from fixture store
+[orders] loading order 56 from fixture store
+[orders] loading order 57 from fixture store
+[orders] loading order 58 from fixture store
+[orders] loading order 59 from fixture store
+[orders] loading order 60 from fixture store
+[orders] loading order 1 from fixture store
+[orders] loading order 2 from fixture store
+[orders] loading order 3 from fixture store
+[orders] loading order 4 from fixture store
+[orders] loading order 5 from fixture store
+[orders] loading order 6 from fixture store
+[orders] loading order 7 from fixture store
+[orders] loading order 8 from fixture store
+[orders] loading order 9 from fixture store
+[orders] loading order 10 from fixture store
+[orders] loading order 11 from fixture store
+[orders] loading order 12 from fixture store
+[orders] loading order 13 from fixture store
+[orders] loading order 14 from fixture store
+[orders] loading order 15 from fixture store
+[orders] loading order 16 from fixture store
+[orders] loading order 17 from fixture store
+[orders] loading order 18 from fixture store
+[orders] loading order 19 from fixture store
+[orders] loading order 20 from fixture store
+[orders] loading order 21 from fixture store
+[orders] loading order 22 from fixture store
+[orders] loading order 23 from fixture store
+[orders] loading order 24 from fixture store
+[orders] loading order 25 from fixture store
+[orders] loading order 26 from fixture store
+[orders] loading order 27 from fixture store
+[orders] loading order 28 from fixture store
+[orders] loading order 29 from fixture store
+[orders] loading order 30 from fixture store
+[orders] loading order 31 from fixture store
+[orders] loading order 32 from fixture store
+[orders] loading order 33 from fixture store
+[orders] loading order 34 from fixture store
+[orders] loading order 35 from fixture store
+[orders] loading order 36 from fixture store
+[orders] loading order 37 from fixture store
+[orders] loading order 38 from fixture store
+[orders] loading order 39 from fixture store
+[orders] loading order 40 from fixture store
+[orders] loading order 41 from fixture store
+[orders] loading order 42 from fixture store
+[orders] loading order 43 from fixture store
+[orders] loading order 44 from fixture store
+[orders] loading order 45 from fixture store
+[orders] loading order 46 from fixture store
+[orders] loading order 47 from fixture store
+[orders] loading order 48 from fixture store
+[orders] loading order 49 from fixture store
+[orders] loading order 50 from fixture store
+[orders] loading order 51 from fixture store
+[orders] loading order 52 from fixture store
+[orders] loading order 53 from fixture store
+[orders] loading order 54 from fixture store
+[orders] loading order 55 from fixture store
+[orders] loading order 56 from fixture store
+[orders] loading order 57 from fixture store
+[orders] loading order 58 from fixture store
+[orders] loading order 59 from fixture store
+[orders] loading order 60 from fixture store
+
+[stderr]
+
+test\math.test.ts:
+error: expect(received).toBe(expected)
+
+Expected: -6
+Received: -5
+
+(fail) add > adds negatives [0.14ms]
+error: expect(received).toBe(expected)
+
+Expected: 0
+Received: NaN
+
+(fail) average of none is zero [0.19ms]
+
+test\noisy.test.ts:
+16 | }
+17 | 
+18 | function checkTotals(orders: Order[]): void {
+19 |   for (const order of orders) {
+20 |     console.log(`[totals] order ${order.id} total ${totalOf(order).toFixed(2)}`);
+21 |     if (totalOf(order) === 0) throw new Error(`order ${order.id} has a zero total`);
+                                                                                       ^
+error: order 3 has a zero total
+      at checkTotals (C:\Users\dev\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\noisy.test.ts:21:83)
+      at <anonymous> (C:\Users\dev\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\noisy.test.ts:26:3)
+(fail) every order has a total [0.65ms]
+27 | });
+28 | 
+29 | test("the report lists every order", () => {
+30 |   const orders = loadOrders();
+31 |   const report = orders.map((order) => ({ id: order.id, total: Math.round(totalOf(order) * 100) / 100 }));
+32 |   expect(report.slice(0, 4)).toEqual([
+                                  ^
+error: expect(received).toEqual(expected)
+
+@@ -11,3 +11,3 @@
+      "id": 3,
+-     "total": 29.97,
++     "total": 0,
+    },
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (C:\Users\dev\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\noisy.test.ts:32:30)
+(fail) the report lists every order [2.07ms]
+
+test\strings.test.ts:
+error: expect(received).toEqual(expected)
+
+@@ -4,3 +4,2 @@
+    "c",
+-   "",
+  ]
+
+- Expected  - 1
++ Received  + 0
+
+(fail) splits words [0.20ms]
+2 | import { shout, words } from "../src/strings.ts";
+3 | 
+4 | for (let i = 0; i < 20; i++) test(`shouts word ${i}`, () => expect(shout(`w${i}`)).toBe(`W${i}!`));
+5 | test("splits words", () => expect(words("a b  c")).toEqual(["a", "b", "c", ""]));
+6 | test("reads a config", () => {
+7 |   const config = JSON.parse("{ not json");
+                          ^
+SyntaxError: JSON Parse error: Expected '}'
+      at <anonymous> (C:\Users\dev\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\strings.test.ts:7:23)
+(fail) reads a config [0.17ms]
+
+ 48 pass
+ 1 skip
+ 6 fail
+ 52 expect() calls
+Ran 55 tests across 3 files. [41.00ms]

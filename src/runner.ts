@@ -5,6 +5,7 @@ import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
+import { withSummarisers } from "./context/summarisers.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
@@ -365,7 +366,8 @@ export class Session {
     }
     this.shell = shell;
     this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
-    this.previewRules = recorded?.previewRules ?? DEFAULT_PREVIEW_RULES;
+    // A new session adds the summarisers the settings name (milestone 7B); a continued one keeps the rules it recorded.
+    this.previewRules = recorded?.previewRules ?? withSummarisers(DEFAULT_PREVIEW_RULES, settings.summarisers);
     this.masking = recorded ? recorded.masking : resolveMasking(settings.masking, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
