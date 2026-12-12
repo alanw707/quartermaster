@@ -12,7 +12,7 @@ test("concurrent session shutdown shares the failure and still closes the stream
   let writes = 0;
   let forgotten = 0;
   const events: StreamEvent[] = [];
-  const session = { record: { sessionId: "test", path: "test.jsonl" }, skillNotices: [], extensions: { dialogs: { end() {} }, events: { handles: () => false } }, end() { writes++; throw failure; } } as unknown as Session;
+  const session = { record: { sessionId: "test", path: "test.jsonl", watch() {} }, skillNotices: [], extensions: { dialogs: { end() {} }, events: { handles: () => false } }, end() { writes++; throw failure; } } as unknown as Session;
   const live = new LiveSession(() => ({ session, provider: "anthropic", model: "test", cwd: ".", permissionLevel: "ask" }), {
     forget() { forgotten++; },
     async continueFrom() { throw new Error("unexpected continuation"); },
