@@ -8,17 +8,17 @@ import { dirname, join, resolve } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import type { Sandbox, Served } from "../test/harness.ts";
 
-export async function desktopWindow(box: Sandbox, provider: string, system: boolean) {
+export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}) {
   assert.ok(process.platform === "win32" && process.env.QM_CLI, "Point QM_CLI at the extracted qm.exe on Windows");
   const exe = join(dirname(resolve(process.env.QM_CLI)), "quartermaster.exe");
   const profile = join(box.home, "test-webview");
-  mkdirSync(profile);
+  mkdirSync(profile, { recursive: true });
   writeFileSync(join(box.home, "config.json"), JSON.stringify({ updates: { check: false } }));
   const token = crypto.randomUUID();
   const app = Bun.spawn([exe, ...(system ? ["--system-graphics"] : [])], {
     cwd: box.work, windowsHide: true, stdin: "ignore", stdout: "ignore", stderr: "ignore",
     env: {
-      ...process.env, QM_SERVE_TOKEN: token, QM_HOME: box.home, QM_AGENTS_HOME: box.agents, QM_ANTHROPIC_BASE_URL: provider,
+      ...process.env, ...endpoints, QM_SERVE_TOKEN: token, QM_HOME: box.home, QM_AGENTS_HOME: box.agents, QM_ANTHROPIC_BASE_URL: provider,
       WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
     },
