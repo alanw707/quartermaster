@@ -3,14 +3,14 @@
  * (held by the open session in state/sessions.ts), with the composer to send
  * a message, interrupt the running turn, hand off or end the session.
  */
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { fail, go } from "../state/route.ts";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { Composer } from "../components/composer.tsx";
-import { Field, ProblemLine, StartFacts } from "../components/common.tsx";
+import { StartFacts } from "../components/common.tsx";
 import { ExchangeItem, itemRow, resultsInCards, Who } from "../components/exchange.tsx";
-import { Thinking, Turns, type Row } from "../components/turns.tsx";
+import { elapsed, groupTurns, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { ToolCard, type ToolResult } from "../components/tool-card.tsx";
@@ -35,9 +35,8 @@ export function LiveView({ id }: { id: string }) {
   return session ? <Live session={session} /> : null;
 }
 
-/** An open session, rendered: ticket 08 renders one per tab. */
+/** An open session, rendered: its head, the Exchange (the only part that scrolls) and its footer (milestone six). */
 export function Live({ session }: { session: LiveSession }) {
-  const s = session.session;
   const ended = session.ended.value;
   const continuedIn = session.continuedIn.value;
   // Auto-continue started the next session from this one's Handoff: follow it.
@@ -48,41 +47,75 @@ export function Live({ session }: { session: LiveSession }) {
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
   const dialog = session.dialogs.value[0];
   return (
-    <>
-      <div class="session-head">
-        <div>
-          <h2>{`Session ${s.id}`}</h2>
-          {/* The header's facts: the status is kept up to date as the session ends. */}
-          <p class="facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${s.cwd ?? "?"}, ${ended === undefined ? s.status : `ended (${ended})`}`}</p>
-          <StartFacts start={session.start} />
-        </div>
-        {/* What is done to the session as a whole, apart from the message being written. */}
-        {session.running && (
-          <div class="session-actions">
-            <button
-              type="button"
-              disabled={session.busy.value}
-              title={session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
-              onClick={() => void session.handOff()}
-            >
-              Hand off
-            </button>
-            <button type="button" class="danger" onClick={() => void session.end()}>
-              End session
-            </button>
-          </div>
-        )}
-      </div>
+    <div class="live-layout">
+      <SessionHead session={session} ended={ended} />
       <Log session={session} />
-      {session.running && <Composer session={session} />}
-      {!session.running && <ContinueOffer id={s.id} endReason={session.endReason} />}
-      {/* Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */}
-      <div id="handoff">
-        {ready && <HandoffPanel ready={ready} reveal />}
+      <div class="live-foot">
+        {session.running && <WorkingLine session={session} />}
+        {session.running && <Composer session={session} />}
+        {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
+        {/* Where the Handoff panel goes once the Handoff is ready; it stays after the session ends. */}
+        <div id="handoff">{ready && <HandoffPanel ready={ready} reveal />}</div>
       </div>
       {dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={(answer) => session.answerDialog(dialog.dialogId, answer)} />}
       <Toasts toasts={session.toasts.value} dismiss={(id) => session.dismissToast(id)} />
-    </>
+    </div>
+  );
+}
+
+/** A folder cut from the left when long, so its last parts, the ones that tell it apart, stay. */
+export function shortFolder(path: string, max = 40): string {
+  return path.length <= max ? path : `…${path.slice(path.length - max + 1)}`;
+}
+
+/**
+ * The session's head, one line: `Session <id> · <model> · <folder>`, with Hand off and End
+ * session at its right. The start's facts (project files, permission level, extensions) are
+ * behind Details; yolo stays said on the line, as it must be said loudly.
+ */
+function SessionHead({ session, ended }: { session: LiveSession; ended: string | undefined }) {
+  const s = session.session;
+  const yolo = session.start?.permissionLevel === "yolo";
+  const folder = s.cwd ?? "?";
+  const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : `ended (${ended})`;
+  return (
+    <div class="session-head">
+      <div class="head-line">
+        <h2>{`Session ${s.id}`}</h2>
+        {/* The header's facts: the status is kept up to date as the session ends. */}
+        <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
+          {` · ${s.model ?? "?"} · `}
+          <span class="folder">{shortFolder(folder)}</span>
+          {status && ` · ${status}`}
+        </span>
+        {yolo && <span class="yolo-badge">yolo</span>}
+        {session.start && (
+          <details class="head-details">
+            <summary>Details</summary>
+            <div class="head-details-body">
+              <p class="start-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}</p>
+              <StartFacts start={session.start} />
+            </div>
+          </details>
+        )}
+      </div>
+      {/* What is done to the session as a whole, apart from the message being written. */}
+      {session.running && (
+        <div class="session-actions">
+          <button
+            type="button"
+            disabled={session.busy.value}
+            title={session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
+            onClick={() => void session.handOff()}
+          >
+            Hand off
+          </button>
+          <button type="button" class="danger" onClick={() => void session.end()}>
+            End session
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -95,47 +128,191 @@ const keyOf = (entry: LiveEntry) => {
   return key;
 };
 
-/** How close to the bottom (px) the view must be for the log to keep following it. */
-const FOLLOW_WITHIN = 80;
+/** About one line of the Exchange, in px: the room kept above a message moved to the top, and the slack before "Jump to latest" shows. */
+const LINE = 24;
 
+/**
+ * The developer's own scrolls of the Exchange, up (reading back) and down (chasing), for the
+ * 30-minute session (spec section 10): `window.qmScrolls`. Scrolls the page makes (on send,
+ * on opening, Jump to latest) are not counted. A run of scroll events with no pause of
+ * `GESTURE_MS` is one scroll.
+ */
+const scrolls = ((globalThis as any).qmScrolls ??= { up: 0, down: 0 }) as { up: number; down: number };
+const GESTURE_MS = 300;
+
+/** Where the Exchange's content ends, in px below the Exchange's visible bottom (negative when it ends above it). */
+function endBelow(scroller: HTMLElement, content: HTMLElement): number {
+  return content.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+}
+
+/** The last turn's section: the one a message just sent starts. */
+const lastTurn = (content: HTMLElement) => content.querySelector<HTMLElement>(":scope > .turn:last-of-type");
+
+/**
+ * The Exchange (milestone six): it moves only when the developer moves it, with three
+ * exceptions made once each: a message sent from this page goes to the top; a session
+ * opened shows its end; Jump to latest goes to the end. Output arriving never moves it.
+ */
 function Log({ session }: { session: LiveSession }) {
   const entries = session.entries.value;
-  const log = useRef<HTMLDivElement>(null);
-  // The log follows its end as it grows (a new entry, or a reply streaming in), but only
-  // while the view is at or near the bottom: scrolled up to read, it stays put.
+  const busy = session.busy.value;
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  const [below, setBelow] = useState(false);
+  /** When the page last scrolled the Exchange itself: scroll events until then are not the developer's. */
+  const ours = useRef(0);
+
+  /** Scroll to `top`, as the page (not counted as the developer's). */
+  const scrollTo = (top: number, smooth = false) => {
+    const element = scroller.current;
+    if (!element) return;
+    ours.current = Date.now() + (smooth ? 400 : 50);
+    element.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
+  };
+
+  /**
+   * The spacer: tall enough for the last turn to sit at the top, and no taller, so the newest
+   * message can reach the top while what is below it is short. Then whether to offer Jump to latest.
+   */
+  const fit = () => {
+    const element = scroller.current;
+    const inner = content.current;
+    if (!element || !inner || !spacer.current) return;
+    const turn = lastTurn(inner);
+    const turnHeight = turn ? inner.getBoundingClientRect().bottom - turn.getBoundingClientRect().top : 0;
+    spacer.current.style.height = `${Math.max(0, element.clientHeight - turnHeight - LINE / 2)}px`;
+    setBelow(endBelow(element, inner) > LINE);
+  };
+
+  // Opening the tab: where it was when last shown; else the last turn at the top if it fits, else the end.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const inner = content.current;
+    if (!element || !inner) return;
+    fit();
+    if (session.scrollTop !== undefined) return scrollTo(session.scrollTop);
+    const turn = lastTurn(inner);
+    if (!turn) return;
+    const top = element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2;
+    const end = element.scrollTop + endBelow(element, inner) + LINE;
+    scrollTo(turn.getBoundingClientRect().bottom - turn.getBoundingClientRect().top <= element.clientHeight - LINE ? top : end);
+  }, []);
+
+  // As the content or the Exchange's height changes: the spacer and Jump to latest. Never a scroll.
   useEffect(() => {
-    const element = log.current;
-    const view = element?.closest<HTMLElement>("#view");
-    if (!element || !view) return;
-    const near = () => view.scrollHeight - view.scrollTop - view.clientHeight <= FOLLOW_WITHIN;
-    let following = near();
-    let top = view.scrollTop;
-    // Only a move up stops the following. A scroll event can arrive after new text has landed
-    // and before the view has caught up with it; the distance from the bottom is then large
-    // though nobody scrolled, so distance alone would read it as "scrolled up to read".
-    const onScroll = () => {
-      if (near()) following = true;
-      else if (view.scrollTop < top) following = false;
-      top = view.scrollTop;
-    };
-    const onGrow = () => {
-      if (!following) return;
-      view.scrollTop = view.scrollHeight;
-      top = view.scrollTop;
-    };
-    view.addEventListener("scroll", onScroll, { passive: true });
-    const observer = new ResizeObserver(onGrow);
+    const element = scroller.current;
+    const inner = content.current;
+    if (!element || !inner) return;
+    const observer = new ResizeObserver(() => fit());
     observer.observe(element);
+    observer.observe(inner);
+    let last = element.scrollTop;
+    let quietUntil = 0;
+    const onScroll = () => {
+      session.scrollTop = element.scrollTop;
+      setBelow(endBelow(element, inner) > LINE);
+      const now = Date.now();
+      const moved = element.scrollTop - last;
+      last = element.scrollTop;
+      if (now <= ours.current || moved === 0) return;
+      // One gesture is one scroll, counted by the way it went.
+      if (now > quietUntil) moved < 0 ? scrolls.up++ : scrolls.down++;
+      quietUntil = now + GESTURE_MS;
+    };
+    element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      view.removeEventListener("scroll", onScroll);
+      element.removeEventListener("scroll", onScroll);
       observer.disconnect();
     };
-  }, []);
+  }, [session]);
+
+  // A message sent from this page: its turn's top at the Exchange's top, once.
+  const sent = session.sent.value;
+  const seen = useRef(sent);
+  useLayoutEffect(() => {
+    if (sent === seen.current) return;
+    seen.current = sent;
+    const element = scroller.current;
+    const inner = content.current;
+    const turn = inner && lastTurn(inner);
+    if (!element || !turn) return;
+    fit();
+    scrollTo(element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2);
+  }, [sent]);
+
+  const { results, runs, pending } = callsOf(session);
+  const rows = entries.map((entry, n) => {
+    const row = rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} running={runs(entry, n)} />);
+    const waits = pending(entry, n);
+    return waits ? { ...row, pending: waits } : row;
+  });
+
+  // A turn that ends folds its work away (turns.tsx). When the developer is at or past its answer,
+  // the answer stays where it was on screen; otherwise the fold is below what they read, and nothing moves.
+  const turns = groupTurns(rows);
+  const lastFinished = !busy || Boolean(turns.at(-1)?.rows.some((row) => row.ends));
+  const before = useRef<number | undefined>(undefined);
+  const wasFinished = useRef(lastFinished);
+  if (lastFinished && !wasFinished.current && scroller.current && content.current) {
+    const turn = lastTurn(content.current);
+    const view = scroller.current.getBoundingClientRect();
+    // The developer's message still on screen: everything folded is below it, and nothing needs to move.
+    const message = turn?.querySelector<HTMLElement>(".item.user")?.getBoundingClientRect().top;
+    const answer = turn?.querySelector<HTMLElement>(".item.reply:last-of-type")?.getBoundingClientRect().top;
+    const reading = message === undefined || message < view.top;
+    before.current = reading && answer !== undefined && answer < view.bottom ? answer - view.top : undefined;
+  }
+  useLayoutEffect(() => {
+    const was = wasFinished.current;
+    wasFinished.current = lastFinished;
+    const element = scroller.current;
+    const inner = content.current;
+    if (!lastFinished || was || !element || !inner) return;
+    fit();
+    const at = before.current;
+    before.current = undefined;
+    const answer = lastTurn(inner)?.querySelector<HTMLElement>(".item.reply:last-of-type");
+    if (at === undefined || !answer) return;
+    const now = answer.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    if (now !== at) scrollTo(element.scrollTop + now - at);
+  }, [lastFinished]);
+
+  return (
+    <div class="exchange-pane">
+      <div id="live" ref={scroller}>
+        <div class="exchange-content" ref={content}>
+          <Turns rows={rows} running={busy} />
+        </div>
+        <div class="exchange-spacer" ref={spacer} aria-hidden="true" />
+      </div>
+      {below && (
+        <button
+          type="button"
+          class="jump-latest"
+          onClick={() => {
+            const element = scroller.current;
+            const inner = content.current;
+            if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
+          }}
+        >
+          {busy ? "Jump to latest · running" : "Jump to latest"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The calls of the running turn: the results shown in their cards, the calls running now, and
+ * what the turn waits on at an entry. A call with no result yet is running, unless its permission
+ * prompt is still unanswered. Only the last turn counts: an older call left without a result never ran.
+ */
+function callsOf(session: LiveSession) {
+  const entries = session.entries.value;
+  const busy = session.busy.value;
   // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
   const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
-  // What the running turn waits on: a call with no result yet is running, unless its permission
-  // prompt is still unanswered. Only the last turn counts: an older call left without a result never ran.
-  const busy = session.busy.value;
   const asking = new Set(entries.flatMap((entry) => (entry.kind === "prompt" && entry.waiting.value ? [entry.prompt.toolCallId] : [])));
   const turnStart = entries.findLastIndex((entry) => rowOf(entry, null).role === "developer");
   const callOf = (entry: LiveEntry) =>
@@ -144,20 +321,43 @@ function Log({ session }: { session: LiveSession }) {
     const call = callOf(entry);
     return busy && n > turnStart && call !== undefined && !results.has(call.toolCallId) && !asking.has(call.toolCallId);
   };
-  const rows = entries.map((entry, n) => {
-    const running = runs(entry, n);
-    const row = rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} running={running} />);
-    if (running) return { ...row, pending: `running ${callOf(entry)!.name}` };
-    if (busy && entry.kind === "prompt" && entry.waiting.value) return { ...row, pending: "waiting for your answer" };
-    return row;
-  });
+  const pending = (entry: LiveEntry, n: number): string | undefined => {
+    if (runs(entry, n)) return `running ${callOf(entry)!.name}`;
+    if (busy && entry.kind === "prompt" && entry.waiting.value) return "waiting for your answer";
+    return undefined;
+  };
+  return { results, runs, pending, turnStart };
+}
+
+/**
+ * The Working Line (milestone six), in the footer while a turn runs: how long it has run and
+ * what it waits on now: `Working 3m 12s · running shell for 42s`.
+ */
+function WorkingLine({ session }: { session: LiveSession }) {
+  const busy = session.busy.value;
+  const entries = session.entries.value;
+  const { pending, turnStart } = callsOf(session);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+  if (!busy) return null;
+  const timeOf = (entry: LiveEntry | undefined) => (entry ? rowOf(entry, null).time : undefined);
+  const start = timeOf(entries[turnStart]) ?? timeOf(entries.find((entry) => timeOf(entry) !== undefined));
+  let waits: { what: string; since?: number } | undefined;
+  for (let n = entries.length - 1; n > turnStart && !waits; n--) {
+    const what = pending(entries[n]!, n);
+    if (what) waits = { what, since: timeOf(entries[n]) };
+  }
+  const doing = waits ? ` · ${waits.what}${waits.since === undefined ? "" : ` for ${elapsed(now - waits.since)}`}` : "";
   return (
-    <div id="live" ref={log}>
-      <Turns rows={rows} running={session.busy.value} />
+    <div class="working-line" aria-live="off">
+      {`Working ${start === undefined ? "" : elapsed(now - start)}${doing}`}
     </div>
   );
 }
-
 /** What a live entry is to its turn (turns.tsx): a recorded item as the record says, the rest by kind; timed as it arrived. */
 function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   const key = keyOf(entry);

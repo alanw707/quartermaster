@@ -181,23 +181,42 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
  * the right, the model's reply is plain text. Notes between turns are one quiet centred line.
  */
 :root { --column: 46rem; }
-.session-head, #live, #exchange { max-width: var(--column); margin-inline: auto; }
-.session-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
-.session-head > div:first-child { min-width: 0; }
-.session-head h2 { font-size: var(--text-lg); margin: 0 0 var(--s-1); letter-spacing: -0.01em; }
-/* The facts: one line, cut short with the rest on hover; the start's facts run on after it. */
-.session-head .facts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); margin: 0 0 var(--s-1); }
-.session-head .start-facts { display: inline; font-size: var(--text-xs); margin: 0; }
-.session-head .start-facts + .start-facts::before { content: " · "; color: var(--muted); font-weight: normal; }
-.session-head .start-facts.yolo { display: inline-block; padding: 0 var(--s-2); border-radius: 999px; background: var(--warn-bg); border: 1px solid var(--warn-line); font-weight: 500; }
-.session-head .start-facts.yolo + .start-facts::before { content: " "; }
+#exchange { max-width: var(--column); margin-inline: auto; }
+/*
+ * Milestone six: in a live session only the Exchange scrolls. The view is a column of three rows:
+ * the head (one line), the Exchange (`#live`, all the height left) and the footer (the Working
+ * Line, the composer); the view itself stops scrolling. Each row keeps the chat's centred column.
+ */
+#view:has(> .live-layout) { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
+#view:has(> .live-layout)::after { display: none; }
+.live-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.live-layout > :is(.session-head, .live-foot) { flex: none; padding-inline: var(--s-5); }
+.session-head > *, .live-foot > * { max-width: var(--column); }
+.session-head { display: flex; align-items: center; gap: var(--s-4); padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
+.session-head .head-line { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); margin-inline: auto; }
+.session-head h2 { flex: none; font-size: var(--text-md); margin: 0; letter-spacing: -0.01em; }
+/* The facts: one line, cut short with the rest on hover. */
+.session-head .facts { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--muted); }
+.session-head .yolo-badge { flex: none; font-size: var(--text-xs); padding: 0 var(--s-2); border-radius: 999px; background: var(--warn-bg); border: 1px solid var(--warn-line); font-weight: 500; }
+.head-details { flex: none; position: relative; font-size: var(--text-xs); }
+.head-details > summary { cursor: pointer; color: var(--muted); list-style: none; }
+.head-details > summary::-webkit-details-marker { display: none; }
+.head-details > summary:hover { color: var(--text); }
+.head-details-body { position: absolute; z-index: 5; top: calc(100% + var(--s-1)); left: 0; width: max-content; max-width: min(36rem, 70vw); background: var(--bg-raised); border: 1px solid var(--raised-line); border-radius: var(--radius); box-shadow: var(--shadow-raised); padding: var(--s-2) var(--s-3); }
+.head-details-body .start-facts { display: block; margin: 0 0 var(--s-1); }
+.head-details-body .start-facts.yolo { color: var(--bad); font-weight: 500; }
 .session-actions { display: flex; gap: var(--s-1); flex: none; }
 .session-actions button { background: none; border-color: transparent; color: var(--muted); padding: var(--s-1) var(--s-2); }
 .session-actions button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
 .session-actions button.danger:hover:not(:disabled) { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
-#live { display: flex; flex-direction: column; gap: var(--s-3); margin-top: var(--s-6); margin-bottom: var(--s-4); }
-/* Each entry scrolled into view clears the docked composer. */
-#live > * { scroll-margin-bottom: 16rem; }
+/* The Exchange: it scrolls, and only the developer moves it (no scroll anchoring either). */
+.exchange-pane { flex: 1; min-height: 0; position: relative; display: flex; }
+#live { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
+.exchange-content { display: flex; flex-direction: column; gap: var(--s-3); max-width: var(--column); margin-inline: auto; }
+.jump-latest { position: absolute; bottom: var(--s-3); left: 50%; transform: translateX(-50%); border-radius: 999px; padding: var(--s-1) var(--s-4); font-size: var(--text-sm); background: var(--bg-raised); border: 1px solid var(--raised-line); box-shadow: var(--shadow-raised); }
+.live-foot { max-height: 60%; overflow-y: auto; }
+.live-foot > * { margin-inline: auto; }
+.working-line { padding-top: var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* The past session's exchange, and the live log, read as one conversation. */
 #exchange { display: flex; flex-direction: column; gap: var(--s-3); }
 #view > #exchange { margin-left: 0; }
@@ -218,7 +237,7 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 /* Status lines in the live log read like the same lines in a past session: in the UI font. */
 #live .item:not(.user, .tool, .prompt) > pre { font-family: inherit; margin: 0; }
 /* Between turns (a session's end, a model switch): one quiet line in the middle. */
-:is(#live, #exchange) > .item:is(.meta, .model-changed, .ended) { align-self: center; text-align: center; }
+:is(.exchange-content, #exchange) > .item:is(.meta, .model-changed, .ended) { align-self: center; text-align: center; }
 /* Ticket 03: a call an extension blocked, and what was typed before an extension changed it. */
 .item.meta.blocked { color: var(--bad); }
 .typed.meta { color: var(--muted); font-size: var(--text-xs); margin-top: var(--s-1); }
@@ -431,7 +450,7 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 #network-log tr.failed td { color: var(--bad); }
 /* The composer (ticket 10), docked at the bottom of the middle pane while the log scrolls above it: one rounded box
    in the log's column, floating over a fade, with what the message goes with and the buttons in its foot. */
-#composer { position: sticky; bottom: 0; z-index: 2; background: linear-gradient(to bottom, transparent, var(--bg) var(--s-5)); margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5) var(--s-5) var(--s-3); }
+#composer { padding: var(--s-1) 0 var(--s-3); }
 #composer > * { max-width: var(--column); margin-inline: auto; }
 .composer-box { border: 1px solid var(--raised-line); border-radius: 16px; background: var(--bg-raised); box-shadow: 0 8px 24px -12px light-dark(#0003, #000a); }
 .composer-box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--raised-line)); }
@@ -528,7 +547,7 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 
 /* Turns (ADR-0017): a finished turn folds its work into one line between the message and the last reply. */
 .turn { display: flex; flex-direction: column; gap: var(--s-3); }
-#live > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-6); }
+.exchange-content > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-6); }
 details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-xs); width: fit-content; }
 details.worked > summary::-webkit-details-marker { display: none; }
 details.worked > summary::after { content: "›"; display: inline-block; margin-left: 0.4em; transition: transform 120ms; }

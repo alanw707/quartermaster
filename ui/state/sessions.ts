@@ -126,6 +126,13 @@ export class LiveSession {
   readonly toasts = signal<Toast[]>([]);
   /** The last problem to tell (a failed request, a lost stream), if any. */
   readonly problem = signal<string | undefined>(undefined);
+  /**
+   * Counts the messages this page put in the Exchange as a new turn (Send, a skill, a
+   * follow-up delivered): each moves the view once, so the message sits at the top (milestone six).
+   */
+  readonly sent = signal(0);
+  /** Where the Exchange was scrolled when its tab was last shown; undefined until it has been shown. */
+  scrollTop: number | undefined;
 
   private readonly stop = new AbortController();
   /** The reply being streamed, if any. */
@@ -300,6 +307,8 @@ export class LiveSession {
         this.queue.value = event.items;
         return;
       case "message_delivered":
+        // The developer's follow-up starts a turn of its own and moves the view to it, as Send does; a steer joins the running turn.
+        if (!event.by && event.delivery !== "steer") this.sent.value++;
         // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
         return this.add({
           kind: "exchange",
@@ -492,6 +501,7 @@ export class LiveSession {
       if (mine) {
         this.reply = undefined;
         this.add(mine);
+        this.sent.value++;
       }
     });
     try {
@@ -519,6 +529,7 @@ export class LiveSession {
       this.busy.value = true;
       this.reply = undefined;
       this.add(mine);
+      this.sent.value++;
     });
     try {
       await post(`${this.base}/messages`, { text });
