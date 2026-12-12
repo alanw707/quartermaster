@@ -201,6 +201,60 @@ test("the inspector shows a part the cache ended inside as partly cached, with i
   expect(await page.locator("#cache").textContent()).toContain(`ends inside part 2 (user message), about ${cached} of its`);
 });
 
+test("the session view ranks its tool results by cost, opens a tool to list its calls, and marks usage the provider did not report", async () => {
+  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+  fake.script(
+    { chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } }, usage: { input: 1000, output: 20, cacheRead: 300, cacheWrite: 40 } },
+    { chunks: ["Read it."], usage: null },
+  );
+  const id = await session("read the notes\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  // Uncached input, cache reads and cache writes apart, as reported; nothing reported is said so in every token cell.
+  const first = page.locator("#requests tbody tr").first();
+  await first.waitFor();
+  expect((await first.locator("td").allTextContents()).slice(2, 7)).toEqual(["1.3k", "1k", "300", "40", "20"]);
+  const second = page.locator("#requests tbody tr").nth(1);
+  expect((await second.locator("td").allTextContents()).slice(2, 7)).toEqual(Array(5).fill("not reported"));
+
+  // The figures the core worked out (tool-result-costs.test.ts checks them against the wire), as the table draws them.
+  const costs = await core.json(`/api/sessions/${id}/tool-results`);
+  const { characters, estimatedTokens } = costs.tools[0].calls[0];
+  const table = page.locator("#tool-results");
+  await table.waitFor();
+  const tool = table.locator("tbody tr").first();
+  expect(await tool.locator("td").allTextContents()).toEqual(["read", "1", String(characters), "1", `≈ ${estimatedTokens}`]);
+  await tool.getByRole("link", { name: "read" }).click();
+  const call = table.locator("tbody tr.call");
+  await call.waitFor();
+  expect(await call.locator("td").allTextContents()).toEqual(["notes.txt", "", String(characters), "1", `≈ ${estimatedTokens}`]);
+}, 30_000);
+
+test("a long session's requests are paged, the latest page first, and a page holding a failed request is marked and a click away", async () => {
+  await Bun.write(`${box.work}/notes.txt`, "first line\n");
+  const read = (n: number) => ({ chunks: [`Read ${n}.`], toolUse: { id: `toolu_${n}`, name: "read", input: { path: "notes.txt" } } });
+  // Request 1 reads, request 2 fails and is retried as request 3, then 49 more reads and an answer: 52 requests.
+  fake.script(read(0), { chunks: [], status: 529, errorType: "overloaded_error", errorMessage: "Overloaded", retryAfter: "0" }, ...Array.from({ length: 49 }, (_, i) => read(i + 1)), { chunks: ["Done."] });
+  const id = await session("read it many times\n");
+  core = await serve(box);
+
+  await page.goto(core.open);
+  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  const pager = page.locator("#requests-pager");
+  await pager.waitFor();
+  expect(await pager.textContent()).toContain("Requests 51–52 of 52");
+  expect(await page.locator("#requests tbody tr").count()).toBe(2);
+  expect(await page.locator("#requests .turn-facts").textContent()).toContain("52 requests (2 on this page)");
+
+  await pager.getByRole("link", { name: "⚠ 1" }).click();
+  await pager.getByText("Requests 1–50 of 52").waitFor();
+  expect(await page.locator("#requests tbody tr").count()).toBe(50);
+  expect(await page.locator("#requests tr.failed").count()).toBe(1);
+  expect(await page.locator("#requests tr.failed td").nth(2).textContent()).toBe("not reported");
+}, 60_000);
+
 test("a session started from the form streams its reply and shows the turn's usage, and shows as running in the list", async () => {
   fake.script({ chunks: ["Hello ", "from ", "the app."], usage: { input: 1000, output: 200 } });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });

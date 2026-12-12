@@ -50,10 +50,19 @@ function Meter({ share }: { share: number }) {
   );
 }
 
-/** One request's row: what its reply did, and its reported tokens. */
+/** A token cell for a figure the provider did not report: said so, never drawn as 0 or left blank. */
+const NOT_REPORTED = (
+  <td class="num unreported" title="The response carried no figure for this">
+    not reported
+  </td>
+);
+
+/** One request's row: what its reply did, and its tokens as the provider reported them. */
 function RequestRow({ r, scale, open }: { r: any; scale: number | null; open: () => void }) {
   const did = didWhat(r);
   const t = r.tokens;
+  // A response without a cached-token count leaves any cached reads inside the input figure.
+  const cache = t && t.cacheReported !== false;
   return (
     <tr class={r.failed ? "failed" : undefined}>
       <td class="num">
@@ -63,53 +72,119 @@ function RequestRow({ r, scale, open }: { r: any; scale: number | null; open: ()
         {did.line}
         {r.retry && <span class="tag">retry</span>}
       </td>
-      <td class="num" title={t ? `${count(t.sent)} tokens sent` : undefined}>
-        {t ? tokens(t.sent) : ""}
-        {t && scale ? <Meter share={t.sent / scale} /> : null}
-      </td>
-      <td class={`num${r.cacheMiss ? " warning" : ""}`} title={t ? `${count(t.cached)} read from cache${r.cacheMiss ? "; less than the request before read: the cache broke here" : ""}` : undefined}>
-        {t && t.sent > 0 ? `${r.cacheMiss ? "⚠ " : ""}${Math.round((100 * t.cached) / t.sent)}%` : ""}
-      </td>
-      <td class="num" title={t ? `${count(t.output)} tokens written by the model` : undefined}>
-        {t ? tokens(t.output) : ""}
-      </td>
+      {t ? (
+        <td class="num" title={`${count(t.sent)} tokens sent`}>
+          {tokens(t.sent)}
+          {scale ? <Meter share={t.sent / scale} /> : null}
+        </td>
+      ) : (
+        NOT_REPORTED
+      )}
+      {t ? (
+        <td class="num" title={`${count(t.input)} tokens neither read from nor written to the cache${cache ? "" : "; any read from cache are in this figure, as the provider did not report them apart"}`}>
+          {tokens(t.input)}
+        </td>
+      ) : (
+        NOT_REPORTED
+      )}
+      {cache ? (
+        <td
+          class={`num${r.cacheMiss ? " warning" : ""}`}
+          title={`${count(t.cached)} read from cache${t.sent > 0 ? `, ${Math.round((100 * t.cached) / t.sent)}% of the tokens sent` : ""}${r.cacheMiss ? "; less than the request before read: the cache broke here" : ""}`}
+        >
+          {`${r.cacheMiss ? "⚠ " : ""}${tokens(t.cached)}`}
+        </td>
+      ) : (
+        NOT_REPORTED
+      )}
+      {cache ? (
+        <td class="num" title={`${count(t.written)} written to the cache`}>
+          {tokens(t.written)}
+        </td>
+      ) : (
+        NOT_REPORTED
+      )}
+      {t ? (
+        <td class="num" title={`${count(t.output)} tokens written by the model`}>
+          {tokens(t.output)}
+        </td>
+      ) : (
+        NOT_REPORTED
+      )}
       <td class="num">{r.ms === null ? "" : took(r.ms)}</td>
     </tr>
   );
 }
 
+/** Requests to a page of the list: a long session is paged rather than drawn whole. */
+export const REQUESTS_PER_PAGE = 50;
+
+/** A request a reader looks for: one that failed or where the cache broke. */
+const trouble = (r: any) => r.failed || r.cacheMiss;
+
 /**
- * The session's requests, grouped under the turn they belong to. Only the
- * latest turn starts open, so a long session is a short list of turns.
- * Each request links to the inspector: its view, or `open(n)` where given (the drawer).
+ * The pages of a long request list, each a link, those holding a failed
+ * request or a cache miss marked ⚠ so they stay a click away. Nothing for one page.
+ */
+function Pager({ pages, page, total, go: turnTo }: { pages: any[][]; page: number; total: number; go: (page: number) => void }) {
+  if (pages.length < 2) return null;
+  const first = page * REQUESTS_PER_PAGE + 1;
+  const last = first + pages[page]!.length - 1;
+  return (
+    <p class="pager" id="requests-pager">
+      <span>{`Requests ${first}–${last} of ${total}`}</span>
+      {pages.map((rows, i) =>
+        i === page ? (
+          <span class="current" aria-current="page">{`${rows.some(trouble) ? "⚠ " : ""}${i + 1}`}</span>
+        ) : (
+          <Link action={() => turnTo(i)}>{`${rows.some(trouble) ? "⚠ " : ""}${i + 1}`}</Link>
+        ),
+      )}
+    </p>
+  );
+}
+
+/**
+ * The session's requests, every one of them, grouped under the turn they
+ * belong to and paged `REQUESTS_PER_PAGE` at a time, the latest page first.
+ * Only the page's last turn starts open, so a long session is a short list of
+ * turns. Each request links to the inspector: its view, or `open(n)` where
+ * given (the drawer). Below them, the session's tool results by cost.
  */
 export function RequestsSection({ id, list, open }: { id: string; list: RequestList; open?: (n: number) => void }) {
   const { requests, turns } = list;
+  const pages: any[][] = [];
+  for (let i = 0; i < requests.length; i += REQUESTS_PER_PAGE) pages.push(requests.slice(i, i + REQUESTS_PER_PAGE));
+  const [page, setPage] = useState(Math.max(0, pages.length - 1));
+  const shown = pages[Math.min(page, pages.length - 1)] ?? [];
   const limit = list.limit?.tokens ?? null;
   const scale = limit ?? Math.max(0, ...requests.map((r) => r.tokens?.sent ?? 0));
-  const numbers = [...new Set(requests.map((r) => r.turn as number))];
+  const numbers = [...new Set(shown.map((r) => r.turn as number))];
   const show = (n: number) => (open ? open(n) : go({ view: "inspector", id, n }));
   return (
     <>
       <h3>Requests</h3>
       <p class="key muted">
-        {`In tokens, as the provider reported them. sent: the whole context sent${limit ? `, the bar against the ${tokens(limit)} limit` : ""}; cached: the share of it read from cache; out: what the model wrote.`}
+        {`In tokens, as the provider reported them. sent: the whole context sent${limit ? `, the bar against the ${tokens(limit)} limit` : ""}; uncached: input neither read from nor written to the cache; cache read and cache write: as the provider reported them; out: what the model wrote. A response that reported no usage is marked not reported.`}
       </p>
+      <Pager pages={pages} page={page} total={requests.length} go={setPage} />
       <div id="requests">
         {numbers.map((turn, i) => {
-          const rows = requests.filter((r) => r.turn === turn);
+          // The turn's facts are over all its requests; a turn split across pages says how many are on this one.
+          const all = requests.filter((r) => r.turn === turn);
+          const rows = shown.filter((r) => r.turn === turn);
           const message = turns?.find((t) => t.turn === turn)?.message ?? null;
-          const peak = Math.max(0, ...rows.map((r) => r.tokens?.sent ?? 0));
-          const out = rows.reduce((sum, r) => sum + (r.tokens?.output ?? 0), 0);
-          const trouble = rows.some((r) => r.failed || r.cacheMiss);
+          const peak = Math.max(0, ...all.map((r) => r.tokens?.sent ?? 0));
+          const out = all.reduce((sum, r) => sum + (r.tokens?.output ?? 0), 0);
+          const here = rows.length < all.length ? ` (${rows.length} on this page)` : "";
           return (
-            <details class="turn" open={i === numbers.length - 1}>
+            <details class="turn" open={i === numbers.length - 1} key={`${page}-${turn}`}>
               <summary>
                 <span class="turn-number">{`Turn ${turn}`}</span>
                 <span class="turn-message" title={message ?? undefined}>
                   {message ?? ""}
                 </span>
-                <span class="turn-facts">{`${trouble ? "⚠ " : ""}${rows.length} request${rows.length === 1 ? "" : "s"} · ${tokens(peak)} sent · ${tokens(out)} out`}</span>
+                <span class="turn-facts">{`${all.some(trouble) ? "⚠ " : ""}${all.length} request${all.length === 1 ? "" : "s"}${here} · ${tokens(peak)} sent · ${tokens(out)} out`}</span>
               </summary>
               <table class="requests">
                 <thead>
@@ -117,7 +192,9 @@ export function RequestsSection({ id, list, open }: { id: string; list: RequestL
                     <th class="num">#</th>
                     <th>what the model did</th>
                     <th class="num">sent</th>
-                    <th class="num">cached</th>
+                    <th class="num">uncached</th>
+                    <th class="num">cache read</th>
+                    <th class="num">cache write</th>
                     <th class="num">out</th>
                     <th class="num">took</th>
                   </tr>
@@ -132,6 +209,70 @@ export function RequestsSection({ id, list, open }: { id: string; list: RequestL
           );
         })}
       </div>
+      <ToolResultsSection id={id} />
+    </>
+  );
+}
+
+/**
+ * The session's tool results ranked by what resending them cost (Tool Result
+ * Cost, GLOSSARY): each tool's results summed, the costliest first, and a
+ * tool opened to list its calls. Token figures are counted locally, so marked ≈.
+ */
+function ToolResultsSection({ id }: { id: string }) {
+  const costs = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/tool-results`));
+  const [opened, setOpened] = useState<string>();
+  if (!costs || costs.tools.length === 0) return null;
+  return (
+    <>
+      <h3>Tool results</h3>
+      <p class="key muted">
+        {`Every request resends the tool results before it. first sent: the characters each result went with; times sent: the requests that carried it; ≈ tokens: what those requests spent on it, counted locally. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
+      </p>
+      <table id="tool-results">
+        <thead>
+          <tr>
+            <th>tool</th>
+            <th class="num">calls</th>
+            <th class="num">first sent</th>
+            <th class="num">times sent</th>
+            <th class="num">≈ tokens</th>
+          </tr>
+        </thead>
+        <tbody>
+          {costs.tools.flatMap((t: any) => {
+            const isOpen = opened === t.tool;
+            const row = (
+              <tr class={`tool${isOpen ? " current" : ""}`}>
+                <td>
+                  <Link action={() => setOpened(isOpen ? undefined : t.tool)}>{t.tool}</Link>
+                </td>
+                <td class="num">{count(t.calls.length)}</td>
+                <td class="num" title={`${count(t.characters)} characters`}>{count(t.characters)}</td>
+                <td class="num">{count(t.sent)}</td>
+                <td class="num" title={`≈ ${count(t.estimatedTokens)} tokens, counted locally`}>{`≈ ${tokens(t.estimatedTokens)}`}</td>
+              </tr>
+            );
+            if (!isOpen) return [row];
+            return [
+              row,
+              ...t.calls.map((c: any) => (
+                <tr class="call">
+                  <td class="subject" title={c.subject || undefined}>
+                    {c.subject || c.toolCallId}
+                  </td>
+                  <td />
+                  <td class="num" title={`${count(c.characters)} characters`}>{count(c.characters)}</td>
+                  <td class="num" title={c.masked > 0 ? `${count(c.masked)} of them carried its one-line mask instead` : undefined}>
+                    {c.masked > 0 ? `${count(c.sent)} (${count(c.masked)} masked)` : count(c.sent)}
+                  </td>
+                  <td class="num" title={`≈ ${count(c.estimatedTokens)} tokens, counted locally`}>{`≈ ${tokens(c.estimatedTokens)}`}</td>
+                </tr>
+              )),
+            ];
+          })}
+        </tbody>
+      </table>
     </>
   );
 }

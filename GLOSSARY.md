@@ -115,6 +115,10 @@ _Avoid_: Context meter, token breakdown
 A per-part token count made by sharing a request's reported token total out in proportion to each part's characters. The total is the provider's figure; only the split is approximate, and it is always labelled as estimated.
 _Avoid_: Token estimate, approximate count
 
+**Tool Result Cost**:
+What one tool result cost a session in input tokens over every request that carried it: a result is sent again in each request after it, so its cost is its size times the requests that resent it, or its mask line's size once it is masked. Counted locally, so always marked as estimated; ranked by tool and by call in the **Inspector**.
+_Avoid_: Tool cost, result size, output cost
+
 **Core**:
 The `qm` process that owns sessions, tools, session records and cost. The CLI runs it directly; the desktop app runs it as `qm serve` and is only a client of it.
 _Avoid_: Backend, server, daemon

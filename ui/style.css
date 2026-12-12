@@ -277,6 +277,15 @@ details.largest { margin-top: var(--s-3); }
 #requests th:nth-child(n+3) { width: 3.75rem; }
 #requests th:nth-child(3) { width: 6rem; }
 #requests tr.failed td { color: var(--bad); }
+#requests td.unreported { color: var(--muted); font-size: var(--text-xs); white-space: normal; line-height: 1.1; }
+.pager { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: baseline; font-size: var(--text-sm); margin: 0 0 var(--s-2); }
+.pager > span:first-child { color: var(--muted); margin-right: var(--s-2); }
+.pager .current { font-weight: 600; }
+#tool-results { width: 100%; table-layout: fixed; }
+#tool-results :is(th, td) { box-sizing: border-box; padding-left: var(--s-2); padding-right: var(--s-2); }
+#tool-results th:nth-child(n+2) { width: 5.5rem; }
+#tool-results tr.call td { font-size: var(--text-sm); color: var(--muted); }
+#tool-results td.subject { padding-left: var(--s-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-xs); }
 .meter { display: inline-block; width: 2.5rem; height: 0.375rem; margin-left: var(--s-1); background: var(--line); border-radius: 2px; overflow: hidden; vertical-align: middle; }
 .meter > span { display: block; height: 100%; background: var(--accent); }
 .meter.full > span { background: var(--warn); }
