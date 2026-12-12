@@ -11,7 +11,7 @@ import type { UpdateState, Updates } from "./update-api.ts";
  *   GET /api/sessions/events   a server-sent event stream (`text/event-stream`), one `data:` line of JSON per event:
  *     { type: "snapshot", sessions }        first, the list as GET /api/sessions gives its `sessions` (newest first)
  *     { type: "started", session }          a session this core started, continued or started from a Handoff (a list entry, `live` set)
- *     { type: "status", id, status, busy }  where a running session stands: "running" | "waiting" (for permission); `busy` while a turn runs
+ *     { type: "status", id, status, busy, waitingFor? }  where a running session stands: "running" | "waiting"; `waitingFor`: a permission prompt or an extension's dialog; `busy` while a turn runs
  *     { type: "changed", session }          a running session switched model (ADR-0018): its list entry, read from its record
  *     { type: "ended", id, reason, session }  a session this core ran has ended; `session` is its list entry, read from its record
  *     { type: "deleted", id }               a session deleted through this core (DELETE /api/sessions/:id): drop it from the list
@@ -38,7 +38,8 @@ function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
     case "started":
       return { type: "started", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
     case "status":
-      return { type: "status", id: change.live.id, status: change.status, busy: change.busy };
+      // What it waits for goes too: a dialog's wait is told as such, not as a permission prompt's.
+      return { type: "status", id: change.live.id, status: change.status, busy: change.busy, ...(change.waitingFor ? { waitingFor: change.waitingFor } : {}) };
     case "model":
       return { type: "changed", session: withStatus(listEntry(summariseFile(change.live.record)), sessions) };
     case "ended":

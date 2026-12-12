@@ -95,7 +95,9 @@ test("the list's stream opens with the list, then tells each session started, ea
     { chunks: ["Written."] },
   );
   expect((await post(`/api/sessions/${id}/messages`, { text: "write it" })).status).toBe(202);
-  await list.until((e) => e.type === "status" && e.id === id && e.status === "waiting" && e.busy);
+  const waiting = await list.until((e) => e.type === "status" && e.id === id && e.status === "waiting" && e.busy);
+  // The stream says what it waits for (a dialog's wait is not told as a permission prompt's).
+  expect(waiting.waitingFor).toEqual({ kind: "permission" });
   // The list says so too.
   const listed = (await core.json("/api/sessions")).sessions.find((s: any) => s.id === id);
   expect(listed.live).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "permission" } });
