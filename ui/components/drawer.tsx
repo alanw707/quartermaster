@@ -39,7 +39,17 @@ export function Drawer() {
   const version = id === undefined ? 0 : (changesOf.value.get(id) ?? 0);
   return (
     <aside id="drawer" aria-label="Session analysis">
-      <div role="tablist" class="drawer-tabs">
+      <div role="tablist" class="drawer-tabs" aria-label="Session analysis" onKeyDown={event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+        const at = tabs.findIndex(button => button === document.activeElement);
+        if (at === -1) return;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+          : (at + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+        event.preventDefault();
+        tabs[next]!.focus();
+        tabs[next]!.click();
+      }}>
         {DRAWER_TABS.map(([key, label]) => {
           const off = id === undefined && key !== "proposals";
           return (
@@ -48,6 +58,7 @@ export function Drawer() {
               role="tab"
               id={`drawer-tab-${key}`}
               aria-selected={tab === key}
+              tabIndex={tab === key ? 0 : -1}
               aria-controls="drawer-panel"
               disabled={off}
               title={off ? "Open a session to see this" : undefined}

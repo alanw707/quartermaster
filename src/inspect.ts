@@ -212,6 +212,7 @@ export function turnHeads(events: SessionEvent[]): TurnHead[] {
  * costs input tokens in every request that follows.
  */
 export type ToolResultCost = {
+  repeatOf?: string;
   toolCallId: string;
   /** The tool that made it; a call through the lookup (`use_tool`) is named by the tool it used. */
   tool: string;
@@ -255,15 +256,28 @@ function subjectOf(args: unknown): string {
 export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
   const requests = requestEvents(events).map((e) => e.seq);
   // The requests after `seq` and before `until`: those that carried a result recorded at `seq`.
-  const requestsAfter = (seq: number, until = Infinity) => requests.filter((s) => s > seq && s < until).length;
+  // Events are ordered. Two lower bounds avoid allocating a filtered
+  // copy of the request list for every tool result.
+  const before = (seq: number) => {
+    let lo = 0, hi = requests.length;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (requests[mid]! < seq) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const requestsAfter = (seq: number, until = Infinity) =>
+    Math.max(0, (until === Infinity ? requests.length : before(until)) - before(seq + 1));
   // Each result's message, by its event's seq, to the first history summary that covers it.
   const summarisedAt = new Map<number, number>();
   const messageSeqs: number[] = [];
+  let covered = 0;
   for (const event of events) {
     if (isMessageEvent(event)) messageSeqs.push(event.seq);
     if (event.type === "history_summarised") {
       const n = Number((event.range as { messages?: unknown } | undefined)?.messages ?? 0);
-      for (const seq of messageSeqs.slice(0, n)) if (!summarisedAt.has(seq)) summarisedAt.set(seq, event.seq);
+      while (covered < Math.min(n, messageSeqs.length)) summarisedAt.set(messageSeqs[covered++]!, event.seq);
     }
   }
   // Each masked result's line, and the batch that first named it: the same masks
@@ -278,6 +292,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     }
   }
 
+  const originals = new Map<string, string>();
   const costs: ToolResultCost[] = [];
   for (const event of events) {
     if (event.type !== "tool_result") continue;
@@ -297,8 +312,18 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     const from = maskedAt.get(id);
     const masked = line !== undefined && from !== undefined ? requestsAfter(Math.max(from, event.seq), until) : 0;
     const whole = sent - masked;
+    // Match the complete arguments and stored bytes, never the truncated
+    // subject. This is historical evidence only. No read is skipped.
+    const digest = (event.message as { details?: { shown?: { sha256?: unknown } }; isError?: boolean })?.details?.shown?.sha256;
+    let repeatOf: string | undefined;
+    if (["read", "file read", "grep", "find", "ls"].includes(tool) && args && typeof digest === "string" && !(event.message as { isError?: boolean }).isError) {
+      const fingerprint = JSON.stringify([tool, args, digest]);
+      repeatOf = originals.get(fingerprint);
+      if (!repeatOf) originals.set(fingerprint, id);
+    }
     costs.push({
       toolCallId: id,
+      ...(repeatOf ? { repeatOf } : {}),
       tool,
       subject: subjectOf(args),
       characters: whole === 0 && masked > 0 ? line!.length : text,
@@ -309,7 +334,11 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
   }
 
   const byTool = new Map<string, ToolResultCost[]>();
-  for (const cost of costs) byTool.set(cost.tool, [...(byTool.get(cost.tool) ?? []), cost]);
+  for (const cost of costs) {
+    const group = byTool.get(cost.tool);
+    if (group) group.push(cost);
+    else byTool.set(cost.tool, [cost]);
+  }
   const sum = (list: ToolResultCost[], key: "characters" | "sent" | "estimatedTokens") => list.reduce((total, c) => total + c[key], 0);
   const tools = [...byTool].map(([tool, list]) => ({
     tool,

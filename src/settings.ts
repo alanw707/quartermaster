@@ -179,7 +179,7 @@ export const DEFAULT_SETTINGS: Settings = {
   workers: { enabled: true, maxPerRun: null, allowedModels: null },
   code: { enabled: true },
   models: DEFAULT_MODELS,
-  budgets: { session: null, tree: null, day: null },
+  budgets: { session: null, tree: null, day: null, month: null },
   browser: { origins: null, headless: true },
 };
 
@@ -294,6 +294,7 @@ const SCHEMA = {
     session: budgetProblem,
     tree: budgetProblem,
     day: budgetProblem,
+    month: budgetProblem,
   },
   browser: {
     origins: (v) => (v === null ? undefined : originListProblem(v)),

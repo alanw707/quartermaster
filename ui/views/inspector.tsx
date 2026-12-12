@@ -236,13 +236,28 @@ export function RequestsSection({ id, list, open, heading = true }: { id: string
 function ToolResultsSection({ id }: { id: string }) {
   const costs = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/tool-results`));
   const [opened, setOpened] = useState<string>();
+  const [sort, setSort] = useState<"estimatedTokens" | "sent" | "characters" | "repeats">("estimatedTokens");
   if (!costs || costs.tools.length === 0) return null;
+  const ranked = costs.tools.map((tool: any) => ({
+    ...tool,
+    repeats: tool.calls.filter((call: any) => call.repeatOf).length,
+  })).sort((a: any, b: any) => b[sort] - a[sort]);
+  const repeats = ranked.reduce((sum: number, t: any) => sum + t.repeats, 0);
   return (
     <>
       <h3>Tool results</h3>
       <p class="key muted">
-        {`Every request resends the tool results before it. first sent: the characters each result went with; times sent: the requests that carried it; ≈ tokens: what those requests spent on it, counted locally. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
+        {`First sent counts characters. Times sent counts requests carrying each result, including masked copies. Token counts are local estimates. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
       </p>
+      <label class="key">Rank tools by{" "}
+        <select value={sort} onChange={event => setSort(event.currentTarget.value as typeof sort)}>
+          <option value="estimatedTokens">Estimated tokens</option>
+          <option value="characters">First send size</option>
+          <option value="sent">Times sent</option>
+          <option value="repeats">Repeated reads and searches</option>
+        </select>
+      </label>
+      {repeats > 0 && <p class="key muted">{count(repeats)} repeated {repeats === 1 ? "call returned" : "calls returned"} identical content with the same arguments. Each call ran again.</p>}
       <table id="tool-results">
         <thead>
           <tr>
@@ -254,7 +269,7 @@ function ToolResultsSection({ id }: { id: string }) {
           </tr>
         </thead>
         <tbody>
-          {costs.tools.flatMap((t: any) => {
+          {ranked.flatMap((t: any) => {
             const isOpen = opened === t.tool;
             const row = (
               <tr class={`tool${isOpen ? " current" : ""}`}>
@@ -274,6 +289,7 @@ function ToolResultsSection({ id }: { id: string }) {
                 <tr class="call">
                   <td class="subject" title={c.subject || undefined}>
                     {c.subject || c.toolCallId}
+                    {c.repeatOf && <small class="muted" title={`Matches call ${c.repeatOf}`}> · repeated</small>}
                   </td>
                   <td />
                   <td class="num" title={`${count(c.characters)} characters`}>{count(c.characters)}</td>

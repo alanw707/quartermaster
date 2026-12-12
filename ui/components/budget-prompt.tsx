@@ -9,7 +9,7 @@ import { budgetAmount } from "../../src/budgets.ts";
 
 export type BudgetQuestion = {
   text: string;
-  scope: "session" | "tree" | "day";
+  scope: "session" | "tree" | "day" | "month";
   unit: string;
   notional?: true;
   limit: number;

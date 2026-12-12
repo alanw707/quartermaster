@@ -143,12 +143,12 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
     >
       <p>
         <button type="button" onClick={() => void send("allow")}>
-          Allow
+          {prompt.name === "baseline" ? "Run baseline" : "Allow"}
         </button>{" "}
         <button type="button" onClick={() => void send("deny")}>
-          Deny
+          {prompt.name === "baseline" ? "Skip baseline" : "Deny"}
         </button>{" "}
-        {shell ? (
+        {prompt.name === "baseline" ? null : shell ? (
           // A command with nothing to propose (no first word) can still be allowed once.
           prompt.proposal !== "" && (
             <button type="button" onClick={() => setPrefix(prompt.proposal ?? "")}>

@@ -1,6 +1,6 @@
 /**
  * Budgets (milestone twelve, ticket 03; grilling question 4): a limit per session, per Session Tree
- * and per day, each in one unit: an amount of money as a price table gives it (USD, Copilot's
+ * and per calendar day or month, each in one unit: an amount of money as a price table gives it (USD, Copilot's
  * credits), real or notional and never the two added, or tokens. Reaching one pauses new requests
  * across the whole tree at the next request boundary, and the developer is asked to raise it or stop.
  *
@@ -17,9 +17,9 @@ import { unknownTurnsWords } from "./cost-words.ts";
 export type Budget = { amount: number; unit: string; notional?: boolean };
 
 /** The `budgets` setting: each scope's budget, or null for none. */
-export type BudgetSettings = { session: Budget | null; tree: Budget | null; day: Budget | null };
+export type BudgetSettings = { session: Budget | null; tree: Budget | null; day: Budget | null; month?: Budget | null };
 
-export const BUDGET_SCOPES = ["session", "tree", "day"] as const;
+export const BUDGET_SCOPES = ["session", "tree", "day", "month"] as const;
 export type BudgetScope = (typeof BUDGET_SCOPES)[number];
 
 /** What is wrong with a `budgets.<scope>` value, in the settings loader's words, or undefined when it is right. */
@@ -31,6 +31,7 @@ export function budgetProblem(v: unknown): string | undefined {
   if (typeof amount !== "number" || !(amount > 0) || !Number.isFinite(amount)) return `${shape}: its "amount" is not above zero`;
   if (typeof unit !== "string" || unit.trim() === "") return `${shape}: its "unit" is not a unit`;
   if (notional !== undefined && typeof notional !== "boolean") return `${shape}: its "notional" is not true or false`;
+  if (unit === "requests" && (!Number.isSafeInteger(amount) || notional !== undefined)) return "request budgets require a whole number and no notional flag";
   if (unit === "tokens" && notional !== undefined) return `${shape}: a token budget counts every turn, so it has no "notional"`;
   if (Object.keys(rest).length > 0) return `${shape}: "${Object.keys(rest)[0]}" is not part of a budget`;
   return undefined;
@@ -104,20 +105,29 @@ function localDay(time: Date): string {
 export function budgetState(events: BudgetEvents, settings: BudgetSettings, now: Date = new Date()): BudgetState {
   const tree = events.tree ?? [events.session];
   const today = localDay(now);
-  const onDay = (event: BudgetEvent) => typeof event.time === "string" && localDay(new Date(event.time)) === today;
+  const inPeriod = (event: BudgetEvent, scope: BudgetScope) => {
+    if (scope !== "day" && scope !== "month") return true;
+    if (!event.time) return false;
+    const date = localDay(new Date(event.time));
+    return scope === "day" ? date === today : date.slice(0, 7) === today.slice(0, 7);
+  };
   const scopes: ScopeState[] = [];
   for (const scope of BUDGET_SCOPES) {
     const budget = settings[scope];
     if (!budget) continue;
     const sets = scope === "session" ? [events.session] : scope === "tree" ? tree : (events.day ?? tree);
-    const all = sets.flat().filter((event) => scope !== "day" || onDay(event));
+    const all = sets.flat().filter((event) => inPeriod(event, scope));
     // A session's raises are recorded where they were asked, which may be its chief's record: any of the tree's, for it.
     const raises = (scope === "session" ? tree.flat() : all).filter(
-      (event) => event.type === "budget_decided" && event.decision === "raise" && event.scope === scope && (scope !== "session" || event.session === events.sessionId),
+      (event) => event.type === "budget_decided" && event.decision === "raise" && event.scope === scope && (event.unit === undefined || event.unit === budget.unit) && (event.notional === undefined || !!event.notional === !!budget.notional) && (scope !== "session" || event.session === events.sessionId),
     );
     const raised = raises.reduce((n, event) => n + (typeof event.by === "number" ? event.by : 0), 0);
     const state: ScopeState = { scope, budget, limit: budget.amount + raised, raised, spent: 0, unknown: { turns: 0, tokens: 0 }, apart: 0, reached: false };
     for (const event of all) {
+      if (budget.unit === "requests") {
+        if (event.type === "request") state.spent++;
+        continue;
+      }
       if (event.type !== "turn_usage") continue;
       const spend = turnSpend(event as TurnFigures, budget);
       if (spend.kind === "counted") state.spent += spend.amount;
@@ -137,10 +147,11 @@ export function budgetState(events: BudgetEvents, settings: BudgetSettings, now:
 // Words, shared by `qm run` and the app
 // ---------------------------------------------------------------------------
 
-const SCOPE_WORDS: Record<BudgetScope, string> = { session: "the session's", tree: "the Session Tree's", day: "today's" };
+const SCOPE_WORDS: Record<BudgetScope, string> = { session: "the session's", tree: "the Session Tree's", day: "today's", month: "this month's" };
 
 /** An amount in a budget's unit: "$5.00", "1,200,000 tokens", "40.00 credits", "$2.00 (notional)". */
 export function budgetAmount(amount: number, budget: Pick<Budget, "unit" | "notional">): string {
+  if (budget.unit === "requests") return amount.toLocaleString("en-US") + (amount === 1 ? " request" : " requests");
   if (budget.unit === "tokens") return `${Math.round(amount).toLocaleString("en-US")} tokens`;
   const digits = amount !== 0 && Math.abs(amount) < 1 ? 4 : 2;
   const figure = budget.unit === "USD" ? `$${amount.toFixed(digits)}` : `${amount.toFixed(digits)} ${budget.unit}`;

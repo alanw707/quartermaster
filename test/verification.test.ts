@@ -33,6 +33,9 @@ const KEY = "sk-ant-test-0000-not-a-real-key";
 const TESTS = { name: "tests", command: "bun test", format: "bun" };
 const LEGACY = "legacy > parses dates";
 const ADDS = "math > adds";
+const MULTIPLIES = "math > multiplies";
+const baselineTests = [{ name: LEGACY, passed: false }, { name: ADDS, passed: true }, { name: MULTIPLIES, passed: true }];
+const ordered = (tests: readonly {name: string; passed: boolean}[] | undefined) => [...(tests ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 
 let fake: FakeProvider;
 let box: Sandbox;
@@ -133,9 +136,9 @@ test("a failure already there at the start is reported as already failing, never
 
   // The record: the baseline names the failing test; the run after the turn names it again, on the new state.
   const runs = runsOf(record());
-  expect(runs.map((run) => [run.baseline === true, run.exitCode, run.tests])).toEqual([
-    [true, 1, [{ name: LEGACY, passed: false }]],
-    [false, 1, [{ name: LEGACY, passed: false }]],
+  expect(runs.map((run) => [run.baseline === true, run.exitCode, ordered(run.tests)])).toEqual([
+    [true, 1, baselineTests],
+    [false, 1, baselineTests],
   ]);
   expect(runs[0]!.command).toBe("bun test");
   expect(runs[1]!.fileState).not.toBe(runs[0]!.fileState);
@@ -193,10 +196,11 @@ test("a regression through `qm run`: the broken test is named as new, not verifi
     [true, 1],
     [false, 1],
   ]);
-  expect(runs[0]!.tests).toEqual([{ name: LEGACY, passed: false }]);
-  expect([...runs[1]!.tests!].sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+  expect(ordered(runs[0]!.tests)).toEqual(baselineTests);
+  expect(ordered(runs[1]!.tests)).toEqual([
     { name: LEGACY, passed: false },
     { name: ADDS, passed: false },
+    { name: MULTIPLIES, passed: true },
   ]);
   expect(runs[1]!.tail).toContain(`(fail) ${ADDS}`);
 

@@ -340,3 +340,21 @@ test("narrow session controls stay separate and navigation returns focus on Esca
     await composer().fill("Still usable");
   }
 });
+
+test("analysis tabs fit and support keyboard navigation across the drawer", async () => {
+  await openLive();
+  await page.getByRole("button", { name: "Details" }).click();
+  const list = page.locator(".drawer-tabs");
+  const first = list.getByRole("tab", { name: "Usage" });
+  await first.focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await list.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
+  await page.keyboard.press("End");
+  expect(await list.getByRole("tab", { name: "Proposals" }).getAttribute("aria-selected")).toBe("true");
+  await page.keyboard.press("Home");
+  expect(await first.getAttribute("aria-selected")).toBe("true");
+  for (const width of [1140, 720, 410]) {
+    await page.setViewportSize({ width, height: 780 });
+    expect(await list.evaluate((el: any) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});

@@ -23,7 +23,7 @@ import {
   type DelegateCall,
   type WorkerConflict,
 } from "../state/combined.ts";
-import { openSessions } from "../state/sessions.ts";
+import { continueSession, openSessions } from "../state/sessions.ts";
 import { verificationLine, type VerdictView } from "../state/verification.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 
@@ -69,7 +69,10 @@ export function CombinedPanel({ id }: { id: string }) {
 
 /** The chief's verdict on its files now: its live session's, kept up to date by its stream, else the record's. */
 function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
-  const live = openSessions.value.get(id)?.verdict.value;
+  const session = openSessions.value.get(id);
+  const live = session?.running ? session.verdict.value : undefined;
+  const [continuing, setContinuing] = useState(false);
+  const [problem, setProblem] = useState<string>();
   const [loaded, setLoaded] = useState<VerdictView>();
   useEffect(() => {
     if (live) return;
@@ -85,6 +88,21 @@ function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
   return (
     <p class={`combined-chief-verdict ${line?.state ?? "none"}`}>
       {`The chief's files: ${line ? line.words : "no checks are configured"}`}
+      {line && !session?.running && session?.endReason !== "handoff" && (
+        <button type="button" disabled={continuing} onClick={async () => {
+          setContinuing(true);
+          setProblem(undefined);
+          try {
+            await continueSession(id);
+            await openSessions.peek().get(id)!.verify();
+          } catch (error) {
+            setProblem(messageOf(error));
+          } finally {
+            setContinuing(false);
+          }
+        }}>{continuing ? "Opening…" : "Continue and verify"}</button>
+      )}
+      {problem && <span role="alert" class="error">{problem}</span>}
     </p>
   );
 }

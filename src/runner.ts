@@ -1,3 +1,4 @@
+import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { runVisual } from "./browser/visual.ts";
 import { dirname } from "node:path";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
@@ -931,9 +932,10 @@ export class Session {
   private joinBudget(earlier: readonly SessionEvent[] | undefined): void {
     this.budget = this.options.budget ?? TreeBudget.for(this.record.sessionId, this.settings.settings.budgets);
     if (!this.budget) return;
-    const counted = (event: SessionEvent) => event.type === "turn_usage" || event.type === "budget_decided";
+    const counted = (event: SessionEvent) => event.type === "request" || event.type === "turn_usage" || event.type === "budget_decided";
     const own: SessionEvent[] = (earlier ?? []).filter(counted);
     this.record.watch((event) => {
+      if (event.type === "request") this.budget?.dispatched(this.record.sessionId);
       if (counted(event)) own.push(event);
     });
     this.budget.join(this.record.sessionId, () => {
@@ -979,6 +981,7 @@ export class Session {
       scope: state.scope,
       session: sessionId,
       unit: state.budget.unit,
+      notional: state.budget.notional ?? false,
       decision: decision.decision,
       ...(decision.decision === "raise" ? { by: decision.by } : {}),
       limit: state.limit + (decision.decision === "raise" ? decision.by : 0),
@@ -1954,7 +1957,35 @@ export class Session {
     this.checking = controller;
     this.emit({ type: "checks_started", names: plan.map(({ check }) => check.name), baseline: baseline.length > 0, ...(afterTurn ? { afterTurn: true as const } : {}) });
     try {
-      for (const { check, baseline } of plan) await this.runOneCheck(check, baseline, controller.signal);
+      // An explicit baseline setting has precedence. Agreement to spend the
+      // time never grants permission for an individual command or browser call.
+      const required = all.filter(check => check.required);
+      const estimate = baseline.length && this.settings.sources["checks.baseline"] === "default"
+        ? slowBaseline(this.cwd, baseline) : undefined;
+      let skip = false;
+      if (estimate && !controller.signal.aborted) {
+        const toolCallId = "baseline-" + this.record.sessionId;
+        const name = "baseline";
+        const description = "Required checks took " + Math.ceil(estimate / 1000) + " seconds last time. Run a starting baseline? Skipping it limits comparison with existing failures.";
+        const decision = await decide({
+          level: "ask", signal: controller.signal, readAnswer: this.options.readAnswer,
+          ask: () => this.emit({ type: "permission_asked", name, toolCallId, description, arguments: {} }),
+        }, name, {});
+        this.emit({ type: "permission_decided", name, toolCallId, ...decision });
+        this.record.append("baseline_decided", { estimate, decision: decision.decision });
+        skip = decision.decision !== "allowed";
+      }
+      let duration = 0;
+      let measured = 0;
+      for (const item of plan) {
+        if (item.baseline && skip && baselineOnly) continue;
+        const time = await this.runOneCheck(item.check, item.baseline && !skip, controller.signal);
+        if (item.check.required && time !== undefined) {
+          duration += time;
+          measured++;
+        }
+      }
+      if (!names && measured === required.length) rememberBaseline(this.cwd, required, duration);
     } finally {
       this.checking = undefined;
     }
@@ -1966,7 +1997,7 @@ export class Session {
   }
 
   /** One check: decided, run unless denied or stopped, and recorded. */
-  private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<void> {
+  private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<number | undefined> {
     const started = Date.now();
     const toolCallId = `check-${++this.checkCount}-${this.record.sessionId}`;
     const tool = check.visual ? "browser" : "shell";
@@ -2020,6 +2051,7 @@ export class Session {
     }
     this.record.append("check_run", fields);
     this.emit({ type: "check_run", ...fields });
+    return fields.skipped || fields.missing ? undefined : fields.durationMs;
   }
 
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
@@ -2028,6 +2060,7 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
+    this.budget?.dispatched(this.record.sessionId);
     // Commands still running as jobs end with the session, and so does the language server (ADR-0025).
     this.jobs.stopAll();
     void this.code?.stop();

@@ -1,3 +1,5 @@
+import { rememberBaseline } from "../src/checks/timing.ts";
+import { filledCheck } from "../src/checks/config.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -148,3 +150,26 @@ test("browser tools record evidence and an ended session can repeat its visual c
     app.stop(true);
   }
 }, 60000);
+
+test("a known slow baseline asks once, with normal command permissions still enforced", async () => {
+  await setUp();
+  const checks = [{ name: "slow", command: "exit 0" }, { name: "another", command: "exit 0" }];
+  writeProject({ checks });
+  rememberBaseline(box!.work, checks.map(filledCheck), 125000, box!.home);
+  fake!.script({ chunks: ["Ready."] });
+  const first = await runSession("ask", "hello\ny\nn\nn\n");
+  expect(first.stdout.match(/Required checks took 125 seconds/g)).toHaveLength(1);
+  expect(checkRuns().map(r => r.skipped)).toEqual(["denied", "denied"]);
+});
+
+test("declining a slow baseline skips the starting checks without treating them as passed", async () => {
+  await setUp();
+  const checks = [{ name: "slow", command: "exit 0" }];
+  writeProject({ checks });
+  rememberBaseline(box!.work, checks.map(filledCheck), 121000, box!.home);
+  fake!.script({ chunks: ["Ready."] });
+  const result = await runSession("ask", "hello\nn\n");
+  expect(result.stdout).toContain("Run a starting baseline?");
+  expect(checkRuns()).toHaveLength(0);
+  expect(box!.records()[0]!.some(e => e.type === "baseline_decided" && e.decision === "denied")).toBe(true);
+});

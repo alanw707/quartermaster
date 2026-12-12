@@ -41,6 +41,7 @@ export function cliText(event: RunnerEvent): CliText {
       if (event.inner) return out(`\n[${event.inner} via use_tool] ${JSON.stringify((event.arguments as { arguments?: unknown } | undefined)?.arguments)}\n`);
       return out(`\n[${event.name}] ${JSON.stringify(event.arguments)}\n`);
     case "permission_asked":
+      if (event.name === "baseline") return out(asks(event.worker) + event.description + "\nRun baseline? [y]es · [n]o ");
       // A worker's prompt, routed to its chief (milestone ten, ticket 03), says whose it is.
       return out(`${asks(event.worker)}${event.description}\nAllow? [y]es · [n]o · [a]lways `);
     case "permission_prefix_asked":

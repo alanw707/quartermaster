@@ -135,6 +135,10 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   await drawer.locator(".combined-chief-verdict", { hasText: "The chief's files: Verified" }).waitFor();
   await jobs.nth(0).locator(".combined-accepted", { hasText: "Accepted: 2 files applied" }).waitFor();
 
+  // End the chief before the second accept. Its recorded verdict must
+  // become stale and the drawer should offer to resume checks.
+  expect((await post(`/api/sessions/${id}/end`)).ok).toBe(true);
+  await drawer.getByRole("button", { name: "Continue and verify" }).waitFor();
   // Accept job 2: app.txt stops as a conflict and is left; b.txt is applied.
   await jobs.nth(1).getByRole("button", { name: "Accept" }).click();
   await preview.locator('.changes-file[data-path="app.txt"][data-result="conflict"]').waitFor();
@@ -144,6 +148,10 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE.replace("one", "ONE"));
   expect(readFileSync(join(box.work, "b.txt"), "utf8")).toBe("from two\n");
 
+  await drawer.getByRole("button", { name: "Continue and verify" }).click();
+  await drawer.locator(".combined-chief-verdict.verified").waitFor();
+  const after = box.records().find(events => events[0]!.sessionId === id)!;
+  expect(after.findLastIndex(e => e.type === "check_run")).toBeGreaterThan(after.findLastIndex(e => e.type === "worker_accepted"));
   // Discard job 2: asked first; No keeps it, Yes removes its worktree and branch.
   const two = jobs.nth(1);
   const worktree = (await two.locator(".combined-where code").textContent())!;

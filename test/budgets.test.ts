@@ -1,3 +1,4 @@
+import { TreeBudget } from "../src/budget-ledger.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -184,3 +185,31 @@ test("a chief whose tree reaches its budget pauses its workers too: asked once, 
   const state = budgetState({ sessionId: String(chief[0]!.sessionId), session: chief, tree: records }, { ...NONE, tree: USD(0.004) });
   expect(state.reached).toMatchObject({ scope: "tree", spent: 0.0045 });
 }, 60_000);
+
+test("calendar month excludes earlier months and counts each recorded request exactly once", () => {
+  const request = (day: string) => ({ type: "request", time: new Date(day + "T12:00:00").toISOString() });
+  const day = [[request("2026-11-30"), request("2026-12-01"), request("2026-12-12"), usage(usd(2))]];
+  const limit = { amount: 2, unit: "requests" };
+  const result = budgetState({ sessionId: "s1", session: [], day }, { ...NONE, day: limit, month: limit }, NOW);
+  expect(result.scopes.map(s => [s.scope, s.spent, s.reached])).toEqual([["day", 1, false], ["month", 2, true]]);
+});
+
+test("one request stops the next dispatch in a multi-step turn", async () => {
+  budgets({ tree: { amount: 1, unit: "requests" } });
+  fake.script({ chunks: [], toolUse: { id: "call1", name: "ls", input: {} } }, { chunks: ["No second dispatch"] });
+  const result = await box.run(RUN, "list files\nstop\n", env);
+  expect(fake.requests).toHaveLength(1);
+  expect(result.stdout).toContain("budget of 1 request is reached");
+  expect(box.records()[0]!.filter(e => e.type === "request")).toHaveLength(1);
+});
+
+test("two workers cannot reserve the last request together", async () => {
+  const ledger = TreeBudget.for("chief", { ...NONE, tree: { amount: 1, unit: "requests" } })!;
+  ledger.join("left", () => []);
+  ledger.join("right", () => []);
+  const allowed = await Promise.all(["left", "right"].map(id => ledger.check(id, () => {})));
+  expect(allowed).toEqual([true, false]);
+  ledger.dispatched("left");
+  ledger.join("left", () => [{ type: "request" }]);
+  expect(ledger.state("chief").reached?.spent).toBe(1);
+});

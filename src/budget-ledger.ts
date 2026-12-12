@@ -20,17 +20,20 @@ import { flatten, treeOf } from "./workers/tree.ts";
 type Events = readonly { type: string; time?: string; [field: string]: unknown }[];
 
 /** What the budgets read of a record: turns and decisions. */
-const counted = (event: { type: string }) => event.type === "turn_usage" || event.type === "budget_decided";
+const counted = (event: { type: string }) => event.type === "request" || event.type === "turn_usage" || event.type === "budget_decided";
+
+const compact = (event: Events[number]) => event.type === "request" ? { type: event.type, time: event.time! } : event;
 
 /** Ask the developer about a reached budget; `sessionId` is the session that reached it. */
 export type BudgetAsk = (state: ScopeState, sessionId: string, signal?: AbortSignal) => Promise<BudgetDecision>;
 
-/** Records changed today that are in no live tree: what a day budget counts besides the tree. Re-read only when a file grows. */
+/** Cache only budget events in the current period, outside the live tree. */
 class DayRecords {
-  private readonly cache = new Map<string, { size: number; events: Events }>();
+  private readonly cache = new Map<string, { size: number; mtimeMs: number; events: Events }>();
 
-  read(skip: ReadonlySet<string>): Events[] {
-    const start = new Date();
+  read(skip: ReadonlySet<string>, now: Date, monthly: boolean): Events[] {
+    const start = new Date(now);
+    if (monthly) start.setDate(1);
     start.setHours(0, 0, 0, 0);
     const found: Events[] = [];
     for (const path of recordPaths()) {
@@ -44,13 +47,13 @@ class DayRecords {
       }
       if (stat.mtimeMs < start.getTime()) continue;
       const known = this.cache.get(path);
-      if (known?.size === stat.size) {
+      if (known?.size === stat.size && known.mtimeMs === stat.mtimeMs) {
         found.push(known.events);
         continue;
       }
       try {
-        const events = readRecord(path, () => {}).filter(counted);
-        this.cache.set(path, { size: stat.size, events });
+        const events = readRecord(path, () => {}).filter(counted).map(compact);
+        this.cache.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, events });
         found.push(events);
       } catch {
         // A damaged record counts nothing: the day budget cannot read it.
@@ -67,7 +70,7 @@ function treeOnDisk(sessionId: string): Map<string, Events> {
     const tree = treeOf(recordPaths().map(summariseFile), sessionId);
     for (const { node } of tree ? flatten(tree) : []) {
       if (node.session.id === sessionId) continue;
-      out.set(node.session.id, readRecord(node.session.path, () => {}).filter(counted));
+      out.set(node.session.id, readRecord(node.session.path, () => {}).filter(counted).map(compact));
     }
   } catch {
     // Unreadable records leave the tree as the live sessions.
@@ -78,6 +81,7 @@ function treeOnDisk(sessionId: string): Map<string, Events> {
 export class TreeBudget {
   private readonly live = new Map<string, () => Events>();
   private readonly onDisk: Map<string, Events>;
+  private readonly pending = new Map<string, string>();
   private readonly day: DayRecords | undefined;
   private asking: Promise<BudgetDecision> | undefined;
   /** Set by a stop: every request of the tree is refused until the chief's next turn (`reset`). */
@@ -89,14 +93,14 @@ export class TreeBudget {
     readonly settings: BudgetSettings,
     readonly rootId: string,
   ) {
-    const wide = settings.tree !== null || settings.day !== null;
+    const wide = !!(settings.tree || settings.day || settings.month);
     this.onDisk = wide ? treeOnDisk(rootId) : new Map();
-    this.day = settings.day !== null ? new DayRecords() : undefined;
+    this.day = settings.day || settings.month ? new DayRecords() : undefined;
   }
 
   /** The tree's budgets for the session `rootId` that starts it; undefined when no budget is set. */
   static for(rootId: string, settings: BudgetSettings): TreeBudget | undefined {
-    if (!settings.session && !settings.tree && !settings.day) return undefined;
+    if (!settings.session && !settings.tree && !settings.day && !settings.month) return undefined;
     return new TreeBudget(settings, rootId);
   }
 
@@ -114,9 +118,14 @@ export class TreeBudget {
   state(sessionId: string, now = new Date()): BudgetState {
     const members = new Map(this.onDisk);
     for (const [id, events] of this.live) members.set(id, events());
+    for (const [id, time] of this.pending) members.set(id, [...(members.get(id) ?? []), { type: "request", time }]);
     const tree = [...members.values()];
-    const day = this.day ? [...tree, ...this.day.read(new Set(members.keys()))] : undefined;
+    const day = this.day ? [...tree, ...this.day.read(new Set(members.keys()), now, !!this.settings.month)] : undefined;
     return budgetState({ sessionId, session: members.get(sessionId) ?? [], tree, ...(day ? { day } : {}) }, this.settings, now);
+  }
+
+  dispatched(sessionId: string): void {
+    this.pending.delete(sessionId);
   }
 
   /**
@@ -125,6 +134,8 @@ export class TreeBudget {
    * this session found before it waits on the answer (the runner records `budget_reached`).
    */
   async check(sessionId: string, onReached: (state: ScopeState) => void, signal?: AbortSignal): Promise<boolean> {
+    // One in-flight provider stream per session. Retire an undispatched attempt.
+    this.pending.delete(sessionId);
     for (;;) {
       if (this.stopped || signal?.aborted) return false;
       if (this.asking) {
@@ -133,7 +144,10 @@ export class TreeBudget {
         continue;
       }
       const reached = this.state(sessionId).reached;
-      if (!reached) return true;
+      if (!reached) {
+        if (Object.values(this.settings).some(b => b?.unit === "requests")) this.pending.set(sessionId, new Date().toISOString());
+        return true;
+      }
       onReached(reached);
       if (!this.asker) {
         this.stopped = true;
