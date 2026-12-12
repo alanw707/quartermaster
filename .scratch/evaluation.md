@@ -23,6 +23,18 @@ Only GPT-6 Luna used the rename operation, once. Availability coincided with 12 
 
 **Restore trial.** Session `20261212-181657-5c75b0` encountered a new developer commit and changed one file by edit and one via shell. Checks passed. The shell file came back with different line endings during Restore. After the fix, an isolated desktop replay with the local provider restored exact bytes and retained the developer commit. The live subscription run was not repeated. Mixed line endings and custom Git filters warrant caution. Interrupted shell differences require manual review.
 
+## Session switching and unsent drafts · 82fb6fc
+
+**Before.** Four conversations using one model looked alike. At 1,120 pixels wide with Details open, the fourth tab could be fully out of view. On 59f9609, reselecting an earlier tab after automatic continuation redirected to the new session again. The new composer did not recover text typed during the turn.
+
+**Changes.** The strip now shows the task title and status, keeps the selected tab visible when space changes and offers a list of open sessions. Left, Right, Home and End move through the tabs. Closing the selected tab returns focus to its neighbor. Clicking the active tab leaves the exchange mounted. Checked with the drawer and at widths of 720, 410 and 360 pixels.
+
+**Draft behavior.** The app follows an automatic Handoff once if the user is still looking at its source. The earlier tab links forward. Unsent text moves into the empty composer in the successor without becoming a provider message. A manual Handoff can change project or model, so unsent text stays available to copy in the source tab. Save important drafts before closing the tab or app. The tests do not establish persistence after closing.
+
+**Checks.** Typechecking passed. All 136 functional UI tests across 27 files passed with 1,128 assertions against the new executable. On 82fb6fc all six performance cases passed five times each. The 2,000-entry session opened in 380–539 ms with a median of 451 ms. The slowest scroll frame took 7 ms and the longest keypress-to-paint delay was 14 ms at 100 updates per second. The full non-UI suite last ran on 59f9609. Changes to the product since then are confined to the UI. The comparison with other harnesses still needs matched live tasks and developer feedback.
+
+**Extracted Windows build.** The release archive matched the compiled binaries and the unsigned installer matched the packaged output. A scripted provider exercised the 40% Handoff boundary, the new session switcher, unsent text, return navigation and approval of a memory retrieved after restart. The extension tests covered skill invocation, a model-requested skill read, MCP tool discovery, one server start, a denied and an approved write, and steering. All three local provider simulations passed restart, permissions, restore and reconstruction. A TypeScript rename refused stale approval, preserved new edits, passed typechecking and restored the original bytes. Windows UI Automation checked 13 views including focus through Restore. These checks used local services and disposable projects. The live quota and the existing installation were untouched.
+
 ## TypeScript navigation and reviewing a rename · 59f9609
 
 **Supersedes 9223807.** Before this fix, saving a caller outside Quartermaster and immediately asking for a rename could give edits for the old lines. On a disposable fixture, applying the proposed edits in memory inserted the new name into a developer comment and an import path. Adding a caller while the permission prompt was visible could leave that file out of the approved change.
