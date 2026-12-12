@@ -1,4 +1,5 @@
 import type { SessionEvent } from "../record.ts";
+import { changeTurns } from "../checkpoints/restore.ts";
 import { checkRunWords, type CheckRunEvent } from "./events.ts";
 import { resultWords, took } from "./words.ts";
 import { outcomeWords, verdict, type CheckOutcome, type Verdict, type VerdictOptions } from "./verdict.ts";
@@ -67,18 +68,17 @@ function runView(run: CheckRunEvent): CheckRunView {
 
 /**
  * The record's `file_changed` events in turns, as `qm changes` counts them: a change belongs to
- * the turn after the last `turn_usage` before it. Each with the index of its first change.
+ * the turn after the last `turn_usage` before it (`changeTurns`: one found at the session's end, its last call's). Each with the index of its first change.
  */
 function changedTurns(events: readonly SessionEvent[]): { first: number; toolCallIds: string[] }[] {
   const turns: { turn: number; first: number; toolCallIds: string[] }[] = [];
-  let lastTurn = 0;
+  const turnOf = changeTurns();
   events.forEach((event, index) => {
-    if (event.type === "turn_usage" && typeof event.turn === "number") lastTurn = event.turn;
-    if (event.type !== "file_changed") return;
-    const turn = lastTurn + 1;
+    const at = turnOf(event);
+    if (!at) return;
+    const { turn, toolCallId: id } = at;
     let current = turns.at(-1);
     if (current?.turn !== turn) turns.push((current = { turn, first: index, toolCallIds: [] }));
-    const id = String(event.toolCallId);
     if (!current.toolCallIds.includes(id)) current.toolCallIds.push(id);
   });
   return turns;

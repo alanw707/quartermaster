@@ -24,26 +24,45 @@ export type ChangeToUndo = FileChange & { toolCallId: string; turn: number; seq:
 /** Which changes to undo: a turn's, some calls', a file's; each given narrows the others. */
 export type ChangeFilter = { turn?: number; toolCallIds?: readonly string[]; file?: string };
 
+/** The `toolCallId` of a change found at the session's end (a job's, `ShellScan.finish`), recorded with none. */
+export const AT_SESSION_END = "session-end";
+
 /**
- * The `file_changed` events of a record that `filter` picks, in call order,
- * each with its turn: the turn after the last `turn_usage` before it (a turn
- * cut off by a crash gets its `turn_usage` only at recovery, after it).
+ * Reads a record's events in order and says, for each `file_changed`, its
+ * turn and call: the turn after the last `turn_usage` before it (a turn cut
+ * off by a crash gets its `turn_usage` only at recovery, after it), and its
+ * `toolCallId`. A change with no `toolCallId` (found at the session's end)
+ * is `AT_SESSION_END`'s, in the turn of the last tool call before it: the
+ * turn that left its job running, not a turn that never was.
  */
+export function changeTurns(): (event: SessionEvent) => { turn: number; toolCallId: string } | undefined {
+  let lastTurn = 0;
+  let callTurn = 0;
+  return (event) => {
+    if (event.type === "turn_usage" && typeof event.turn === "number") lastTurn = event.turn;
+    if (event.type === "tool_call") callTurn = lastTurn + 1;
+    if (event.type !== "file_changed") return undefined;
+    if (typeof event.toolCallId === "string") return { turn: lastTurn + 1, toolCallId: event.toolCallId };
+    return { turn: callTurn || lastTurn + 1, toolCallId: AT_SESSION_END };
+  };
+}
+
+/** The `file_changed` events of a record that `filter` picks, in call order, each with its turn (`changeTurns`). */
 export function changesOf(events: readonly SessionEvent[], filter: ChangeFilter = {}): ChangeToUndo[] {
   const changes: ChangeToUndo[] = [];
-  let lastTurn = 0;
+  const turnOf = changeTurns();
   const file = filter.file === undefined ? undefined : samePath(filter.file);
   for (const event of events) {
-    if (event.type === "turn_usage" && typeof event.turn === "number") lastTurn = event.turn;
-    if (event.type !== "file_changed") continue;
+    const at = turnOf(event);
+    if (!at) continue;
     const change: ChangeToUndo = {
       path: String(event.path),
       before: (event.before as string | null) ?? null,
       after: (event.after as string | null) ?? null,
       by: event.by as FileChange["by"],
       stored: event.stored !== false,
-      toolCallId: String(event.toolCallId),
-      turn: lastTurn + 1,
+      toolCallId: at.toolCallId,
+      turn: at.turn,
       seq: event.seq,
     };
     if (filter.turn !== undefined && change.turn !== filter.turn) continue;

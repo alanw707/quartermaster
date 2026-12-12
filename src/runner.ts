@@ -416,7 +416,7 @@ export class Session {
     this.repo = gitRepo(this.cwd);
     this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
     this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
-    // In git, the shell tool scanned around each command (ticket 02); `use_tool` calls the same object.
+    // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
     this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints) : undefined;
     const available = scanShellTools(
       undescribedTools(
@@ -1409,6 +1409,8 @@ export class Session {
     this.endReason = reason;
     // Commands still running as jobs end with the session.
     this.jobs.stopAll();
+    // What a job wrote since the last scan, found once its jobs are stopped: recorded with no tool call.
+    for (const change of this.shellScan?.finish() ?? []) this.record.append("file_changed", { ...change });
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
