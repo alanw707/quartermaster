@@ -1,0 +1,33 @@
+Exit code: 1
+
+bun test v1.4.5 (a7733435c)
+
+[stderr]
+
+test\strings.test.ts:
+error: expect(received).toEqual(expected)
+
+@@ -4,3 +4,2 @@
+    "c",
+-   "",
+  ]
+
+- Expected  - 1
++ Received  + 0
+
+(fail) splits words [0.39ms]
+2 | import { shout, words } from "../src/strings.ts";
+3 | 
+4 | for (let i = 0; i < 20; i++) test(`shouts word ${i}`, () => expect(shout(`w${i}`)).toBe(`W${i}!`));
+5 | test("splits words", () => expect(words("a b  c")).toEqual(["a", "b", "c", ""]));
+6 | test("reads a config", () => {
+7 |   const config = JSON.parse("{ not json");
+                          ^
+SyntaxError: JSON Parse error: Expected '}'
+      at <anonymous> (C:\Users\alanw\AppData\Local\Temp\claude\s\007104591232\scratchpad\capture\fail\test\strings.test.ts:7:23)
+(fail) reads a config [0.22ms]
+
+ 20 pass
+ 2 fail
+ 21 expect() calls
+Ran 22 tests across 1 file. [38.00ms]

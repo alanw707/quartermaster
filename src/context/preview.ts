@@ -1,6 +1,7 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { capResult } from "../tools/cap.ts";
 import type { OutputStore, Stored } from "./output-store.ts";
+import { SUMMARISERS } from "./summarisers.ts";
 
 /**
  * The preview step (milestone seven): what the model is shown of a new tool
@@ -286,12 +287,13 @@ export const sliceRule: PreviewRule = {
   },
 };
 
-/** Every rule a session can name, by name. */
+/** Every rule a session can name, by name: these, and the summarisers (summarisers.ts), which a session has only when the `summarisers` setting names them. */
 export const PREVIEW_RULES: Record<string, PreviewRule> = {
   [capRule.name]: capRule,
   [previewRule.name]: previewRule,
   [sliceRule.name]: sliceRule,
   [outlineRule.name]: outlineRule,
+  ...SUMMARISERS,
 };
 
 /**

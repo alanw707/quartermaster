@@ -3,6 +3,7 @@ import { findRecord, ReprintError } from "../reprint.ts";
 import { FileOutputStore, outputsDir } from "./output-store.ts";
 import { PREVIEW_RULES } from "./preview.ts";
 import { replay } from "./replay.ts";
+import { SUMMARISER_NAMES, withSummarisers } from "./summarisers.ts";
 import { DEFAULT_MASKING_SETTINGS } from "./masking.ts";
 
 /** Tokens as the app words them: 940, 12.3k, 1.2M. */
@@ -15,9 +16,10 @@ function tokens(n: number): string {
 const ruleList = (rules: readonly string[]) => (rules.length ? rules.join(", ") : "none");
 
 /**
- * `qm replay <session> [--off <rule>]... [--only <rule>] [--mask <share>] [--keep <n>]`:
+ * `qm replay <session> [--off <rule>]... [--on <summariser>]... [--only <rule>] [--mask <share>] [--keep <n>]`:
  * what a recorded session sent, and what it would have sent with other preview
- * rules, or with old tool outputs masked past a share of the context limit
+ * rules (`--on` adds a summariser where the setting puts it, after `slice`;
+ * milestone 7B), or with old tool outputs masked past a share of the context limit
  * (ADR-0020; `--keep`: the newest results never masked, 10 when left out), from
  * its record and its stored outputs alone (milestone seven). Prints the
  * estimated tokens for both and the verification beside them. Returns the
@@ -26,7 +28,7 @@ const ruleList = (rules: readonly string[]) => (rules.length ? rules.join(", ") 
  */
 export async function replayCommand(args: string[]): Promise<number> {
   const session = args.find((arg, i) => !arg.startsWith("--") && !args[i - 1]?.startsWith("--"));
-  if (!session) throw new ReprintError("usage: qm replay <session> [--off <rule>]... [--only <rule>] [--mask <share>] [--keep <n>]");
+  if (!session) throw new ReprintError("usage: qm replay <session> [--off <rule>]... [--on <summariser>]... [--only <rule>] [--mask <share>] [--keep <n>]");
   const valueOf = (i: number) => {
     const value = args[i + 1];
     if (!value || value.startsWith("--")) throw new ReprintError(`${args[i]} needs a rule name`);
@@ -34,11 +36,17 @@ export async function replayCommand(args: string[]): Promise<number> {
     return value;
   };
   const off: string[] = [];
+  const on: string[] = [];
   let only: string | undefined;
   let share: number | undefined;
   let keep = DEFAULT_MASKING_SETTINGS.keep;
   args.forEach((arg, i) => {
     if (arg === "--off") off.push(valueOf(i));
+    else if (arg === "--on") {
+      const name = valueOf(i);
+      if (!SUMMARISER_NAMES.includes(name)) throw new ReprintError(`--on adds a summariser, and "${name}" is not one; there are: ${SUMMARISER_NAMES.join(", ")}`);
+      on.push(name);
+    }
     else if (arg === "--only") only = valueOf(i);
     else if (arg === "--mask") {
       share = Number(args[i + 1]);
@@ -48,14 +56,14 @@ export async function replayCommand(args: string[]): Promise<number> {
       if (!(Number.isInteger(keep) && keep >= 1)) throw new ReprintError("--keep needs a whole number above zero, such as 10");
     } else if (arg.startsWith("--")) throw new ReprintError(`unknown option ${arg}`);
   });
-  if (only && off.length) throw new ReprintError("give --off or --only, not both");
+  if (only && (off.length || on.length)) throw new ReprintError("give --off and --on, or --only, not both");
 
   const path = findRecord(session);
   const events = readEvents(path);
   const sessionId = String(events.find((event) => event.type === "session_start")?.sessionId ?? session);
   const store = new FileOutputStore(outputsDir(sessionId));
   const recorded = replay(events, store);
-  const rules = only ? [only] : recorded.recordedRules.filter((rule) => !off.includes(rule));
+  const rules = only ? [only] : withSummarisers(recorded.recordedRules.filter((rule) => !off.includes(rule)), on);
   const result = replay(events, store, { preview: rules, ...(share !== undefined ? { masking: { contextShare: share, keep } } : {}) });
 
   const { replayed, missing } = result.results;

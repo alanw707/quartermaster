@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
+import { SUMMARISER_NAMES } from "./context/summarisers.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
@@ -67,6 +68,12 @@ export type Settings = {
    * off). `keep`: the newest tool results never masked.
    */
   masking: MaskingSettings;
+  /**
+   * Summarisers (milestone 7B): preview rules that show the model a command's evidence instead of its
+   * log, by name (`bun-test`, `tsc`, `git-status`, `install`, `collapse`). New sessions ask them in the
+   * order named, after `slice` and before `outline` and `preview`; none by default. Replaced whole.
+   */
+  summarisers: string[];
   /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
   memory: { recall: boolean; recallCount: number };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
@@ -105,6 +112,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextCap: DEFAULT_CONTEXT_CAP,
   handoff: DEFAULT_HANDOFF_SETTINGS,
   masking: DEFAULT_MASKING_SETTINGS,
+  summarisers: [],
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
@@ -168,6 +176,10 @@ const SCHEMA = {
     contextShare: share("a share worked out from handoff.contextShare"),
     keep: positiveInteger,
   },
+  summarisers: (v) =>
+    Array.isArray(v) && v.every((name) => typeof name === "string" && SUMMARISER_NAMES.includes(name))
+      ? undefined
+      : `is not a list of summariser names (${SUMMARISER_NAMES.join(", ")}), such as ["bun-test", "tsc"]`,
   memory: {
     recall: boolean,
     recallCount: positiveInteger,

@@ -1,0 +1,54 @@
+Exit code: 0
+
+On branch master
+Your branch is ahead of 'origin/master' by 2 commits.
+  (use "git push" to publish your local commits)
+
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	new file:   src/new.ts
+
+Changes not staged for commit:
+  (use "git add/rm <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   README.txt
+	modified:   docs/guide.txt
+	modified:   src/gen/mod1.ts
+	modified:   src/gen/mod10.ts
+	modified:   src/gen/mod11.ts
+	modified:   src/gen/mod12.ts
+	modified:   src/gen/mod13.ts
+	modified:   src/gen/mod14.ts
+	modified:   src/gen/mod15.ts
+	modified:   src/gen/mod16.ts
+	modified:   src/gen/mod17.ts
+	modified:   src/gen/mod18.ts
+	modified:   src/gen/mod19.ts
+	modified:   src/gen/mod2.ts
+	modified:   src/gen/mod20.ts
+	modified:   src/gen/mod21.ts
+	modified:   src/gen/mod22.ts
+	modified:   src/gen/mod23.ts
+	modified:   src/gen/mod24.ts
+	modified:   src/gen/mod25.ts
+	modified:   src/gen/mod26.ts
+	modified:   src/gen/mod27.ts
+	modified:   src/gen/mod28.ts
+	modified:   src/gen/mod29.ts
+	modified:   src/gen/mod3.ts
+	modified:   src/gen/mod30.ts
+	modified:   src/gen/mod4.ts
+	modified:   src/gen/mod5.ts
+	modified:   src/gen/mod6.ts
+	modified:   src/gen/mod7.ts
+	modified:   src/gen/mod8.ts
+	modified:   src/gen/mod9.ts
+	deleted:    src/old.ts
+	modified:   src/util.ts
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	notes.txt
+	scratch.log
+	tmp/
+
