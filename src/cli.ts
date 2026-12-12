@@ -37,6 +37,7 @@ import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
 import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
+import { worktreesListing } from "./worktrees-cli.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -64,6 +65,8 @@ const USAGE = `qm, the Quartermaster command line
                                            session); empty that folder to remove records for good
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
+  qm worktrees                             list the worktrees sessions were started in (QM_HOME's worktrees folder):
+                                           branch, repository, session, and the commits and files left in each
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
   qm update                                update Quartermaster when it was installed with npm install -g (the app
                                            must be closed); --check only says whether a newer version is out
@@ -524,6 +527,10 @@ switch (command) {
     console.log(`Memory index rebuilt: ${memories} ${memories === 1 ? "memory" : "memories"} and ${handoffs} ${handoffs === 1 ? "Handoff" : "Handoffs"} for ${process.cwd()}.`);
     break;
   }
+  case "worktrees":
+    if (rest.length > 0) fail("usage: qm worktrees");
+    process.stdout.write(await worktreesListing());
+    break;
   case "cost":
     try {
       const chain = rest.includes("--chain");

@@ -162,3 +162,25 @@ test("a folder inside the repository works in the same folder of the worktree; a
   expect((await post("/api/sessions", { ...SONNET, cwd: box.work, permissionLevel: "ask", workIn: "elsewhere" })).status).toBe(400);
   expect((await get(`/api/work-in?cwd=${encodeURIComponent(plain)}`)).git).toBeNull();
 }, 60_000);
+
+test("qm worktrees lists each worktree with its branch, repository, session and what is left in it", async () => {
+  expect((await box.run(["worktrees"])).stdout).toBe(`No worktrees in ${join(box.home, "worktrees")}.\n`);
+  await startCore();
+  const { id, session } = await start({ workIn: "worktree", permissionLevel: "ask" });
+  await post(`/api/sessions/${id}/end`, {});
+  writeFileSync(join(session.cwd, "b.txt"), "b\n");
+  const short = id.split("-").at(-1)!;
+
+  const listed = await box.run(["worktrees"]);
+  expect(listed.code).toBe(0);
+  expect(listed.stdout).toBe(
+    [
+      session.cwd,
+      `  branch qm/${short}, worktree of ${box.work}`,
+      `  session ${id} (ended)`,
+      "  left in it: 1 uncommitted file",
+      "",
+    ].join("\n"),
+  );
+  expect((await box.run(["worktrees", "extra"])).code).toBe(1);
+}, 60_000);
