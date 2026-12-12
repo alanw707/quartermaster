@@ -119,7 +119,7 @@ test("a baseline, the summarisers' and masking's runs: every trial verified, eac
 
 test("the replay estimates over the baseline's records: verified, the summarisers' evidence kept, masking's batches, and the figures qm replay prints", async () => {
   estimates = estimateChanges(baseline.run);
-  expect(estimates.map((e) => e.change)).toEqual(["summarisers", "masking"]);
+  expect(estimates.map((e) => e.change)).toEqual(["summarisers", "masking", "history-summary"]);
   for (const e of estimates) {
     expect(e.trials).toHaveLength(4);
     expect(e.skipped).toEqual([]);
@@ -128,7 +128,8 @@ test("the replay estimates over the baseline's records: verified, the summariser
     expect(e.total.tokens).toBeLessThan(e.total.recordedTokens);
     expect(e.total.recordedTokens).toBe(e.trials.reduce((s, t) => s + t.recordedTokens, 0));
   }
-  const [summ, mask] = estimates as [ChangeEstimate, ChangeEstimate];
+  const [summ, mask, summary] = estimates as [ChangeEstimate, ChangeEstimate, ChangeEstimate];
+  expect(summary.trials.find((t) => t.task === "4-long-conversation")!.summaries!.batches).toBeGreaterThan(0);
   expect(mask.trials.find((t) => t.task === "4-long-conversation")!.masking).toMatchObject({ limit: 20_000 });
   expect(mask.trials.find((t) => t.task === "4-long-conversation")!.masking!.batches).toBeGreaterThan(0);
 
@@ -177,7 +178,7 @@ test("the report: its figures are the run files', a decision per change, the pen
   // With one trial per task allowed, the fake model's runs are judged by the rule: cheaper, as good, nothing lost.
   expect(markdown).toMatch(/\| Summarisers \(bun-test, tsc, collapse\) \|[^\n]*\| \*\*adopt\*\* \|/);
   expect(markdown).toMatch(/\| The result\\_search tool \|[^\n]*\| not yet \|[^\n]*\| \*\*not enough evidence\*\* \|/);
-  expect(markdown).toMatch(/\| Tool interface: short \|[^\n]*\| pending \|/);
+  expect(markdown).toMatch(/\| Tool interface: short \|[^\n]*\| not yet \|/);
   expect(markdown).toMatch(/\| Handoffs \(compaction by a new session\) \|[^\n]*\| not measurable by this runner \|/);
   expect(markdown).toContain("qm eval run");
   expect(markdown).toContain(`--label summarisers --set 'summarisers=["bun-test","tsc","collapse"]'`);

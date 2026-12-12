@@ -87,7 +87,7 @@ test("not enough evidence: no live run, too few trials, another model or revisio
   expect(few.reasons).toContain("pass rate down: 100% → 0%");
 });
 
-test("the changes: each switched on by settings qm eval run takes, found in a run by its overrides; the pending ones named", () => {
+test("the changes: each switched on by settings qm eval run takes, found in a run by its overrides; none pending", () => {
   expect(CHANGES.map((c) => c.id)).toEqual(["summarisers", "masking", "result-search", "interface-short", "interface-file", "history-summary", "history-full", "handoffs"]);
   for (const change of CHANGES.filter((c) => !c.pending && !c.notMeasurable)) {
     const args = setArgs(change);
@@ -99,6 +99,7 @@ test("the changes: each switched on by settings qm eval run takes, found in a ru
   expect(setWords(CHANGES[2]!)).toBe("--set tools.result_search=true");
   expect(changeOfRun({ settings: { trials: 1, permissionLevel: "yolo", keep: false } })).toBe("baseline");
   expect(changeOfRun({ settings: { trials: 1, permissionLevel: "yolo", keep: false, overrides: { "code.enabled": false } } })).toBeUndefined();
-  expect(CHANGES.filter((c) => c.pending).map((c) => c.id)).toEqual(["interface-short", "interface-file", "history-summary", "history-full"]);
+  // Every change built: none is pending now that ticket 05's arms are on this branch.
+  expect(CHANGES.filter((c) => c.pending).map((c) => c.id)).toEqual([]);
   expect(CHANGES.filter((c) => c.notMeasurable).map((c) => c.id)).toEqual(["handoffs"]);
 });

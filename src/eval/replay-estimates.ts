@@ -33,6 +33,8 @@ export type TrialEstimate = {
   results: Replay["results"];
   /** Masking's batches, when the change masks; `limit` null when the record has no context limit. */
   masking?: { batches: number; limit: number | null };
+  /** The history summaries replay made (ADR-0028), as masking's batches. */
+  summaries?: { batches: number; limit: number | null };
   /** Failing tests and compiler errors the recorded results showed that the replayed ones do not. */
   lost: LostEvidence[];
 };
@@ -121,11 +123,10 @@ export function withCappedLimit(events: readonly SessionEvent[], cap: number): r
 
 /** A recorded session's estimate under one change's replay. */
 export function estimateSession(recordedEvents: readonly SessionEvent[], store: OutputStore, how: ChangeReplay): Omit<TrialEstimate, "task" | "trial"> {
-  if (how.summarise) throw new Error("the history summary's replay (--summarise) is not on this branch");
-  const events = how.contextCap !== undefined && how.mask ? withCappedLimit(recordedEvents, how.contextCap) : recordedEvents;
+  const events = how.contextCap !== undefined && (how.mask || how.summarise) ? withCappedLimit(recordedEvents, how.contextCap) : recordedEvents;
   const recorded = replay(events, store);
   const rules = withSummarisers(recorded.recordedRules, how.on ?? []);
-  const result = replay(events, store, { preview: rules, ...(how.mask ? { masking: how.mask } : {}) });
+  const result = replay(events, store, { preview: rules, ...(how.mask ? { masking: how.mask } : {}), ...(how.summarise ? { summarising: how.summarise } : {}) });
   const { requestFailures, notReproduced } = result.verification;
   const problems = [
     ...requestFailures.map((f) => `request ${f.index} does not verify: ${f.reason}`),
@@ -139,6 +140,7 @@ export function estimateSession(recordedEvents: readonly SessionEvent[], store: 
     problems,
     results: result.results,
     ...(result.masking ? { masking: { batches: result.masking.batches.length, limit: result.masking.limit } } : {}),
+    ...(result.summaries ? { summaries: { batches: result.summaries.batches.length, limit: result.summaries.limit } } : {}),
     lost: how.on && how.on.length > 0 ? lostEvidence(events, store, rules) : [],
   };
 }

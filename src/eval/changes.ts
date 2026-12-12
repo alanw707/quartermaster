@@ -5,7 +5,7 @@ import type { RunFile } from "./run.ts";
  * `--set` lines and, where replay can estimate it, in `qm replay` by its flags. A change is found in a run by its
  * `settings.overrides`: a run whose overrides are exactly a change's `set` is that change's live run, and a run
  * with none is a baseline. Add a row here for a new change; a row marked `pending` is one whose setting is not
- * built on this branch, shown in the report but never run or estimated.
+ * built yet, shown in the report but never run or estimated.
  */
 
 /**
@@ -17,11 +17,8 @@ export type ChangeReplay = {
   on?: string[];
   mask?: { contextShare: number; keep: number };
   contextCap?: number;
-  /**
-   * The history summary (`qm replay --summarise <share> [--keep n]`): not on this branch, where an estimate given
-   * it refuses. The place to wire the replay's own option when the strategy lands.
-   */
-  summarise?: { contextShare: number; keep?: number };
+  /** The history summary (`qm replay --summarise <share> --keep <n>`, ADR-0028); not with `mask`. */
+  summarise?: { contextShare: number; keep: number };
 };
 
 export type Change = {
@@ -55,6 +52,13 @@ export type Change = {
  * limit it would come first. The baseline's Handoff, at half of 180,000 tokens, is never reached on these tasks.
  */
 export const TASK_MASKING = { contextShare: 0.3, keep: 4, contextCap: 0.1 } as const;
+
+/**
+ * The history summary at the same low limit as masking, so the two are judged on equal terms: the limit capped at a
+ * tenth, a summary judged past 30% of it, the newest 8 messages kept (`history.keep` counts messages, not results),
+ * the Handoff off.
+ */
+export const TASK_SUMMARY = { contextShare: 0.3, keep: 8, contextCap: 0.1 } as const;
 
 export const CHANGES: readonly Change[] = [
   {
@@ -92,7 +96,6 @@ export const CHANGES: readonly Change[] = [
     set: { "tools.interface": "short" },
     noReplay: "it changes the tool definitions every request carries (5,030 characters against the default's 5,681): live runs only",
     evidence: "none",
-    pending: "the tool-interface arms (ticket 05, `tools.interface`: default, short or file) are on another branch, merged after this one",
   },
   {
     id: "interface-file",
@@ -100,17 +103,20 @@ export const CHANGES: readonly Change[] = [
     set: { "tools.interface": "file" },
     noReplay: "it changes the tool definitions every request carries (5,476 characters against the default's 5,681): live runs only",
     evidence: "none",
-    pending: "the tool-interface arms (ticket 05, `tools.interface`: default, short or file) are on another branch, merged after this one",
   },
   {
     id: "history-summary",
     title: "History summary (compaction)",
-    set: { "history.summarise": true },
-    replayFlags: "--summarise <share> [--keep n]",
+    set: {
+      "history.summarise": true,
+      "history.contextShare": TASK_SUMMARY.contextShare,
+      "history.keep": TASK_SUMMARY.keep,
+      contextCap: TASK_SUMMARY.contextCap,
+      "handoff.contextShare": null,
+    },
+    replay: { summarise: { contextShare: TASK_SUMMARY.contextShare, keep: TASK_SUMMARY.keep }, contextCap: TASK_SUMMARY.contextCap },
+    replayFlags: `--summarise ${TASK_SUMMARY.contextShare} --keep ${TASK_SUMMARY.keep}`,
     evidence: "reference",
-    pending:
-      "the history-summary strategy (ticket 05: `history.summarise`, with `history.contextShare` and `history.keep`; `qm replay --summarise`, " +
-      "which refuses `--mask`) is on another branch, merged after this one; its estimate goes in as `summarise` in the replay this row is given",
   },
   {
     id: "history-full",
@@ -118,7 +124,6 @@ export const CHANGES: readonly Change[] = [
     set: { "handoff.contextShare": null },
     noReplay: "it takes nothing away; the history summary is judged against it",
     evidence: "none",
-    pending: "an arm of the history-summary comparison (ticket 05), run beside it when that lands",
   },
   {
     id: "handoffs",
