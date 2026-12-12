@@ -244,3 +244,15 @@ test("a missing stored output cannot count as verified replay evidence", () => {
   expect(result.verified).toBe(false);
   expect(result.problems.join(" ")).toContain("stored output missing or damaged");
 });
+
+test("small notional differences remain visible across the one-cent boundary", () => {
+  const base = structuredClone(baseline);
+  const change = structuredClone(summarised);
+  for (const run of [base, change]) {
+    for (const trial of run.run.trials) {
+      trial.cost[0]!.notional = true;
+      trial.cost[0]!.amount = run === base ? 0.009938 : 0.010393;
+    }
+  }
+  expect(buildReport({ baseline: base, runs: [change], estimates })).toContain("0.009938 USD (notional) → 0.010393 USD (notional)");
+});

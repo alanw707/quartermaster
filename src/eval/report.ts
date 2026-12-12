@@ -225,7 +225,7 @@ function decide(row: Omit<Row, "result">, minTrials: number): AdoptionResult | u
             permissionChanges: live.permissionChanges,
             costProblems: live.costProblems,
             comparisonProblems,
-            ...(unit ? { costWords: (amount: number) => costWords({ amount, unit: unit.unit, ...(unit.notional ? { notional: true as const } : {}) }) } : {}),
+            ...(unit ? { costWords: (amount: number) => comparisonCost(amount, unit) } : {}),
           },
         }
       : {}),
@@ -236,10 +236,17 @@ function decide(row: Omit<Row, "result">, minTrials: number): AdoptionResult | u
 const runWords = (run: RunFile) => `${code(run.id)}${run.label ? ` (${esc(run.label)})` : ""}`;
 const rateWords = (side: SideFigures) => (side.trials === 0 ? "none run" : `${side.verified} of ${side.trials} (${pct(side.verified, side.trials)})`);
 
+// Per-task subscription estimates are often close to one cent. Preserve the
+// difference on either side of that boundary when explaining a decision.
+function comparisonCost(amount: number, unit: NonNullable<Live["unit"]>): string {
+  if (unit.notional && unit.unit === "USD") return amount.toFixed(6) + " USD (notional)";
+  return costWords({ amount, unit: unit.unit, ...(unit.notional ? { notional: true as const } : {}) });
+}
+
 function costPer(side: SideFigures, unit: Live["unit"]): string {
   if (!unit) return "";
   if (side.costPerVerified === undefined) return "none verified";
-  return costWords({ amount: side.costPerVerified, unit: unit.unit, ...(unit.notional ? { notional: true as const } : {}) });
+  return comparisonCost(side.costPerVerified, unit);
 }
 
 function estimateWords(estimate: ChangeEstimate | undefined, change: Change): string {
