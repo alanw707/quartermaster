@@ -84,6 +84,8 @@ Not a milestone: fixes and features that came out of using the app. All released
 
 ## Milestone six: Calm Exchange
 
+**Status (2026-12-12): built on branch `milestone-six` (PR #23), all but the developer's 30-minute session.** Every slice of `.scratch/calm-exchange/spec.md` is in, plus clean streaming Markdown. The performance budget is met by test (`.scratch/calm-exchange/measurements.md`). Every view was critiqued (`.scratch/calm-exchange/critique/`), and every item rated high or under an hour is fixed; the rest are under Later. Left: the 30-minute session, read with `window.qmScrolls`.
+
 Added 2026-12-11, from a grilling the same day. The goal: you read the model's message where it is, without chasing it. Work and its output stay a glance away, and the app stays fast in long sessions. Behind that, the larger aim stays: a harness that is aware of its context and efficient with it.
 
 **The Exchange, settled:**
@@ -221,6 +223,17 @@ Use the desktop app for a full week of real work. Record each time I need anothe
 - Windows only.
 
 ## Later
+
+**From milestone six's critique**, rank kept (`.scratch/calm-exchange/critique/<view>.md`):
+- **sidebar#5:** open and ended sessions are mixed in one list, told apart only by a dot.
+- **sessions#4:** rows are links by session id; show the title as the link.
+- **past-session#3:** the headline is the session id.
+- **inspector#6:** the drawer's tabs have no arrow keys or roving tabindex, and the drawer has no close control of its own.
+- **usage#2:** three sets of names for one request's tokens across Cost, Usage and Requests.
+- **new-session#4:** a Browse button for the project folder.
+- **settings#2–4:** values edited as JSON; a "write to" select on every row; config keys as labels.
+- **providers#2:** "Logged in" does not say as whom.
+- **prompts-dialogs#5:** an answered prompt stays in full under its card.
 
 Images in messages, macOS and Linux, code signing, the auto-updater for installer (setup exe) installs, the session-record search in the SQLite index, embeddings and graph links for memory, Code Mode for tools (the model writes a script against typed tool APIs; ADR-0016). (Self-update for npm installs ships with milestone five's release, 0.2.0.)
 
