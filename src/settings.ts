@@ -51,8 +51,10 @@ export type Settings = {
    * Each built-in tool, on (true) or off (false); and which tools are sent in full (ADR-0014).
    * `core`: tools sent in full rather than behind the lookup (an extension tool is behind it otherwise).
    * `lookup`: built-in tools put behind the lookup. Each list replaces the one before it whole.
+   * `result_search`: send the `result_search` tool (milestone 7B); off by default. Not one of `TOOL_NAMES`,
+   * so the default tool set is unchanged until the tool earns its place on measured evidence.
    */
-  tools: Record<ToolName, boolean> & { core: string[]; lookup: string[] };
+  tools: Record<ToolName, boolean> & { result_search: boolean; core: string[]; lookup: string[] };
   /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
   search: { gitignore: boolean };
   warnings: WarningSettings;
@@ -106,7 +108,7 @@ export const DEFAULT_SETTINGS: Settings = {
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
-  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, core: ["tasks"], lookup: [] },
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   contextCap: DEFAULT_CONTEXT_CAP,
@@ -150,6 +152,7 @@ const SCHEMA = {
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
   tools: {
     ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
+    result_search: boolean,
     core: names("tool names", '["memory_search"]'),
     lookup: names("built-in tool names", '["ls"]'),
   },

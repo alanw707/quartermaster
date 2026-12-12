@@ -50,7 +50,7 @@ export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: st
  * Tools that change nothing: they are always allowed, and recorded as `read_only`. `tool_search` only
  * reads the lookup's catalogue; `use_tool` is decided as the tool it calls (runner.ts `checkPermission`).
  */
-const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job"]);
+const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job", "result_search"]);
 /** Tools the "allow-edits" level lets through. */
 const EDITS = new Set(["write", "edit"]);
 

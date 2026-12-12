@@ -133,6 +133,16 @@ A summariser answers only for output it recognises, and only when the summary is
 
 `qm replay <session> --on bun-test` shows what a summariser would have saved on a recorded session; `--on` can be given more than once, and `--off` turns one off.
 
+### Searching a stored output
+
+Every tool output's full text is kept in the session's outputs folder, `<home>/sessions/<session>.outputs/`, with an index of which call stored it (`index.db`, rebuilt from the folder and the record when it is missing or damaged; it goes to the trash with the session). The `result_search` tool lets the model search one of them by regex, or read a range of its lines, after it was shortened or not resent. It is off by default (`read` with a range and `grep` reach the same files by their path):
+
+```json
+{ "tools": { "result_search": true } }
+```
+
+`result_search { sha256, pattern?, lines? }` takes the output's sha256, 8 or more characters of it, or the path a notice or a "not resent" line gave. It reaches only the session's own outputs and needs no permission. A session started with it keeps it when continued; one started without it does not get it.
+
 ## The core for the desktop app: `qm serve`
 
 `qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:

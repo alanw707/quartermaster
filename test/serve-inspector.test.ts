@@ -85,7 +85,7 @@ test("a request that read less from cache than the answered one before it is mar
   core = await serve(box);
   const body = await core.json(`/api/sessions/${id}/requests`);
   expect(body.requests.map((r: any) => r.cacheMiss)).toEqual([false, true]);
-  expect(body.requests[0].tokens).toEqual({ sent: 1050, cached: 900, written: 50, output: 20 });
+  expect(body.requests[0].tokens).toEqual({ sent: 1050, input: 100, cached: 900, written: 50, output: 20, cacheReported: true });
 }, 30_000);
 
 test("a request is split into its parts, each with its category and marked new, changed or same against the request before", async () => {
