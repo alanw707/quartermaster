@@ -6,4 +6,4 @@
 
 **Covers stories:** 1, 2, 3
 
-**Status:** not started
+**Status:** done (2026-12-11): config, `runCheck`, `check_run`, `/verify` and Verify, ADR-0022, GLOSSARY Check

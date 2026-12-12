@@ -78,6 +78,17 @@ const BUILTIN: Command[] = [
       return json({ id: live.id, reason });
     },
   },
+  {
+    name: "verify",
+    description: "Run the project's checks and record each result (as Verify)",
+    startsTurn: true,
+    whileBusy: false,
+    // As POST /api/sessions/:id/verify.
+    run(live) {
+      refusing(() => live.verify());
+      return json({ checks: "started" }, 202);
+    },
+  },
 ];
 
 /**

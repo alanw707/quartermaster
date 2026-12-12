@@ -237,12 +237,12 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   const menu = page.getByRole("listbox", { name: "Commands" });
   await page.keyboard.type("/");
   await menu.getByRole("option").first().waitFor();
-  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end", "/retro"]);
+  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end", "/verify", "/retro"]);
   // An unknown command is refused and kept.
   await page.keyboard.type("nope");
   await menu.waitFor({ state: "detached" });
   await page.keyboard.press("Enter");
-  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end, /retro.").waitFor();
+  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end, /verify, /retro.").waitFor();
   expect(await composer().inputValue()).toBe("/nope");
 
   await composer().fill("");

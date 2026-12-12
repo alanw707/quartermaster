@@ -2,6 +2,7 @@ import { formatTurnUsage } from "./cost.ts";
 import type { RunnerEvent } from "./events.ts";
 import type { RuleUse } from "./permissions.ts";
 import { switchedText } from "./model-switch.ts";
+import { checkRunWords } from "./checks/events.ts";
 
 /** A rule as the command line names it: `shell commands starting with "bun test"`, or `every write call`. */
 export function describeRule(rule: Pick<RuleUse, "tool" | "prefix">): string {
@@ -96,6 +97,15 @@ export function cliText(event: RunnerEvent): CliText {
       // ADR-0018: said on stderr, as the record's other notes are; the next request goes to the new model.
       return err(`qm: ${switchedText(event)}.
 `);
+    // Milestone nine: the checks, between turns, on stderr as the other notes are.
+    case "checks_started":
+      if (event.names.length === 0) return err('qm: no checks are configured: name them under "checks" in .quartermaster/config.json.\n');
+      return err(`qm: running ${event.baseline ? "the baseline and " : ""}${event.names.length === 1 ? "1 check" : `${event.names.length} checks`} (Ctrl+C stops them).\n`);
+    case "check_run":
+      return err(`qm: ${checkRunWords(event)}\n`);
+    case "checks_ended":
+      if (event.checks.length === 0) return out("");
+      return err(event.verified ? "qm: verified.\n" : `qm: not verified: ${event.whyNot.join("; ")}.\n`);
   }
 }
 

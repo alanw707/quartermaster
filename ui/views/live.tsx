@@ -146,6 +146,15 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
           >
             Hand off
           </button>
+          <button
+            type="button"
+            class="verify"
+            disabled={session.busy.value}
+            title={session.busy.value ? "Available when the turn ends" : "Run the project's checks and record each result (/verify)"}
+            onClick={() => void session.verify()}
+          >
+            Verify
+          </button>
           <EndSession session={session} />
         </div>
       )}
@@ -503,6 +512,8 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
     case "line":
       // The session's end stands between turns, as the record's does; the turn's usage line closes it; a warning or failure stays shown.
       if (entry.cls.includes("ended")) return { key, role: "apart", node, ...time };
+      // The checks' lines (milestone nine) stand between turns, as their results do.
+      if (entry.cls.includes("checks")) return { key, role: "apart", node, ...time };
       if (entry.cls.includes("usage")) return { key, role: "work", ends: true, node, ...time };
       return { key, role: /warning|failure/.test(entry.cls) ? "keep" : "work", node, ...time };
     case "prompt":

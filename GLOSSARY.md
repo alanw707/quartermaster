@@ -154,3 +154,7 @@ _Avoid_: Rollback, revert, reset
 **Stale-file guard**:
 The rule that `edit` and `write` refuse to change an existing file unless it is as the session last saw it through `read`, `write` or `edit`, compared by SHA-256: "<path> changed since you last read it. Read it again before changing it." A file the session never saw is refused the same way; a new file is always allowed. What the session saw is in its record, so a continued session remembers it.
 _Avoid_: File lock, conflict check
+
+**Check**:
+A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, and on the starting state as the baseline. Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
+_Avoid_: Test, hook, gate

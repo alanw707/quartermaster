@@ -63,7 +63,9 @@ import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../set
  *                                                    commands starting with `prefix` (default: the first word or two);
  *                                                    400 for a prefix with anything else or one that chains commands.
  *                                                    The rule saved is in `permission_decided.saved`.
- *   POST /api/sessions/:id/interrupt                 stop the running turn, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
+ *   POST /api/sessions/:id/interrupt                 stop the running turn, or the checks running, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
+ *   POST /api/sessions/:id/verify                    run the checks (milestone nine), as /verify does → 202 { checks: "started" }; 409 while a turn runs.
+ *                                                    Told on the stream as `checks_started`, `check_run` each, `checks_ended` with the verdict.
  *
  * A prompt waiting when a stream opens is in `stream_opened.session.permission`.
  *
@@ -373,6 +375,18 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       throw error;
     }
     return json({ dialogId: params.dialogId, ...(answer !== undefined ? { answer } : {}) });
+  });
+
+  // Milestone nine: run the checks, as /verify does → 202 { checks: "started" }; 409 while a turn runs.
+  router.post("/api/sessions/:id/verify", ({ params }) => {
+    const live = running(params.id!);
+    try {
+      live.verify();
+    } catch (error) {
+      if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);
+      throw error;
+    }
+    return json({ checks: "started" }, 202);
   });
 
   router.post("/api/sessions/:id/interrupt", ({ params }) => {

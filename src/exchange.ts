@@ -8,6 +8,7 @@ import { isQueueKind, type QueueKind } from "./queue.ts";
 import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 import { switchedText } from "./model-switch.ts";
 import { headMovedText } from "./checkpoints/head.ts";
+import { checkRunWords, isCheckRun } from "./checks/events.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -80,6 +81,20 @@ export type ExchangeItem = { time: string } & (
    * which stands for the `user_message` that carried it (that message is not an item of its own).
    */
   | { kind: "head_moved"; text: string; from: string; to: string; commits: { sha: string; subject: string }[] }
+  /**
+   * A check's result (`check_run`, milestone nine): `text` in the command line's words, with the end of its output.
+   * The whole output is in the session's Output Store under `outputRef`.
+   */
+  | {
+      kind: "check_run";
+      text: string;
+      name: string;
+      command: string;
+      passed: boolean;
+      baseline?: true;
+      tail?: string;
+      outputRef?: string;
+    }
 );
 
 /**
@@ -300,6 +315,20 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         items.push({ time, kind: "head_moved", text: headMovedText(moved), ...moved });
         break;
       }
+      case "check_run":
+        if (!isCheckRun(event)) break;
+        items.push({
+          time,
+          kind: "check_run",
+          text: checkRunWords(event),
+          name: event.name,
+          command: event.command,
+          passed: event.exitCode === 0 && !event.timedOut && !event.missing && event.skipped === undefined,
+          ...(event.baseline ? { baseline: true as const } : {}),
+          ...(event.tail ? { tail: event.tail } : {}),
+          ...(event.outputRef ? { outputRef: event.outputRef } : {}),
+        });
+        break;
       case "lookup_added":
         items.push({ time, kind: "lookup_added", source: String(event.source), tools: Array.isArray(event.tools) ? event.tools.map(String) : [] });
         break;

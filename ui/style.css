@@ -758,3 +758,8 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 #sidebar summary .folder-worktree { margin-left: var(--s-2); }
 #sidebar summary .folder-worktree::before { content: "· "; }
 .session-item .writing-mark { display: inline-flex; vertical-align: -0.125em; margin-right: var(--s-1); color: var(--accent); }
+
+/* Milestone nine: a check's result between turns, its command and output's end folded under it. */
+.item.check-run { font-size: var(--text-xs); color: var(--muted); }
+.item.check-run.failed > summary { color: var(--warn); }
+.item.check-run > pre { text-align: left; white-space: pre-wrap; }

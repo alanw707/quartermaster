@@ -6,6 +6,7 @@ import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
+import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
 /**
  * The settings, layered (spec: Config). Three layers, the later winning, key
@@ -71,6 +72,13 @@ export type Settings = {
    * Proposal as it is recorded.
    */
   retro: RetroSettings;
+  /**
+   * The project's checks (milestone nine, ADR-0022; checks/config.ts). `list` is merged by name across the
+   * layers, a project's check replacing a user's of the same name; a config file may give the list as `checks` itself.
+   */
+  checks: CheckSettings;
+  /** Acceptance criteria in words: what "done" means in this project, beside the checks. Replaced whole. */
+  acceptance: string[];
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -98,6 +106,8 @@ export const DEFAULT_SETTINGS: Settings = {
   skills: { off: [] },
   mcp: { off: [] },
   retro: { auto: "end", minTurns: 5, autoApply: false },
+  checks: DEFAULT_CHECK_SETTINGS,
+  acceptance: [],
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -169,6 +179,13 @@ const SCHEMA = {
     minTurns: positiveInteger,
     autoApply: boolean,
   },
+  checks: {
+    list: checkListProblem,
+    baseline: boolean,
+    tellModel: boolean,
+    knownFailures: names("check names", '["e2e"]'),
+  },
+  acceptance: names("criteria in words", '["The new endpoint is documented"]'),
 } satisfies Schema;
 
 type Leaves<S, Prefix extends string = ""> = {
@@ -280,6 +297,12 @@ export function loadSettings(cwd?: string): LoadedSettings {
   for (const { source, file } of layers) {
     const config = readConfig(file);
     if (!config) continue;
+    // `checks` given as the list itself stands for `checks.list`.
+    if (Array.isArray(config.checks)) {
+      const wrong = checkListProblem(config.checks);
+      if (wrong) throw new ConfigError(file, `has a "checks" that ${wrong}`);
+      config.checks = { list: config.checks };
+    }
     if (source === "project") projectFiles.push(projectFileName("config.json"));
     const strangers: string[] = [];
     const apply = (values: Json, schema: Schema, target: Json, prefix: string) => {
@@ -292,7 +315,11 @@ export function loadSettings(cwd?: string): LoadedSettings {
         } else if (typeof node === "function") {
           const wrong = node(value);
           if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
-          target[key] = value;
+          // The checks merge by name (checks/config.ts); every other value replaces the one before it.
+          target[key] =
+            path === "checks.list"
+              ? mergeChecks(target[key] as CheckConfig[], (value as Record<string, unknown>[]).map(filledCheck))
+              : value;
           sources[path as SettingKey] = source;
         } else {
           if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ConfigError(file, `has a "${path}" that is not an object`);

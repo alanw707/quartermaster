@@ -436,6 +436,16 @@ export class LiveSession {
     this.track(this.session.turn(text).then(() => this.afterTurn()));
   }
 
+  /**
+   * Run the checks (milestone nine, ADR-0022), as `/verify` and the Verify button do: the session is busy
+   * meanwhile, a check needing approval asks as a shell call would, and each result is recorded and told on
+   * the stream (`checks_started`, `check_run`, `checks_ended`). Refused while a turn runs.
+   */
+  verify(): void {
+    this.refuseUnlessIdle();
+    this.track(this.session.runChecks());
+  }
+
   /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */
   runSkill(name: string, args: string): void {
     this.refuseUnlessIdle();

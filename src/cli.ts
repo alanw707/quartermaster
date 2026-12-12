@@ -400,6 +400,9 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     const extensionCommand = commandLine(text, session.extensions.commands);
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
+    } else if (text === "/verify") {
+      // Milestone nine: the checks, each result and the verdict printed as their events come.
+      await session.runChecks();
     } else if (extensionCommand) {
       // An extension's command (ticket 01): run, its text printed; nothing is sent to the model.
       try {

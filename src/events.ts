@@ -4,6 +4,8 @@ import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import type { QueuedMessage, QueueKind } from "./queue.ts";
 import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
+import type { CheckRun } from "./checks/events.ts";
+import type { CheckOutcome } from "./checks/verdict.ts";
 
 /**
  * What the session runner has to say while a turn runs. The runner prints
@@ -104,7 +106,16 @@ export type RunnerEvent =
    * The turn is over; always the turn's last event. `returned`: messages still queued when a turn
    * ended without an interrupt (a failed request), handed back as an interrupt hands them back.
    */
-  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean; returned?: QueuedMessage[] };
+  | { type: "turn_ended"; turn: number; ok: boolean; interrupted: boolean; returned?: QueuedMessage[] }
+  /**
+   * The checks began to run between turns (milestone nine, ADR-0022): `/verify`, the Verify button, or the
+   * baseline before the first turn (`baseline`). Each is asked about as a shell call would be.
+   */
+  | { type: "checks_started"; names: string[]; baseline: boolean }
+  /** One check's result, as recorded in `check_run`. */
+  | ({ type: "check_run" } & CheckRun)
+  /** The checks are over: the verdict after them (checks/verdict.ts). */
+  | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string }[] };
 
 /**
  * A call an extension's `tool_call` handler blocked (ticket 03; ADR-0013), as the record's `permission`

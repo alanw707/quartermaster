@@ -413,6 +413,29 @@ export class LiveSession {
       case "notified":
         this.toast(event);
         return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
+      case "checks_started":
+        // Milestone nine: the checks run between turns; the session is busy meanwhile, as in a turn.
+        this.busy.value = true;
+        return this.line("meta checks", cliLine(event));
+      case "check_run": {
+        const { type: _type, cli: _cli, ...run } = event;
+        return this.add({
+          kind: "exchange",
+          item: {
+            kind: "check_run",
+            text: cliLine(event).replace(/^qm: /, ""),
+            name: run.name,
+            command: run.command,
+            passed: run.exitCode === 0 && !run.timedOut && !run.missing && run.skipped === undefined,
+            ...(run.baseline ? { baseline: true } : {}),
+            ...(run.tail ? { tail: run.tail } : {}),
+            ...(run.outputRef ? { outputRef: run.outputRef } : {}),
+          },
+        });
+      }
+      case "checks_ended":
+        this.busy.value = false;
+        return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
       case "session_ended":
         this.dialogs.value = [];
         this.ended.value = event.reason;
@@ -655,6 +678,18 @@ export class LiveSession {
     this.busy.value = true;
     try {
       await post(`${this.base}/handoff`, {});
+    } catch (error) {
+      this.busy.value = false;
+      this.say(error);
+    }
+  }
+
+  /** Run the project's checks (milestone nine), as /verify does; the results arrive on the stream. */
+  async verify(): Promise<void> {
+    this.problem.value = undefined;
+    this.busy.value = true;
+    try {
+      await post(`${this.base}/verify`, {});
     } catch (error) {
       this.busy.value = false;
       this.say(error);

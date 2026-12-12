@@ -7,7 +7,7 @@ import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
-import { SessionRecord, type SessionEvent } from "./record.ts";
+import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
@@ -40,6 +40,10 @@ import type { FileChange } from "./checkpoints/change.ts";
 import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
+import type { CheckConfig } from "./checks/config.ts";
+import { fileStateOf, type CheckRun } from "./checks/events.ts";
+import { runCheck } from "./checks/run.ts";
+import { verdict, type Verdict } from "./checks/verdict.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -220,6 +224,12 @@ export class Session {
   /** What the file of the `write` call being run held before it, for its prompt (see tools/previous.ts). */
   private previous: { toolCallId: string; content: PreviousContent } | undefined;
   private endReason: EndReason | undefined;
+  /** The checks running now (milestone nine), stopped by `interrupt`; undefined when none run. */
+  private checking: AbortController | undefined;
+  /** Whether the required checks still wait to run on the starting state (ticket 02): a new session's, until its first run. */
+  private baselineDue: boolean;
+  /** Checks run so far, for each permission prompt's id. */
+  private checkCount = 0;
   /** Whether Ctrl+C stopped the last turn that ran. */
   private interruptedLast = false;
   /** The reply streamed so far and not yet recorded; see `replyInProgress`. */
@@ -540,6 +550,10 @@ export class Session {
     }
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
+    // A new session runs its required checks on the starting state before its first turn (ticket 02);
+    // a continued one has its own starting state in its record already.
+    const checks = this.settings.settings.checks;
+    this.baselineDue = !earlier && checks.baseline && checks.list.some((check) => check.required);
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
@@ -668,7 +682,13 @@ export class Session {
    */
   interrupt(): InterruptOutcome {
     const controller = this.current;
-    if (!controller) return "idle";
+    if (!controller) {
+      // Checks run between turns: stopped, each recorded as interrupted; no turn to record an `interrupt` in.
+      if (!this.checking) return "idle";
+      if (this.checking.signal.aborted) return "already";
+      this.checking.abort();
+      return "interrupted";
+    }
     if (controller.signal.aborted) return "already";
     this.record.append("interrupt", { turn: this.turns, ...this.phase });
     controller.abort();
@@ -729,6 +749,8 @@ export class Session {
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
   private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+    // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
+    if (this.baselineDue) await this.runChecks({ baselineOnly: true });
     // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
     const head = marker ? undefined : this.headMoved();
     if (head) prompts = [head.prompt, ...prompts];
@@ -1178,6 +1200,98 @@ export class Session {
     for (const message of this.messages.slice(at)) this.meter.observe(message as Message);
     this.turns++;
     this.record.append("turn_usage", { ...this.meter.endTurn(), recovered: true });
+  }
+
+  /** The checks this session runs: the settings' (milestone nine), read at its start. */
+  get checks(): readonly CheckConfig[] {
+    return this.settings.settings.checks.list;
+  }
+
+  /** The verdict on the record as it stands (ticket 02), judged on this session's checks and known failures. */
+  verdict(): Verdict {
+    const { list, knownFailures } = this.settings.settings.checks;
+    return verdict(readRecord(this.record.path, () => {}), { checks: list, knownFailures, head: this.repo ? headOf(this.cwd) : null });
+  }
+
+  /**
+   * Run the checks (milestone nine, ADR-0022), between turns: `/verify`, the Verify button, and the baseline.
+   * While the baseline is due, the required checks run first as the baseline (`baseline: true`), then the
+   * others as usual. Each is decided as a shell call of its command would be (a check the rules would ask
+   * about asks), run in the session's shell and folder, and recorded as `check_run` with the file state it
+   * ran on. Interrupt stops them. Refused while a turn runs (`TurnRunningError`) and once the session has
+   * ended. Returns the verdict after them. `baselineOnly`: the baseline alone, as before the first turn.
+   */
+  async runChecks({ baselineOnly = false }: { baselineOnly?: boolean } = {}): Promise<Verdict> {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
+    const all = this.checks;
+    const baseline = this.baselineDue ? all.filter((check) => check.required) : [];
+    this.baselineDue = false;
+    const rest = baselineOnly ? [] : all.filter((check) => !baseline.includes(check));
+    const plan = [...baseline.map((check) => ({ check, baseline: true })), ...rest.map((check) => ({ check, baseline: false }))];
+    const controller = new AbortController();
+    this.checking = controller;
+    this.emit({ type: "checks_started", names: plan.map(({ check }) => check.name), baseline: baseline.length > 0 });
+    try {
+      for (const { check, baseline } of plan) await this.runOneCheck(check, baseline, controller.signal);
+    } finally {
+      this.checking = undefined;
+    }
+    const found = this.verdict();
+    this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words }) => ({ name, required, outcome, words })) });
+    return found;
+  }
+
+  /** One check: decided, run unless denied or stopped, and recorded. */
+  private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<void> {
+    const started = Date.now();
+    const toolCallId = `check-${++this.checkCount}-${this.record.sessionId}`;
+    const args = { command: check.command, timeout: check.timeoutSeconds };
+    let permission: CheckRun["permission"];
+    if (signal.aborted) {
+      permission = { decision: "denied", by: "interrupt", how: "asked" };
+    } else {
+      const proposal = proposePrefix(check.command);
+      const decision = await decide(
+        {
+          level: this.permissionLevel,
+          ask: (description) =>
+            this.emit({ type: "permission_asked", toolCallId, name: "shell", arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
+          askPrefix: (proposal, problem) => this.emit({ type: "permission_prefix_asked", toolCallId, name: "shell", proposal, ...(problem ? { problem } : {}) }),
+          readAnswer: this.options.readAnswer,
+          rules: this.rules,
+          signal,
+          readOnly: this.readOnlyTools,
+        },
+        "shell",
+        args,
+      );
+      this.emit({ type: "permission_decided", toolCallId, name: "shell", ...decision });
+      permission = decision;
+    }
+    const head = this.repo ? headOf(this.cwd) : null;
+    // The state it runs on, read as it starts: nothing else changes files between turns but the developer.
+    const fileState = fileStateOf(readRecord(this.record.path, () => {}), head);
+    const base = { name: check.name, command: check.command, fileState, head, ...(baseline ? { baseline: true as const } : {}), permission };
+    let fields: CheckRun;
+    if (permission.decision === "denied") {
+      fields = { ...base, skipped: permission.by === "interrupt" ? "interrupted" : "denied", durationMs: Date.now() - started };
+    } else {
+      this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId));
+      const result = await runCheck(check, this.cwd, { shell: this.shell, store: this.outputStore, signal });
+      fields = {
+        ...base,
+        ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+        ...(result.timedOut ? { timedOut: true as const } : {}),
+        ...(result.missing ? { missing: true as const } : {}),
+        ...(result.interrupted ? { skipped: "interrupted" as const } : {}),
+        durationMs: result.durationMs,
+        outputRef: result.outputRef,
+        tail: result.tail,
+      };
+    }
+    this.record.append("check_run", fields);
+    this.emit({ type: "check_run", ...fields });
   }
 
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
