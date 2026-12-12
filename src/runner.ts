@@ -3,12 +3,12 @@ import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, ty
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
-import { FileOutputStore, outputsDir, type OutputStore } from "./context/output-store.ts";
+import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
-import { SessionRecord, type SessionEvent } from "./record.ts";
+import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
@@ -244,6 +244,12 @@ export class Session {
     return { provider: this.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
   }
 
+  /** The session's Output Store, opened on first use. Its index, when rebuilt, reads the record so far. */
+  private outputs(): OutputStore {
+    this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId), { events: () => readRecord(this.record.path, () => {}) });
+    return this.outputStore;
+  }
+
   /**
    * The messages a request is sent with (ADR-0020): the conversation, with each masked tool result as its
    * one-line reference. When the request would pass the masking threshold, the next batch is chosen and
@@ -383,9 +389,12 @@ export class Session {
     // Jobs (milestone seven): a new session has the `job` tool; a continued one only if it recorded it,
     // and without it a timed-out command is stopped, as when that session started (ADR-0006).
     const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
+    // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
+    // is offered it and keeps it only if its record has it, as for the memory tools.
+    const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
     const available = undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
-      { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs },
+      { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch },
     );
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
@@ -830,8 +839,8 @@ export class Session {
       afterToolCall: async ({ toolCall, args, result, isError }) => {
         const changed = await this.changeResult(toolCall.id, toolCall.name, args, result, isError);
         const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
-        this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId));
-        const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store: this.outputStore });
+        const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
+        const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
         return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
@@ -1138,6 +1147,8 @@ export class Session {
     this.endReason = reason;
     // Commands still running as jobs end with the session.
     this.jobs.stopAll();
+    // The outputs' index is let go, so the folder can be moved to the trash (Windows locks an open file).
+    this.outputStore?.close();
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });

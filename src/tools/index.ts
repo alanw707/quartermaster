@@ -1,4 +1,5 @@
 import type { AgentTool } from "@mariozechner/pi-agent-core";
+import type { OutputStore } from "../context/output-store.ts";
 import { TOOL_NAMES, type ToolName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { editTool } from "./edit.ts";
@@ -8,6 +9,7 @@ import { jobTool, type Jobs } from "./job.ts";
 import { lsTool } from "./ls.ts";
 import { memoryGetTool, memorySearchTool, type MemoryHost } from "./memory.ts";
 import { readTool } from "./read.ts";
+import { resultSearchTool } from "./result-search.ts";
 import { shellTool, type ShellChoice } from "./shell.ts";
 import { writeTool } from "./write.ts";
 
@@ -30,6 +32,11 @@ export type ToolChoices = {
   memory?: MemoryHost;
   /** The session's jobs, when it has the `job` tool (milestone seven): sent with the shell tool, right after the built-ins. */
   jobs?: Jobs;
+  /**
+   * The session's Output Store, when it has `result_search` (milestone 7B; `tools.result_search`, off by
+   * default): sent right after `job`. A function, as the store is opened when a result is first stored.
+   */
+  outputs?: () => OutputStore;
 };
 
 /**
@@ -53,7 +60,8 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
   const memory = choices.memory ? [memorySearchTool(choices.memory), memoryGetTool(choices.memory)] : [];
   // A timed-out command's job is asked after with `job`, so it goes where the shell tool goes.
   const job = choices.jobs && choices.on.shell ? [jobTool(choices.jobs)] : [];
-  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), ...job, ...memory];
+  const resultSearch = choices.outputs ? [resultSearchTool(context, choices.outputs)] : [];
+  return [...TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]()), ...job, ...resultSearch, ...memory];
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */
