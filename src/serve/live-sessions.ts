@@ -1,4 +1,5 @@
-import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
+import type { EndReason, RunnerEvent, RunnerEventListener, WorkerLabel } from "../events.ts";
+import type { CancelOutcome, RunningWorker } from "../workers/running.ts";
 import type { Skill } from "../skills.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
 import type { Connection, ProviderName } from "../gateway.ts";
@@ -134,7 +135,7 @@ export class NoDraftingFailure extends Error {}
 export type PermissionAnswer = "allow" | "deny" | "always";
 
 /** A permission prompt waiting for the developer's answer; `inner`: for a `use_tool` call, the tool it calls, which is what is asked about (ticket 02). */
-export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
+export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string; worker?: WorkerLabel };
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
@@ -248,6 +249,8 @@ export class LiveSession {
             arguments: event.arguments,
             ...(event.previous !== undefined ? { previous: event.previous } : {}),
             ...(event.proposal !== undefined ? { proposal: event.proposal } : {}),
+            // A worker's prompt, routed here (milestone ten, ticket 03): answered as the chief's own are, labelled.
+            ...(event.worker !== undefined ? { worker: event.worker } : {}),
           };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
@@ -294,7 +297,7 @@ export class LiveSession {
     if (!this.prompt) return undefined;
     // The page shows a write's or an edit's prompt as a diff, so it needs the arguments and the file as it was;
     // for a shell call, the prefix "always" proposes.
-    const { toolCallId, name, description, arguments: args, previous, proposal } = this.prompt;
+    const { toolCallId, name, description, arguments: args, previous, proposal, worker } = this.prompt;
     return {
       toolCallId,
       name,
@@ -302,6 +305,7 @@ export class LiveSession {
       arguments: args,
       ...(previous !== undefined ? { previous } : {}),
       ...(proposal !== undefined ? { proposal } : {}),
+      ...(worker !== undefined ? { worker } : {}),
     };
   }
 
@@ -575,6 +579,16 @@ export class LiveSession {
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt() {
     return this.session.interrupt();
+  }
+
+  /** The workers this session's `delegate` call is running now (milestone ten, ticket 05). */
+  get workers(): RunningWorker[] {
+    return this.session.workers.list();
+  }
+
+  /** Cancel one of its running workers: it stops, keeps its worktree and record, and reports what it had (ticket 05). */
+  cancelWorker(workerId: string): CancelOutcome {
+    return this.session.workers.cancel(workerId);
   }
 
   /**

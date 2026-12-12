@@ -29,6 +29,8 @@ export type Prompt = {
   previous?: PreviousContent;
   /** For a shell call: the prefix "always" proposes. */
   proposal?: string;
+  /** A worker's prompt, routed to its chief (milestone ten, ticket 03): which worker asks. */
+  worker?: { id: string; job: number };
 };
 
 export type Answer = "allow" | "deny" | "always";
@@ -54,7 +56,10 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
   const asDiff = (prompt.name === "write" || prompt.name === "edit") && prompt.arguments !== undefined;
   const [heading = ""] = prompt.description.split("\n", 1);
   return (
-    <div class="item meta prompt" data-tool={prompt.name}>
+    <div class={`item meta prompt${prompt.worker ? " from-worker" : ""}`} data-tool={prompt.name} {...(prompt.worker ? { "data-worker": prompt.worker.id } : {})}>
+      {prompt.worker && (
+        <p class="worker-asks" title={`Worker ${prompt.worker.job}: session ${prompt.worker.id}`}>{`Worker ${prompt.worker.job} asks:`}</p>
+      )}
       {asDiff ? (
         <>
           <pre>{heading}</pre>

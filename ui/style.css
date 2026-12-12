@@ -805,3 +805,13 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 #eval-shown { margin-top: var(--s-4); }
 .eval-trials { padding-left: 1.2em; font-size: var(--text-sm); }
 .eval-compare .markdown table { font-size: var(--text-sm); }
+
+/* Milestone ten, tickets 03 and 05: a worker's prompt in its chief's Exchange, labelled; a delegate call's workers under its card, each cancellable while it runs. */
+.item.prompt .worker-asks { margin: 0 0 var(--s-1); font-size: var(--text-sm); font-weight: 600; color: var(--accent); }
+.delegate-workers { list-style: none; margin: var(--s-1) 0 var(--s-2); padding: 0 0 0 var(--s-4); font-size: var(--text-sm); }
+.delegate-workers .worker { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); padding: 2px 0; }
+.delegate-workers .worker .model, .delegate-workers .worker .where { color: var(--muted); font-size: var(--text-xs); }
+.delegate-workers .worker .state { color: var(--muted); }
+.delegate-workers .worker.running .state { color: var(--accent); }
+.delegate-workers .worker.cancelled .state, .delegate-workers .worker.failed .state { color: var(--warn, var(--muted)); }
+.delegate-workers button.cancel-worker { padding: 0 var(--s-2); min-height: 0; font-size: var(--text-xs); line-height: 1.6; }
