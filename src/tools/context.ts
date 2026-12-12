@@ -21,8 +21,10 @@ export type ToolContext = {
   /** Whether the search tools skip what `.gitignore` files ignore. On unless turned off. `.git/` is always skipped. */
   gitignore?: boolean;
   /**
-   * Folders outside the session's folder that `read` alone may read inside:
-   * each skill's folder (ticket 06). Fixed at start, as the tool set is.
+   * Folders outside the session's folder that `read` and the search tools may
+   * read inside: each skill's folder (ticket 06) and the session's stored
+   * outputs (milestone seven). Fixed at start, as the tool set is. Nothing
+   * writes there: `write` and `edit` stay inside the session's folder.
    */
   readRoots?: readonly string[];
   /**
@@ -92,12 +94,12 @@ export function resolveForRead(context: ToolContext, path: string): string {
 
 /**
  * Where a search starts: a path the model gave (default the whole folder),
- * confined to the session's folder. Throws a tool error when it is outside
- * or not there.
+ * confined to the session's folder and its `readRoots`. Throws a tool error
+ * when it is outside or not there.
  */
 export function searchStart(context: ToolContext, path: string | undefined): { full: string; shown: string; kind: "file" | "folder" } {
   const given = path === undefined || path.trim() === "" ? "." : path;
-  const full = resolveInFolder(context, given);
+  const full = resolveForRead(context, given);
   let stats;
   try {
     stats = statSync(full);
@@ -107,8 +109,9 @@ export function searchStart(context: ToolContext, path: string | undefined): { f
   return { full, shown: shownPath(context, full), kind: stats.isDirectory() ? "folder" : "file" };
 }
 
-/** A path inside the session's folder as the tools show it: relative, with `/`; "." for the folder itself. */
+/** A path as the tools show it: inside the session's folder, relative with `/` ("." for the folder itself); elsewhere (a read root), in full. */
 export function shownPath(context: ToolContext, full: string): string {
+  if (!inside(context.cwd, full)) return full;
   const rel = relative(context.cwd, full).split(sep).join("/");
   return rel === "" ? "." : rel;
 }

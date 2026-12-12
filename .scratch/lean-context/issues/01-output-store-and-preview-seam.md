@@ -9,9 +9,9 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every existing test passes unchanged.
-- [ ] A shell result over the cap: its full text is in the store under the recorded SHA-256, and the model got exactly what `capResult` gave before.
-- [ ] `details` is not sent on any wire (Anthropic, chat-completions, responses); if one sends it, `shown` moves to its own event.
-- [ ] Deleting a session removes `<id>.outputs/`.
+- [x] Every existing test passes unchanged.
+- [x] A shell result over the cap: its full text is in the store under the recorded SHA-256, and the model got exactly what `capResult` gave before.
+- [x] `details` is not sent on any wire: no Pi provider reads a tool result's `details`, and every request in the suite still verifies.
+- [x] Deleting a session removes `<id>.outputs/`.

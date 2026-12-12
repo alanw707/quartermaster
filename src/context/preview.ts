@@ -1,0 +1,232 @@
+import type { AgentToolResult } from "@mariozechner/pi-agent-core";
+import { capResult } from "../tools/cap.ts";
+import type { OutputStore, Stored } from "./output-store.ts";
+
+/**
+ * The preview step (milestone seven): what the model is shown of a new tool
+ * result. It runs where the cap always ran, after extensions' `tool_result`
+ * handlers and before the result is recorded, so what it chose is what the
+ * record holds and the request rebuild needs nothing new (ADR-0003).
+ *
+ * The full text goes to the Output Store first. A rule then decides what the
+ * model sees; it is pure and deterministic (no clock, no files), so a replay
+ * over the store reaches the same answer. The session's rules are recorded in
+ * `session_start.previewRules` and kept by a continued session, as its tools
+ * are (ADR-0006).
+ */
+
+type Content = AgentToolResult<unknown>["content"];
+
+/** What a rule is given: the full result, and what it needs to decide. */
+export type PreviewInput = {
+  content: Content;
+  isError: boolean;
+  /** The tool's own details, e.g. a shell command's `exitCode`. */
+  details?: unknown;
+  toolName: string;
+  args: unknown;
+  /** The session's tool output cap, in characters. */
+  cap: number;
+  /** Where the full text is kept. */
+  stored: Stored;
+};
+
+/** A rule's answer: what the model is shown instead, and why. */
+export type Shown = { content: Content; reason: string; details?: Record<string, unknown> };
+
+export type PreviewRule = {
+  name: string;
+  /** Undefined when this rule has nothing to change: the next rule is asked. */
+  show(input: PreviewInput): Shown | undefined;
+};
+
+/** Recorded on every text result as `details.shown`: which rule chose what the model saw, and where the whole is. */
+export type ShownRecord = {
+  rule: string;
+  reason: string;
+  sha256: string;
+  chars: number;
+  /** Where the whole was kept when the result was shown: a rule may have told the model, so a replay uses this path, wherever the store is now. */
+  path: string;
+};
+
+/** The cap as it always was: the first `cap` characters, and a notice saying so (src/tools/cap.ts). */
+export const capRule: PreviewRule = {
+  name: "cap",
+  show({ content, cap }) {
+    const capped = capResult({ content, details: {} }, cap);
+    if (!capped) return undefined;
+    return { content: capped.content, reason: `over the cap of ${cap} characters`, details: capped.details as Record<string, unknown> };
+  },
+};
+
+/** Lines of the start and of the end shown of an output over the cap: more of the end when it failed, where the error is. */
+const HEAD_TAIL = { ok: { head: 40, tail: 40 }, failed: { head: 20, tail: 80 } };
+
+const count = (n: number, noun: string) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+
+/** The first `lines` lines of `text`, within `chars` characters; cut inside a line only when one line alone is over. */
+function headOf(text: string, lines: number, chars: number): string {
+  let end = 0;
+  for (let n = 0; n < lines && end < text.length; n++) {
+    const next = text.indexOf("\n", end);
+    const lineEnd = next === -1 ? text.length : next + 1;
+    if (lineEnd > chars) return n === 0 ? text.slice(0, chars) : text.slice(0, end);
+    end = lineEnd;
+  }
+  return text.slice(0, end);
+}
+
+/** The last `lines` lines of `text`, within `chars` characters, the same way from the end. */
+function tailOf(text: string, lines: number, chars: number): string {
+  let start = text.length;
+  // A final newline belongs to the last line.
+  let from = text.endsWith("\n") ? text.length - 1 : text.length;
+  for (let n = 0; n < lines && start > 0; n++) {
+    const previous = text.lastIndexOf("\n", from - 1);
+    const lineStart = previous === -1 ? 0 : previous + 1;
+    if (text.length - lineStart > chars) return n === 0 ? text.slice(text.length - chars) : text.slice(start);
+    start = lineStart;
+    from = previous === -1 ? 0 : previous;
+  }
+  return text.slice(start);
+}
+
+/**
+ * An output over the cap, as its start and its end with the path to the whole
+ * (milestone seven, ticket 03). The cap cut the end off, which is where a
+ * failed build says why; this keeps both ends and loses nothing, since the
+ * model can search or read the stored output.
+ *
+ * Not for `read`: a file's middle matters as much as its ends, and until
+ * `read` takes a range (ticket 06) the model could not get at it. A large
+ * read falls to the next rule, the cap, as before.
+ */
+export const previewRule: PreviewRule = {
+  name: "preview",
+  show({ content, isError, details, toolName, cap, stored }) {
+    if (toolName === "read") return undefined;
+    const full = textOf(content);
+    if (full.length <= cap) return undefined;
+    const exitCode = (details as { exitCode?: unknown } | null | undefined)?.exitCode;
+    const failed = isError || (typeof exitCode === "number" && exitCode !== 0);
+    const share = failed ? HEAD_TAIL.failed : HEAD_TAIL.ok;
+    // The two ends share the cap; the notices come on top of it, as the cap's own notice always did.
+    const headRoom = Math.floor((cap * share.head) / (share.head + share.tail));
+    const head = headOf(full, share.head, headRoom);
+    // The end never overlaps the start.
+    const tail = tailOf(full.slice(head.length), share.tail, cap - headRoom);
+    const totalLines = full.split("\n").length - (full.endsWith("\n") ? 1 : 0);
+    const left = full.length - head.length - tail.length;
+    const text =
+      head +
+      `${head.endsWith("\n") || head === "" ? "" : "\n"}[... ${count(left, "character")} not shown ...]\n` +
+      tail +
+      `${tail.endsWith("\n") || tail === "" ? "" : "\n"}\n[Output shortened: this is its start and its end; it has ${count(full.length, "character")} in ${count(totalLines, "line")}. ` +
+      `The whole output is in ${stored.path}: search it with grep, or read it.]`;
+    const others = content.filter((block) => block.type !== "text");
+    return {
+      content: [{ type: "text", text }, ...others],
+      reason: `over the cap of ${cap} characters${failed ? "; failed, so more of the end" : ""}`,
+      details: { cut: { totalChars: full.length, keptChars: head.length + tail.length } },
+    };
+  },
+};
+
+const lineCount = (value: unknown) => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : undefined);
+
+/**
+ * The lines of a shell command's output its call asked for with `head` and
+ * `tail` (milestone seven, ticket 04). The model names the slice it needs
+ * before the command runs, and the rest never enters the context; the command
+ * itself runs and reports in full, so the developer and the store have all of
+ * it. The first line, the exit code, is always kept. A slice that is itself
+ * over the cap is left to the next rule.
+ */
+export const sliceRule: PreviewRule = {
+  name: "slice",
+  show({ content, toolName, args, cap, stored }) {
+    if (toolName !== "shell") return undefined;
+    const asked = (args ?? {}) as { head?: unknown; tail?: unknown };
+    const head = lineCount(asked.head);
+    const tail = lineCount(asked.tail);
+    if (head === undefined && tail === undefined) return undefined;
+    const full = textOf(content);
+    // The report's first line is the exit code (src/tools/shell.ts); the slice is of what follows.
+    const firstEnd = full.indexOf("\n");
+    const first = firstEnd === -1 ? full : full.slice(0, firstEnd + 1);
+    const body = (firstEnd === -1 ? "" : full.slice(firstEnd + 1)).replace(/^\n/, "");
+    const lines = body.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    if (lines.length <= (head ?? 0) + (tail ?? 0)) return undefined;
+    const start = head ? lines.slice(0, head) : [];
+    const end = tail ? lines.slice(lines.length - tail) : [];
+    const left = lines.length - start.length - end.length;
+    const which = [head ? `the first ${count(start.length, "line")}` : "", tail ? `the last ${count(end.length, "line")}` : ""].filter(Boolean).join(" and ");
+    const text =
+      first +
+      (start.length ? `\n${start.join("\n")}\n` : "") +
+      (start.length && end.length ? `[... ${count(left, "line")} not shown ...]\n` : end.length ? "\n" : "") +
+      (end.length ? `${end.join("\n")}\n` : "") +
+      `\n[As asked, ${which} of ${count(lines.length, "line")}; ${count(left, "line")} not shown. The whole output is in ${stored.path}: search it with grep, or read it.]`;
+    if (text.length > cap) return undefined;
+    const others = content.filter((block) => block.type !== "text");
+    return {
+      content: [{ type: "text", text }, ...others],
+      reason: `the call asked for ${[head ? `head ${head}` : "", tail ? `tail ${tail}` : ""].filter(Boolean).join(" and ")}`,
+      details: { cut: { totalChars: full.length, keptChars: first.length + start.join("\n").length + end.join("\n").length } },
+    };
+  },
+};
+
+/** Every rule a session can name, by name. */
+export const PREVIEW_RULES: Record<string, PreviewRule> = { [capRule.name]: capRule, [previewRule.name]: previewRule, [sliceRule.name]: sliceRule };
+
+/** The rules a new session starts with, in the order they are asked. A record from before there were any ran `cap`. */
+export const DEFAULT_PREVIEW_RULES = ["slice", "preview", "cap"];
+
+/**
+ * The text of a result's text blocks, run together as the store keeps it. With
+ * no separator, a rule over this one text shows the model the same characters
+ * as over the blocks it came from, so a replay from the store reproduces them.
+ */
+export function textOf(content: Content): string {
+  return content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+}
+
+/** The rules' choice for one result: what the model sees, the details the rule adds, and the record of it. */
+export type Choice = { content: Content; details: Record<string, unknown>; shown: ShownRecord };
+
+/**
+ * Ask the rules, in order, what the model sees of a result whose full text is
+ * already stored; the first that answers decides, and none answering means the
+ * whole result. Pure: the runner and a replay reach the same choice.
+ */
+export function choose(input: PreviewInput, rules: readonly string[]): Choice {
+  const { stored } = input;
+  for (const name of rules) {
+    const rule = PREVIEW_RULES[name];
+    if (!rule) throw new Error(`no preview rule "${name}"`);
+    const shown = rule.show(input);
+    if (!shown) continue;
+    return { content: shown.content, details: shown.details ?? {}, shown: { rule: name, reason: shown.reason, sha256: stored.sha256, chars: stored.chars, path: stored.path } };
+  }
+  return { content: input.content, details: {}, shown: { rule: "whole", reason: "within every rule's limits", sha256: stored.sha256, chars: stored.chars, path: stored.path } };
+}
+
+/**
+ * Store a result's full text and let the session's rules choose what the model
+ * sees. Returns the result to record, `details.shown` added. A result with no
+ * text (an image) is left as it is.
+ */
+export function preview(
+  result: { content: Content; details: unknown; isError: boolean },
+  context: { toolName: string; args: unknown; cap: number; rules: readonly string[]; store: OutputStore },
+): { content: Content; details: unknown } {
+  if (!result.content.some((block) => block.type === "text")) return { content: result.content, details: result.details };
+  const stored = context.store.put(textOf(result.content));
+  const input: PreviewInput = { content: result.content, isError: result.isError, details: result.details, toolName: context.toolName, args: context.args, cap: context.cap, stored };
+  const choice = choose(input, context.rules);
+  const base = typeof result.details === "object" && result.details !== null ? result.details : {};
+  return { content: choice.content, details: { ...base, ...choice.details, shown: choice.shown } };
+}
