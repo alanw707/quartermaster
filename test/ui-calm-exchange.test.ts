@@ -161,6 +161,8 @@ test("the Working Line in the footer counts the turn's tokens and the context as
   await page.locator("#live").getByText("and more.").waitFor();
   // After the turn: the turn's own figures, as the last turn's.
   await line.getByText(/^Last turn \d+s · 71\.1k tokens · context 20%$/).waitFor();
+  // The footer's one context figure: no second meter in the composer (critique live#5).
+  expect(await page.locator(".live-foot .context-figure").count()).toBe(1);
 }, 30_000);
 
 test("a table streamed a piece at a time never shows its pipes as text, and the finished reply is a table", async () => {

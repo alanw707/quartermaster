@@ -579,7 +579,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 @media (prefers-reduced-motion: reduce) { details.worked > summary::after { transition: none; } }
 
 /* The composer's model controls (ADR-0018): the model button and its menu of models, the thinking level and
-   the context window as segmented controls, and the context meter. Quiet until hovered; the picked segment is raised. */
+   the context window as segmented controls. Quiet until hovered; the picked segment is raised. */
 .model-menu { position: relative; flex: none; }
 .model-button { background: none; border: 0; border-radius: 999px; padding: var(--s-1) var(--s-3); font-size: var(--text-sm); font-weight: 600; color: inherit; white-space: nowrap; }
 .model-button .caret { color: var(--muted); font-weight: normal; }
@@ -604,13 +604,6 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .segment:hover span { color: var(--text); }
 .segment input:checked + span { background: light-dark(var(--bg-raised), var(--surface-active)); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px light-dark(#0002, #0008), inset 0 0 0 1px var(--raised-line); }
 .segment input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
-.context-meter { display: inline-flex; align-items: center; gap: var(--s-2); flex: none; background: none; border: 0; border-radius: 999px; padding: var(--s-1) var(--s-2); font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-.context-meter:hover:not(:disabled) { background: var(--surface); color: var(--text); }
-.context-meter .ring { --tone: var(--accent); width: 0.875rem; height: 0.875rem; border-radius: 50%; background: conic-gradient(var(--tone) calc(var(--share) * 1turn), var(--surface-active) 0); mask: radial-gradient(circle, transparent 45%, #000 48%); }
-.context-meter.high .ring { --tone: var(--warn); }
-.context-meter.full .ring { --tone: var(--bad); }
-.context-meter.high, .context-meter.full { color: var(--warn); }
-.context-meter.full { color: var(--bad); }
 .item.model-changed { color: var(--muted); font-size: var(--text-xs); }
 
 /* The start form's choices (thinking level, context window): radio buttons drawn as one segmented control. */
@@ -639,4 +632,5 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .context-figure { display: inline-flex; align-items: center; gap: var(--s-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .context-figure:hover { color: var(--text); }
 .context-figure .bar { width: 2.5rem; height: 4px; border-radius: 2px; background: linear-gradient(to right, currentColor calc(var(--share) * 100%), color-mix(in srgb, currentColor 25%, transparent) 0); }
-.context-figure.warn { color: var(--bad); }
+/* One warning colour for the context, from 80% (live#5). */
+.context-figure.warn { color: var(--warn); }

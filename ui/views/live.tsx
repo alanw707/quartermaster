@@ -17,7 +17,8 @@ import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-car
 import { DraftingChoices, HandoffPanel } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
-import { contextShare, contextWarns, contextWords, tokenWords } from "../state/working-line.ts";
+import { contextShare, contextWarns, contextWords, tokenWords, type Context } from "../state/working-line.ts";
+import { useLastContext } from "../components/context-meter.tsx";
 
 /**
  * The tab of session `id`: the session is opened (its tab added) the first
@@ -400,6 +401,8 @@ function callsOf(session: LiveSession) {
  * The Working Line (milestone six), in the footer: while a turn runs, how long it has run, what it
  * waits on, its tokens so far and how full the context is (`Working 3m 12s · running shell for 42s ·
  * 18.4k tokens · context 41%`); after it, the same for the last turn, dimmed. The context opens Usage.
+ * It is the footer's one context figure (critique live#5): a session opened after its last turn,
+ * with no turn's figures on this page, shows the context alone, from the session's report.
  */
 function WorkingLine({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
@@ -413,25 +416,37 @@ function WorkingLine({ session }: { session: LiveSession }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy]);
-  if (!busy && (lastMs === undefined || !progress)) return null;
+  const reported = useLastContext(session);
+  // With no turn running, against the window the next message goes with (a switch applies from it).
+  const limit = session.modelChoice.value?.contextLimit?.tokens;
+  const context: Context | undefined = busy ? progress?.context : progress?.context ? { ...progress.context, ...(limit ? { limit } : {}) } : reported;
+  const contextButton = (words: string) =>
+    context && (
+      <button
+        type="button"
+        class={`context-figure${contextWarns(context) ? " warn" : ""}`}
+        title={`Context: ${context.tokens.toLocaleString()} tokens${context.limit ? ` of ${context.limit.toLocaleString()}` : ""}. Opens Usage.`}
+        onClick={() => {
+          drawerTab.value = "usage";
+          drawerOpen.value = true;
+        }}
+      >
+        {contextShare(context) !== null && <span class="bar" style={{ "--share": contextShare(context) }} aria-hidden="true" />}
+        {words}
+      </button>
+    );
+  if (!busy && (lastMs === undefined || !progress)) {
+    if (!context) return null;
+    const words = contextWords(context);
+    return <div class="working-line last">{contextButton(words.charAt(0).toUpperCase() + words.slice(1))}</div>;
+  }
   const figures = progress && (
     <>
       {` · ${tokenWords(progress)}`}
-      {progress.context && (
+      {context && (
         <>
           {" · "}
-          <button
-            type="button"
-            class={`context-figure${contextWarns(progress.context) ? " warn" : ""}`}
-            title={`Context: ${progress.context.tokens.toLocaleString()} tokens${progress.context.limit ? ` of ${progress.context.limit.toLocaleString()}` : ""}. Opens Usage.`}
-            onClick={() => {
-              drawerTab.value = "usage";
-              drawerOpen.value = true;
-            }}
-          >
-            {contextShare(progress.context) !== null && <span class="bar" style={{ "--share": contextShare(progress.context) }} aria-hidden="true" />}
-            {contextWords(progress.context)}
-          </button>
+          {contextButton(contextWords(context))}
         </>
       )}
     </>

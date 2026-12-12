@@ -467,7 +467,7 @@ test("only the panes scroll: the page stays put with a long conversation scrolle
   expect(await page.evaluate("window.scrollY")).toBe(0);
 });
 
-test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, a context meter after a request; none switch while a turn runs", async () => {
+test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, the footer's one context figure after a request; none switch while a turn runs", async () => {
   fake.script({ chunks: ["Hello."], usage: { input: 1200, output: 20, cacheRead: 3000 } }, { chunks: ["Still going", " on."], holdLast: true });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   const id = await startByApi();
@@ -478,9 +478,9 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   // The model button names the model alone; the level is its own control, the session's level checked.
   const thinking = page.getByRole("radiogroup", { name: "Thinking level" });
   expect(await page.locator(".model-button").textContent()).not.toContain("·");
-  // One context window: nothing to choose, so no control. No request yet: no meter.
+  // One context window: nothing to choose, so no control. No request yet: no context figure.
   expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
-  expect(await page.locator(".context-meter").count()).toBe(0);
+  expect(await page.locator(".context-figure").count()).toBe(0);
 
   // A click picks a level: the session switches from the next message, and the control says so.
   await thinking.getByRole("radio", { name: "High" }).check();
@@ -503,11 +503,14 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   expect(await thinking.count()).toBe(0);
   fake.release();
   await thinking.waitFor();
-  const meter = page.locator(".context-meter");
-  await meter.waitFor();
-  expect(await meter.getAttribute("aria-label")).toMatch(/^Context used: [\d.]+[kM]? \/ 200k, \d+%$/);
+  // The context once in the footer (critique live#5): the Working Line's figure, not a second meter in the composer.
+  const figure = page.locator(".live-foot .context-figure");
+  await figure.waitFor();
+  expect(await figure.count()).toBe(1);
+  expect(await figure.textContent()).toMatch(/^context \d+%$/);
+  expect(await figure.getAttribute("title")).toMatch(/ of 200,000\. Opens Usage\.$/);
   // A click opens the drawer on Usage, where the turns and their parts are.
-  await meter.click();
+  await figure.click();
   await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
 }, 60_000);
 
