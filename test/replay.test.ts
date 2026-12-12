@@ -50,7 +50,7 @@ function cutChars(): number {
 
 test("replayed with its recorded rules, the fixture sends what it sent, and every request and result verifies", () => {
   const result = replay(events, store);
-  expect(result.recordedRules).toEqual(["slice", "preview"]);
+  expect(result.recordedRules).toEqual(["slice", "preview", "cap"]);
   expect(result.results).toEqual({ replayed: 5, missing: 0 });
   expect(result.requests.length).toBe(6);
   expect(result.total.tokens).toBe(result.total.recordedTokens);
@@ -105,10 +105,10 @@ test("a stored output that no longer gives the recorded result is caught", () =>
 });
 
 test("qm replay prints both figures and the verification; a tampered record exits 2", async () => {
-  const off = await box.run(["replay", sessionId.slice(0, 20), "--off", "preview"]);
+  const off = await box.run(["replay", sessionId.slice(0, 20), "--off", "preview", "--off", "cap"]);
   expect(off.code).toBe(0);
   expect(off.stdout).toContain(`Session ${sessionId}: 6 requests, 5 tool results.`);
-  expect(off.stdout).toMatch(/recorded rules \(slice, preview\): ≈ [\d.]+k tokens sent in all/);
+  expect(off.stdout).toMatch(/recorded rules \(slice, preview, cap\): ≈ [\d.]+k tokens sent in all/);
   expect(off.stdout).toMatch(/replayed rules \(slice\): ≈ [\d.]+k tokens, \+[\d.]+k \(\+\d+%\)/);
   expect(off.stdout).toContain("Verified: every request rebuilds byte for byte from the record, and the recorded rules reproduce every stored tool result.");
 

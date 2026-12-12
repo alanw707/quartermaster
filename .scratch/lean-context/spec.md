@@ -48,6 +48,7 @@ Each rule records which rule ran, why, and a reference to the full output (its S
 
 - Over the cap, the model gets the first 40 lines and the last 40 lines (the two ends share the cap), the total lines and characters, and the full output's path, to search with grep or read.
 - A failed result (error or a non-zero exit code) keeps proportionally more of the tail: 20 lines of head, 80 of tail.
+- Not for `read`: a large read keeps the cap until section 8 gives it a range and an outline.
 - grep, find and ls keep their own line cap and notice: they stop collecting at the cap, so they have no full output to point to.
 
 ### 5. Head and tail on the shell call

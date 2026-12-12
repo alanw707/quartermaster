@@ -97,10 +97,15 @@ function tailOf(text: string, lines: number, chars: number): string {
  * (milestone seven, ticket 03). The cap cut the end off, which is where a
  * failed build says why; this keeps both ends and loses nothing, since the
  * model can search or read the stored output.
+ *
+ * Not for `read`: a file's middle matters as much as its ends, and until
+ * `read` takes a range (ticket 06) the model could not get at it. A large
+ * read falls to the next rule, the cap, as before.
  */
 export const previewRule: PreviewRule = {
   name: "preview",
-  show({ content, isError, details, cap, stored }) {
+  show({ content, isError, details, toolName, cap, stored }) {
+    if (toolName === "read") return undefined;
     const full = textOf(content);
     if (full.length <= cap) return undefined;
     const exitCode = (details as { exitCode?: unknown } | null | undefined)?.exitCode;
@@ -178,7 +183,7 @@ export const sliceRule: PreviewRule = {
 export const PREVIEW_RULES: Record<string, PreviewRule> = { [capRule.name]: capRule, [previewRule.name]: previewRule, [sliceRule.name]: sliceRule };
 
 /** The rules a new session starts with, in the order they are asked. A record from before there were any ran `cap`. */
-export const DEFAULT_PREVIEW_RULES = ["slice", "preview"];
+export const DEFAULT_PREVIEW_RULES = ["slice", "preview", "cap"];
 
 /**
  * The text of a result's text blocks, run together as the store keeps it. With

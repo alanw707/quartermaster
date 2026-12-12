@@ -10,6 +10,7 @@
 
 - grep, find and ls keep their own notice, with no path. They stop collecting at the cap, so there is no full output to point to.
 - `details.shown` also records the stored output's `path`. The rule tells the model the path, so a replay uses the recorded one and still reproduces the result after the store has moved (a new `QM_HOME`, or a record restored from the trash).
+- A large `read` keeps the cap (its start, whole) until ticket 06 gives `read` a range and an outline. Its two ends alone would hide a file's middle with no way to reach it. New sessions run `["slice", "preview", "cap"]`.
 - The outputs folder is not read-only to `shell`: a command can write anywhere the developer's permission rules allow, as before.
 
 - [x] A 100,000-character failed build: the model sees the error from the tail, and the path.

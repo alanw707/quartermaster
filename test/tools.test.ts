@@ -119,7 +119,7 @@ test("every request carries the same fixed tool set, before and after a tool is 
   expect(start.tools[0].description).toBe(fake.requests[0]!.json.tools[0].description);
 });
 
-test("tool output above the cap is shortened to its two ends, and the model is told where the whole is", async () => {
+test("tool output above the cap is cut, and the model is told by how much", async () => {
   writeFileSync(join(box.work, "big.txt"), "a".repeat(100) + "b".repeat(900));
   fake.script({ chunks: [], toolUse: { name: "read", input: { path: "big.txt" } } }, { chunks: ["Big file."] });
 
@@ -128,10 +128,10 @@ test("tool output above the cap is shortened to its two ends, and the model is t
   expect(result.code).toBe(0);
   const [outcome] = toolResultsIn(fake.requests[1]!);
   expect(outcome!.isError).toBe(false);
-  // One line of 1,000 characters: its first 50 and its last 50 share the cap (the rule `preview`).
-  expect(outcome!.text.startsWith("a".repeat(50) + "\n[... 900 characters not shown ...]\n" + "b".repeat(50) + "\n")).toBe(true);
-  expect(outcome!.text).toContain("it has 1,000 characters in 1 line");
-  expect(outcome!.text).toContain("The whole output is in ");
+  expect(outcome!.text.startsWith("a".repeat(100))).toBe(true);
+  expect(outcome!.text).not.toContain("bbb");
+  expect(outcome!.text).toContain("first 100 of 1000 characters");
+  expect(outcome!.text).toContain("900 characters were left out");
 
   const events = box.records()[0]!;
   expect((events[0] as any).toolOutputCap).toBe(100);
