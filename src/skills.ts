@@ -250,7 +250,7 @@ export function recordedSkill(skill: Skill): { name: string; path: string; hash:
  * `/handoff`, the composer's `/handoff` and `/end`. A skill of one of
  * these names is not a command anywhere, so a skill means the same in both.
  */
-export const BUILTIN_COMMANDS: readonly string[] = ["handoff", "end", "exit", "verify"];
+export const BUILTIN_COMMANDS: readonly string[] = ["handoff", "end", "exit", "verify", "workflow"];
 
 /**
  * The skills that become commands, given the command names already taken

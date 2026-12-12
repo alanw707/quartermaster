@@ -1,6 +1,6 @@
 # Spec: milestone thirteen, Project memory and reusable workflows
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–05 not started.
+Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–05 done (2026-12-12) on `milestone-thirteen`; a manual check with real models is left to the developer.
 
 Labels: ready-for-agent
 

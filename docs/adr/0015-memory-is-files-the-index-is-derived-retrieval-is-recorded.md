@@ -34,3 +34,7 @@ Handoffs are searchable but never recalled automatically.
 - **What a session knows:** it knows what was recorded into it, and nothing else. A memory written during a session reaches only later sessions, apart from what search returns to it.
 - **Deterministic recall:** the same files and the same message give the same note.
 - **Disk use:** memory never shrinks on its own. Pruning is proposed by the retrospective (unused for 60 days, or past `expires`) and approved like any other change.
+
+## Amendment (2026-12-11, milestone thirteen)
+
+Memory gains provenance; see ADR-0027. The frontmatter adds `source` (session ids; an older `fromSession` is read as one), `approved`, `verified`, `files` (path to hash), `conflict` and `retired`. A retired memory leaves the index, recall and search as a superseded one does, and stays on disk. The `{{memory}}` lines and recall notes mark a memory "unapproved", "may be stale" or "in conflict", and the recorded refs carry the marks (`marks`). Recall is still deterministic for the same files, message and day: a mark depends also on the day and on the hashes of the files a memory names, both of which the record shows through the marks.

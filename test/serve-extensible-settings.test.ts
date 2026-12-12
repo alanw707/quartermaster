@@ -209,8 +209,12 @@ test("Memory: listed by layer and type, searched; edit, pin, supersede and delet
   const edited = await postJson("/api/memory/edit", { layer: "user", id: bun.id, cwd: box.work, changes: { body: "Run scripts with bun; zanzibar is the test word." } });
   expect(edited).toMatchObject({ id: bun.id, tags: ["bun", "tooling"], created: "2026-11-02", body: "Run scripts with bun; zanzibar is the test word." });
   const file = join(userDir, `${bun.id}.md`);
+  // An edit of what it says is the developer's: approved and verified that day, the core's local day (milestone thirteen).
+  const day = edited.verified;
+  expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(edited.approved).toBe(day);
   expect(readFileSync(file, "utf8")).toBe(
-    "---\ndescription: Prefers Bun over Node for scripts and tests\ntype: user\ntags: [bun, tooling]\ncreated: 2026-11-02\n---\nRun scripts with bun; zanzibar is the test word.\n",
+    `---\ndescription: Prefers Bun over Node for scripts and tests\ntype: user\ntags: [bun, tooling]\ncreated: 2026-11-02\napproved: ${day}\nverified: ${day}\n---\nRun scripts with bun; zanzibar is the test word.\n`,
   );
   expect((await core.json(`/api/memory${q(box.work)}&q=zanzibar`)).matches.map((m: any) => m.id)).toEqual([bun.id]);
 

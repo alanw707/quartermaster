@@ -5,6 +5,7 @@ import type { RuleUse } from "./permissions.ts";
 import { switchedText } from "./model-switch.ts";
 import { checkRunWords } from "./checks/events.ts";
 import { checksReportedWords } from "./checks/notice.ts";
+import { gateWords, stageWords } from "./workflows/state.ts";
 
 /** A rule as the command line names it: `shell commands starting with "bun test"`, or `every write call`. */
 export function describeRule(rule: Pick<RuleUse, "tool" | "prefix">): string {
@@ -126,6 +127,11 @@ export function cliText(event: RunnerEvent): CliText {
     case "checks_ended":
       if (event.checks.length === 0) return out("");
       return err(event.verified ? "qm: verified.\n" : `qm: not verified: ${event.whyNot.join("; ")}.\n`);
+    // Milestone thirteen: a workflow's stages and gates, on stderr as the other notes are. `qm run` asks a gate itself.
+    case "workflow_stage":
+      return err(`qm: ${stageWords(event)}.\n`);
+    case "workflow_gate":
+      return err(`qm: ${gateWords(event)}.\n`);
   }
 }
 

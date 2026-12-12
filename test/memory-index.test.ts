@@ -178,6 +178,8 @@ const doc = (id: string, fields: Partial<IndexedDoc> = {}): IndexedDoc => ({
   pinned: false,
   tags: [],
   body: "",
+  source: [],
+  files: [],
   strength: 0,
   ...fields,
 });

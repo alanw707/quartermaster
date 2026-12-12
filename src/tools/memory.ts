@@ -60,7 +60,9 @@ export function memoryGetTool(host: MemoryHost = unavailable): UndescribedTool<t
       if ("gone" in found) {
         const { gone } = found;
         throw new Error(
-          found.why === "superseded"
+          found.why === "retired"
+            ? `Memory ${id} is retired: it is kept on disk but no longer recalled.`
+            : found.why === "superseded"
             ? `The memory ${id} was superseded by ${gone.supersededBy}; read that one instead.`
             : `The memory ${id} expired on ${gone.expires} and no longer holds.`,
         );

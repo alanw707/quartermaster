@@ -59,6 +59,25 @@ import { RunningWorkers } from "./workers/running.ts";
 import { CodeTools, isCodeTool, RENAME } from "./code/tools.ts";
 import { hasTypeScript, typescriptAdapter } from "./code/typescript.ts";
 import { READ_JOB_REFUSAL, type Access } from "./workers/jobs.ts";
+import { discoverWorkflows } from "./workflows/file.ts";
+import { STAGE_DONE, stageDoneTool } from "./workflows/tool.ts";
+import {
+  answerGate as gateEvents,
+  applyWorkflowEvent,
+  isActive,
+  pendingGate,
+  settleStage,
+  stageCheckNames,
+  stageFields,
+  stageMessage,
+  stageNotice,
+  type CarriedWorkflow,
+  type GateFields,
+  type PendingGate,
+  type RecordedStage,
+  type StageFields,
+  type WorkflowState,
+} from "./workflows/state.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -153,7 +172,8 @@ export type SessionOptions = {
 export type StartedFrom = HandoffStart | BriefStart;
 
 /** The Handoff a session starts from, and the auto-continue count it carries (ticket 06). */
-export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number };
+/** `workflow`: the workflow state the Handoff carries (milestone thirteen, ticket 05), recorded in `started_from`. */
+export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number; workflow?: CarriedWorkflow };
 
 /**
  * A Worker's start (milestone ten; ADR-0023): the chief's session, its `delegate` call and the job's
@@ -320,6 +340,12 @@ export class Session {
   private ownsBudget = false;
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
+  /** The workflow this session runs (milestone thirteen), as its record says; undefined when none was started or carried. */
+  private workflow: WorkflowState | undefined;
+  /** A stage has started whose instructions wait to be sent: the client runs `runWorkflowStage` (ticket 03). */
+  private stageDue = false;
+  /** What the model is told at its next turn about its stage (checks failed, gate rejected), oldest first. */
+  private readonly workflowNotices: string[] = [];
   /** Whether Ctrl+C stopped the last turn that ran. */
   private interruptedLast = false;
   /** The reply streamed so far and not yet recorded; see `replyInProgress`. */
@@ -594,6 +620,14 @@ export class Session {
       ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
       : undefined;
     const code = this.code?.tools() ?? [];
+    // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one;
+    // a continued one's when its recorded tool set has it (ADR-0006). Never a worker's.
+    const stageOn =
+      !brief &&
+      (recorded
+        ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
+        : discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
+    const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -650,7 +684,8 @@ export class Session {
           extensionTools.find((t) => t.name === definition.name) ??
           lookup?.tools.find((t) => t.name === definition.name) ??
           code.find((t) => t.name === definition.name) ??
-          delegate.find((t) => t.name === definition.name);
+          delegate.find((t) => t.name === definition.name) ??
+          stageTools.find((t) => t.name === definition.name);
         if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
@@ -664,7 +699,7 @@ export class Session {
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
-        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...delegate.map((tool) => tool.name)],
+        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
         catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
@@ -678,7 +713,7 @@ export class Session {
         lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
       // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
       const describe = (name: string) => descriptions[name]!;
-      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(delegate, describe)];
+      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
@@ -785,10 +820,15 @@ export class Session {
       // A worker's: its chief, call, job, access, first message and the prompt file that framed it (ADR-0023).
       if (from.kind === "brief") this.record.append("started_from", { ...from });
       else {
-        const { sessionId, text, autoContinueCount } = from;
-        this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
+        const { sessionId, text, autoContinueCount, workflow } = from;
+        // The workflow the Handoff carries (ticket 05): this session goes on with its stage, a pending gate still pending.
+        this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}), ...(workflow ? { workflow } : {}) });
       }
     }
+    // The workflow its record says (milestone thirteen): a continued session's, or the one `started_from` carries.
+    for (const event of earlier ?? []) this.workflow = applyWorkflowEvent(this.workflow, event);
+    if (!earlier && from?.kind === undefined && from?.workflow) this.workflow = applyWorkflowEvent(undefined, { type: "started_from", workflow: from.workflow });
+    this.stageDue = false;
     // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
     if (!earlier) this.recordWorkspace();
     // The last request before the break, so the first one after it is judged against it for the cache warning;
@@ -1105,6 +1145,8 @@ export class Session {
     // Check results not yet told (ticket 03): recorded now, and sent after any HEAD notice, before the rest.
     const report = marker ? undefined : this.checksReport();
     if (report) prompts = [report.prompt, ...prompts];
+    // What the model is told about its workflow stage (milestone thirteen), before the rest: checks that failed, a gate rejected.
+    if (!marker && this.workflowNotices.length > 0) prompts = [...this.workflowNotices.splice(0).map((text) => ({ text, fields: { by: "quartermaster", notice: "workflow" } })), ...prompts];
     if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
@@ -1355,6 +1397,8 @@ export class Session {
     // Auto-verify (ticket 03): a turn that changed files is followed by the checks, still within the turn, so
     // nothing else starts meanwhile; Ctrl+C stops them. Not after Ctrl+C stopped the turn itself.
     if (changedFiles && !interrupted && this.checks.length > 0) await this.runChecks({ afterTurn: true });
+    // A stage the model claimed done (milestone thirteen): its checks judged now, still within the turn.
+    if (!interrupted && !marker && this.workflow?.status === "claimed") await this.settleClaim();
     const returned = !interrupted && left.length > 0 ? { returned: left } : {};
     this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted, ...returned });
     return ok;
@@ -1562,6 +1606,157 @@ export class Session {
     return this.turn(skillPrompt(skill, args), undefined, skillNote(skill, typed));
   }
 
+  // ------------------------------------------------------------ workflows (milestone thirteen)
+
+  /** The workflow this session runs, as its record says; undefined when none was started or carried. */
+  get workflowNow(): WorkflowState | undefined {
+    return this.workflow;
+  }
+
+  /** The gate waiting for the developer's answer (ticket 04), if any. */
+  get pendingGate(): PendingGate | undefined {
+    return pendingGate(this.workflow);
+  }
+
+  /** A stage has started and its instructions wait to be sent: the client runs `runWorkflowStage` next, as it runs a due Handoff. */
+  get workflowStageDue(): boolean {
+    return this.stageDue && isActive(this.workflow) && this.workflow.status === "started" && !this.ended;
+  }
+
+  /**
+   * `/workflow <name> [request]` (ticket 03): read `.quartermaster/workflows/<name>.md`, record it as
+   * `workflow_started` (its skills' bodies included) and its first stage's start, then run a turn sending
+   * that stage's instructions, written by Quartermaster. Refused (`WorkflowError`) while a workflow runs,
+   * for a file that is missing or not valid, a skill it names that is not found, or a session started
+   * without `stage_done`; `TurnRunningError` while a turn runs.
+   */
+  startWorkflow(name: string, request = "", typed = `/workflow ${name}${request.trim() ? ` ${request.trim()}` : ""}`): Promise<boolean> {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; start the workflow once they have ended");
+    if (isActive(this.workflow)) {
+      const { definition, stage } = this.workflow;
+      throw new WorkflowError(`the workflow "${definition.name}" is running (stage "${definition.stages[stage]!.name}"); stop it first with /workflow stop`);
+    }
+    if (!this.tools.some((tool) => tool.name === STAGE_DONE)) {
+      throw new WorkflowError("this session started without the stage_done tool (its folder had no workflows then): start a new session to run a workflow");
+    }
+    const found = discoverWorkflows(this.cwd);
+    const workflow = found.workflows.find((each) => each.name === name);
+    if (!workflow) {
+      const skipped = found.notices.find((notice) => notice.includes(`${name}.md`));
+      const offered = found.workflows.map((each) => each.name).join(", ");
+      throw new WorkflowError(skipped?.replace(/^warning: /, "") ?? `no workflow "${name}" in .quartermaster/workflows${offered ? `: there are ${offered}` : ""}`);
+    }
+    // A skill a stage names is read now, and its body recorded: the rest of the run goes by it (ADR-0012).
+    const skills = workflow.stages.some((stage) => stage.skill) ? discoverSkills(this.cwd, this.settings.settings.skills.off).skills : [];
+    const stages: RecordedStage[] = workflow.stages.map((stage) => {
+      if (!stage.skill) return stage;
+      const skill = skills.find((each) => each.name === stage.skill);
+      if (!skill) throw new WorkflowError(`the workflow "${name}"'s stage "${stage.name}" names the skill "${stage.skill}", which is not found`);
+      return { ...stage, skillBody: skill.body, skillSource: skill.path, skillHash: skill.hash };
+    });
+    const definition = { ...workflow, stages };
+    this.recordWorkflow("workflow_started", { name, definition });
+    this.recordStage(stageFields(definition, 0, "started"));
+    return this.sendStage(request, typed);
+  }
+
+  /** Run the turn that sends the started stage's instructions (`workflowStageDue`). */
+  runWorkflowStage(): Promise<boolean> {
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; the stage starts once they have ended");
+    if (!this.workflowStageDue) throw new WorkflowError("no workflow stage waits to start");
+    return this.sendStage();
+  }
+
+  /** The stage's instructions as a turn, recorded `by: "quartermaster"`, `notice: "workflow"`. */
+  private sendStage(request = "", typed?: string): Promise<boolean> {
+    const state = this.workflow!;
+    this.stageDue = false;
+    const text = stageMessage(state.definition, state.stage, request);
+    const workflow = { name: state.definition.name, stage: state.definition.stages[state.stage]!.name };
+    return this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow", workflow, ...(typed ? { typed } : {}) } }]);
+  }
+
+  /** `/workflow stop`: the developer ends the running workflow where it stands, recorded as its stage `stopped`. */
+  stopWorkflow(): void {
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; stop the workflow once they have ended");
+    if (!isActive(this.workflow)) throw new WorkflowError("no workflow is running");
+    this.recordStage(stageFields(this.workflow.definition, this.workflow.stage, "stopped"));
+  }
+
+  /**
+   * The developer's answer at a gate (ticket 04), and the only way past one: called by `qm run`'s gate
+   * question and `qm serve`'s gate route, never by a tool, a skill or an extension. Recorded as
+   * `workflow_gate { decision, by: "developer", via }`; approved, the stage is done and the next one is due
+   * (`workflowStageDue`); rejected, the stage is open again and the model is told at its next turn.
+   * `stage` must name the stage waiting, so an answer meant for another is refused (`WorkflowError`).
+   */
+  answerGate(stage: string, decision: GateFields["decision"], via: GateFields["via"]): void {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; answer the gate once they have ended");
+    const gate = pendingGate(this.workflow);
+    if (!gate) throw new WorkflowError("no gate waits for an answer");
+    if (gate.stage !== stage) throw new WorkflowError(`the gate waiting is stage "${gate.stage}"'s, not "${stage}"'s`);
+    const fields: GateFields = { name: gate.name, stage: gate.stage, index: gate.index, decision, by: "developer", via };
+    this.record.append("workflow_gate", fields);
+    this.emit({ type: "workflow_gate", ...fields });
+    const next = gateEvents(this.workflow!, decision);
+    for (const each of next) this.recordStage(each);
+    this.stageDue = decision === "approved" && next.some((each) => each.status === "started");
+  }
+
+  /** `stage_done`'s claim (ticket 03): recorded, or refused with what the model is told. */
+  private claimStage(summary: string): string {
+    const state = this.workflow;
+    if (!isActive(state)) throw new Error("No workflow is running: there is no stage to call done.");
+    const stage = state.definition.stages[state.stage]!;
+    if (state.status === "awaiting_approval") {
+      throw new Error(`Stage "${stage.name}" waits at its gate for the developer's approval. Only the developer can approve it: nothing you call or write passes it. End your turn and wait for them.`);
+    }
+    if (state.status === "claimed") return `Stage "${stage.name}" is already claimed done; its checks run when this turn ends.`;
+    this.recordStage(stageFields(state.definition, state.stage, "claimed", summary.trim() ? { summary: summary.trim() } : {}));
+    const names = stageCheckNames(stage, this.checks.map((check) => check.name));
+    const checks = names.length > 0 ? ` Quartermaster runs its checks (${names.join(", ")}) when this turn ends.` : "";
+    const gate = stage.gate ? " Then the developer is asked to approve it." : "";
+    return `Stage "${stage.name}" claimed done.${checks}${gate} End your turn now.`;
+  }
+
+  /**
+   * A claimed stage judged (ticket 03), at the end of the turn that claimed it: its checks not run on the
+   * files as they are now are run (as `/verify` runs them, each asked about as a shell call); then it waits at
+   * its gate, is done (the next stage due), or goes back to work, the model told at its next turn.
+   */
+  private async settleClaim(): Promise<void> {
+    const state = this.workflow!;
+    const configured = this.checks.map((check) => check.name);
+    const names = stageCheckNames(state.definition.stages[state.stage]!, configured);
+    // Run on the files as they are at the claim: a check already run since (auto-verify, after this turn) is not run again.
+    // The others run even when the verdict thinks them fresh, as a change outside git may be unseen.
+    const events = readRecord(this.record.path, () => {});
+    const claimedAt = events.findLast((event) => event.type === "workflow_stage" && event.status === "claimed")?.seq ?? -1;
+    const ranSince = new Set(events.filter((event) => event.type === "check_run" && event.seq > claimedAt).map((event) => String(event.name)));
+    const due = names.filter((name) => configured.includes(name) && !ranSince.has(name));
+    if (due.length > 0) await this.runChecks({ names: due, afterTurn: true });
+    const found = this.verdict();
+    const results = names.map((name) => ({ name, outcome: found.checks.find((check) => check.name === name)?.outcome ?? "unknown" }));
+    const next = settleStage(state, results);
+    for (const each of next) this.recordStage(each);
+    this.stageDue = next.some((each) => each.status === "started");
+  }
+
+  /** A `workflow_stage` recorded, applied and told; one the model must hear of is told at its next turn. */
+  private recordStage(fields: StageFields): void {
+    this.recordWorkflow("workflow_stage", fields);
+    this.emit({ type: "workflow_stage", ...fields });
+    const notice = stageNotice(fields);
+    if (notice) this.workflowNotices.push(notice);
+  }
+
+  private recordWorkflow(type: "workflow_started" | "workflow_stage", fields: Record<string, unknown>): void {
+    const event = this.record.append(type, fields);
+    this.workflow = applyWorkflowEvent(this.workflow, event);
+  }
+
   /**
    * Whether the automatic Handoff is on in the settings but can never fire,
    * because the model's context limit is unknown. A client says so once at
@@ -1678,10 +1873,11 @@ export class Session {
    * `afterTurn`: auto-verify, at the end of a turn that changed files (ticket 03). Unless `baselineOnly`, the
    * results are told to the model at the next turn when `checks.tellModel` is on (`checksReport`).
    */
-  async runChecks({ baselineOnly = false, afterTurn = false }: { baselineOnly?: boolean; afterTurn?: boolean } = {}): Promise<Verdict> {
+  async runChecks({ baselineOnly = false, afterTurn = false, names }: { baselineOnly?: boolean; afterTurn?: boolean; names?: readonly string[] } = {}): Promise<Verdict> {
     if (this.ended) throw new Error("the session has ended");
     if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
-    const all = this.checks;
+    // `names`: a workflow stage's checks alone (milestone thirteen).
+    const all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
     const baseline = this.baselineDue ? all.filter((check) => check.required) : [];
     this.baselineDue = false;
     const rest = baselineOnly ? [] : all.filter((check) => !baseline.includes(check));
@@ -1948,3 +2144,6 @@ export type ModelChoice = {
   /** The pinned model, "provider/model", or null. */
   pin: string | null;
 };
+
+/** A workflow command that cannot be done (milestone thirteen): no such workflow, one already running, no gate waiting. Nothing was recorded. */
+export class WorkflowError extends Error {}

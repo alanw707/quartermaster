@@ -12,6 +12,7 @@ import { budgetAmount, type BudgetScope } from "./budgets.ts";
 import { headMovedText } from "./checkpoints/head.ts";
 import { checkRunWords, isCheckRun } from "./checks/events.ts";
 import { checksNoticeText, checksReportedWords, reportedOf } from "./checks/notice.ts";
+import { gateWords, stageWords, type GateFields, type StageFields } from "./workflows/state.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -93,6 +94,11 @@ export type ExchangeItem = { time: string } & (
    * `notice` the notice it was sent, which stands for the `user_message` that carried it (not an item of its own).
    */
   | { kind: "checks_reported"; text: string; notice: string; verified: boolean }
+  /**
+   * A workflow's stage moved or a gate was answered (`workflow_stage`, `workflow_gate`; milestone thirteen): one quiet
+   * line. `gate: "pending"` while a stage waits for the developer's approval; `decision` for the developer's answer.
+   */
+  | { kind: "workflow"; text: string; name: string; stage: string; status?: string; gate?: "pending"; decision?: string }
   | {
       kind: "check_run";
       text: string;
@@ -137,7 +143,7 @@ export function handoffMessage(events: readonly SessionEvent[]): HandoffMessage 
 /** A user message's source and the label to show for it; the label is undefined for the developer's own words, which a client calls "you". */
 export function messageSource(event: SessionEvent, handoff: HandoffMessage | undefined): { source: MessageSource; label?: string } {
   if (isHandoffRequest(event)) return { source: "quartermaster", label: HANDOFF_REQUESTED };
-  if (event.by === "quartermaster") return { source: "quartermaster", label: "Quartermaster" };
+  if (event.by === "quartermaster") return { source: "quartermaster", label: event.notice === "workflow" ? workflowLabel(event) : "Quartermaster" };
   if (handoff !== undefined && event.seq === handoff.seq) return { source: "handoff", label: handoffLabel(handoff.from) };
   const label = userLabel(event);
   const by = str(event.by);
@@ -145,6 +151,12 @@ export function messageSource(event: SessionEvent, handoff: HandoffMessage | und
   if (by !== undefined) return { source: "extension", label: label! };
   if ((event.skill as { name?: unknown } | undefined)?.name !== undefined) return { source: "skill", label: label! };
   return label ? { source: "developer", label } : { source: "developer" };
+}
+
+/** A workflow stage's instructions (milestone thirteen), Quartermaster's: "Quartermaster (workflow feature, stage build)". */
+function workflowLabel(event: SessionEvent): string {
+  const workflow = event.workflow as { name?: unknown; stage?: unknown } | undefined;
+  return typeof workflow?.name === "string" ? `Quartermaster (workflow ${workflow.name}, stage ${String(workflow.stage)})` : "Quartermaster (workflow)";
 }
 
 /** The label of the marker at a continued session's break. */
@@ -354,6 +366,16 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(event.outputRef ? { outputRef: event.outputRef } : {}),
         });
         break;
+      case "workflow_stage": {
+        const fields = event as unknown as StageFields;
+        items.push({ time, kind: "workflow", text: stageWords(fields), name: String(fields.name), stage: String(fields.stage), status: String(fields.status), ...(fields.approval === "pending" ? { gate: "pending" as const } : {}) });
+        break;
+      }
+      case "workflow_gate": {
+        const fields = event as unknown as GateFields;
+        items.push({ time, kind: "workflow", text: gateWords(fields), name: String(fields.name), stage: String(fields.stage), decision: String(fields.decision) });
+        break;
+      }
       case "lookup_added":
         items.push({ time, kind: "lookup_added", source: String(event.source), tools: Array.isArray(event.tools) ? event.tools.map(String) : [] });
         break;

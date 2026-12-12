@@ -44,6 +44,7 @@ import { worktreesListing } from "./worktrees-cli.ts";
 import { changesCommand, restoreCommand, RestoreError } from "./restore-cli.ts";
 import { evalCommand, EvalUsageError } from "./eval/cli.ts";
 import { runEndLine, verifyCommand, VerifyError } from "./verify-cli.ts";
+import { workflowCommand, workflowSteps } from "./workflows/cli.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -421,6 +422,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     return (await offerStart(handoff, auto.do === "start" ? auto.count : undefined)) ? "carry_on" : "quit";
   };
 
+  // A session started from a Handoff with a gate pending asks it before the first prompt (ticket 05).
+  await workflowSteps(session, input);
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await nextLine(); line !== undefined; line = await nextLine()) {
     interrupts.lineEntered();
@@ -434,6 +437,9 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     } else if (text === "/verify") {
       // Milestone nine: the checks, each result and the verdict printed as their events come.
       await session.runChecks();
+    } else if (text === "/workflow" || text.startsWith("/workflow ")) {
+      // Milestone thirteen: list, start or stop a workflow; its gate is asked below.
+      await workflowCommand(session, text.slice("/workflow".length).trim(), text);
     } else if (extensionCommand) {
       // An extension's command (ticket 01): run, its text printed; nothing is sent to the model.
       try {
@@ -448,11 +454,15 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     } else if (text) {
       await (steering ? steering.during(() => session.turn(text)) : session.turn(text));
     }
+    // Milestone thirteen: a gate waiting is asked, and a stage due is run, before anything else.
+    await workflowSteps(session, input);
     // The automatic trigger, between turns only: the last turn ended at or past
     // handoff.contextShare. A new session's first turn can reach it too.
     for (let due = session.handoffDue; due; due = session.handoffDue) {
       console.error(`qm: ${describeTrigger(due)}: drafting a Handoff.`);
       if ((await handOff("automatic")) === "quit") return;
+      // The session started from it may carry a pending gate (ticket 05).
+      await workflowSteps(session, input);
     }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }

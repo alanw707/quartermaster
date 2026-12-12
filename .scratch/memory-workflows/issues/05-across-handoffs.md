@@ -6,4 +6,4 @@
 
 **Covers stories:** 5
 
-**Status:** not started
+**Status:** done (2026-12-11): the `handoff` event and `started_from` carry the workflow state (`CarriedWorkflow`), the Handoff text gains a Workflow section, the task list carries the stages; test/workflows.test.ts is the done-when

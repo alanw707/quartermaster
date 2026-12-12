@@ -4,7 +4,9 @@ import { ExtensionError, findExtensions, loadExtensions } from "../extensions.ts
 import { readCatalogue } from "../mcp/catalogue.ts";
 import { McpServers } from "../mcp/client.ts";
 import { loadMcpConfig, projectMcpPath, userMcpPath, type McpServer } from "../mcp/config.ts";
-import { deleteMemory, editMemory, listMemories, MemoryEditError, readMemory, searchMemories, supersedeMemory, type MemoryChanges } from "../memory/edit.ts";
+import { approveMemory, deleteMemory, editMemory, listMemories, memoryUses, MemoryEditError, readMemory, retireMemory, searchMemories, supersedeMemory, verifyMemory, type MemoryChanges } from "../memory/edit.ts";
+import { hashFiles, memoryFlags, type MemoryFlags } from "../memory/provenance.ts";
+import type { MemoryUse } from "../memory/index.ts";
 import { projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
 import { qmHome } from "../paths.ts";
 import { defaultOf, loadSettings, readConfig, valueAt, writeSetting, type LoadedSettings, type SettingKey } from "../settings.ts";
@@ -31,9 +33,16 @@ import { ApiError, json, type Router } from "./router.ts";
  *   GET  /api/memory[?cwd=&q=]            every memory file, the project's then the user's; with q, the matches
  *                                         `memory_search` would give, best first, as `matches`
  *   GET  /api/memory/one?layer=&id=[&cwd=]  one memory, with its body
- *   POST /api/memory/edit                 { layer, id, cwd?, changes: { description?, type?, tags?, pinned?, body?, expires? } }
+ *                                         Each memory carries its provenance (milestone thirteen): source (session ids),
+ *                                         approved, verified, retired, files ({ path, hash? }), conflict; its flags
+ *                                         { unapproved, stale: reasons, conflicts }; and uses: the sessions it reached
+ *   POST /api/memory/edit                 { layer, id, cwd?, changes: { description?, type?, tags?, pinned?, body?, expires?, files? } }
+ *                                         a change of what it says stamps it approved and verified today
  *   POST /api/memory/supersede            { layer, id, cwd?, changes } writes a new memory and marks the old one superseded
  *   POST /api/memory/delete               { layer, id, cwd? } moves the file to `memory/.deleted/`: { movedTo }
+ *   POST /api/memory/approve              { layer, id, cwd? } approved today (kept when it was)
+ *   POST /api/memory/verify               { layer, id, cwd? } verified today: approved, files hashed afresh, conflict cleared
+ *   POST /api/memory/retire               { layer, id, cwd?, retired? } retired (or, with retired false, brought back)
  *
  * Without `cwd` the folder is the Quartermaster home, so only the user's layer applies.
  */
@@ -234,7 +243,7 @@ export async function refreshMcp(cwd: string | undefined, name: string | undefin
 
 // ----------------------------------------------------------------- memory
 
-const shownMemory = (memory: Memory) => ({
+const shownMemory = (memory: Memory, flags?: MemoryFlags, uses?: MemoryUse[]) => ({
   id: memory.id,
   layer: memory.layer,
   path: memory.path,
@@ -243,18 +252,28 @@ const shownMemory = (memory: Memory) => ({
   pinned: memory.pinned,
   tags: memory.tags,
   ...(memory.created ? { created: memory.created } : {}),
-  ...(memory.fromSession ? { fromSession: memory.fromSession } : {}),
   ...(memory.expires ? { expires: memory.expires } : {}),
   ...(memory.supersededBy ? { supersededBy: memory.supersededBy } : {}),
+  source: memory.source,
+  ...(memory.approved ? { approved: memory.approved } : {}),
+  ...(memory.verified ? { verified: memory.verified } : {}),
+  ...(memory.retired ? { retired: true } : {}),
+  files: memory.files,
+  ...(memory.conflict ? { conflict: memory.conflict } : {}),
+  ...(flags ? { flags } : {}),
+  ...(uses ? { uses } : {}),
   body: memory.body,
 });
 
 export function memoryView(cwd: string | undefined, query?: string) {
   const listed = listMemories(cwd);
+  const memories = listed.flatMap((entry) => (entry.memory ? [entry.memory] : []));
+  const flags = memoryFlags(memories, hashFiles(memories), new Date());
+  const uses = memoryUses(cwd);
   return {
     cwd: cwd ?? null,
     folders: { user: userMemoryDir(), ...(cwd ? { project: projectMemoryDir(cwd) } : {}) },
-    memories: listed.flatMap((entry) => (entry.memory ? [shownMemory(entry.memory)] : [])),
+    memories: memories.map((memory) => shownMemory(memory, flags.get(memory.path), uses.get(memory.id) ?? [])),
     problems: listed.flatMap((entry) => (entry.memory ? [] : [{ path: entry.path, layer: entry.layer, problem: entry.problem }])),
     ...(query ? { matches: searchMemories(query, cwd).map((match) => ({ id: match.id, layer: match.layer, score: match.score })) } : {}),
   };
@@ -317,6 +336,22 @@ export function addExtensibleRoutes(router: Router): void {
     const { old, memory } = memoryCall(() => supersedeMemory(memoryLayerOf(body.layer), String(body.id), changes, cwd));
     return json({ old: shownMemory(old), memory: shownMemory(memory) });
   });
+
+  for (const action of ["approve", "verify", "retire"] as const) {
+    router.post(`/api/memory/${action}`, async ({ request }) => {
+      const body = await bodyOf(request);
+      const cwd = folderOf(body.cwd);
+      const layer = memoryLayerOf(body.layer);
+      const id = String(body.id);
+      return json(
+        shownMemory(
+          memoryCall(() =>
+            action === "approve" ? approveMemory(layer, id, cwd) : action === "verify" ? verifyMemory(layer, id, cwd) : retireMemory(layer, id, cwd, body.retired !== false),
+          ),
+        ),
+      );
+    });
+  }
 
   router.post("/api/memory/delete", async ({ request }) => {
     const body = await bodyOf(request);

@@ -7,7 +7,9 @@ import { checkRecord } from "../src/rebuild-check.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 import { MemoryIndex } from "../src/memory/index.ts";
-import { RECALL_THRESHOLD } from "../src/memory/session.ts";
+import { MARKS_NOTE, RECALL_THRESHOLD } from "../src/memory/session.ts";
+import { readMemoryFile } from "../src/memory/files.ts";
+import { hashFiles, marksOf, memoryFlags } from "../src/memory/provenance.ts";
 
 /**
  * Memory (milestone five, ticket 09, ADR-0015) through `qm run` over pipes
@@ -57,7 +59,23 @@ const userMessages = (events: SessionEvent[]) => events.filter((e) => e.type ===
 const recallNotes = (events: SessionEvent[]) => userMessages(events).filter((e) => e.by === "memory");
 const ref = (layer: "user" | "project", id: string) => {
   const path = join(layer === "user" ? userDir() : projectDir(), `${id}.md`);
-  return { id, path, hash: sha256(readFileSync(path)) };
+  const marks = marksFor(layer, id);
+  return { id, path, hash: sha256(readFileSync(path)), ...(marks.length > 0 ? { marks } : {}) };
+};
+/**
+ * The marks a fixture memory is listed and recalled with (milestone thirteen): the fixtures are
+ * unapproved, and those created over 30 days before today may be stale, so they are worked out as
+ * the session works them out, today.
+ */
+function marksFor(layer: "user" | "project", id: string): string[] {
+  const read = readMemoryFile(join(layer === "user" ? userDir() : projectDir(), `${id}.md`), layer);
+  if (!("memory" in read)) throw new Error(read.problem);
+  return marksOf(memoryFlags([read.memory], hashFiles([read.memory]), new Date()).get(read.memory.path));
+}
+/** A line's marks, as `{{memory}}` writes them after the description. */
+const marked = (layer: "user" | "project", id: string, before = "") => {
+  const marks = marksFor(layer, id);
+  return marks.length > 0 ? ` (${before}${marks.join("; ")})` : before ? ` (${before.replace(/; $/, "")})` : "";
 };
 
 /**
@@ -84,13 +102,14 @@ test("{{memory}} lists the memories, the project's first, then the pinned bodies
   expect(system).toContain(
     [
       "Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.",
-      "- fake-provider-is-the-only-seam-1d2e3f [project] The fake provider is the only seam for provider tests",
-      "- frozen-lockfile-in-a-fresh-worktree-4a5b6c [mistake] Run bun install --frozen-lockfile in a fresh worktree before testing",
-      "- quartermaster-is-a-bun-coding-agent-c1c2c3 [project] Quartermaster is a Bun and TypeScript coding agent",
-      "- session-records-are-jsonl-7d8e9f [reference] Session records are JSONL files under the sessions folder",
-      "- answers-in-british-english-b2e4f6 [user] Answers in British English",
-      "- prefers-bun-for-scripts-and-tests-3f1a2b [user] Prefers Bun over Node for scripts and tests",
-      "- windows-paths-in-shell-commands-7c9d01 [feedback] Write Windows paths with forward slashes in shell commands",
+      MARKS_NOTE,
+      `- fake-provider-is-the-only-seam-1d2e3f [project] The fake provider is the only seam for provider tests${marked("project", "fake-provider-is-the-only-seam-1d2e3f")}`,
+      `- frozen-lockfile-in-a-fresh-worktree-4a5b6c [mistake] Run bun install --frozen-lockfile in a fresh worktree before testing${marked("project", "frozen-lockfile-in-a-fresh-worktree-4a5b6c")}`,
+      `- quartermaster-is-a-bun-coding-agent-c1c2c3 [project] Quartermaster is a Bun and TypeScript coding agent${marked("project", "quartermaster-is-a-bun-coding-agent-c1c2c3")}`,
+      `- session-records-are-jsonl-7d8e9f [reference] Session records are JSONL files under the sessions folder${marked("project", "session-records-are-jsonl-7d8e9f")}`,
+      `- answers-in-british-english-b2e4f6 [user] Answers in British English${marked("user", "answers-in-british-english-b2e4f6")}`,
+      `- prefers-bun-for-scripts-and-tests-3f1a2b [user] Prefers Bun over Node for scripts and tests${marked("user", "prefers-bun-for-scripts-and-tests-3f1a2b")}`,
+      `- windows-paths-in-shell-commands-7c9d01 [feedback] Write Windows paths with forward slashes in shell commands${marked("user", "windows-paths-in-shell-commands-7c9d01")}`,
       "",
       "Pinned memories:",
       "",
@@ -156,7 +175,7 @@ test("a developer message gets one recall note before it: the best unseen matche
   expect(textOf(users[0].message.content)).toBe(
     [
       "Memories that may bear on the next message (read one whole with memory_get):",
-      "- fake-provider-is-the-only-seam-1d2e3f: The fake provider is the only seam for provider tests (score 6.81)",
+      `- fake-provider-is-the-only-seam-1d2e3f: The fake provider is the only seam for provider tests${marked("project", "fake-provider-is-the-only-seam-1d2e3f", "score 6.81; ")}`,
     ].join("\n"),
   );
   expect(users[0].memories).toEqual([ref("project", "fake-provider-is-the-only-seam-1d2e3f")]);
@@ -169,8 +188,8 @@ test("a developer message gets one recall note before it: the best unseen matche
   expect(textOf(users[2].message.content)).toBe(
     [
       "Memories that may bear on the next message (read one whole with memory_get):",
-      "- frozen-lockfile-in-a-fresh-worktree-4a5b6c: Run bun install --frozen-lockfile in a fresh worktree before testing (score 2.28)",
-      "- prefers-bun-for-scripts-and-tests-3f1a2b: Prefers Bun over Node for scripts and tests (score 2.26)",
+      `- frozen-lockfile-in-a-fresh-worktree-4a5b6c: Run bun install --frozen-lockfile in a fresh worktree before testing${marked("project", "frozen-lockfile-in-a-fresh-worktree-4a5b6c", "score 2.28; ")}`,
+      `- prefers-bun-for-scripts-and-tests-3f1a2b: Prefers Bun over Node for scripts and tests${marked("user", "prefers-bun-for-scripts-and-tests-3f1a2b", "score 2.26; ")}`,
     ].join("\n"),
   );
   expect(users[2].memories).toEqual([ref("project", "frozen-lockfile-in-a-fresh-worktree-4a5b6c"), ref("user", "prefers-bun-for-scripts-and-tests-3f1a2b")]);

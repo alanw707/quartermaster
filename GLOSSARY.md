@@ -44,8 +44,12 @@ A named set of written instructions (a folder with `SKILL.md`, in the Agent Skil
 _Avoid_: Prompt template, command file, recipe
 
 **Memory**:
-A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted.
+A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted; one no longer wanted is retired, kept on disk. Each names the sessions it came from, whether the developer approved it and when it was last verified; it is a **Stale Memory** or in conflict when flagged so.
 _Avoid_: Notes, knowledge base, context
+
+**Stale Memory**:
+A **Memory** last verified more than 30 days ago, or about a file that changed since. It is flagged in the Memory view and recalled marked "may be stale"; nothing removes it but the developer.
+_Avoid_: Expired memory (an expired memory is past its `expires` date and is no longer recalled at all)
 
 **Memory Recall**:
 A recorded note appended before a user's message, naming the few memories that best match it and that the session has not seen yet: each one's id, description and score, not its text.
@@ -182,6 +186,18 @@ _Avoid_: Status, test result, score
 **Verified**:
 Said of a change only when there is a required **Check** and every required check passes on the current file state, a known failure excepted. A failure already there at the start still stops it until the developer marks it known.
 _Avoid_: Done, green, passing
+
+**Workflow**:
+A file `.quartermaster/workflows/<name>.md` of **Stage**s in order, run with `/workflow <name>` (milestone thirteen). Starting one records `workflow_started` with the file as read (its skills' bodies included), and every move of its stages as `workflow_stage` events, never messages. Its state is a function of the record, and a **Handoff** carries it to the session started from it, a pending **Gate** included.
+_Avoid_: Pipeline, playbook, process
+
+**Stage**:
+One step of a **Workflow**: its instructions (a **Skill**'s body may start them), the **Check**s that must pass before it is done, and optionally a **Gate**. Quartermaster sends its instructions; the model says it is done with `stage_done`; when that turn ends its checks are run, and it is done only when they pass (and its gate is approved).
+_Avoid_: Step, phase, task
+
+**Gate**:
+The developer's approval a **Stage** waits for before the next one starts: asked in the app and on the command line, and answered only there, recorded as `workflow_gate { decision, by: "developer" }`. No tool, message, **Skill** or extension can pass one.
+_Avoid_: Checkpoint, approval step, review
 
 **Evaluation**:
 A suite of coding tasks, each a folder with `task.json` (a repository and the revision to start from, the prompt, the checks, a time limit, an optional setup command), run by `qm eval run` on a chosen model: each task's **Trial**s in clean worktrees, recorded in `run.json` with the model, settings, harness version, outcomes, time, tokens and cost.

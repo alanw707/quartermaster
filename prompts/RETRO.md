@@ -7,6 +7,9 @@ What to propose:
 - Save each mistake made in this session as the rule that avoids it, with type "mistake": "Run the tests with `bun test`, not `npm test`", not "I ran the wrong test command".
 - An edit to an AGENTS.md, a prompt file (`.quartermaster/prompts/*.md`) or a skill (`SKILL.md`), when it would have changed how this session went. Give the file's whole new text.
 - The removal of a memory listed above as unused for 60 days or past its expiry, when it is no longer needed.
+- A conflict: a memory that disagrees with another memory, or that this session showed to be wrong. Name the memory, the other one when there is one ("with"), and why. The developer decides which holds; propose an update or supersede as well when this session showed what is right.
+
+Name the files a memory is about in "files" (paths relative to the project), so it is flagged when they change.
 
 Never propose saving what the code, git history or an AGENTS.md already says. Propose nothing rather than something weak: an empty list is a good answer.
 
@@ -17,10 +20,11 @@ Reply with one fenced json block, and nothing after it:
 ```json
 {
   "proposals": [
-    { "action": "add", "layer": "project", "type": "mistake", "description": "one line saying what it is", "body": "the memory's text", "tags": ["word"] },
+    { "action": "add", "layer": "project", "type": "mistake", "description": "one line saying what it is", "body": "the memory's text", "tags": ["word"], "files": ["src/path.ts"] },
     { "action": "update", "id": "memory-id", "body": "the memory's new text", "why": "what changed" },
     { "action": "supersede", "id": "memory-id", "type": "project", "description": "one line", "body": "the text that replaces it", "why": "why the old one is wrong" },
     { "action": "remove", "id": "memory-id", "why": "unused for 60 days" },
+    { "action": "conflict", "id": "memory-id", "with": "other-memory-id", "why": "what disagrees" },
     { "action": "edit", "path": "AGENTS.md", "text": "the file's whole new text", "why": "what it changes" }
   ]
 }

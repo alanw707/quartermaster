@@ -35,7 +35,7 @@ export type ListEntry = {
   /** A Worker's chief, `delegate` call and job (milestone ten, ticket 07); absent for any other session. */
   brief?: { chief: string; toolCallId: string; job: number };
   /** `writing`: its current turn (or its last, until the next starts) changed files (milestone eight, ticket 08). */
-  live?: { status: "running" | "waiting"; busy: boolean; waitingFor?: { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string }; writing?: true };
+  live?: { status: "running" | "waiting"; busy: boolean; waitingFor?: { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string } | { kind: "gate"; workflow: string; stage: string }; writing?: true };
 };
 
 /** A folder's git facts as the core reads them (`FolderGit`): its branch (null when detached), and the main checkout when it is a worktree. */
@@ -161,7 +161,9 @@ export function entryOf(id: string): ListEntry | undefined {
 }
 
 /** What a waiting session waits for, in words: a permission prompt, or an extension's dialog (ticket 11). */
-export function waitingWords(waitingFor: { kind: string; by?: string } | undefined): string {
+export function waitingWords(waitingFor: { kind: string; by?: string; stage?: string } | undefined): string {
+  // Milestone thirteen: a workflow stage waiting at its gate.
+  if (waitingFor?.kind === "gate") return `waiting for approval of stage ${waitingFor.stage}`;
   if (waitingFor?.kind === "budget") return "waiting: a budget is reached";
   return waitingFor?.kind === "dialog" ? `waiting for an answer to ${waitingFor.by}'s dialog` : "waiting for permission";
 }
