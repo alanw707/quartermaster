@@ -17,6 +17,16 @@ Multi-stage work (spec, build, review) has relied on the model remembering the s
 - **Conflicts** are proposed by the retrospective as Improvement Proposals of kind `memory_conflict`: a memory that disagrees with another, or that a session showed wrong. Accepting one flags the memory; nothing is removed automatically.
 - `{{memory}}` and Memory Recall mark a memory "unapproved", "may be stale" or "in conflict", and record the marks with it.
 
+## Workflows, as built (tickets 03–05)
+
+- A workflow is `.quartermaster/workflows/<name>.md`: one `## <stage>` per stage, with optional `checks:`, `gate:` and `skill:` lines under its heading. Starting one records the file, with its skills' bodies, in `workflow_started`; the run goes by that record, not by the file as it is now.
+- A workflow's state is a pure function of the record (`workflowState`), so a continued session and one started from a Handoff stand at the same stage.
+- The model says a stage is done with `stage_done`, which only records the claim; the harness runs the stage's checks when the turn ends (ADR-0022).
+- A gate is passed only by the developer's answer, `workflow_gate { decision, by: "developer", via }`, from `qm run`'s question or the app's gate route. A skill can be a stage's instructions but never a way past a gate, and `stage_done` is refused while a gate waits.
+- The next stage's instructions are sent by Quartermaster as their own turn once a stage is done or its gate approved.
+- A Handoff carries the state both in the record and as text; the record is what counts.
+- `stage_done` is in a new session's fixed tool set only when the folder has workflows (ADR-0006).
+
 ## Considered Options
 
 - **Workflows as Skills.** Rejected: a Skill is instructions the model may follow, and a gate must hold whatever the model decides.
