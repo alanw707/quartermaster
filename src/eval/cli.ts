@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { compareRuns, CompareError, loadRun } from "./compare.ts";
 import { GatewayError, isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 import { ConfigError, loadSettings } from "../settings.ts";
-import { runEvaluation } from "./run.ts";
+import { OverrideError, parseOverride, runEvaluation, type SettingOverrides } from "./run.ts";
 import { TaskError } from "./task.ts";
 
 /** `qm eval ...` (milestone nine, ticket 07). */
@@ -12,7 +12,7 @@ import { TaskError } from "./task.ts";
 export class EvalUsageError extends Error {}
 
 export const EVAL_USAGE =
-  "usage: qm eval run <suite> [--provider <name>] [--model <[provider/]id>] [--trials N] [--label <text>] [--keep] [--yes] [--out <folder>]\n" +
+  "usage: qm eval run <suite> [--provider <name>] [--model <[provider/]id>] [--trials N] [--label <text>] [--set <key>=<value>]... [--keep] [--yes] [--out <folder>]\n" +
   "       qm eval compare <baseline run> <candidate run> [--out <file.md>] [--any]";
 
 export type EvalIo = {
@@ -83,6 +83,7 @@ export async function evalCommand(args: string[], io: EvalIo): Promise<number> {
         model: { type: "string" },
         trials: { type: "string" },
         label: { type: "string" },
+        set: { type: "string", multiple: true },
         keep: { type: "boolean" },
         yes: { type: "boolean" },
         out: { type: "string" },
@@ -96,6 +97,12 @@ export async function evalCommand(args: string[], io: EvalIo): Promise<number> {
   const trials = values.trials === undefined ? 1 : Number(values.trials);
   if (!(Number.isInteger(trials) && trials > 0 && trials <= 100)) throw new EvalUsageError("--trials takes a whole number from 1 to 100");
   try {
+    // `--set code.enabled=false`: a setting put over every trial's (milestone eleven, ticket 05), recorded in run.json.
+    const overrides: SettingOverrides = {};
+    for (const text of values.set ?? []) {
+      const { key, value } = parseOverride(text);
+      overrides[key] = value;
+    }
     const { provider, model } = chooseModel(values);
     const result = await runEvaluation({
       suite: resolve(positionals[0]!),
@@ -103,6 +110,7 @@ export async function evalCommand(args: string[], io: EvalIo): Promise<number> {
       model,
       trials,
       ...(values.label ? { label: values.label } : {}),
+      ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
       keep: Boolean(values.keep),
       yes: Boolean(values.yes),
       ...(values.out ? { runsDir: resolve(values.out) } : {}),
@@ -116,7 +124,7 @@ export async function evalCommand(args: string[], io: EvalIo): Promise<number> {
     io.say(`qm: written ${result.path}`);
     return 0;
   } catch (error) {
-    if (error instanceof TaskError || error instanceof GatewayError || error instanceof ConfigError) throw new EvalUsageError(error.message);
+    if (error instanceof TaskError || error instanceof GatewayError || error instanceof ConfigError || error instanceof OverrideError) throw new EvalUsageError(error.message);
     throw error;
   }
 }

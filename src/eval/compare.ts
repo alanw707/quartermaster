@@ -257,6 +257,12 @@ const runName = (run: RunFile) => `\`${run.id}\`${run.label ? ` (${esc(run.label
 const codePath = (path: string) => `\`${path}\``;
 const defaultLink = (trial: Trial) => (trial.record ? pathToFileURL(trial.record).href : undefined);
 
+/** A run's `--set` overrides in words: `code.enabled=false`, or "none". */
+const overridesWords = (run: RunFile) => {
+  const entries = Object.entries(run.settings.overrides ?? {});
+  return entries.length === 0 ? "none" : entries.map(([key, value]) => `${esc(key)}=${esc(JSON.stringify(value))}`).join(", ");
+};
+
 /**
  * The comparison of a baseline run and a candidate run, as Markdown. Throws
  * `CompareError` for runs of different suites unless `options.any`.
@@ -286,6 +292,7 @@ export function compareRuns(baseline: LoadedRun, candidate: LoadedRun, options: 
         ["Harness", `${esc(a.harness.version)} (${esc(a.harness.commit)})`, `${esc(b.harness.version)} (${esc(b.harness.commit)})`],
         ["Started", a.startedAt, b.startedAt],
         ["Trials per task", String(a.settings.trials), String(b.settings.trials)],
+        ...(a.settings.overrides || b.settings.overrides ? [["Settings set", overridesWords(a), overridesWords(b)]] : []),
         ["Suite", codePath(a.suite), codePath(b.suite)],
         ["run.json", fileLink(baseline.path), fileLink(candidate.path)],
       ],

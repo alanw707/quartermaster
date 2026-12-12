@@ -10,7 +10,7 @@ import { connect as gatewayConnect, type Connection, type ProviderName } from ".
 import { qmHome } from "../paths.ts";
 import { newSessionId, readRecord } from "../record.ts";
 import { Session } from "../runner.ts";
-import { loadSettings, type LoadedSettings, type Settings } from "../settings.ts";
+import { isSettingKey, loadSettings, settingProblem, SETTING_KEYS, type LoadedSettings, type SettingKey, type Settings } from "../settings.ts";
 import { chooseShell } from "../tools/shell.ts";
 import { buildCommit } from "../version.ts";
 import { earlierRuns, estimate, estimateWords, type Estimate } from "./estimate.ts";
@@ -79,8 +79,11 @@ export type RunFile = {
   model: string;
   /** The harness that ran it: Quartermaster's version and commit. */
   harness: { version: string; commit: string };
-  /** The run's own settings; each trial's session settings are in its trial. */
-  settings: { trials: number; permissionLevel: "yolo"; keep: boolean };
+  /**
+   * The run's own settings; each trial's session settings are in its trial. `overrides`: the settings `--set` put
+   * over every trial's (milestone eleven, ticket 05), by dotted key: `{ "code.enabled": false }` for a run without the code tools.
+   */
+  settings: { trials: number; permissionLevel: "yolo"; keep: boolean; overrides?: SettingOverrides };
   /** True when the provider is not on this machine, so the run costs money. */
   paid: boolean;
   /** The estimate given before a paid run; absent for a free run. */
@@ -103,6 +106,8 @@ export type EvalRunOptions = {
   label?: string;
   /** Keep each trial's worktree instead of removing it. */
   keep?: boolean;
+  /** Settings put over each trial's, after its config files and before the task's checks: `--set key=value`. */
+  overrides?: SettingOverrides;
   /** Do not ask before a paid run. */
   yes?: boolean;
   /** Where runs are written; default `<home>/evals/runs`. */
@@ -116,6 +121,51 @@ export type EvalRunOptions = {
   /** Whether the run costs money; by default, when the provider's address is not this machine's (`costsMoney`). */
   paid?: boolean;
 };
+
+/** Settings by dotted key (`code.enabled`), each put over every trial's session settings. */
+export type SettingOverrides = Partial<Record<SettingKey, unknown>>;
+
+/** A setting override that is not a setting, or not a value it takes. */
+export class OverrideError extends Error {}
+
+/**
+ * `key=value` as `--set` takes it: the value is JSON when it parses (`false`, `3`, `["ls"]`), else the text
+ * itself (`bash`). `OverrideError` saying why for an unknown key or a value the setting does not take.
+ */
+export function parseOverride(text: string): { key: SettingKey; value: unknown } {
+  const eq = text.indexOf("=");
+  if (eq <= 0) throw new OverrideError(`--set takes key=value, such as code.enabled=false, not "${text}"`);
+  const key = text.slice(0, eq).trim();
+  const raw = text.slice(eq + 1);
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    value = raw;
+  }
+  checkOverride(key, value);
+  return { key: key as SettingKey, value };
+}
+
+function checkOverride(key: string, value: unknown): asserts key is SettingKey {
+  if (!isSettingKey(key)) throw new OverrideError(`--set: "${key}" is not a setting (qm config lists them)`);
+  const wrong = settingProblem(key, value);
+  if (wrong) throw new OverrideError(`--set: "${key}" cannot be ${JSON.stringify(value)}: it ${wrong}`);
+}
+
+/** The settings with the overrides put over them, a copy; the checks' list as a whole value. */
+export function withOverrides(loaded: LoadedSettings, overrides: SettingOverrides): LoadedSettings {
+  const settings = structuredClone(loaded.settings) as unknown as Record<string, any>;
+  for (const key of SETTING_KEYS) {
+    if (!Object.hasOwn(overrides, key)) continue;
+    const parts = key.split(".");
+    const leaf = parts.pop()!;
+    let node = settings;
+    for (const part of parts) node = node[part];
+    node[leaf] = structuredClone(overrides[key]);
+  }
+  return { ...loaded, settings: settings as unknown as Settings };
+}
 
 export type EvalRunResult = { ran: true; run: RunFile; path: string } | { ran: false; reason: string };
 
@@ -163,6 +213,8 @@ function writeRun(path: string, run: RunFile): void {
 /** Run a suite. Throws `TaskError` for a suite that cannot be used and `GatewayError` when the provider cannot be reached, before anything runs. */
 export async function runEvaluation(options: EvalRunOptions): Promise<EvalRunResult> {
   const trials = options.trials ?? 1;
+  const overrides = options.overrides ?? {};
+  for (const [key, value] of Object.entries(overrides)) checkOverride(key, value);
   const tasks = loadSuite(options.suite);
   const connect = options.connect ?? gatewayConnect;
   // Connected once before anything runs: no credentials, or an unknown model, stops the run here.
@@ -193,7 +245,7 @@ export async function runEvaluation(options: EvalRunOptions): Promise<EvalRunRes
     provider: options.provider,
     model: options.model,
     harness: { version: pkg.version, commit: buildCommit() },
-    settings: { trials, permissionLevel: "yolo", keep: Boolean(options.keep) },
+    settings: { trials, permissionLevel: "yolo", keep: Boolean(options.keep), ...(Object.keys(overrides).length > 0 ? { overrides } : {}) },
     paid,
     ...(found ? { estimate: found } : {}),
     tasks: tasks.map((t) => ({ name: t.name, hash: t.hash, folder: t.folder, repo: t.repo, revision: t.revision, checks: t.checks ? "task" : "project", timeoutMinutes: t.timeoutMinutes })),
@@ -262,9 +314,10 @@ type TrialBase = Pick<Trial, "task" | "taskHash" | "trial" | "kept" | "filesChan
 async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext, base: TrialBase, started: number): Promise<Trial> {
   const empty = { requests: 0, tokens: noTokens(), cost: [] as CostSplit[], unpriced: [] as string[] };
   const at = { ...base, worktree };
-  // The worktree's settings, as a session there would get them, with the task's checks in place of the project's,
-  // and the baseline always on: a regression is a check passing at the revision that fails after the session.
-  const loaded: LoadedSettings = loadSettings(worktree);
+  // The worktree's settings, as a session there would get them, with the run's overrides over them (`--set`), the
+  // task's checks in place of the project's, and the baseline always on: a regression is a check passing at the
+  // revision that fails after the session.
+  const loaded: LoadedSettings = withOverrides(loadSettings(worktree), ctx.overrides ?? {});
   const checks = { ...loaded.settings.checks, baseline: true, ...(task.checks ? { list: task.checks, knownFailures: [] } : {}) };
   const settings: LoadedSettings = { ...loaded, settings: { ...loaded.settings, checks } };
   let setup: Trial["setup"];

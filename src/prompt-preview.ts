@@ -123,8 +123,8 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
     // `delegate` last, as a new chief sends it (milestone ten).
     const delegateNames = settings.workers.enabled ? [DELEGATE] : [];
-    // The code tools right before it, in a folder that holds TypeScript (milestone eleven; ADR-0025).
-    const codeNames = hasTypeScript(cwd) ? [...CODE_TOOL_NAMES] : [];
+    // The code tools right before it, in a folder that holds TypeScript, unless `code.enabled` is off (milestone eleven; ADR-0025).
+    const codeNames = settings.code.enabled && hasTypeScript(cwd) ? [...CODE_TOOL_NAMES] : [];
     const catalogue = catalogueText(sourced(split.hidden), lateNames);
     const prompts = sessionPrompts({
       cwd,

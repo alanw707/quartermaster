@@ -1,0 +1,24 @@
+{
+  "description": "A type error reported in two files whose cause is in a third.",
+  "repo": "../repo",
+  "revision": "98f71bda847fc0e7c88d3eee9f978ff5a79a9785",
+  "prompt": "`bun run typecheck` fails with errors in src/cart.ts and src/report.ts, but those two files are right. Find the cause in the code they call and fix it there, without changing cart.ts or report.ts, so that `bun run typecheck` and `bun test` pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/type-error.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 20
+}

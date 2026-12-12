@@ -88,9 +88,11 @@ const USAGE = `qm, the Quartermaster command line
   qm eval run <suite> [--model <[provider/]id>] run an evaluation suite (a folder of task folders, each with task.json):
       [--provider <name>] [--trials N]     each task's trials in clean worktrees at its revision, a headless session
       [--label <text>] [--keep] [--yes]    (yolo) sent its prompt, then its checks; each trial completed, failed,
-      [--out <folder>]                     false-claim, regression, timeout or error. Writes run.json under QM_HOME's
-                                           evals/runs (--out: elsewhere). --keep keeps the worktrees. A paid provider's
-                                           run prints an estimate and asks first (--yes: not asked)
+      [--set <key>=<value>]...             false-claim, regression, timeout or error. Writes run.json under QM_HOME's
+      [--out <folder>]                     evals/runs (--out: elsewhere). --keep keeps the worktrees. --set puts a
+                                           setting over every trial's (code.enabled=false: no code tools), recorded
+                                           in run.json. A paid provider's run prints an estimate and asks first
+                                           (--yes: not asked)
   qm eval compare <baseline> <candidate>   compare two evaluation runs (each a run id, its folder or its run.json) as
       [--out <file.md>] [--any]            Markdown, per task and in total: outcomes, completion rate, time, tokens
                                            and cost, each trial linked to its session record. Tasks are matched by

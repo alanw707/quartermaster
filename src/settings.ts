@@ -81,6 +81,11 @@ export type Settings = {
   acceptance: string[];
   /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
   workers: { enabled: boolean };
+  /**
+   * The code tools (milestone eleven, ADR-0025). `enabled`: a new session in a folder that holds TypeScript gets
+   * `definition`, `references`, `diagnostics` and `rename`; off, it has text search alone (the evaluation's "without").
+   */
+  code: { enabled: boolean };
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -111,6 +116,7 @@ export const DEFAULT_SETTINGS: Settings = {
   checks: DEFAULT_CHECK_SETTINGS,
   acceptance: [],
   workers: { enabled: true },
+  code: { enabled: true },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -190,6 +196,9 @@ const SCHEMA = {
   },
   acceptance: names("criteria in words", '["The new endpoint is documented"]'),
   workers: {
+    enabled: boolean,
+  },
+  code: {
     enabled: boolean,
   },
 } satisfies Schema;

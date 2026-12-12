@@ -481,8 +481,9 @@ export class Session {
         ]
       : [];
     // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
-    // start. A continued session has exactly what it recorded (ADR-0006), its folder's TypeScript gone or not.
-    const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : hasTypeScript(this.cwd);
+    // start, unless `code.enabled` is off (ticket 05: the evaluation's "without"). A continued session has exactly what
+    // it recorded (ADR-0006), its folder's TypeScript or the setting changed or not.
+    const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : settings.code.enabled && hasTypeScript(this.cwd);
     this.code = codeOn
       ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
       : undefined;

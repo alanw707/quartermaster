@@ -1,6 +1,6 @@
 # Spec: milestone eleven, Semantic code intelligence
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–04 done, 05 not started. Ticket 01 found TypeScript 7 has no tsserver: the language service is spoken to over the Language Server Protocol (ADR-0025).
+Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–05 done; the real with-and-without comparison is part of the manual check. Ticket 01 found TypeScript 7 has no tsserver: the language service is spoken to over the Language Server Protocol (ADR-0025).
 
 Labels: ready-for-agent
 
@@ -35,6 +35,7 @@ The model finds code by text. A rename across files is a dozen greps and edits, 
 - A fixture TypeScript project: definition, references, diagnostics and a cross-file rename that passes `tsc`.
 - Fallback: a folder whose language server cannot start returns the fallback message.
 - Evaluation: the suite with and without the tools on the fake provider; live runs in the manual check.
+- Evaluation (ticket 05): `evals/code-intelligence`, run with `qm eval run evals/code-intelligence --label with`, then `--set code.enabled=false --label without`, then `qm eval compare`. `code.enabled` (default true) gives a new session the code tools when its folder holds TypeScript; `--set` puts any setting over every trial's and is recorded in run.json's `settings.overrides`. The real comparison, which costs money, is part of the manual check: its result decides whether the tools pay for themselves (story 5).
 
 ## Out of Scope
 

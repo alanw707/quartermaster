@@ -1,0 +1,24 @@
+{
+  "description": "Unused exports removed safely: an export used only in its own file stays as a function, one used nowhere goes.",
+  "repo": "../repo",
+  "revision": "548db0dfdc01f4809bc0efb58bef3fdbced95c63",
+  "prompt": "src/money.ts exports functions that no other file uses. Make money.ts export only what other files in the project import: drop the export of a function that money.ts itself still uses, and delete a function nothing uses at all. `bun run typecheck` (which reports unused functions) and `bun test` should pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/unused.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 20
+}

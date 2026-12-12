@@ -1,0 +1,24 @@
+{
+  "description": "A changed signature whose callers must all be found, one of them through an aliased import.",
+  "repo": "../repo",
+  "revision": "87739378537b12971f93180b480df528cf876154",
+  "prompt": "discountFor in src/discount.ts now takes one object, discountFor({ subtotal, code }), instead of two arguments. Update every caller to the new signature without changing discount.ts, so that `bun run typecheck` and `bun test` pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/signature.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 20
+}
