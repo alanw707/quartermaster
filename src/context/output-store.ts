@@ -93,11 +93,12 @@ type Row = { tool_call_id: string | null; tool_name: string | null; stored_at: s
  * folder and the session's record (`events`) when it is missing, damaged or
  * of another version, and when it cannot be used at all the store goes on
  * with the files alone: nothing a request is built from needs it. It is
- * opened on first use and closed with the session, so the folder can be
- * moved or deleted (Windows keeps an open file locked).
+ * opened for each use and closed straight after, so the folder can always be
+ * moved or deleted, even when a session ends without closing its store
+ * (Windows keeps an open file locked). An open costs about a millisecond;
+ * results come seconds apart.
  */
 export class FileOutputStore implements OutputStore {
-  private db: Database | undefined;
   /** Set once the index could not be opened or rebuilt: the files alone serve from then on. */
   private indexGone = false;
 
@@ -164,19 +165,9 @@ export class FileOutputStore implements OutputStore {
     return { sha256, path, from };
   }
 
-  /** Close the index for good: a result stored after the session ended is kept as a file only. */
+  /** Stop indexing: a result stored after the session ended is kept as a file only. */
   close(): void {
-    this.closeIndex();
     this.indexGone = true;
-  }
-
-  private closeIndex(): void {
-    try {
-      this.db?.close();
-    } catch {
-      // Closing is letting go: nothing to do about a failure.
-    }
-    this.db = undefined;
   }
 
   /** The hashes of the outputs in the folder. */
@@ -189,18 +180,25 @@ export class FileOutputStore implements OutputStore {
   }
 
   /**
-   * Run `use` on the index, opening (and when need be rebuilding) it first. A
-   * failure is the index's, never the session's: the index is rebuilt once,
-   * and if that fails too it is given up for this store; undefined then.
+   * Run `use` on the index, opening (and when need be rebuilding) it first
+   * and closing it after. A failure is the index's, never the session's: the
+   * index is rebuilt once, and if that fails too it is given up for this
+   * store; undefined then.
    */
   private indexed<T>(use: (db: Database) => T): T | undefined {
     for (let attempt = 0; attempt < 2 && !this.indexGone; attempt++) {
+      let db: Database | undefined;
       try {
-        this.db ??= this.openIndex(attempt > 0);
-        return use(this.db);
+        db = this.openIndex(attempt > 0);
+        return use(db);
       } catch {
-        this.closeIndex();
         if (attempt > 0) this.indexGone = true;
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // Closing is letting go: nothing to do about a failure.
+        }
       }
     }
     return undefined;
