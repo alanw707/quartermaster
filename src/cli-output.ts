@@ -89,6 +89,9 @@ export function cliText(event: RunnerEvent): CliText {
       return err(`[${event.by}] ${event.level === "info" ? "" : `${event.level}: `}${event.message}\n`);
     case "turn_ended":
       return event.returned ? err(returnedText(event.returned)) : out("");
+    case "head_moved":
+      // Ticket 04: what the model is told before the developer's message, said on stderr as the other notes are.
+      return err(`qm: ${event.text}\n`);
     case "model_changed":
       // ADR-0018: said on stderr, as the record's other notes are; the next request goes to the new model.
       return err(`qm: ${switchedText(event)}.

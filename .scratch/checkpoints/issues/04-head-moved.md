@@ -10,4 +10,4 @@
 
 **Covers stories:** 13
 
-**Status:** not started
+**Status:** done (milestone-eight-core): `head_moved` recorded and sent `by: "quartermaster"` (`notice: "head_moved"`), told as a RunnerEvent, a quiet line in the Exchange, printed by `qm run`.

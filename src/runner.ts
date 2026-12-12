@@ -31,7 +31,8 @@ import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
 import { CheckpointStore } from "./checkpoints/store.ts";
-import { gitRepo, workspaceState, type GitRepo } from "./checkpoints/git.ts";
+import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from "./checkpoints/git.ts";
+import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
 import type { FileChange } from "./checkpoints/change.ts";
 import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
 
@@ -133,6 +134,8 @@ export class Session {
   private readonly seen: SeenFiles;
   /** Each running call's tool and arguments, by call id, for the guard to read its result. */
   private readonly runningCalls = new Map<string, SeenCall>();
+  /** The last HEAD the model was told of (ticket 04): the `workspace` event's at start, then each `head_moved`'s; null outside git. */
+  private lastHead: string | null = null;
   /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
   private readonly systemPrompt: string;
   /**
@@ -475,7 +478,7 @@ export class Session {
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
       this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
-      this.recordWorkspace();
+      this.recordWorkspace(earlier);
       markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
@@ -561,8 +564,29 @@ export class Session {
    * in git, HEAD, the branch and every dirty file, whose contents are stored first. Not a message: it changes
    * nothing sent (ADR-0013).
    */
-  private recordWorkspace(): void {
-    this.record.append("workspace", workspaceState(this.cwd, this.repo, this.checkpoints));
+  private recordWorkspace(earlier?: readonly SessionEvent[]): void {
+    const state = workspaceState(this.cwd, this.repo, this.checkpoints);
+    this.record.append("workspace", state);
+    // A continued session goes on from the HEAD its model was last told of, so a move while it was ended is told at its next turn.
+    this.lastHead = (earlier ? lastSeenHead(earlier) : null) ?? state.git?.head ?? null;
+  }
+
+  /**
+   * HEAD moved (ticket 04): at a turn's start in a git repository, when HEAD is not the last one the model
+   * was told of, `head_moved` is recorded and the notice to send first, `by: "quartermaster"`, returned.
+   */
+  private headMoved(): { moved: HeadMoved; text: string; prompt: { text: string; fields: Record<string, unknown> } } | undefined {
+    if (!this.repo) return undefined;
+    const now = headOf(this.cwd);
+    if (now === null || now === this.lastHead) return undefined;
+    const from = this.lastHead;
+    this.lastHead = now;
+    // A first commit in a repository that had none: nothing the model was told of has moved.
+    if (from === null) return undefined;
+    const moved: HeadMoved = { from, to: now, commits: commitsBetween(this.cwd, from, now) };
+    this.record.append("head_moved", moved);
+    const text = headMovedText(moved);
+    return { moved, text, prompt: { text, fields: { by: "quartermaster", notice: "head_moved" } } };
   }
 
   private emit(event: RunnerEvent): void {
@@ -682,6 +706,9 @@ export class Session {
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
   private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+    // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
+    const head = marker ? undefined : this.headMoved();
+    if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
     const messages: AgentMessage[] = prompts.map(({ text }) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }));
@@ -695,6 +722,7 @@ export class Session {
     this.turns++;
     // Before anything else of the turn: every page watching the session learns a turn runs, whoever started it.
     this.emit({ type: "turn_started", turn: this.turns });
+    if (head) this.emit({ type: "head_moved", ...head.moved, text: head.text });
     const controller = new AbortController();
     this.current = controller;
     this.phase = { during: "reply" };

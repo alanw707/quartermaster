@@ -10,6 +10,9 @@ import { noExtensions } from "../src/extensions.ts";
 import { newSessionId, readEvents, type SessionEvent } from "../src/record.ts";
 import { CheckpointStore, sha256 } from "../src/checkpoints/store.ts";
 import { continueSession } from "../src/continue.ts";
+import { headMovedText } from "../src/checkpoints/head.ts";
+import { cliText } from "../src/cli-output.ts";
+import { exchange } from "../src/exchange.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { checkRecords } from "./harness.ts";
 
@@ -208,4 +211,60 @@ test("a continued session remembers what it read, from its record", async () => 
   await continued.turn("now edit it");
   continued.end("user_exit");
   expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("uno\n");
+});
+
+test("HEAD moved between turns is recorded and sent before the developer's message, by Quartermaster", async () => {
+  const first = repository();
+  fake.script({ chunks: ["One."] }, { chunks: ["Two."] }, { chunks: ["Three."] });
+  const { s, events, record } = await session();
+  await s.turn("first");
+  writeFileSync(join(work, "b.txt"), "b\n");
+  gitIn(work, "add", "b.txt");
+  gitIn(work, "commit", "-q", "-m", "add b");
+  const second = gitIn(work, "rev-parse", "HEAD");
+  await s.turn("second");
+  // Nothing moved since: no notice.
+  await s.turn("third");
+
+  const recorded = record();
+  const moved = recorded.filter((e) => e.type === "head_moved");
+  expect(moved).toHaveLength(1);
+  expect(moved[0]).toMatchObject({ from: first, to: second, commits: [{ sha: second, subject: "add b" }] });
+  const text = headMovedText({ from: first, to: second, commits: [{ sha: second, subject: "add b" }] });
+  expect(text).toBe(
+    `HEAD moved from ${first.slice(0, 7)} to ${second.slice(0, 7)} since your last turn. 1 new commit: ${second.slice(0, 7)} add b. Files may have changed; read them again before relying on what you read earlier.`,
+  );
+  // Recorded at the turn's start, then the notice, then the developer's message.
+  const at = recorded.indexOf(moved[0]!);
+  expect(recorded[at + 1]).toMatchObject({ type: "user_message", by: "quartermaster", notice: "head_moved" });
+  expect((recorded[at + 1]!.message as any).content[0].text).toBe(text);
+  expect((recorded[at + 2]!.message as any).content[0].text).toBe("second");
+  // Sent to the model, in that order.
+  const sent = JSON.stringify(fake.requests[1]!.json.messages.slice(-2));
+  expect(sent.indexOf(text.slice(0, 30))).toBeLessThan(sent.indexOf("second"));
+  // Told on the stream after turn_started, and printed by qm run.
+  const told = events.filter((e) => e.type === "turn_started" || e.type === "head_moved").map((e) => e.type);
+  expect(told).toEqual(["turn_started", "turn_started", "head_moved", "turn_started"]);
+  const event = events.find((e) => e.type === "head_moved")!;
+  expect(cliText(event)).toEqual({ out: "", err: `qm: ${text}\n` });
+  // The Exchange shows it as one quiet line, not as a message.
+  const items = exchange(recorded);
+  expect(items.filter((item) => item.kind === "head_moved").map((item) => (item as any).text)).toEqual([text]);
+  expect(items.filter((item) => item.kind === "user").map((item) => (item as any).text)).toEqual(["first", "second", "third"]);
+});
+
+test("a commit made while the session was ended is told at the continued session's first turn", async () => {
+  const first = repository();
+  fake.script({ chunks: ["One."] }, { chunks: ["Two."] });
+  const { s } = await session();
+  await s.turn("first");
+  s.end("user_exit");
+  writeFileSync(join(work, "a.txt"), "changed\n");
+  gitIn(work, "commit", "-q", "-am", "while away");
+  const second = gitIn(work, "rev-parse", "HEAD");
+  const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+  await continued.turn("back");
+  continued.end("user_exit");
+  const recorded = readEvents(s.record.path);
+  expect(recorded.filter((e) => e.type === "head_moved")).toMatchObject([{ from: first, to: second, commits: [{ sha: second, subject: "while away" }] }]);
 });
