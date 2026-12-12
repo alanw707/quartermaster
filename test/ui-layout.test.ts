@@ -83,7 +83,7 @@ test("the sidebar groups sessions by folder and shows each one's status changing
   await page.goto(core.open);
 
   // The past session, under its folder.
-  await item(past).locator(".status", { hasText: "ended (user_exit)" }).waitFor();
+  await item(past).locator(".status", { hasText: "ended" }).waitFor();
   const group = page.locator("#sidebar details.folder", { has: page.locator(`[data-session="${past}"]`) });
   expect(await group.locator("summary").getAttribute("title")).toBe(box.work);
   expect(await group.locator("summary").textContent()).toBe(basename(box.work));
@@ -102,7 +102,7 @@ test("the sidebar groups sessions by folder and shows each one's status changing
   expect((await post(`/api/sessions/${id}/permissions/toolu_w1`, { answer: "allow" })).status).toBe(200);
   await item(id).locator(".status", { hasText: "idle" }).waitFor();
   expect((await post(`/api/sessions/${id}/end`)).status).toBe(200);
-  await item(id).locator(".status", { hasText: "ended (user_exit)" }).waitFor();
+  await item(id).locator(".status", { hasText: "ended" }).waitFor();
 
   // The list was read once, by the sessions view; the sidebar's changes came on one stream.
   expect(asked.filter((a) => a === "GET /api/sessions")).toHaveLength(1);
@@ -206,7 +206,7 @@ test("a session that ended in a Handoff offers its Handoff, not Continue", async
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
 
-  await item(id).locator(".status", { hasText: "ended (handoff), Handoff not started" }).waitFor();
+  await item(id).locator(".status", { hasText: "Handoff drafted, not started" }).waitFor();
   await item(id).getByRole("link").click();
   await page.getByLabel("Handoff text").waitFor();
   expect(await page.getByText("This session ended in a Handoff").count()).toBe(1);

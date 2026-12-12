@@ -9,6 +9,14 @@ export const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 /** `2026-12-08T14:30:52.123Z` as `2026-12-08 14:30` (UTC), as `qm sessions` prints it. */
 export const when = (iso: string | undefined) => (iso ? iso.replace("T", " ").slice(0, 16) : "?");
 
+/** An ISO time as `2026-12-08 06:30` in this machine's time zone, as the app shows every time; an unreadable one as `when` gives it. */
+export function localTime(iso: string | undefined): string {
+  const date = iso ? new Date(iso) : undefined;
+  if (!date || Number.isNaN(date.getTime())) return when(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
 /** An error's message, for a problem line or the page's alert. */
 export const messageOf = (error: unknown) => String((error as Error)?.message ?? error);
 

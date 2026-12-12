@@ -70,8 +70,8 @@ button:hover:not(:disabled) { background: var(--surface-hover); }
 button:active:not(:disabled) { background: var(--surface-active); }
 button:disabled { color: var(--muted); background: var(--surface); border-color: var(--line); cursor: default; }
 /* The primary action: a form's submit, a confirm's Yes, a permission prompt's Allow. */
-button[type="submit"]:not(:disabled), [data-dialog="confirm"] .answer > button:first-child, .prompt .answer > p > button:first-child, a.new-session { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
-button[type="submit"]:hover:not(:disabled), [data-dialog="confirm"] .answer > button:first-child:hover, .prompt .answer > p > button:first-child:hover, a.new-session:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-fg); }
+button[type="submit"]:not(:disabled), [data-dialog="confirm"] .answer > button:first-child, .prompt .answer > p > button:first-child { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+button[type="submit"]:hover:not(:disabled), [data-dialog="confirm"] .answer > button:first-child:hover, .prompt .answer > p > button:first-child:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-fg); }
 button.danger { color: var(--bad); }
 button.danger:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); }
 input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea { font: inherit; color: inherit; background: var(--bg-input); border: 1px solid var(--control-line); border-radius: var(--radius); padding: var(--s-1) var(--s-2); }
@@ -106,20 +106,27 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 .sidebar-actions { margin: 0 0 var(--s-4); }
 /* Only the sessions scroll: the update banner and the footer stay in view however many there are. */
 .sidebar-sessions { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-bottom: var(--s-2); }
-a.new-session { display: block; text-align: center; text-decoration: none; border: 1px solid; border-radius: var(--radius); padding: 0.375rem var(--s-3); font-size: var(--text-md); }
+/* New session: primary in light; in dark a soft accent, so it stays findable without being the brightest thing on every screen. */
+a.new-session { display: block; text-align: center; text-decoration: none; border: 1px solid; border-radius: var(--radius); padding: 0.375rem var(--s-3); font-size: var(--text-md); font-weight: 600; background: light-dark(#3346c8, #232a4a); border-color: light-dark(#3346c8, #46518f); color: light-dark(#ffffff, #dfe4ff); }
+a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: light-dark(#2836a6, #8ea2ff); color: light-dark(#ffffff, #ffffff); }
 #sidebar ul { list-style: none; margin: var(--s-1) 0 var(--s-3); padding: 0; }
 #sidebar summary { font-weight: 600; font-size: var(--text-xs); color: var(--muted); text-transform: none; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--s-1); }
 .session-item { display: flex; flex-direction: column; gap: 0.125rem; padding: var(--s-2) var(--s-2); border-radius: var(--radius); }
 .session-item a { color: inherit; text-decoration: none; display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-2); }
+/* A row's title is its first message, on one line. */
+.session-item .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-item .item-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-item .item-model { color: var(--muted); font-size: var(--text-xs); }
 .session-item .when { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 .session-item .status { color: var(--muted); font-size: var(--text-xs); }
 .session-item.current { background: var(--accent-soft); }
 .session-item:hover:not(.current) { background: var(--surface); }
 .session-item.waiting .status { color: var(--warn); font-weight: 600; }
-/* Delete: quiet, shown on hover or keyboard focus of the item; transparent, not hidden, so Tab still reaches it. */
-.session-item .item-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 1.25rem; }
-.session-item .item-foot button { font-size: var(--text-xs); padding: 0 var(--s-2); background: none; border-color: transparent; color: var(--muted); }
-.session-item .item-foot button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+/* Delete: a small button, shown on hover or keyboard focus of the item; transparent, not hidden, so Tab still reaches it. */
+.session-item .item-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 1.5rem; }
+.session-item .item-foot button { font-size: var(--text-xs); min-height: 1.5rem; padding: 0.125rem var(--s-2); background: var(--bg); border-color: var(--line); color: var(--muted); }
+.session-item .item-foot button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--control-line); color: var(--text); }
+.session-item .item-foot .delete-session:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
 .session-item .delete-session { opacity: 0; }
 .session-item:hover .delete-session, .session-item:focus-within .delete-session { opacity: 1; }
 .session-item .delete-confirm { display: inline-flex; align-items: center; gap: 0.125rem; font-size: var(--text-xs); color: var(--bad); }

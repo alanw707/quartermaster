@@ -6,22 +6,12 @@
  * and can be deleted from its item (its record goes to the trash).
  */
 import { useEffect, useRef, useState } from "preact/hooks";
-import { messageOf } from "../format.ts";
+import { localTime, messageOf } from "../format.ts";
 import { byFolder, deleteSession, listed, listKnown, statusWords, type ListEntry } from "../state/session-list.ts";
+import { folderLabels } from "../state/session-words.ts";
 import { currentSessionId, go, openSessionView, route } from "../state/route.ts";
 import { UpdateBanner } from "./update-banner.tsx";
 import { update, type UpdateState } from "../state/update.ts";
-
-/** "2026-12-09 14:03" in local time, from an ISO time (the record's UTC is in the tooltip). */
-function shortTime(iso?: string): string {
-  const date = iso ? new Date(iso) : undefined;
-  if (!date || Number.isNaN(date.getTime())) return iso?.slice(0, 16).replace("T", " ") ?? "?";
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
-
-/** The last folder of a path, for a group's heading; the whole path is its title. */
-const lastFolder = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** A link in the sidebar that opens a view, marked as the current page when it is shown. */
 function Place({ view, id, label }: { view: "suggestions" | "providers" | "settings"; id?: string; label: string }) {
@@ -42,6 +32,7 @@ function Place({ view, id, label }: { view: "suggestions" | "providers" | "setti
 
 export function Sidebar() {
   const groups = byFolder(listed.value);
+  const labels = folderLabels(groups.map((group) => group.folder));
   const current = currentSessionId.value;
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
@@ -77,7 +68,7 @@ export function Sidebar() {
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, sessions }) => (
           <details open class="folder" key={folder.toLowerCase()}>
-            <summary title={folder}>{lastFolder(folder)}</summary>
+            <summary title={folder}>{labels.get(folder)}</summary>
             <ul>
               {sessions.map((entry) => (
                 <Item key={entry.id} entry={entry} current={entry.id === current} />
@@ -127,19 +118,21 @@ function Item({ entry, current }: { entry: ListEntry; current: boolean }) {
     <li data-session={entry.id} class={`session-item ${state}${current ? " current" : ""}`} aria-current={current ? "true" : undefined}>
       <a
         href="#"
-        title={`${entry.id}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
+        title={`${entry.title ? `${entry.title}\n` : ""}${entry.id}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
         onClick={(event) => {
           event.preventDefault();
           openSessionView(entry.id, entry.status);
         }}
       >
-        <span class="model">{entry.model ?? "?"}</span>
-        <span class="when" title={entry.started ? `started ${entry.started.slice(0, 16).replace("T", " ")} UTC` : undefined}>
-          {shortTime(entry.started)}
-        </span>
+        {/* Titled by its first message; until one is sent, by its model. */}
+        <span class="title">{entry.title ?? entry.model ?? "?"}</span>
+        <span class="when">{localTime(entry.started)}</span>
       </a>
       <div class="item-foot">
-        <span class="status">{words}</span>
+        <span class="item-meta">
+          <span class="status">{words}</span>
+          {entry.title && entry.model && <span class="item-model">{` · ${entry.model}`}</span>}
+        </span>
         {entry.status !== "running" && !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
       {problem && (

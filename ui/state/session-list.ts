@@ -10,6 +10,7 @@ import { api, serverEvents } from "../api.ts";
 import { currentSessionId, go } from "./route.ts";
 import { closeTab, openSessions } from "./sessions.ts";
 import { update, type UpdateState } from "./update.ts";
+import { endWords } from "./session-words.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = {
@@ -18,6 +19,8 @@ export type ListEntry = {
   provider?: string;
   model?: string;
   cwd?: string;
+  /** The first line of the developer's first message; absent before one is sent. */
+  title?: string;
   turns: number;
   /** Interrupted and held by no process: Continue recovers it (the core's `SessionListEntry.recoverable`). */
   recoverable?: true;
@@ -133,10 +136,10 @@ export function waitingWords(waitingFor: { kind: string; by?: string } | undefin
   return waitingFor?.kind === "dialog" ? `waiting for an answer to ${waitingFor.by}'s dialog` : "waiting for permission";
 }
 
-/** Where a session stands, in words: running, idle, waiting for permission or a dialog's answer, ended (reason), interrupted. */
+/** Where a session stands, in words: running, idle, waiting for permission or a dialog's answer, ended (how, in words), interrupted. */
 export function statusWords(entry: ListEntry): string {
   if (entry.live) return entry.live.status === "waiting" ? waitingWords(entry.live.waitingFor) : entry.live.busy ? "running" : "idle";
-  if (entry.status === "ended") return `ended (${entry.endReason ?? "?"})${entry.handoffNotStarted ? ", Handoff not started" : ""}`;
+  if (entry.status === "ended") return endWords(entry.endReason, entry.handoffNotStarted);
   // No end in the record: held by another qm, or left by one that stopped (a crash), which Continue recovers.
   return entry.status === "interrupted" && entry.recoverable ? "interrupted, can be continued" : entry.status;
 }
