@@ -29,9 +29,28 @@ export const SUGGESTED_ROLES = ["explore", "implement", "review"] as const;
 export const DEFAULT_ROLE = "implement";
 
 export type FallbackRule = { from: string; to: string; on?: LimitKind[] };
-export type ModelsSettings = { roles: Record<string, string>; pin: string | null; fallbacks: FallbackRule[] };
+export const OBJECTIVES = ["economy", "balanced", "quality"] as const;
+export type Objective = typeof OBJECTIVES[number];
+export type AutoCandidate = { model: string; run: string };
 
-export const DEFAULT_MODELS: ModelsSettings = { roles: {}, pin: null, fallbacks: [] };
+/** The user pairs each approved destination with a specific evaluation.
+ * A run file cannot authorise a provider or change its model. */
+export function autoProblem(value: unknown): string | undefined {
+  if (value === null) return;
+  if (!Array.isArray(value) || !value.length) return "must be a non-empty list of approved models with run IDs, or null";
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item.model !== "string" || typeof item.run !== "string" || !/^[A-Za-z0-9_-]+$/.test(item.run)
+      || Object.keys(item).some(k => k !== "model" && k !== "run")) return "needs model and run for each candidate";
+    const spec = parseModelSpec(item.model);
+    if ("problem" in spec || specText(spec) !== item.model || seen.has(item.model)) return "needs distinct provider/model entries";
+    seen.add(item.model);
+  }
+}
+
+export type ModelsSettings = { auto?: AutoCandidate[] | null; roles: Record<string, string>; pin: string | null; fallbacks: FallbackRule[] };
+
+export const DEFAULT_MODELS: ModelsSettings = { auto: null, roles: {}, pin: null, fallbacks: [] };
 
 /** A model as `provider/model`. */
 export type ModelSpec = { provider: ProviderName; model: string };
@@ -47,6 +66,7 @@ export type SwitchReason =
   | { kind: "developer" }
   | { kind: "role"; role: string }
   | { kind: "fallback"; from: string; to: string; role?: string; error: LimitError }
+  | { kind: "auto"; objective: Objective; note: string; run: string; estimate: number; unit: string; notional: boolean }
   | { kind: "budget" };
 
 /** `provider/model` as one string. */
@@ -154,6 +174,8 @@ export function reasonText(reason: SwitchReason | undefined): string {
       return ` for the ${reason.role} role`;
     case "fallback":
       return ` after ${reason.error.kind === "overloaded" ? "an overload" : "a rate limit"} on ${reason.from}`;
+    case "auto":
+      return " · Auto · " + reason.note;
     case "budget":
       return " for the budget";
     default:
@@ -165,6 +187,7 @@ export function reasonText(reason: SwitchReason | undefined): string {
 export function readReason(value: unknown): SwitchReason | undefined {
   const reason = value as { kind?: unknown; role?: unknown; from?: unknown; to?: unknown; error?: unknown } | undefined;
   if (!reason || typeof reason !== "object") return undefined;
+  if (reason.kind === "auto" && typeof (reason as { note?: unknown }).note === "string") return value as SwitchReason;
   if (reason.kind === "developer" || reason.kind === "budget") return { kind: reason.kind };
   if (reason.kind === "role" && typeof reason.role === "string") return { kind: "role", role: reason.role };
   if (reason.kind === "fallback" && typeof reason.from === "string" && typeof reason.to === "string" && typeof reason.error === "object" && reason.error) {

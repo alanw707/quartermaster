@@ -165,6 +165,7 @@ export function addSettingsRoutes(router: Router): void {
     const cwd = folderOf(body.cwd);
     if (layer === "project" && cwd === undefined) throw new ApiError(400, "a project value needs cwd, the project's folder");
     const clear = body.clear === true;
+    if (!clear && layer === "project" && key === "models.auto") throw new ApiError(400, "Approve Auto in your user settings.");
     if (!clear && !Object.hasOwn(body, "value")) throw new ApiError(400, 'give a "value", or "clear": true');
     const file = layer === "user" ? loadSettings().files.user : loadSettings(cwd).files.project!;
     try {

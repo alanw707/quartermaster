@@ -100,12 +100,13 @@ describe("settings", () => {
   const project = (config: unknown) => writeFileSync(join(root, "work", ".quartermaster", "config.json"), JSON.stringify(config));
 
   test("models are settings: defaults, layered key by key, roles and fallbacks replaced whole", () => {
-    expect(loadSettings(join(root, "work")).settings.models).toEqual({ roles: {}, pin: null, fallbacks: [] });
+    expect(loadSettings(join(root, "work")).settings.models).toEqual({ auto: null, roles: {}, pin: null, fallbacks: [] });
     writeSetting(join(root, "home", "config.json"), "models.roles", { explore: "anthropic/claude-haiku-4-5", review: "codex/gpt-5.5" });
     writeSetting(join(root, "home", "config.json"), "models.pin", "anthropic/claude-opus-4-7");
     project({ models: { roles: { implement: "copilot/gpt-4.1" }, fallbacks: [{ from: "implement", to: "anthropic/claude-haiku-4-5", on: ["rate_limit"] }] } });
     const loaded = loadSettings(join(root, "work"));
     expect(loaded.settings.models).toEqual({
+      auto: null,
       roles: { implement: "copilot/gpt-4.1" },
       pin: "anthropic/claude-opus-4-7",
       fallbacks: [{ from: "implement", to: "anthropic/claude-haiku-4-5", on: ["rate_limit"] }],

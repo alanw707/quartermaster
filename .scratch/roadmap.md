@@ -302,7 +302,7 @@ Start with TypeScript. Maintain a local incremental map of symbols, imports, ref
 
 [Spec and tickets](routing-budgets/spec.md)
 
-**Implemented.** Manual model selection, roles, pinning, opt-in fallbacks, worker allowlists, per-delegation limits and session, tree, day and month budgets. Request slots are reserved within a tree. Token and price limits act at request boundaries. Automatic economic routing and hard pre-authorisation of monetary exposure remain open.
+**Implemented.** Manual model selection, roles, pinning, opt-in fallbacks, worker allowlists, per-delegation limits and session, tree, day and month budgets. Optional hard limits reserve token or price ceilings before each attempt. A local lock coordinates calendar budgets across processes. Auto is opt-in for ordinary messages in an unpinned main session and uses comparable local evaluations. [Offline results](evaluation.md) cover selection and cache estimates. Live end-to-end timing, actual plan costs and the sustained-use check remain open.
 
 - **Manual:** pin the selected provider/model, including across continuation and Handoffs unless explicitly changed. Apply all local efficiency features. A rate limit offers wait, retry, stop or an explicit switch, never an automatic paid substitution.
 - **Auto:** opt in to an allowlist and Economy, Balanced or Maximum Quality objective. Choose the least costly capable option using task evidence, actual plan pricing, context capacity, cache continuity and observed reliability. Prefer staying on the current model when switching costs outweigh benefits. Require explicit fallback permission. Consider making Auto the default only after measured success and user consent.

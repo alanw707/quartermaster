@@ -9,7 +9,7 @@ import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
-import { DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem, type ModelsSettings } from "./model-roles.ts";
+import { autoProblem, DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem, type ModelsSettings } from "./model-roles.ts";
 import { budgetProblem, type Budget, type BudgetSettings } from "./budgets.ts";
 import { originListProblem } from "./browser/origins.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
@@ -286,6 +286,7 @@ const SCHEMA = {
     enabled: boolean,
   },
   models: {
+    auto: autoProblem,
     roles: rolesProblem,
     pin: pinProblem,
     fallbacks: fallbacksProblem,
@@ -427,8 +428,16 @@ export function loadSettings(cwd?: string): LoadedSettings {
           unknown.push({ key: path, value, source, file });
           strangers.push(path);
         } else if (typeof node === "function") {
+          if (source === "project" && path === "models.auto") {
+            notices.push("Ignored project models.auto. Approve automatic routing in your user settings.");
+            continue;
+          }
           const wrong = node(value);
           if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
+          if (source === "project" && path === "models.pin" && settings.models.pin && settings.models.auto?.length) {
+            notices.push("Kept your pinned model. Only user settings can unpin a model for Auto.");
+            continue;
+          }
           // A project cannot turn off or widen a user-level hard limit.
           if (source === "project" && prefix === "budgets.") {
             const userLimit = target[key] as Budget | null;

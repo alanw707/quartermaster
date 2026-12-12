@@ -40,7 +40,8 @@ export function ModelMenu({ session }: { session: LiveSession }) {
   useLayoutEffect(() => {
     if (!open || !menu.current) return;
     const items = [...menu.current.querySelectorAll<HTMLElement>(ITEMS)];
-    (items.find((item) => item.dataset.current === "true") ?? items[0])?.focus();
+    const current = items.find(item => item.dataset.current === "true");
+    (choice?.auto === null ? items[0] : current ?? items[0])?.focus();
   }, [open, catalogue.value]);
 
   // A turn starting closes it: nothing can be switched until it ends.
@@ -93,12 +94,15 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         aria-expanded={open}
         aria-controls="model-menu"
         disabled={busy}
+        aria-disabled={busy || session.switching.value}
         title={`${modelName(choice.provider, choice.model)}. ${busy ? "The model can be switched when the turn ends" : "Switch the model from the next message"}`}
         onClick={() => {
+          if (session.switching.value) return;
           if (!open) void loadCatalogue();
           setOpen(!open);
         }}
         onKeyDown={(event) => {
+          if (session.switching.value) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             void loadCatalogue();
@@ -107,10 +111,21 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         }}
       >
         {/* The id, as the head and the tab name it: the listed name came only once the menu had loaded, so the label changed under the developer (critique live#11). */}
-        {choice.model} <span class="caret" aria-hidden="true">⌄</span>
+        {session.switching.value ? "Choosing…" : (choice.auto ? "Auto · " : "") + choice.model} <span class="caret" aria-hidden="true">⌄</span>
       </button>
       {open && (
         <div id="model-menu" ref={menu} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
+          {choice.auto !== undefined && <div role="group" aria-label="Auto" class="model-group">
+            <div class="model-group-name" aria-hidden="true">Auto · before each message</div>
+            {choice.auto === null && <Item id="manual" checked label="Manual" detail="Keep this model" onPick={() => close()} />}
+            {(["economy", "balanced", "quality"] as const).map(mode =>
+              <Item key={mode} id={"auto:" + mode} checked={choice.auto === mode}
+                label={{ economy: "Economy", balanced: "Balanced", quality: "Maximum quality" }[mode]}
+                detail={{ economy: "Cost per success", balanced: "Cost and time", quality: "Pass rate" }[mode]}
+                onPick={() => pick({ auto: mode })} />)}
+            {choice.auto && <Item id="manual" checked={false} label="Keep this model" detail="Turn off Auto"
+              onPick={() => pick({ provider: choice.provider, model: choice.model })} />}
+          </div>}
           <Models choice={choice} pick={pick} />
         </div>
       )}
@@ -161,7 +176,7 @@ function Roles({ choice, pick }: RowProps) {
         Roles{choice.pin ? ` (pinned to ${choice.pin})` : ""}
       </div>
       {roles.map(({ role, provider, model }) => {
-        const current = choice.role === role && choice.provider === provider && choice.model === model;
+        const current = choice.auto === undefined && choice.role === role && choice.provider === provider && choice.model === model;
         return (
           <Item
             checked={current}
@@ -193,7 +208,7 @@ function Models({ choice, pick }: RowProps) {
           {group.problem && <p class="model-note">{group.problem}</p>}
           {group.models.map((model) => {
             const onRole = (choice.roles ?? []).some((each) => each.role === choice.role);
-            const current = !onRole && group.provider === choice.provider && model.id === choice.model;
+            const current = choice.auto === undefined && !onRole && group.provider === choice.provider && model.id === choice.model;
             const top = model.contextWindows.at(-1);
             return (
               <Item

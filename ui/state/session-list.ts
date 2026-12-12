@@ -167,7 +167,7 @@ export function entryOf(id: string): ListEntry | undefined {
 export function waitingWords(waitingFor: { kind: string; by?: string; stage?: string } | undefined): string {
   // Milestone thirteen: a workflow stage waiting at its gate.
   if (waitingFor?.kind === "gate") return `waiting for approval of stage ${waitingFor.stage}`;
-  if (waitingFor?.kind === "budget") return "waiting: a budget is reached";
+  if (waitingFor?.kind === "budget") return "budget paused";
   return waitingFor?.kind === "dialog" ? `waiting for an answer to ${waitingFor.by}'s dialog` : "waiting for permission";
 }
 

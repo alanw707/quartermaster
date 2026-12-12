@@ -25,7 +25,17 @@ type Answering = (answer: { raise: number } | "stop") => Promise<string | undefi
 export function BudgetPrompt({ question, waiting, answer }: { question: BudgetQuestion; waiting: boolean; answer: Answering }) {
   return (
     <div class="item meta prompt budget-prompt" data-scope={question.scope}>
-      <pre>{question.text}</pre>
+      {question.next === undefined ? <pre>{question.text}</pre> : (
+        <div class="budget-forecast" role="group" aria-label="Request budget">
+          <strong>{{ session: "Session", tree: "Session tree", day: "Daily", month: "Monthly" }[question.scope]} limit · {budgetAmount(question.limit, question)}</strong>
+          <dl>
+            <div><dt>Spent</dt><dd>{budgetAmount(question.spent, question)}</dd></div>
+            <div><dt>Reserved</dt><dd>{budgetAmount(question.reserved ?? 0, question)}</dd></div>
+            <div><dt>Next, up to</dt><dd>{budgetAmount(question.next, question)}</dd></div>
+          </dl>
+          {waiting && <p>Raise the limit to continue or stop this turn.</p>}
+        </div>
+      )}
       {waiting && <Buttons question={question} answer={answer} />}
     </div>
   );

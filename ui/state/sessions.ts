@@ -101,10 +101,12 @@ export type ModelChoice = {
   /** Every role the session's settings map, through the pin when there is one (absent from an older core). */
   roles?: { role: string; provider: string; model: string }[];
   pin?: string | null;
+  auto?: "economy" | "balanced" | "quality" | null;
 };
 
 /** A model switch as the app asks for it (`POST /api/sessions/:id/model`): a model, or a role (milestone twelve). */
 export type ModelSwitch =
+  | { auto: NonNullable<ModelChoice["auto"]> }
   | { provider: string; model: string; role?: undefined; thinking?: string; contextWindow?: number }
   | { role: string; provider?: undefined; model?: undefined; thinking?: string; contextWindow?: number };
 
@@ -177,6 +179,7 @@ export class LiveSession {
   readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
   readonly asking = signal(false);
+  readonly budgetWaiting = signal(false);
   /** A workflow gate waiting for the developer's approval (milestone thirteen, ticket 04): shown above the composer until answered. */
   readonly gate = signal<GateView | undefined>(undefined);
   /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
@@ -344,6 +347,7 @@ export class LiveSession {
     if (this.waiting.has(BUDGET_KEY)) return;
     const waiting = signal(true);
     this.waiting.set(BUDGET_KEY, waiting);
+    this.budgetWaiting.value = true;
     this.asking.value = true;
     this.add({ kind: "budget", question, waiting });
   }
@@ -380,7 +384,11 @@ export class LiveSession {
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
         this.asking.value = false;
-        this.entries.value = reconcileExchange(this.entries.peek(), event.exchange);
+        this.budgetWaiting.value = false;
+        const items = event.exchange;
+        const held = event.session.budget?.session === this.id
+          ? items.findLastIndex(item => item.kind === "warning" && item.warning === "budget_reached") : -1;
+        this.entries.value = reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
@@ -407,12 +415,13 @@ export class LiveSession {
         this.facts.value = { ...this.facts.value, provider, model };
         // The roles and pin are the session's settings, fixed at its start: kept. The role follows the reason.
         const kept = this.modelChoice.value;
-        const reason = event.reason as { kind?: string; role?: string } | undefined;
+        const reason = event.reason as { kind?: string; role?: string; objective?: ModelChoice["auto"] } | undefined;
         const role = reason?.kind === "role" || reason?.kind === "fallback" ? reason.role : undefined;
         this.modelChoice.value = {
           provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows,
           ...(role !== undefined ? { role } : {}),
           ...(kept?.roles ? { roles: kept.roles } : {}),
+          ...(kept?.auto !== undefined ? { auto: reason?.kind === "auto" ? reason.objective ?? null : null } : {}),
           ...(kept?.pin !== undefined ? { pin: kept.pin } : {}),
         };
         return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit, ...(event.reason ? { reason: event.reason } : {}) } });
@@ -448,10 +457,13 @@ export class LiveSession {
         const waiting = this.waiting.get(BUDGET_KEY);
         if (waiting) waiting.value = false;
         this.waiting.delete(BUDGET_KEY);
+        this.budgetWaiting.value = false;
         this.asking.value = this.waiting.size > 0;
         return this.line("meta budget", cliLine(event));
       }
       case "budget_reached":
+        if (event.session === this.id && !event.blocked && !this.facts.peek().brief) return;
+        return this.line("meta budget", cliLine(event));
       case "budget_stopped":
         return this.line("meta budget", cliLine(event));
       case "worker_started": {
@@ -659,6 +671,7 @@ export class LiveSession {
    */
   private submitting = false;
   async submit(followUp = false): Promise<void> {
+    if (this.switching.peek()) { this.problem.value = "Choosing a model. Your draft is still here."; return; }
     if (this.submitting || this.stopping.peek()) return;
     this.submitting = true;
     try {
@@ -891,14 +904,19 @@ export class LiveSession {
    * Switch the model, thinking level or context window from the next message on (ADR-0018). The
    * change arrives on the stream as `model_changed`; returns why the core refused, if it did.
    */
+  readonly switching = signal(false);
   async switchModel(change: ModelSwitch): Promise<string | undefined> {
+    if (this.switching.peek()) return "Already choosing a model.";
+    this.switching.value = true;
     try {
-      const answer = await post(`${this.base}/model`, change);
+      const answer = await post(`${this.base}/model`, "auto" in change ? { ...change, draft: this.draft.peek() } : change);
       if (answer.session?.modelChoice) this.modelChoice.value = answer.session.modelChoice;
       return undefined;
     } catch (error) {
       this.say(error);
       return messageOf(error);
+    } finally {
+      this.switching.value = false;
     }
   }
 

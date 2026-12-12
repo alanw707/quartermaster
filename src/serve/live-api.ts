@@ -27,7 +27,7 @@ import { CannotContinue } from "../continue.ts";
 import { SwitchRefused, WorkflowError } from "../runner.ts";
 import { ChoiceRefused, withStartChoice } from "../model-switch.ts";
 import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
-import { resolveModel, type SwitchReason } from "../model-roles.ts";
+import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../model-roles.ts";
 
 /**
  * Running sessions (ticket 04):
@@ -336,8 +336,10 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     }
     if (typeof text !== "string" || text.trim().length === 0) throw new ApiError(400, "the message has no text");
     try {
+      if (live.modelChoice.auto) await live.chooseAutomatic(text.trim());
       live.send(text.trim());
     } catch (error) {
+      if (error instanceof SwitchRefused || error instanceof GatewayError) throw new ApiError(400, error.message);
       if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);
       throw error;
     }
@@ -347,6 +349,18 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   router.post("/api/sessions/:id/model", async ({ request, params }) => {
     const live = running(params.id!);
     const fields = await body(request);
+    if (fields.auto !== undefined) {
+      if (!OBJECTIVES.includes(fields.auto as Objective) || Object.keys(fields).some(key => key !== "auto" && key !== "draft") ||
+        (fields.draft !== undefined && typeof fields.draft !== "string")) throw new ApiError(400, "Choose economy, balanced or quality by itself.");
+      try {
+        await live.chooseAutomatic(String(fields.draft ?? ""), fields.auto as Objective);
+      } catch (error) {
+        if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);
+        if (error instanceof SwitchRefused || error instanceof GatewayError) throw new ApiError(400, error.message);
+        throw error;
+      }
+      return json({ session: liveEntry(live) });
+    }
     // A role (milestone twelve) or both provider and model; `checkSettings` says what is wrong with either.
     let provider: ProviderName | undefined;
     let model: string | undefined;

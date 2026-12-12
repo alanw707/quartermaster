@@ -871,6 +871,11 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 
 /* Milestone twelve, ticket 03: a reached budget's question, laid out as a permission prompt is,
    with the amount to raise by beside its buttons. */
+.budget-forecast { color: inherit; font-size: var(--text-sm); }
+.budget-forecast dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr)); gap: var(--s-2); margin: var(--s-3) 0; }
+.budget-forecast dt { font-size: var(--text-xs); color: var(--muted); }
+.budget-forecast dd { margin: var(--s-1) 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.budget-forecast p { margin: 0 0 var(--s-3); }
 .item.prompt.budget-prompt .answer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .item.prompt.budget-prompt .budget-total { flex-basis: 100%; font-size: var(--text-sm); color: var(--muted); }
 .item.prompt.budget-prompt .answer label { display: inline-flex; align-items: center; gap: 0.35em; margin-right: 0.5em; }

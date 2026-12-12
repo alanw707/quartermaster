@@ -246,6 +246,13 @@ export class LiveSession {
   }
 
   /** The model, thinking level and context limit in effect, and what the model offers to switch to (ADR-0018). */
+  async chooseAutomatic(draft: string, objective?: NonNullable<ModelChoice["auto"]>): Promise<void> {
+    this.refuseUnlessIdle();
+    await this.session.chooseAutomatic(draft, objective);
+    this.refuseUnlessIdle();
+    this.owner.modelChanged(this);
+  }
+
   get modelChoice(): ModelChoice {
     return this.session.modelChoice;
   }

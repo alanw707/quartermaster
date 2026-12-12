@@ -76,7 +76,7 @@ test("a reached budget asks in the app: raise by an amount and the request goes 
   await prompt.waitFor();
   expect(await prompt.getAttribute("data-scope")).toBe("session");
   expect(await prompt.locator("pre").textContent()).toContain("Budget reached: the session's budget of $0.0040 is reached: $0.0045 spent.");
-  await item.locator(".status", { hasText: "waiting: a budget is reached" }).waitFor();
+  await item.locator(".status", { hasText: "budget paused" }).waitFor();
   expect(fake.requests).toHaveLength(1);
   // The raise starts at the budget once more; set it, in page code, and raise.
   expect(await prompt.locator("input.budget-raise").inputValue()).toBe("0.004");
@@ -117,8 +117,11 @@ test("a hard limit previews the new total, survives refresh and waits for an exp
   await page.setViewportSize({ width: 410, height: 812 });
   await page.keyboard.press("F5");
   await prompt.waitFor();
-  expect(await page.locator(".budget-prompt pre").textContent()).toContain("$0.00 spent, $0.00 reserved");
-  expect(await page.locator(".budget-prompt pre").textContent()).toContain("up to $1.71");
+  const summary = page.getByRole("group", { name: "Request budget" });
+  expect(await summary.locator("dt").allTextContents()).toEqual(["Spent", "Reserved", "Next, up to"]);
+  expect(await summary.locator("dd").allTextContents()).toEqual(["$0.00", "$0.00", "$1.71"]);
+  await page.getByPlaceholder("Budget paused · Enter to review").press("Enter");
+  expect(await page.locator(".budget-raise").evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
   expect(await page.locator(".budget-prompt").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   const amount = prompt.getByRole("spinbutton");
   const raise = prompt.getByRole("button", { name: "Raise and go on" });

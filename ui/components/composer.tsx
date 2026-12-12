@@ -226,7 +226,7 @@ export function Composer({ session }: { session: LiveSession }) {
             rows={2}
             cols={80}
             value={draft}
-            placeholder={asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls="completions"

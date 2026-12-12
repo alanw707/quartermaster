@@ -14,7 +14,8 @@ import { SUMMARISER_NAMES, withSummarisers } from "./context/summarisers.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import { applySummary, chooseSummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
-import { fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
+import { routeModel } from "./auto-model.ts";
+import { type Objective, fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
@@ -438,10 +439,58 @@ export class Session {
   /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
   private fixedChars: number | undefined;
 
-  /**
-   * What the next request is sent with (ADR-0018): provider, model, wire, thinking level, the context limit
-   * the meter measures against (null when unknown), and what the model offers to switch to.
-   */
+  /** Auto is enabled by the developer for this live session only. A manual
+   * pick, role, fallback or restart returns to manual selection. */
+  private objective: Objective | undefined;
+  private modelRevision = 0;
+
+  keepModel(): void {
+    if (this.objective) this.switchModel(this.connection, this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {});
+  }
+
+  async chooseAutomatic(draft: string, requested?: Objective): Promise<void> {
+    const objective = requested ?? this.objective;
+    if (!objective) return;
+    if (this.current || this.ended) throw new SwitchRefused("Choose a model between turns.");
+    const settings = this.settings.settings;
+    if (settings.models.pin || this.access || !settings.models.auto?.length) {
+      throw new SwitchRefused("Auto requires an unpinned main session and models.auto in your user settings.");
+    }
+    const revision = this.modelRevision;
+    const turn = this.turns;
+    const current = specText({ provider: this.connection.provider, model: this.model.id });
+    const last = this.meter.turns.at(-1);
+    const warm = last?.model === this.model.id && last.provider === this.connection.provider;
+    this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+    const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
+    let pick;
+    try {
+      pick = routeModel(settings.models.auto, objective, {
+        current, context: Math.max(context, warm ? last.context.tokens : 0),
+        cached: warm && last.requests === 1 && !last.countedLocally ? last.tokens.cacheRead : 0,
+        draft: Math.ceil(draft.length / 3), cap: settings.contextCap,
+      });
+    } catch (error) {
+      throw new SwitchRefused(error instanceof Error ? error.message : String(error));
+    }
+    const { provider, model, required, ...evidence } = pick;
+    const same = current === specText(pick);
+    const connection = same ? this.connection : await (this.options.connect ?? gatewayConnect)(provider, model);
+    if (this.modelRevision !== revision || turn !== this.turns || this.current || this.ended) {
+      throw new SwitchRefused("The session changed while choosing a model. Try again.");
+    }
+    const limit = (same ? this.contextLimit?.tokens : undefined) ?? connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
+    if (connection.provider !== provider || connection.model.id !== model || !limit || required > cappedLimit(limit, settings.contextCap)) {
+      throw new SwitchRefused("The selected model or context window is unavailable. Choose a model manually.");
+    }
+    const reason: SwitchReason = { kind: "auto", objective, ...evidence };
+    if (same && !requested) {
+      this.record.append("model_routed", { provider, model, reason, required });
+    } else {
+      this.switchModel(connection, same && this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {}, reason);
+    }
+  }
+
   get modelChoice(): ModelChoice {
     return {
       provider: this.connection.provider,
@@ -455,6 +504,7 @@ export class Session {
       ...(this.role !== undefined ? { role: this.role } : {}),
       roles: roleList(this.settings.settings.models).map(({ role, provider, model }) => ({ role, provider, model })),
       pin: this.settings.settings.models.pin,
+      ...(this.settings.settings.models.auto?.length && !this.settings.settings.models.pin && !this.access ? { auto: this.objective ?? null } : {}),
     };
   }
 
@@ -511,6 +561,8 @@ export class Session {
     this.model = connection.model;
     this.thinking = thinking;
     this.contextLimit = contextLimit;
+    this.modelRevision++;
+    this.objective = reason.kind === "auto" ? reason.objective : undefined;
     this.role = reason.kind === "role" ? reason.role : reason.kind === "fallback" ? reason.role : undefined;
     this.responses = this.watchConnection(connection);
     this.warnings.modelChanged();
@@ -1464,12 +1516,13 @@ export class Session {
     // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
     // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
     // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
+    const autoTurn = this.objective !== undefined;
     const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
     for (;;) {
       const last = newMessages.at(-1) as Message | undefined;
       if (this.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
       const limit = this.attempts.limit();
-      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages]))) break;
+      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn))) break;
       ok = true;
       this.attempts.startStep();
       // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
@@ -1536,10 +1589,18 @@ export class Session {
    * recorded as its own `turn_usage`, at the old model's prices, then `model_changed { reason: fallback }`.
    * False when none could be taken; why each listed one was not is said after the turn's failure.
    */
-  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[]): Promise<boolean> {
+  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[], autoTurn: boolean): Promise<boolean> {
     const from = { provider: this.connection.provider, model: this.model.id };
+    if (autoTurn && this.settings.sources["models.fallbacks"] === "project") {
+      this.fallbackNotes.push("Auto requires user-approved fallbacks");
+      return false;
+    }
     for (const to of fallbacksFor(from, this.role, limit.kind, this.settings.settings.models, tried)) {
       const target = specText(to);
+      if (autoTurn && !this.settings.settings.models.auto?.some(entry => entry.model === target)) {
+        this.fallbackNotes.push("The fallback is outside your Auto list");
+        continue;
+      }
       tried.push(target);
       if (!loggedIn(to.provider)) {
         this.fallbackNotes.push(`The fallback ${target} was not used: ${to.provider} is not logged in`);
@@ -1551,6 +1612,15 @@ export class Session {
       } catch (error) {
         this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
         continue;
+      }
+      const limitTokens = connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
+      if (limitTokens !== undefined || autoTurn) {
+        this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+        const needed = estimateRequest(applySummary(applyMasks(history, this.masks), this.summary), this.fixedChars);
+        if (!limitTokens || needed >= cappedLimit(limitTokens, this.settings.settings.contextCap)) {
+          this.fallbackNotes.push("The fallback " + target + " has insufficient or unknown context capacity");
+          continue;
+        }
       }
       await this.responses.settled();
       // Each part of the turn keeps its own provider and model (ADR-0018): what the old model answered is its own usage.
@@ -2309,6 +2379,7 @@ export type ModelChoice = {
   roles: { role: string; provider: string; model: string }[];
   /** The pinned model, "provider/model", or null. */
   pin: string | null;
+  auto?: Objective | null;
 };
 
 /** A workflow command that cannot be done (milestone thirteen): no such workflow, one already running, no gate waiting. Nothing was recorded. */

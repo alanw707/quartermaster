@@ -1,4 +1,4 @@
-# Spec: milestone twelve, Model routing and budgets
+# Spec: milestone thirteen, Model routing and budgets
 
 Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–04 done (2026-12-12).
 
@@ -25,7 +25,7 @@ Every session uses one model chosen by hand; a rate limit stops work; and nothin
 
 ## Implementation Decisions
 
-- Settings: `models.roles`, `models.pin`, `models.fallbacks`, `budgets` (layered config, ADR-0012).
+- Settings: `models.auto`, `models.roles`, `models.pin`, `models.fallbacks`, `budgets` (layered config, ADR-0012).
 - `model_switch` gains `reason`; the gateway raises a typed `RateLimited`/`Overloaded` the runner maps to a fallback only when listed.
 - `budgetState(tree events)` (pure) sums cost by unit; the runner checks it before every request and records `budget_reached`; the serve layer pauses every session of the tree and asks.
 - Cost displays use `formatCost` that renders unknown as "unknown".
@@ -41,6 +41,8 @@ Every session uses one model chosen by hand; a rate limit stops work; and nothin
 Automatic model selection by task difficulty; provider-side budget APIs.
 
 ## Further Notes
+
+- The opt-in evidence comparison and hard reservation extensions are described in ADR-0026. See [measurements and limitations](../evaluation.md).
 
 - ADR-0026: fallbacks are opt-in and recorded; budgets apply to the whole tree. Written in ticket 01.
 - New GLOSSARY terms: Role, Fallback, Budget.

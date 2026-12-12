@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { defaultModel } from "./model-roles.ts";
+import { defaultModel, OBJECTIVES, type Objective } from "./model-roles.ts";
 import { printEvent } from "./cli-output.ts";
 import { codexLogin } from "./codex-commands.ts";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
@@ -434,6 +434,14 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     const extensionCommand = commandLine(text, session.extensions.commands);
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
+    } else if (text === "/auto" || text.startsWith("/auto ")) {
+      const objective = text.slice(5).trim() as Objective;
+      if (text === "/auto off") session.keepModel();
+      else if (!OBJECTIVES.includes(objective)) console.error("qm: choose /auto economy, /auto balanced, /auto quality or /auto off");
+      else {
+        try { await session.chooseAutomatic("", objective); }
+        catch (error) { console.error("qm: " + (error as Error).message); }
+      }
     } else if (text === "/verify") {
       // Milestone nine: the checks, each result and the verdict printed as their events come.
       await session.runChecks();
@@ -452,6 +460,10 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     } else if (skill && session.skills.some((s) => s.name === skill[1])) {
       await session.runSkill(skill[1]!, skill[2] ?? "", text);
     } else if (text) {
+      if (session.modelChoice.auto) {
+        try { await session.chooseAutomatic(text); }
+        catch (error) { console.error("qm: " + (error as Error).message); continue; }
+      }
       await (steering ? steering.during(() => session.turn(text)) : session.turn(text));
     }
     // Milestone thirteen: a gate waiting is asked, and a stage due is run, before anything else.

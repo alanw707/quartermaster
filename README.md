@@ -199,6 +199,27 @@ To compare pixels, add `"baseline": "saved.png"` to the check and put the review
 
 Configuring origins or a visual check enables the browser tool in new sessions. With visual checks alone, the default origins are HTTP localhost and 127.0.0.1 on any port. Prefer an explicit origin. Edge runs with a separate profile. Page text and console output can reach your selected model, and screenshots are kept locally with the session. Use test accounts and sample data.
 
+### Choosing a model automatically
+
+Manual selection is the default. To try Auto, put approved models and matching evaluation IDs in your **user** `config.json`. Replace the sample IDs with completed runs from your own `evals/runs` folder. Project settings cannot approve these models.
+
+```json
+{
+  "models": {
+    "auto": [
+      { "model": "codex/gpt-6-luna", "run": "20261212-180023-4464ee" },
+      { "model": "codex/gpt-5.6-luna", "run": "20261212-180750-aebdf2" }
+    ]
+  }
+}
+```
+
+Start an unpinned main session. Open the model menu or type `/auto economy`, `/auto balanced` or `/auto quality` in the CLI. Economy minimises estimated cost per verified task, including failed attempts. Balanced weighs that estimate and time per verified task equally after normalisation. Maximum quality prefers the highest verified fraction, then the lower cost. Select **Keep this model**, choose a model manually or type `/auto off` to stop routing.
+
+Quartermaster checks each new ordinary message against your local runs. Use the same tasks, revisions, trial counts, harness commit and evaluation overrides. Candidate models need a login, verified work, comparable prices and sufficient context. Ranking allows for possible cache reuse on the current model and assumes a cold switch. The decision names the run and shows the estimate. Subscription prices are notional. A small sample cannot predict quality for a new task.
+
+Auto applies to this live session only. It does not reroute workers, queued steering or internal tasks. During Auto, a rate-limit fallback also needs an explicit user-level fallback rule and a destination on the approved list. Recheck the model after a fallback or Handoff.
+
 ### Context and spending controls
 
 Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Model-generated history summaries require their own setting. Continued sessions keep their recorded policy.
