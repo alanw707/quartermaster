@@ -35,6 +35,8 @@ export type AdoptionInput = {
     permissionChanges: string[];
     /** Why the cost per verified task cannot be compared (more than one unit, an unpriced provider); empty when it can. */
     costProblems: string[];
+    /** Missing evidence or unmatched conditions that prevent a live comparison. */
+    comparisonProblems?: string[];
     /** A cost in words, for the reasons; default the number. */
     costWords?: (amount: number) => string;
   };
@@ -60,13 +62,14 @@ export function decideAdoption(input: AdoptionInput): AdoptionResult {
   const live = input.live;
   if (!live) unknown.push("no live run yet");
   else {
+    unknown.push(...(live.comparisonProblems ?? []));
     if (live.permissionChanges.length > 0) against.push(`permission changed: ${live.permissionChanges.join("; ")}`);
     if (!live.sameModel) unknown.push("the runs are not on one provider and model");
     if (!live.sameHarness) unknown.push("the runs are not of one harness revision");
     const fewest = Math.min(live.baseline.minTrialsPerTask, live.candidate.minTrialsPerTask);
     if (fewest < input.minTrials) unknown.push(`${fewest} trial(s) of some task; a decision needs ${input.minTrials} per task on each side`);
     const [a, b] = [rate(live.baseline), rate(live.candidate)];
-    const enough = fewest >= input.minTrials && live.sameModel && live.sameHarness;
+    const enough = !live.comparisonProblems?.length && fewest >= input.minTrials && live.sameModel && live.sameHarness;
     if (b < a) (enough ? against : unknown).push(`pass rate down: ${percent(a)} → ${percent(b)}`);
     if (live.candidate.verified === 0) unknown.push("no verified task in the change's run, so no cost per verified task");
     else if (live.baseline.verified === 0) unknown.push("no verified task in the baseline, so no cost per verified task to compare");

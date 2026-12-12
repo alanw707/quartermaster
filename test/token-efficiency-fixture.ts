@@ -1,3 +1,4 @@
+import { isFileOp } from "../src/tools/file-op.ts";
 import { cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { setCredential } from "../src/credentials.ts";
@@ -128,12 +129,12 @@ export function taskCalls(repo: string): Record<string, { calls: Call[]; done: s
 }
 
 /** The scripts for the whole suite, task by task in the suite's order. */
-export function suiteScripts(repo: string, tasks: readonly string[]): Script[] {
+export function suiteScripts(repo: string, tasks: readonly string[], file = false): Script[] {
   const all = taskCalls(repo);
   return tasks.flatMap((task) => {
     const { calls, done } = all[task]!;
     return [
-      ...calls.map((call, i): Script => ({ chunks: [], toolUse: { id: `${task.slice(0, 1)}_${i}`, ...call }, usage: "measured" })),
+      ...calls.map((call, i): Script => ({ chunks: [], toolUse: { id: `${task.slice(0, 1)}_${i}`, ...(file && isFileOp(call.name) ? { name: "file", input: { op: call.name, ...call.input } } : call) }, usage: "measured" })),
       { chunks: [done], usage: "measured" },
     ];
   });
@@ -152,7 +153,7 @@ export function copySuite(root: string): string {
 export async function fakeRun(fake: FakeProvider, suite: string, label: string, overrides: SettingOverrides = {}, runsDir?: string) {
   setCredential("anthropic", { kind: "api-key", key: "sk-ant-test-0000-not-a-real-key" });
   const tasks = ["1-noisy-tests", "2-repeated-reads", "3-edits", "4-long-conversation"];
-  fake.script(...suiteScripts(join(suite, "repo"), tasks));
+  fake.script(...suiteScripts(join(suite, "repo"), tasks, overrides["tools.interface"] === "file"));
   const result = await runEvaluation({
     suite,
     provider: "anthropic",
@@ -222,7 +223,7 @@ if (import.meta.main) {
             const change = CHANGES.find((c) => c.id === id);
             return `qm eval run evals/token-efficiency/tasks --model <provider>/<id> --trials 3 --label ${id}${change ? ` ${setWords(change)}` : ""}`;
           }),
-          "qm eval report <baseline run> <summarisers run> <masking run> <result-search run> --estimate --out .scratch/token-efficiency/report.md",
+          ["qm eval report <baseline run>", ...CHANGES.filter(c => !c.pending && !c.notMeasurable).map(c => "<" + c.id + " run>"), "--estimate --out .scratch/token-efficiency/report.md"].join(" "),
         ].map((line) => `> ${line}`),
         "> ```",
       ],

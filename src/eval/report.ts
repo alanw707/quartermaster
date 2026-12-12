@@ -58,21 +58,33 @@ function saving(before: number, after: number): string {
 }
 
 /** What a trial's record says about permissions and tool errors. */
-type RecordFacts = { level?: string; denied: number; toolErrors: number };
+type Activity = { summaries: number; masks: number; histories: number; searches: number };
+type RecordFacts = Activity & { level?: string; denied: number; toolErrors: number };
 
 function recordFacts(trial: Trial): RecordFacts | undefined {
   if (!trial.record || !existsSync(trial.record)) return undefined;
-  const events = readRecord(trial.record, () => {});
+  let invalid = false;
+  let events;
+  try {
+    events = readRecord(trial.record, () => { invalid = true; });
+  } catch {
+    return undefined;
+  }
+  if (invalid) return undefined;
   const start = events.find((e) => e.type === "session_start");
   return {
     ...(typeof start?.permissionLevel === "string" ? { level: start.permissionLevel } : {}),
+    summaries: events.filter(e => e.type === "tool_result" && (e.message as { details?: { summary?: unknown } } | undefined)?.details?.summary).length,
+    masks: events.filter(e => e.type === "context_masked").length,
+    histories: events.filter(e => e.type === "history_summarised").length,
+    searches: events.filter(e => e.type === "tool_call" && (e.name === "result_search" || e.inner === "result_search")).length,
     denied: events.filter((e) => e.type === "permission" && e.decision === "denied").length,
     toolErrors: events.filter((e) => e.type === "tool_result" && (e.message as { isError?: boolean } | undefined)?.isError === true).length,
   };
 }
 
 /** The figures of one side of a live comparison. */
-type SideFigures = LiveSide & {
+type SideFigures = LiveSide & Activity & {
   tokens: number;
   cost: CostSplit[];
   unpriced: string[];
@@ -83,6 +95,7 @@ type SideFigures = LiveSide & {
   levels: string[];
   /** Trials whose record could not be read. */
   unread: number;
+  missingCost: number;
 };
 
 function sideFigures(groups: Trial[][]): SideFigures {
@@ -91,6 +104,10 @@ function sideFigures(groups: Trial[][]): SideFigures {
   const facts = trials.map(recordFacts);
   const levels = [...new Set(facts.flatMap((x) => (x?.level ? [x.level] : [])))].sort();
   return {
+    summaries: facts.reduce((n, x) => n + (x?.summaries ?? 0), 0),
+    masks: facts.reduce((n, x) => n + (x?.masks ?? 0), 0),
+    histories: facts.reduce((n, x) => n + (x?.histories ?? 0), 0),
+    searches: facts.reduce((n, x) => n + (x?.searches ?? 0), 0),
     trials: f.trials,
     verified: f.outcomes.completed,
     minTrialsPerTask: groups.length === 0 ? 0 : Math.min(...groups.map((g) => g.length)),
@@ -102,7 +119,8 @@ function sideFigures(groups: Trial[][]): SideFigures {
     toolErrors: facts.reduce((s, x) => s + (x?.toolErrors ?? 0), 0),
     denied: facts.reduce((s, x) => s + (x?.denied ?? 0), 0),
     levels,
-    unread: facts.filter((x) => x === undefined).length,
+    unread: facts.filter((x) => !x?.level).length,
+    missingCost: trials.filter((t) => !t.cost.length || t.cost.some((c) => !Number.isFinite(c.amount) || c.amount < 0)).length,
   };
 }
 
@@ -111,6 +129,7 @@ const groupKey = (c: Pick<CostSplit, "provider" | "unit" | "notional">) => `${c.
 /** The one cost unit both sides share, and the problems when there is not exactly one. */
 function costUnit(a: SideFigures, b: SideFigures): { unit?: Pick<CostSplit, "provider" | "unit" | "notional">; problems: string[] } {
   const problems: string[] = [];
+  if (a.missingCost || b.missingCost) problems.push("missing or invalid trial cost");
   const unpriced = [...new Set([...a.unpriced, ...b.unpriced])];
   if (unpriced.length > 0) problems.push(`no price for ${unpriced.join(", ")}`);
   const keys = [...new Set([...a.cost, ...b.cost].map(groupKey))];
@@ -130,6 +149,7 @@ type Live = {
   unit?: Pick<CostSplit, "provider" | "unit" | "notional">;
   costProblems: string[];
   permissionChanges: string[];
+  comparisonProblems: string[];
   sameModel: boolean;
   sameHarness: boolean;
 };
@@ -158,7 +178,13 @@ function liveComparison(baseline: LoadedRun, candidate: LoadedRun): Live {
     ...onlyA.map((t) => `${t.name} (only in the baseline)`),
     ...onlyB.map((t) => `${t.name} (only in the change's run)`),
   ];
+  const comparisonProblems: string[] = [];
+  if (!baseline.run.paid || !candidate.run.paid) comparisonProblems.push("a local run cannot establish live model performance");
+  if (a.unread || b.unread) comparisonProblems.push("incomplete permission records");
+  if (leftOut.length) comparisonProblems.push("the task sets differ");
+  if (!baseline.run.endedAt || !candidate.run.endedAt || same.some(p => p.a.length !== baseline.run.settings.trials || p.b.length !== candidate.run.settings.trials)) comparisonProblems.push("incomplete run");
   return {
+    comparisonProblems,
     run: candidate,
     baseline: a,
     candidate: b,
@@ -168,7 +194,7 @@ function liveComparison(baseline: LoadedRun, candidate: LoadedRun): Live {
     costProblems: problems,
     permissionChanges,
     sameModel: baseline.run.provider === candidate.run.provider && baseline.run.model === candidate.run.model,
-    sameHarness: baseline.run.harness.commit === candidate.run.harness.commit,
+    sameHarness: !!baseline.run.harness.commit && !/^(unknown)$|-dirty$/.test(baseline.run.harness.commit) && baseline.run.harness.commit === candidate.run.harness.commit,
   };
 }
 
@@ -181,6 +207,12 @@ function decide(row: Omit<Row, "result">, minTrials: number): AdoptionResult | u
   const evidence =
     change.evidence === "none" ? ("not applicable" as const) : estimate ? { verified: estimate.verified, lost: change.evidence === "summary" ? estimate.lost : 0 } : undefined;
   const unit = live?.unit;
+  // A one-turn control cannot show that disabling between-turn Handoffs helped.
+  const comparisonProblems = [...(live?.comparisonProblems ?? [])];
+  if (live && change.id === "history-full") comparisonProblems.push("the runner does not follow Handoffs, so this is a control");
+  if (live && change.id === "history-summary" && !live.candidate.histories) comparisonProblems.push("no history summary was sent");
+  if (live && change.id === "masking" && !live.candidate.masks) comparisonProblems.push("no tool output was masked");
+  if (live && change.id === "summarisers" && !live.candidate.summaries) comparisonProblems.push("no tool output was summarised");
   return decideAdoption({
     ...(evidence ? { evidence } : {}),
     ...(live
@@ -192,6 +224,7 @@ function decide(row: Omit<Row, "result">, minTrials: number): AdoptionResult | u
             sameHarness: live.sameHarness,
             permissionChanges: live.permissionChanges,
             costProblems: live.costProblems,
+            comparisonProblems,
             ...(unit ? { costWords: (amount: number) => costWords({ amount, unit: unit.unit, ...(unit.notional ? { notional: true as const } : {}) }) } : {}),
           },
         }
@@ -279,11 +312,11 @@ export function buildReport(options: ReportOptions): string {
   out.push("## Runs", "");
   out.push(
     ...table(
-      ["Run", "Change", "Model", "Harness", "Trials per task", "Paid", "run.json"],
+      ["Run", "Change", "Model", "Harness", "Trials per task", "Provider location", "run.json"],
       all.map((r) => {
         const change = changeOfRun(r.run, changes);
         const id = change === "baseline" ? "baseline" : (change?.id ?? [...live.entries()].find(([, l]) => l === r)?.[0] ?? "");
-        return [runWords(r.run), esc(id), `${esc(r.run.provider)}/${esc(r.run.model)}`, `${esc(r.run.harness.version)} (${esc(r.run.harness.commit)})`, String(r.run.settings.trials), r.run.paid ? "yes" : "no (local)", code(show(r.path))];
+        return [runWords(r.run), esc(id), `${esc(r.run.provider)}/${esc(r.run.model)}`, `${esc(r.run.harness.version)} (${esc(r.run.harness.commit)})`, String(r.run.settings.trials), r.run.paid ? "remote" : "local", code(show(r.path))];
       }),
     ),
     "",
@@ -339,9 +372,10 @@ export function buildReport(options: ReportOptions): string {
           saving(t.recordedTokens, t.tokens),
           t.verified ? "yes" : `no: ${esc(t.problems.join("; "))}`,
           ...(change.replay?.mask ? [t.masking ? (t.masking.limit === null ? "no limit recorded" : String(t.masking.batches)) : ""] : []),
+          ...(change.replay?.summarise ? [t.summaries?.limit == null ? "no limit recorded" : String(t.summaries.batches)] : []),
           change.evidence === "summary" ? (t.lost.length === 0 ? "none" : esc(t.lost.map((x) => x.item).join("; "))) : "n/a",
         ]);
-        const head = ["Task", "Trial", "Session", "Tokens sent (≈)", "With the change (≈)", "Difference", "Verified", ...(change.replay.mask ? ["Masking batches"] : []), "Evidence lost"];
+        const head = ["Task", "Trial", "Session", "Tokens sent (≈)", "With the change (≈)", "Difference", "Verified", ...(change.replay.mask ? ["Masking batches"] : []), ...(change.replay.summarise ? ["History summaries"] : []), "Evidence lost"];
         out.push(...table(head, rowsE), "");
         out.push(
           `In all, over ${estimate.trials.length} recorded ${estimate.trials.length === 1 ? "session" : "sessions"}: ≈ ${count(estimate.total.recordedTokens)} tokens sent, ≈ ${count(estimate.total.tokens)} with the change, ${saving(estimate.total.recordedTokens, estimate.total.tokens)}. ` +
@@ -367,6 +401,10 @@ export function buildReport(options: ReportOptions): string {
         ["Timeouts (trials)", String(l.baseline.timeouts), String(l.candidate.timeouts)],
         ["Tool errors (results)", String(l.baseline.toolErrors), String(l.candidate.toolErrors)],
         ["Permission level (sessions)", l.baseline.levels.join(", ") || "not recorded", l.candidate.levels.join(", ") || "not recorded"],
+        ["Tool outputs summarised", String(l.baseline.summaries), String(l.candidate.summaries)],
+        ["Masking batches", String(l.baseline.masks), String(l.candidate.masks)],
+        ["History summaries", String(l.baseline.histories), String(l.candidate.histories)],
+        ["Stored output searches", String(l.baseline.searches), String(l.candidate.searches)],
         ["Calls denied", String(l.baseline.denied), String(l.candidate.denied)],
         ["Fewest trials of a task", String(l.baseline.minTrialsPerTask), String(l.candidate.minTrialsPerTask)],
       ];
@@ -392,9 +430,9 @@ export function buildReport(options: ReportOptions): string {
   const suite = options.suite ?? base.run.suite;
   const model = options.model ?? `${base.run.provider}/${base.run.model}`;
   const trials = Math.max(minTrials, base.run.settings.trials);
-  out.push("## Next: live runs", "");
+  out.push(all.every(r => r.run.paid) ? "## Reproduce the comparison" : "## Next: live runs", "");
   out.push(
-    `On one model and one harness revision, ${trials} trials of each task, each change's run beside one baseline (a real run costs money: each run prints an estimate and asks first). Then the report over them:`,
+    `On one model and one harness revision, ${trials} trials of each task, each change's run beside one baseline (remote runs may use subscription quota or incur charges). Then the report over them:`,
     "",
     "```",
     `qm eval run ${suite} --model ${model} --trials ${trials} --label baseline`,

@@ -6,7 +6,8 @@ import { CHANGES } from "../src/eval/changes.ts";
 import { evalCommand, EvalUsageError } from "../src/eval/cli.ts";
 import { loadRun, type LoadedRun } from "../src/eval/compare.ts";
 import { costWords } from "../src/eval/outcome.ts";
-import { estimateChanges, evidenceIn, type ChangeEstimate } from "../src/eval/replay-estimates.ts";
+import { FileOutputStore } from "../src/context/output-store.ts";
+import { estimateSession, estimateChanges, evidenceIn, type ChangeEstimate } from "../src/eval/replay-estimates.ts";
 import { buildReport, ReportError } from "../src/eval/report.ts";
 import { loadSuite } from "../src/eval/task.ts";
 import { readRecord } from "../src/record.ts";
@@ -175,8 +176,12 @@ test("the report: its figures are the run files', a decision per change, the pen
   // The estimate's figures, from the estimate.
   const summ = estimates[0]!;
   expect(markdown).toContain(`≈ ${summ.total.recordedTokens.toLocaleString("en-US")} tokens sent, ≈ ${summ.total.tokens.toLocaleString("en-US")} with the change`);
-  // With one trial per task allowed, the fake model's runs are judged by the rule: cheaper, as good, nothing lost.
-  expect(markdown).toMatch(/\| Summarisers \(bun-test, tsc, collapse\) \|[^\n]*\| \*\*adopt\*\* \|/);
+  // Even a lower threshold cannot turn scripted results into live evidence.
+  expect(markdown).toMatch(/\| Summarisers \(bun-test, tsc, collapse\) \|[^\n]*\| \*\*not enough evidence\*\* \|/);
+  expect(markdown).toContain("a local run cannot establish live model performance");
+  expect(markdown).toContain("History summaries");
+  expect(markdown).toMatch(/\| Tool outputs summarised \| 0 \| [1-9]/);
+  expect(markdown).toMatch(/\| Masking batches \| 0 \| [1-9]/);
   expect(markdown).toMatch(/\| The result\\_search tool \|[^\n]*\| not yet \|[^\n]*\| \*\*not enough evidence\*\* \|/);
   expect(markdown).toMatch(/\| Tool interface: short \|[^\n]*\| not yet \|/);
   expect(markdown).toMatch(/\| Handoffs \(compaction by a new session\) \|[^\n]*\| not measurable by this runner \|/);
@@ -206,4 +211,36 @@ test("qm eval report and qm eval estimate-changes from the command line", async 
   await expect(evalCommand(["estimate-changes", baseline.path, "--change", "result-search"], io)).rejects.toBeInstanceOf(EvalUsageError);
   await expect(evalCommand(["report", summarised.path], io)).rejects.toBeInstanceOf(EvalUsageError);
   await expect(evalCommand(["report", baseline.path, "--min-trials", "0"], io)).rejects.toBeInstanceOf(EvalUsageError);
+});
+
+test("missing prices, unread records and incomplete runs cannot approve a change", () => {
+  const base = structuredClone(baseline);
+  const change = structuredClone(summarised);
+  // Simulate the remote-run metadata to test the other gates independently.
+  base.run.paid = change.run.paid = true;
+  base.run.harness.commit = change.run.harness.commit = "1234abc";
+  const report = (candidate: LoadedRun) => buildReport({ baseline: base, runs: [candidate], estimates, minTrials: 1 });
+  expect(report(change)).toContain("**adopt**");
+  const missing = structuredClone(change);
+  missing.run.trials[0]!.cost = [];
+  expect(report(missing)).toContain("missing or invalid trial cost");
+  expect(report(missing)).not.toContain("**adopt**");
+  const unread = structuredClone(change);
+  delete unread.run.trials[0]!.record;
+  expect(report(unread)).toContain("incomplete permission records");
+  expect(report(unread)).not.toContain("**adopt**");
+  expect(estimateChanges(unread.run).every(e => !e.verified)).toBe(true);
+  const partial = structuredClone(change);
+  delete partial.run.endedAt;
+  expect(report(partial)).not.toContain("**adopt**");
+  base.run.harness.commit = change.run.harness.commit = "unknown";
+  expect(report(change)).not.toContain("**adopt**");
+});
+
+test("a missing stored output cannot count as verified replay evidence", () => {
+  const events = readRecord(baseline.run.trials[0]!.record!, () => {});
+  const empty = new FileOutputStore(join(root, "empty.outputs"));
+  const result = estimateSession(events, empty, SUMMARISERS.replay!);
+  expect(result.verified).toBe(false);
+  expect(result.problems.join(" ")).toContain("stored output missing or damaged");
 });

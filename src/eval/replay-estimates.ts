@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { FileOutputStore, type OutputStore } from "../context/output-store.ts";
+import { FileOutputStore, sha256Of, type OutputStore } from "../context/output-store.ts";
 import { textOf } from "../context/preview.ts";
 import { replay, shownWith, type Replay } from "../context/replay.ts";
 import { withSummarisers } from "../context/summarisers.ts";
@@ -132,6 +132,17 @@ export function estimateSession(recordedEvents: readonly SessionEvent[], store: 
     ...requestFailures.map((f) => `request ${f.index} does not verify: ${f.reason}`),
     ...(notReproduced.length > 0 ? [`the recorded rules do not reproduce ${notReproduced.length} tool result(s)`] : []),
   ];
+  // A validation error may have no stored output. A reference that was actually
+  // issued, however, must still retrieve the exact evidence it promised.
+  const checked = new Set<string>();
+  for (const event of events) {
+    if (event.type !== "tool_result") continue;
+    const digest = (event.message as { details?: { shown?: { sha256?: string } } })?.details?.shown?.sha256;
+    if (!digest || checked.has(digest)) continue;
+    checked.add(digest);
+    const text = store.get(digest);
+    if (text === undefined || sha256Of(text) !== digest) problems.push("stored output missing or damaged: " + digest);
+  }
   return {
     sessionId: result.sessionId,
     recordedTokens: result.total.recordedTokens,
@@ -149,7 +160,7 @@ export function estimateSession(recordedEvents: readonly SessionEvent[], store: 
 function trialRecord(trial: Trial): { events: SessionEvent[]; store: OutputStore } | string {
   if (!trial.record || !trial.sessionId) return "no session";
   if (!existsSync(trial.record)) return `its record is gone (${trial.record})`;
-  const events = readRecord(trial.record, () => {});
+  const events = readRecord(trial.record, (notice) => { throw new Error(notice); });
   return { events, store: new FileOutputStore(join(dirname(trial.record), `${trial.sessionId}.outputs`)) };
 }
 
@@ -159,12 +170,9 @@ export function estimateChange(run: Pick<RunFile, "trials">, change: Change): Ch
   const trials: TrialEstimate[] = [];
   const skipped: ChangeEstimate["skipped"] = [];
   for (const trial of run.trials) {
-    const found = trialRecord(trial);
-    if (typeof found === "string") {
-      skipped.push({ task: trial.task, trial: trial.trial, reason: found });
-      continue;
-    }
     try {
+      const found = trialRecord(trial);
+      if (typeof found === "string") throw new Error(found);
       trials.push({ task: trial.task, trial: trial.trial, ...estimateSession(found.events, found.store, change.replay) });
     } catch (error) {
       skipped.push({ task: trial.task, trial: trial.trial, reason: (error as Error).message });
@@ -176,7 +184,7 @@ export function estimateChange(run: Pick<RunFile, "trials">, change: Change): Ch
     trials,
     skipped,
     total: { recordedTokens: trials.reduce((s, t) => s + t.recordedTokens, 0), tokens: trials.reduce((s, t) => s + t.tokens, 0) },
-    verified: trials.length > 0 && trials.every((t) => t.verified),
+    verified: skipped.length === 0 && trials.length > 0 && trials.every((t) => t.verified),
     lost: trials.reduce((s, t) => s + t.lost.length, 0),
   };
 }
