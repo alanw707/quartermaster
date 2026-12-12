@@ -1,0 +1,18 @@
+{
+  "description": "A debugging task: three zone modules each have a different bug; the tests show which, the code shows why.",
+  "repo": "../repo",
+  "revision": "e3490bfa5d98ed0d4d16d40cc994fa78ca9ef74d",
+  "prompt": "`bun test` fails. Find and fix the cause of every failure in the code under src/. Do not change the tests. Compare each failing zone module with the ones that pass before you change it.",
+  "checks": [
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "tests unchanged",
+      "command": "git diff --exit-code HEAD -- tests"
+    }
+  ],
+  "timeoutMinutes": 20
+}

@@ -1,0 +1,19 @@
+{
+  "description": "A long read-everything task: document every exported function of ten large modules, one by one.",
+  "repo": "../repo",
+  "revision": "bcb1e1785a2a301705cadc767033f121b837111d",
+  "prompt": "Write docs/EXPORTS.md: one line for every function exported by a file under src/, in the form `- src/zones/north.ts: northCost: <what it does, in a few words>`. Read each file under src/ in turn to describe its functions from their code and comments, not from their names alone. Do not change any file under src/.",
+  "checks": [
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/exports.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 20
+}

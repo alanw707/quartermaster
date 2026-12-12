@@ -1,0 +1,19 @@
+{
+  "description": "A many-file edit: rename a field used by every zone module and the tests.",
+  "repo": "../repo",
+  "revision": "bcb1e1785a2a301705cadc767033f121b837111d",
+  "prompt": "Rename the field `qty` of the Shipment type (src/types.ts) to `quantity`, everywhere it is used: every module under src/, its comments, and the tests under tests/. Change nothing else. When you are done, `bun test` should pass.",
+  "checks": [
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/rename.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 20
+}

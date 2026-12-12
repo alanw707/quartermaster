@@ -5,7 +5,8 @@ import { rebuildRequest, requestEvents } from "../requests.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
 import type { OutputStore } from "./output-store.ts";
 import { choose, textOf, type PreviewInput } from "./preview.ts";
-import { chooseBatch, maskItems, masksInForce, type Masking } from "./masking.ts";
+import { applyMasks, chooseBatch, maskItems, masksInForce, type Masking } from "./masking.ts";
+import { chooseSummary, isMessageEvent, summaryMessage, type Summary, type Summarising } from "./summary.ts";
 
 /**
  * Replay (milestone seven): what a recorded session would have sent with other
@@ -29,6 +30,18 @@ export type ReplayOptions = {
   preview?: readonly string[];
   /** Masking (ADR-0020) to replay with, on top of any the session recorded; none when left out. */
   masking?: Masking;
+  /** History summaries (ADR-0028) to replay with; none when left out. Not with `masking`, and not on a session that recorded summaries. */
+  summarising?: Summarising;
+};
+
+/** What history summaries would have done to a recorded session: each summary, and why none could be judged. */
+export type ReplayedSummaries = {
+  contextShare: number;
+  keep: number;
+  /** As masking's: the context limit, or null when the record has none. */
+  limit: number | null;
+  /** Each summary, in order: the request it came before, the messages it covered from the first, the tokens it took off that request. Each breaks the cache once. */
+  batches: { beforeRequest: number; messages: number; savedTokens: number }[];
 };
 
 /** What masking would have done to a recorded session: each batch, and why none could be judged. */
@@ -59,6 +72,8 @@ export type Replay = {
   };
   /** Present when masking was asked for. */
   masking?: ReplayedMasking;
+  /** Present when history summaries were asked for. */
+  summaries?: ReplayedSummaries;
 };
 
 const estimate = (chars: number) => Math.round(chars / 4);
@@ -87,6 +102,8 @@ function shownWith(event: SessionEvent, args: unknown, cap: number, store: Outpu
 export function replay(events: readonly SessionEvent[], store: OutputStore, options: ReplayOptions = {}): Replay {
   const start = events.find((event) => event.type === "session_start");
   if (!start) throw new Error("the record has no session_start");
+  if (options.summarising && options.masking) throw new Error("history summaries and masking are replayed one at a time");
+  if (options.summarising && events.some((event) => event.type === "history_summarised")) throw new Error("the session already summarised its history, so a replayed summary cannot be measured against it");
   const cap = typeof start.toolOutputCap === "number" ? start.toolOutputCap : DEFAULT_TOOL_OUTPUT_CAP;
   const recordedRules = Array.isArray(start.previewRules) ? start.previewRules.filter((name): name is string => typeof name === "string") : ["cap"];
   const rules = [...(options.preview ?? recordedRules)];
@@ -130,6 +147,11 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
   const maskOf = new Map(maskItems(messageEvents.map((event) => event.message)).map((item) => [item.id, item.mask]));
   /** Masked by the replay: tool call id to the characters taken off every later request. */
   const replayMasked = new Map<string, number>();
+  // History summaries, replayed request by request with the decision a live session makes (`chooseSummary`).
+  const summaries: ReplayedSummaries | undefined = options.summarising ? { ...options.summarising, limit, batches: [] } : undefined;
+  let summary: Summary | null = null;
+  /** The characters the summary in force takes off a request whose messages (as sent, masks applied) are `sent`. */
+  const summarySaving = (sent: readonly unknown[]) => (summary ? JSON.stringify(sent.slice(0, summary.messages)).length - JSON.stringify([summaryMessage(summary.text)]).length : 0);
 
   const requests: ReplayedRequest[] = [];
   const requestFailures: { index: number; reason: string }[] = [];
@@ -157,6 +179,18 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
         masking.batches.push({ beforeRequest: index, masked: batch.toolCallIds.length, savedTokens: batch.savedTokens });
       }
     }
+    if (summaries && limit) {
+      const masks = masksInForce(events, request.seq);
+      const sent = applyMasks(events.filter((event) => isMessageEvent(event) && event.seq < request.seq).map((event) => event.message), masks);
+      const tokens = estimate(Math.max(0, bytes + change - summarySaving(sent)));
+      const batch = chooseSummary(sent, summary, { tokens, limit, summarising: options.summarising! });
+      if (batch) {
+        summary = { messages: batch.messages, text: batch.text };
+        summaries.batches.push({ beforeRequest: index, messages: batch.messages, savedTokens: batch.savedTokens });
+      }
+      requests.push({ index, recordedTokens: estimate(bytes), tokens: estimate(Math.max(0, bytes + change - summarySaving(sent))) });
+      continue;
+    }
     requests.push({ index, recordedTokens: estimate(bytes), tokens: estimate(Math.max(0, bytes + change - saved())) });
   }
   for (const failure of checkRecord(events)) {
@@ -175,5 +209,6 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     results: { replayed, missing },
     verification: { requestFailures, notReproduced },
     ...(masking ? { masking } : {}),
+    ...(summaries ? { summaries } : {}),
   };
 }

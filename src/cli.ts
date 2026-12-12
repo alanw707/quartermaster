@@ -68,6 +68,7 @@ const USAGE = `qm, the Quartermaster command line
   qm replay <session> [--off <rule>]       what a past session sent, and would have sent with other context rules,
             [--on <summariser>]            from its record and stored outputs alone (no tools, no provider), verified
             [--only <rule>]
+            [--mask <share> | --summarise <share>] [--keep <n>]
   qm sessions                              list past sessions, newest first, with their cost
   qm sessions delete <session>             move a session's record to QM_HOME's trash/sessions (not a running
                                            session); empty that folder to remove records for good

@@ -115,6 +115,19 @@ In a long session, old tool outputs can be sent as one-line references to their 
 - `keep`: the newest tool results that are never masked.
 - `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
 
+### History summaries (an experiment)
+
+For measuring only, a session can send its older messages as one summary instead of the messages themselves (ADR-0028). Quartermaster writes the summary from the record, not a model: your messages, the replies trimmed, and each tool call as one line naming where its full output is stored. It is off by default, and the default stays Handoffs (ADR-0002):
+
+```json
+{ "history": { "summarise": true, "contextShare": null, "keep": 20 } }
+```
+
+- `contextShare`: the share of the context limit past which the older messages are summarised. `null` follows `masking.contextShare`'s rule (three quarters of `handoff.contextShare`, 0.6 with handoffs off).
+- `keep`: the newest messages that are never summarised. The summary always ends before a reply, so no tool call is parted from its result.
+- Each summary is recorded (`history_summarised`) before the request that first sends it; a continued session keeps it, and every request still rebuilds from the record.
+- `qm replay <session> --summarise 0.3 [--keep 20]` shows what summaries would have saved on a recorded session. `evals/token-efficiency/history` compares the four strategies on fixed tasks.
+
 ### Summarisers
 
 A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:
