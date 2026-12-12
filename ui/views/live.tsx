@@ -21,6 +21,7 @@ import { DialogModal, Toasts } from "../components/dialog.tsx";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
 import { useLastContext } from "../components/context-meter.tsx";
+import { notVerifiedMark, VerificationFoot } from "../components/checks.tsx";
 
 /**
  * The tab of session `id`: the session is opened (its tab added) the first
@@ -61,6 +62,7 @@ export function Live({ session }: { session: LiveSession }) {
       <div class="live-foot">
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
+          <VerificationFoot view={session.verdict.value} />
           <JumpLatest jump={jump} busy={session.busy.value} />
           {/* Only once there is a card to open. */}
           {hasCards(session.entries.value) && (
@@ -387,7 +389,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     <div class="exchange-pane" ref={pane}>
       <div id="live" ref={scroller}>
         <div class="exchange-content" ref={content}>
-          <Turns rows={rows} running={busy} />
+          <Turns rows={rows} running={busy} mark={notVerifiedMark(session.verdict.value)} />
         </div>
         <div class="exchange-spacer" ref={spacer} aria-hidden="true" />
       </div>
@@ -506,7 +508,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
     case "reply":
       return { key, role: "reply", node, ...time };
     case "tool":
-      return { key, role: "work", ...callRow({ name: entry.name, arguments: entry.arguments }), node, ...time };
+      return { key, role: "work", ...callRow({ name: entry.name, arguments: entry.arguments }), callId: entry.toolCallId, node, ...time };
     case "thinking":
       return { key, role: "work", thought: true, node, ...time };
     case "line":

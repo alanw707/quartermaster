@@ -17,6 +17,7 @@ import { addSettingsRoutes } from "./settings-api.ts";
 import { addExtensibleRoutes } from "./extensible-api.ts";
 import { addProposalRoutes } from "./proposals-api.ts";
 import { addChangesRoutes } from "./changes-api.ts";
+import { addCheckRoutes } from "./checks-api.ts";
 import { addStartRoutes } from "./start-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
 import { addSuggestionRoutes } from "./suggestions-api.ts";
@@ -100,6 +101,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addExtensibleRoutes(router);
   addProposalRoutes(router);
   addChangesRoutes(router, live);
+  addCheckRoutes(router, live);
   return router;
 }
 

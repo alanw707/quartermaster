@@ -13,7 +13,7 @@ import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
 import { commandLine, ExtensionCommandError, extensionsLine, loadExtensions, runExtensionCommand } from "./extensions.ts";
-import { newSessionId } from "./record.ts";
+import { newSessionId, readRecord } from "./record.ts";
 import { existsSync } from "node:fs";
 import { Session, type AutoContinue } from "./runner.ts";
 import { describeAutoContinueStop, describeTrigger } from "./handoff-settings.ts";
@@ -40,6 +40,7 @@ import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { worktreesListing } from "./worktrees-cli.ts";
 import { changesCommand, restoreCommand, RestoreError } from "./restore-cli.ts";
+import { runEndLine, verifyCommand, VerifyError } from "./verify-cli.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -75,6 +76,9 @@ const USAGE = `qm, the Quartermaster command line
                                            and asked about (--yes: not asked); a file changed since in the same
                                            lines is a conflict and left alone. Recorded as restored in the session.
                                            Exits 2 when any file was left alone
+  qm verify <session> [--status]           run an ended session's checks in its folder, record each result in the
+                                           session and print the verdict, beside each check's baseline (--status: print
+                                           the verdict as recorded, running nothing). Exits 2 when not verified
   qm worktrees                             list the worktrees sessions were started in (QM_HOME's worktrees folder):
                                            branch, repository, session, and the commits and files left in each
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
@@ -428,6 +432,9 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
   // An extension's turn still running ends first; then `session_ending` may run one more (ticket 03).
   await extensionTurns;
   await session.ending("user_exit");
+  // Milestone nine: a session that changed files ends with its verdict.
+  const verdictLine = runEndLine(readRecord(session.record.path, () => {}), session.verdict());
+  if (verdictLine) console.error(verdictLine);
   session.end("user_exit");
 }
 
@@ -570,6 +577,24 @@ switch (command) {
       if (error instanceof RestoreError) fail(error.message);
       throw error;
     }
+  case "verify": {
+    const input = new LineReader();
+    const stop = new AbortController();
+    process.on("SIGINT", () => stop.abort());
+    try {
+      process.exit(
+        await verifyCommand(rest, {
+          out: (text) => process.stdout.write(text),
+          err: (text) => process.stderr.write(text),
+          readAnswer: (signal) => input.next(signal),
+          signal: stop.signal,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof VerifyError) fail(error.message);
+      throw error;
+    }
+  }
   case "worktrees":
     if (rest.length > 0) fail("usage: qm worktrees");
     process.stdout.write(await worktreesListing());

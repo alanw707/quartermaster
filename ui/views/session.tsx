@@ -11,17 +11,19 @@ import { go } from "../state/route.ts";
 import { Link, Notes, SessionLink, StartFacts, Table, useLoad, type StartFactsBody } from "../components/common.tsx";
 import { shortFolder } from "./live.tsx";
 import { ExchangeList } from "../components/exchange.tsx";
+import { notVerifiedMark } from "../components/checks.tsx";
+import type { VerdictView } from "../state/verification.ts";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { RequestsSection, requestsPath, type RequestList } from "./inspector.tsx";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { useDetailsKey } from "../components/tool-card.tsx";
 
-type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: RequestList };
+type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: RequestList; verdict?: VerdictView };
 
 async function load(id: string): Promise<Loaded> {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
-  const [body, cost, chain, handoff, requests] = await Promise.all([
+  const [body, cost, chain, handoff, requests, verdict] = await Promise.all([
     api(base),
     api(`${base}/cost`),
     api(`${base}/chain`),
@@ -30,8 +32,10 @@ async function load(id: string): Promise<Loaded> {
       !handoff ? null : handoff.startedSessionId ? { started: handoff } : { ready: await readyHandoff(handoff) },
     ),
     api(requestsPath(id)) as Promise<RequestList>,
+    // For the "Not verified" mark (milestone nine): a verdict that cannot be had leaves the replies unmarked.
+    api<VerdictView>(`${base}/verdict`).catch(() => undefined),
   ]);
-  return { body, cost, chain, handoff, requests };
+  return { body, cost, chain, handoff, requests, ...(verdict ? { verdict } : {}) };
 }
 
 /**
@@ -60,7 +64,7 @@ export function SessionView({ id }: { id: string }) {
       {s.status === "ended" && body.start?.worktree && <WorktreeOffer id={s.id} />}
       {s.status === "interrupted" && (s.recoverable ? <ContinueOffer id={s.id} endReason={undefined} recover /> : <p class="continue-offer">Another qm is still running this session, so it cannot be continued here.</p>)}
       <section id="exchange" aria-label="Exchange">
-        <ExchangeList items={body.exchange} />
+        <ExchangeList items={body.exchange} mark={notVerifiedMark(loaded.verdict)} />
       </section>
       {/* After the Exchange, as in the live view: the session's Handoff, with a start when none has started from it. */}
       {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
