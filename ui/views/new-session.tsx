@@ -11,10 +11,15 @@ export function NewSessionView() {
   const problem = useSignal<string | undefined>(undefined);
   const form = useLoad(() => startForm(problem));
   if (!form) return null;
+  // What is still to choose before Start can start anything: said beside it, as it stays disabled.
+  const missing = [
+    ...(form.provider.value ? (form.model.value ? [] : ["a model"]) : ["a provider"]),
+    ...(form.cwd.value.trim() ? [] : ["a project folder"]),
+  ];
   return (
     <>
       <h2>New session</h2>
-      <p class="facts">The model, thinking level and context window chosen here can each be switched later, from the composer.</p>
+      <p class="facts">The model and its settings can be switched later, from the composer.</p>
       <form
         id="new-session-form"
         onSubmit={async (event) => {
@@ -29,8 +34,15 @@ export function NewSessionView() {
         }}
       >
         <StartFields form={form} />
-        <p>
-          <button type="submit">Start</button>
+        <p class="start-row">
+          <button type="submit" disabled={missing.length > 0} aria-describedby={missing.length > 0 ? "start-missing" : undefined}>
+            Start
+          </button>
+          {missing.length > 0 && (
+            <span id="start-missing" class="muted">
+              {`Choose ${missing.join(" and ")} to start.`}
+            </span>
+          )}
         </p>
         <ProblemLine problem={problem} />
       </form>

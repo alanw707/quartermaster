@@ -523,9 +523,19 @@ test("a session's header shows its project files and its permission level; yolo 
 
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Project folder").waitFor();
+  // With nothing chosen, Model waits for a provider and Start says what it needs.
+  await page.getByLabel("Provider").selectOption("");
+  const start = page.getByRole("button", { name: "Start", exact: true });
+  expect(await page.getByLabel("Model").isDisabled()).toBe(true);
+  expect(await page.getByLabel("Model").textContent()).toBe("choose a provider first");
+  expect(await start.isDisabled()).toBe(true);
+  expect(await page.locator("#start-missing").textContent()).toBe("Choose a provider and a project folder to start.");
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  expect(await page.locator("#start-missing").textContent()).toBe("Choose a project folder to start.");
   await page.getByLabel("Project folder").fill(box.work);
+  expect(await start.isEnabled()).toBe(true);
+  expect(await page.locator("#start-missing").count()).toBe(0);
   // Yolo is offered, never preselected.
   expect(await page.getByLabel("Permissions").inputValue()).toBe("ask");
   await page.getByLabel("Permissions").selectOption("yolo");

@@ -30,15 +30,18 @@ export function StartFields({ form }: { form: StartForm }) {
         </select>
       </Field>
       <Field label="Model">
+        {/* Until a provider is chosen there is nothing to list: disabled, saying so, not an empty box. */}
         <select
           name="model"
           required
+          disabled={!form.provider.value}
           value={form.model.value}
           onChange={(event) => {
             form.touched.model = true;
             form.model.value = event.currentTarget.value;
           }}
         >
+          {!form.provider.value && <option value="">choose a provider first</option>}
           {form.models.value.map((m) => (
             <option value={m.id}>{m.label}</option>
           ))}
@@ -67,9 +70,9 @@ export function StartFields({ form }: { form: StartForm }) {
             form.permissionLevel.value = event.currentTarget.value;
           }}
         >
-          <option value="ask">ask: before every write, edit and command</option>
-          <option value="allow-edits">allow-edits: writes and edits go ahead, commands still ask</option>
-          <option value="yolo">yolo: every write, edit and command runs without asking</option>
+          <option value="ask">Ask before every write, edit and command (ask)</option>
+          <option value="allow-edits">Writes and edits go ahead, commands still ask (allow-edits)</option>
+          <option value="yolo">Every write, edit and command runs without asking (yolo)</option>
         </select>
       </Field>
     </>
