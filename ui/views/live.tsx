@@ -56,9 +56,12 @@ export function Live({ session }: { session: LiveSession }) {
       <div class="live-foot">
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
-          <span class="foot-hint">
-            <kbd>Ctrl</kbd>+<kbd>O</kbd> details
-          </span>
+          {/* Only once there is a card to open. */}
+          {hasCards(session.entries.value) && (
+            <span class="foot-hint">
+              <kbd>Ctrl</kbd>+<kbd>O</kbd> details
+            </span>
+          )}
         </div>
         {session.running && <Composer session={session} />}
         {!session.running && <ContinueOffer id={session.id} endReason={session.endReason} />}
@@ -70,6 +73,9 @@ export function Live({ session }: { session: LiveSession }) {
     </div>
   );
 }
+
+/** Whether the Exchange holds a tool card (live or recorded): what Ctrl+O opens. */
+const hasCards = (entries: readonly LiveEntry[]) => entries.some((entry) => entry.kind === "tool" || (entry.kind === "exchange" && entry.item?.kind === "tool_call"));
 
 /** A folder cut from the left when long, so its last parts, the ones that tell it apart, stay. */
 export function shortFolder(path: string, max = 40): string {

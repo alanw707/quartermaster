@@ -114,6 +114,9 @@ test("Ctrl+O shows every card's details and hides them again, from the composer 
   await Bun.write(`${box.work}/a.txt`, "alpha\n");
   await Bun.write(`${box.work}/b.txt`, "beta\n");
   const id = await open();
+  // No card yet: nothing for Ctrl+O to open, so no hint.
+  await page.getByLabel("Message").waitFor();
+  expect(await page.locator(".foot-hint").count()).toBe(0);
   scriptTheWork();
   expect((await post(`/api/sessions/${id}/messages`, { text: "look around" })).status).toBe(202);
   const live = page.locator("#live");
