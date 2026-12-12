@@ -48,7 +48,9 @@ test("qm run ends with the verdict; qm verify --status prints it, qm verify runs
   const run = await runSession("yolo", "break it\n");
   expect(run.code).toBe(0);
   // The baseline ran before the turn; the checks ran again after it (ticket 03), and the edit broke status.
-  expect(run.stderr).toEndWith("qm: Not verified: status failed (new).\n");
+  // The after-turn run's line is the verdict on the final files: qm run does not say it twice.
+  expect(run.stderr).toEndWith("qm: not verified: status failed (new).\n");
+  expect(run.stderr).not.toContain("qm: Not verified");
   const id = String(box!.records()[0]![0]!.sessionId);
   expect(checkRuns().map((r) => [r.name, r.exitCode, r.baseline ?? false])).toEqual([
     ["status", 0, true],
