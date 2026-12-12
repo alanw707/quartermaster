@@ -38,19 +38,23 @@ export const WORKER_PROMPT = "WORKER.md";
 export const WORKER_PLACEHOLDERS = ["brief", "access"] as const;
 
 /** Parameter descriptions stay in code (ADR-0012); the tool's own description is `prompts/tools/delegate.md`. */
-export const DELEGATE_PARAMETERS = Type.Object({
-  jobs: Type.Array(
-    Type.Object({
-      brief: Type.String({ description: "Everything the worker needs; it sees nothing else." }),
-      model: Type.Optional(Type.String({ description: "A role (explore, implement, review) or provider/model; default yours." })),
-      access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Default read." })),
-      files: Type.Optional(Type.Array(Type.String(), { description: "Files in scope." })),
-      timeLimitMinutes: Type.Optional(Type.Number({ description: "Default 30." })),
-      tokenLimit: Type.Optional(Type.Number({ description: "Default none." })),
-    }),
-    { minItems: 1, maxItems: MAX_JOBS },
-  ),
-});
+export function delegateParameters(roles: Record<string, string>) {
+  const names = Object.keys(roles);
+  const model = names.length ? 'Role (' + names.join(', ') + ') or provider/model; default yours.' : 'provider/model; default yours.';
+  return Type.Object({
+    jobs: Type.Array(
+      Type.Object({
+        brief: Type.String({ description: "Everything the worker needs; it sees nothing else." }),
+        model: Type.Optional(Type.String({ description: model })),
+        access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Default read." })),
+        files: Type.Optional(Type.Array(Type.String(), { description: "Files in scope." })),
+        timeLimitMinutes: Type.Optional(Type.Number({ description: "Default 30." })),
+        tokenLimit: Type.Optional(Type.Number({ description: "Default none." })),
+      }),
+      { minItems: 1, maxItems: MAX_JOBS },
+    ),
+  });
+}
 
 /** What `delegate` needs of the chief, read when a call runs. */
 export type Chief = {
@@ -102,12 +106,12 @@ export async function modelProblem(spec: ModelSpec, chief: ModelSpec): Promise<s
 }
 
 /** The `delegate` tool for the chief `chief()` describes. */
-export function delegateTool(chief: () => Chief): UndescribedTool<typeof DELEGATE_PARAMETERS> {
+export function delegateTool(chief: () => Chief, roles: Record<string, string>): UndescribedTool<ReturnType<typeof delegateParameters>> {
   let reserved = 0;
   return {
     name: DELEGATE,
     label: "Delegate",
-    parameters: DELEGATE_PARAMETERS,
+    parameters: delegateParameters(roles),
     async execute(toolCallId, args, signal) {
       const jobs = readJobs(args);
       const host = chief();

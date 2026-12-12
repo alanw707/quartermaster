@@ -671,7 +671,7 @@ export class Session {
             ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
             workers: this.workers,
             ...(this.budget ? { budget: this.budget } : {}),
-          })),
+          }), settings.models.roles),
         ]
       : [];
     // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
