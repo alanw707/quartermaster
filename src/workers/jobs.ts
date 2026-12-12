@@ -1,3 +1,4 @@
+import type { WorkerStop } from "../events.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 
 /**
@@ -9,11 +10,17 @@ import { isProvider, PROVIDERS, type ProviderName } from "../gateway.ts";
 /** The most jobs one `delegate` call takes; they run at the same time. */
 export const MAX_JOBS = 4;
 
-/** A job's access to the folder. Only `read` is built so far: the worker changes nothing (ticket 01). */
-export type Access = "read";
+/**
+ * A job's access to the folder: `read`, the worker changes nothing and shares the chief's folder (ticket 01);
+ * `write`, the worker works in a worktree of its own, from the chief's HEAD (ticket 03).
+ */
+export type Access = "read" | "write";
 
-/** One job as the chief's model wrote it, checked. */
-export type Job = { brief: string; model?: string; access: Access };
+/** A job's time limit when the chief gives none, in minutes (ticket 04). */
+export const DEFAULT_TIME_LIMIT_MINUTES = 30;
+
+/** One job as the chief's model wrote it, checked; the time limit filled in. */
+export type Job = { brief: string; model?: string; access: Access; files?: string[]; timeLimitMinutes: number; tokenLimit?: number };
 
 /** A model as `provider/model`. */
 export type ModelSpec = { provider: ProviderName; model: string };
@@ -35,18 +42,40 @@ export function parseModelSpec(spec: string): ModelSpec | { problem: string } {
 export function readJobs(args: unknown): Job[] {
   const jobs = (args as { jobs?: unknown } | undefined)?.jobs;
   if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS) throw new Error(`delegate takes 1 to ${MAX_JOBS} jobs.`);
-  return jobs.map((job: { brief?: unknown; model?: unknown; access?: unknown }, i) => {
+  return jobs.map((job: { brief?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
     if (typeof job?.brief !== "string" || !job.brief.trim()) throw new Error(`Job ${i + 1} has no brief.`);
-    if (job.access !== undefined && job.access !== "read") throw new Error(`Job ${i + 1}: access "${String(job.access)}" is not available; jobs are read-only.`);
-    return { brief: job.brief, ...(typeof job.model === "string" && job.model.trim() ? { model: job.model.trim() } : {}), access: "read" as const };
+    if (job.access !== undefined && job.access !== "read" && job.access !== "write") throw new Error(`Job ${i + 1}: access "${String(job.access)}" is not available; give "read" or "write".`);
+    const positive = (value: unknown, what: string) => {
+      if (value === undefined) return undefined;
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error(`Job ${i + 1}: ${what} must be a number above 0.`);
+      return value;
+    };
+    const timeLimitMinutes = positive(job.timeLimitMinutes, "timeLimitMinutes") ?? DEFAULT_TIME_LIMIT_MINUTES;
+    const tokenLimit = positive(job.tokenLimit, "tokenLimit");
+    if (job.files !== undefined && (!Array.isArray(job.files) || job.files.some((file) => typeof file !== "string"))) throw new Error(`Job ${i + 1}: files must be a list of paths.`);
+    const files = ((job.files as string[] | undefined) ?? []).map((file) => file.trim()).filter(Boolean);
+    return {
+      brief: job.brief,
+      ...(typeof job.model === "string" && job.model.trim() ? { model: job.model.trim() } : {}),
+      access: job.access === "write" ? ("write" as const) : ("read" as const),
+      ...(files.length > 0 ? { files } : {}),
+      timeLimitMinutes,
+      ...(tokenLimit !== undefined ? { tokenLimit: Math.floor(tokenLimit) } : {}),
+    };
   });
 }
 
-/** What `WORKER.md`'s `{{access}}` stands for. */
-export function accessText(access: Access): string {
-  return access === "read"
-    ? "This is a read-only job: you cannot write or edit files, and a shell command runs only when the user's always-allow rules allow it."
-    : "";
+/** What `WORKER.md`'s `{{access}}` stands for; a writing job names its worktree and branch. */
+export function accessText(access: Access, worktree?: { path: string; branch: string }): string {
+  if (access === "read") return "This is a read-only job: you cannot write or edit files, and a shell command runs only when the user's always-allow rules allow it.";
+  const where = worktree ? ` (${worktree.path}, on branch ${worktree.branch})` : "";
+  return `This job writes. You work in a git worktree of your own${where}, made from the chief's HEAD: nothing you change reaches the chief's folder unless the developer accepts it. Your writes, edits and commands are asked about as the chief's would be. Quartermaster reports your changes as a diff, and the project's checks, with your reply.`;
+}
+
+/** The brief as the worker reads it: the chief's text, then the files in scope when the job names them. */
+export function briefText(job: Pick<Job, "brief" | "files">): string {
+  const brief = job.brief.trim();
+  return job.files && job.files.length > 0 ? `${brief}\n\nFiles in scope: ${job.files.join(", ")}` : brief;
 }
 
 /** The reason a read-only job's worker is given for a call it may not make. */
@@ -55,6 +84,18 @@ export const READ_JOB_REFUSAL =
 
 /** One worker's outcome, as the chief's result reports it. */
 export type JobReport = {
+  /** The job's access; a writing job's report carries its checks and its diff. */
+  access?: Access;
+  /** A writing job's worktree, kept after it reports (ticket 05): what the developer accepts or discards later. */
+  worktree?: { path: string; branch: string; startHead: string };
+  /** A writing job's changes: the worktree's diff against its start, untracked files included; empty for none. */
+  diff?: string;
+  /** A writing job's checks, as the model is told them (milestone nine); undefined when the project configures none. */
+  checks?: string;
+  /** Stopped at a turn boundary by a limit (ticket 04). */
+  stopped?: WorkerStop;
+  /** Cancelled by the developer (ticket 05). */
+  cancelled?: boolean;
   /** 1-based, in the call's order. */
   job: number;
   /** The worker's session id; undefined when it never started. */
@@ -74,14 +115,58 @@ export function reportHeading(report: JobReport, of: number): string {
 }
 
 /**
- * The chief's `delegate` result: each job's report under its heading, in the call's order. A job
- * without a reply says why; one whose turn failed after a reply gives both.
+ * A reply's "Open questions" section (ticket 04), taken out of it: the heading line (`## Open questions`, or
+ * `Open questions:` alone on its line) and what follows, to the next heading as high or higher, or the end.
  */
+export function splitOpenQuestions(reply: string): { body: string; questions?: string } {
+  const lines = reply.split(/\r?\n/);
+  const at = lines.findIndex((line) => /^\s*(#{1,6}\s*)?open questions\s*:?\s*$/i.test(line));
+  if (at < 0) return { body: reply.trim() };
+  const level = /^\s*(#+)/.exec(lines[at]!)?.[1]!.length;
+  let end = lines.length;
+  if (level !== undefined) {
+    for (let i = at + 1; i < lines.length; i++) {
+      const heading = /^\s*(#+)\s/.exec(lines[i]!);
+      if (heading && heading[1]!.length <= level) {
+        end = i;
+        break;
+      }
+    }
+  }
+  const questions = lines.slice(at + 1, end).join("\n").trim();
+  const body = [...lines.slice(0, at), ...lines.slice(end)].join("\n").trim();
+  return questions ? { body, questions } : { body };
+}
+
+/** A fence for text that may hold backticks of its own: one backtick longer than its longest run, at least three. */
+function fence(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+/**
+ * One job's report, under its heading (ticket 04): the worker's reply, why it has none or was stopped, its open
+ * questions; for a writing job, its checks and its changes, gathered by the harness, the diff last so a long one
+ * cut short by the output cap loses nothing else.
+ */
+export function reportText(report: JobReport): string {
+  const { body, questions } = splitOpenQuestions(report.reply ?? "");
+  const parts = [body || "(The worker gave no reply.)", ...(report.problem ? [`(${report.problem})`] : [])];
+  if (questions) parts.push(`### Open questions\n\n${questions}`);
+  if (report.access === "write") {
+    if (report.checks !== undefined || report.worktree) parts.push(`### Checks\n\n${report.checks ?? "No checks are configured for this project."}`);
+    if (report.worktree) {
+      const { path, branch, startHead } = report.worktree;
+      const where = `Worktree ${path}, branch ${branch}, from ${startHead.slice(0, 12)}.`;
+      const diff = report.diff ?? "";
+      const changes = diff.trim() ? `${where}\n\n${fence(diff)}diff\n${diff.replace(/\n$/, "")}\n${fence(diff)}` : `${where} No changes.`;
+      parts.push(`### Changes\n\n${changes}`);
+    }
+  }
+  return parts.join("\n\n");
+}
+
+/** The chief's `delegate` result: each job's report under its heading, in the call's order. */
 export function combineReports(reports: readonly JobReport[]): string {
-  return reports
-    .map((report) => {
-      const body = [report.reply?.trim() || "(The worker gave no reply.)", ...(report.problem ? [`(${report.problem})`] : [])].join("\n\n");
-      return `${reportHeading(report, reports.length)}\n\n${body}`;
-    })
-    .join("\n\n");
+  return reports.map((report) => `${reportHeading(report, reports.length)}\n\n${reportText(report)}`).join("\n\n");
 }

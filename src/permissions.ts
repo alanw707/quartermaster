@@ -110,11 +110,8 @@ const use = ({ rule, source, file }: SourcedRule): RuleUse => ({ ...rule, source
  * edit or write; an "always allow" rule; otherwise the developer is asked.
  */
 export async function decide(check: PermissionCheck, toolName: string, args: unknown): Promise<PermissionDecision> {
-  if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
-  if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
-  if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
-  const matched = check.rules?.match(toolName, args);
-  if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
+  const unasked = decideWithoutAsking(check, toolName, args);
+  if (unasked) return unasked;
 
   check.ask(describeCall(toolName, args));
   const read = async () => {
@@ -152,6 +149,19 @@ export async function decide(check: PermissionCheck, toolName: string, args: unk
   } catch (error) {
     return { ...allowed, notSaved: (error as Error).message };
   }
+}
+
+/**
+ * The decision `decide` makes without asking anyone (a read-only tool, the level, a rule), or undefined when
+ * it would ask. A Worker's calls (milestone ten, ticket 03) queue for their chief's one prompt only when they ask.
+ */
+export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly">, toolName: string, args: unknown): PermissionDecision | undefined {
+  if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
+  if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
+  if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
+  const matched = check.rules?.match(toolName, args);
+  if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
+  return undefined;
 }
 
 /** The result text the model gets for a denied call. */

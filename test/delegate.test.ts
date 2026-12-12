@@ -262,11 +262,15 @@ test("a session with no extensions still gets delegate, last", async () => {
 // ---------------------------------------------------------------- pure
 
 test("jobs are read and checked: 1 to 4, each with a brief, read-only", () => {
-  expect(readJobs({ jobs: [{ brief: "x", model: " anthropic/m " }] })).toEqual([{ brief: "x", model: "anthropic/m", access: "read" }]);
+  expect(readJobs({ jobs: [{ brief: "x", model: " anthropic/m " }] })).toEqual([{ brief: "x", model: "anthropic/m", access: "read", timeLimitMinutes: 30 }]);
   expect(() => readJobs({ jobs: [] })).toThrow("1 to 4 jobs");
   expect(() => readJobs({ jobs: Array(5).fill({ brief: "x" }) })).toThrow("1 to 4 jobs");
   expect(() => readJobs({ jobs: [{ brief: " " }] })).toThrow("Job 1 has no brief.");
-  expect(() => readJobs({ jobs: [{ brief: "x", access: "write" }] })).toThrow('access "write"');
+  expect(() => readJobs({ jobs: [{ brief: "x", access: "admin" }] })).toThrow('access "admin"');
+  expect(readJobs({ jobs: [{ brief: "x", access: "write", files: ["a.ts"], timeLimitMinutes: 5, tokenLimit: 1000 }] })).toEqual([
+    { brief: "x", access: "write", files: ["a.ts"], timeLimitMinutes: 5, tokenLimit: 1000 },
+  ]);
+  expect(() => readJobs({ jobs: [{ brief: "x", tokenLimit: 0 }] })).toThrow("tokenLimit must be a number above 0");
 });
 
 test("a model is provider/model, the model id after the first slash", () => {

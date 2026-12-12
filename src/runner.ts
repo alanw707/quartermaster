@@ -11,7 +11,7 @@ import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
-import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
+import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
 import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
@@ -47,6 +47,7 @@ import { parseTests } from "./checks/parsers.ts";
 import { verdict, type Verdict } from "./checks/verdict.ts";
 import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 import { DELEGATE, delegateTool } from "./workers/delegate.ts";
+import { RunningWorkers } from "./workers/running.ts";
 import { READ_JOB_REFUSAL, type Access } from "./workers/jobs.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
@@ -112,6 +113,16 @@ export type SessionOptions = {
   thinking?: ThinkingSetting;
   /** The worktree made for a new session to work in (milestone eight, ticket 07): `cwd` is in it. Recorded in `session_start`. */
   worktree?: SessionWorktree;
+  /**
+   * A Worker's (milestone ten, ticket 03): the folder whose "always allow" rules it uses, its chief's, so a
+   * writing worker in its own worktree keeps the chief's rules, and an "always" answer saves to the chief's file.
+   */
+  rulesFolder?: string;
+  /**
+   * A Worker's (ticket 03): every decision that asks the developer runs inside it, so a chief's workers put
+   * one prompt at a time to the chief's client, which has one place to answer.
+   */
+  promptGate?: <T>(ask: () => Promise<T>) => Promise<T>;
 };
 
 /** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
@@ -133,6 +144,11 @@ export type BriefStart = {
   access: Access;
   text: string;
   prompt: { name: string; source: string; hash: string };
+  /** The files the job names in scope, listed after the brief (ticket 04). */
+  files?: string[];
+  /** The job's limits (ticket 04): it stops at the next turn boundary past either. */
+  timeLimitMinutes?: number;
+  tokenLimit?: number;
 };
 
 /**
@@ -256,6 +272,10 @@ export class Session {
   private baselineDue: boolean;
   /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
   private reportDue: boolean;
+  /** Why the running (or last) turn was asked to stop at its next boundary (`stopAfterStep`). */
+  private stopAsked: string | undefined;
+  /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
+  readonly workers = new RunningWorkers();
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
   /** Whether Ctrl+C stopped the last turn that ran. */
@@ -366,8 +386,10 @@ export class Session {
     this.settings = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
     this.projectFiles = [...this.settings.projectFiles];
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
-    this.projectFiles.push(...loadRules(recorded?.cwd ?? options.cwd).projectFiles);
-    this.rules = ruleBook(recorded?.cwd ?? options.cwd);
+    // A worker uses its chief's rules, wherever it works (ticket 03).
+    const rulesFolder = options.rulesFolder ?? recorded?.cwd ?? options.cwd;
+    this.projectFiles.push(...loadRules(rulesFolder).projectFiles);
+    this.rules = ruleBook(rulesFolder);
     this.connection = connection;
     this.model = connection.model;
     this.contextLimit = connection.contextLimit;
@@ -441,6 +463,9 @@ export class Session {
             permissionLevel: this.permissionLevel,
             model: { provider: this.connection.provider, model: this.model.id },
             newSession: (workerOptions) => new Session(workerOptions),
+            emit: (event) => this.emit(event),
+            ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
+            workers: this.workers,
           })),
         ]
       : [];
@@ -604,7 +629,8 @@ export class Session {
     // A new session runs its required checks on the starting state before its first turn (ticket 02);
     // a continued one has its own starting state in its record already.
     const checks = this.settings.settings.checks;
-    this.baselineDue = !earlier && checks.baseline && checks.list.some((check) => check.required);
+    // Not a read-only job's worker (ADR-0023): it changes nothing, so it runs no checks and is never asked.
+    this.baselineDue = !earlier && this.access !== "read" && checks.baseline && checks.list.some((check) => check.required);
     // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
     this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
@@ -740,13 +766,9 @@ export class Session {
     const decision =
       readJob && (asked === "write" || asked === "edit")
         ? undefined
-        : await decide(
-            readJob
-              ? { level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }
-              : { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools },
-            asked,
-            askedArgs,
-          );
+        : readJob
+          ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
+          : await this.decideGated({ level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs);
     if (readJob && (!decision || decision.by === "end_of_input")) {
       this.phase = { during: "tool", toolCallId };
       const refused: AccessBlock = { decision: "denied", by: "access", how: "access", reason: READ_JOB_REFUSAL };
@@ -761,6 +783,30 @@ export class Session {
     this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
     if (decision.by === "interrupt") return { block: true, reason: INTERRUPTED_REASON };
     return decision.decision === "denied" ? { block: true, reason: deniedReason(asked) } : undefined;
+  }
+
+  /**
+   * `decide`, with a worker's prompt gate (ticket 03) around a decision that asks: one the level, a rule or a
+   * read-only tool settles is made at once, so a worker never waits on another's prompt for a call nobody asks about.
+   */
+  private async decideGated(check: Parameters<typeof decide>[0], toolName: string, args: unknown) {
+    const gate = this.options.promptGate;
+    if (!gate) return decide(check, toolName, args);
+    return decideWithoutAsking(check, toolName, args) ?? (await gate(() => decide(check, toolName, args)));
+  }
+
+  /**
+   * Stop the running turn at its next boundary (milestone ten, ticket 04): once the reply being made and its tool
+   * calls have their results, no further request is sent, as after Ctrl+C, but nothing is cut off. A worker's
+   * limits use it; `reason` is kept for `stoppedAt`. Nothing when no turn runs.
+   */
+  stopAfterStep(reason: string): void {
+    if (this.current && this.stopAsked === undefined) this.stopAsked = reason;
+  }
+
+  /** Why the last turn was stopped at a boundary (`stopAfterStep`), if it was. */
+  get stoppedAt(): string | undefined {
+    return this.stopAsked;
   }
 
   /**
@@ -862,6 +908,7 @@ export class Session {
     if (report) this.emit({ type: "checks_reported", verdict: report.reported, text: report.text });
     const controller = new AbortController();
     this.current = controller;
+    this.stopAsked = undefined;
     this.phase = { during: "reply" };
     // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
     if (!marker) this.queue.openForTurn();
@@ -1001,7 +1048,8 @@ export class Session {
         return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
-      shouldStopAfterTurn: () => controller.signal.aborted,
+      // And a worker's limit, at the boundary it was reached by (ticket 04).
+      shouldStopAfterTurn: () => controller.signal.aborted || this.stopAsked !== undefined,
       // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
       // tool calls, none skipped; follow-ups once the loop would stop, with any steer that came too late.
       getSteeringMessages: async () => (controller.signal.aborted ? [] : this.deliver(this.queue.take(["steer"]))),
@@ -1356,7 +1404,7 @@ export class Session {
       permission = { decision: "denied", by: "interrupt", how: "asked" };
     } else {
       const proposal = proposePrefix(check.command);
-      const decision = await decide(
+      const decision = await this.decideGated(
         {
           level: this.permissionLevel,
           ask: (description) =>
@@ -1513,7 +1561,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
 function recordedBrief(events: readonly SessionEvent[]): { access: Access } | undefined {
   const from = events.find((event) => event.type === "started_from");
   if (from?.kind !== "brief") return undefined;
-  return { access: "read" };
+  return { access: from.access === "write" ? "write" : "read" };
 }
 
 /** The last request a record holds, rebuilt and verified from it; undefined when there is none or it does not verify. */

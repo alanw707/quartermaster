@@ -36,8 +36,13 @@ import { sandbox } from "./harness.ts";
  * last (ADR-0023): 759 characters (a 337-character description, its jobs'
  * schema and three short parameter descriptions), about 190 tokens a request.
  * With `job` and `delegate` both, the set measures 5,228: 5,300.
+ *
+ * Raised again in milestone ten (tickets 03 and 04) for writing jobs and their limits: `access` "write",
+ * `files`, `timeLimitMinutes` and `tokenLimit`, and two sentences of description saying a write job works
+ * in its own worktree and reports its diff and checks: 453 characters, about 113 tokens a request. The set
+ * measures 5,681: 5,750.
  */
-const BUDGET = 5_300;
+const BUDGET = 5_750;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;
