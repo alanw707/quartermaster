@@ -1,6 +1,6 @@
 # Roadmap: Quartermaster as a daily driver
 
-Decided 2026-12-09, in a grilling session after milestone three.
+Decided 2026-12-09 after milestone three. This is the single plan for Quartermaster. See the [Windows evaluation](evaluation.md) for the 2026-12-12 measurements and remaining limitations. The release candidate still needs the developer's real-use checks.
 
 ## The goal
 
@@ -187,7 +187,7 @@ Measure long and short sessions separately. Investigate large user-message parts
 
 The eight Lean context tickets are integrated. Follow the existing spec for the order of the preview and masking rules.
 
-**In progress.** Follow [the spec](lean-context/spec.md) and [existing tickets](lean-context/issues/) rather than opening a second implementation track. See also [the harness comparison](calm-exchange/research-harnesses.md). Keep execution, output storage, preview selection and historical masking independently testable. Neither preview nor masking runs the tool again.
+The [existing tickets](lean-context/issues/) cover storage, preview selection and historical masking. See also the [harness comparison](calm-exchange/research-harnesses.md). Neither preview nor masking runs a tool again.
 
 1. **Output Store and preview interface.** Preserve original text and status, associate the result with its call and content hash, and let new preview rules work without changing the shell runner or provider adapters.
 2. **Replay before optimization.** Save baseline fixtures. Compare rule-on/off token estimates separately from byte-for-byte verification of the actual request. Older records may lack full results; mark those comparisons unavailable.
@@ -204,7 +204,7 @@ The eight Lean context tickets are integrated. Follow the existing spec for the 
 
 [Spec and tickets](checkpoints/spec.md)
 
-Status: built on `milestone-eight`, tickets 01–09. Every change by write, edit or shell is checkpointed, and a turn or a file can be restored from the Changes tab or `qm restore`, with a three-way merge that stops at conflicts. A stale-file guard, HEAD-moved notices, a worktree per writing session, branch facts and a pencil in the sidebar, crash reconciliation and blob collection are in. The done-when test (`test/checkpoints-isolation.test.ts`) passes. Left: ticket 10, the manual check against real providers. Not done in the app: taking only the hunks that apply in a conflict, and opening a conflicting file in an editor (grilling decision 7). A shell call cut off by a crash is not reconciled. Seen while testing, not looked into: reloading the page with three sessions running stuck on "Loading sessions…".
+**Implemented through ticket 09.** Restore previews, stale-file guards, HEAD notices, conflict checks, worktrees, crash reconciliation and collection are in place. Codex changed files by edit and shell while HEAD moved. That trial exposed an LF restoration bug on Windows. After the fix, desktop replay preserved both files byte for byte and retained the developer commit. F5 and Ctrl+R keep three open sessions and drafts. Ticket 10 still needs the other providers. Partial conflict application, opening conflicts in an editor and recovering a shell interrupted by a crash remain open.
 
 Before two agents can write at once, I need to know whose changes I am looking at and be able to undo one agent's work without losing anyone else's.
 
@@ -218,7 +218,7 @@ Before two agents can write at once, I need to know whose changes I am looking a
 
 [Spec and tickets](verification/spec.md)
 
-Status: built on `milestone-nine`, tickets 01–08. Checks named in config run under the shell's permission check, after every turn that changes files and on /verify or the Verify button, recorded as `check_run` tied to a file state. A pure verdict (pass, fail-new, fail-known, fail-preexisting, timeout, skipped, missing, stale) decides "verified"; bun, TAP and JUnit output name failing tests; the model is told at its next turn. The footer line, the Checks tab, the Not verified mark, `qm verify`, `qm eval run` and `qm eval compare` (also under Suggestions) are in. The done-when test (`test/verification.test.ts`) passes. Left: ticket 09, the manual check (this repository's own checks, three tasks on two real models). Not built: asking once when the baseline is over two minutes.
+**Implemented and exercised.** The project now runs typechecking and a focused tool budget check. A recorded baseline of at least two minutes prompts once before repeating it. Checks run with normal permissions and distinguish new, existing and stale failures. The two-model comparison covered four cross-file tasks with tools enabled and disabled. All 16 verified. See the [evaluation](evaluation.md) for the four run IDs.
 
 A model saying it is done and the harness verifying its work are two different things.
 
@@ -242,7 +242,7 @@ A model saying it is done and the harness verifying its work are two different t
 
 [Spec and tickets](token-efficiency/spec.md)
 
-The earlier 7B benchmark is part of this milestone. The [96-trial report](token-efficiency/report.md) compares eight configurations on GPT-5.6 Luna. Only shorter descriptions met the decision rule. Keep the historical baseline available.
+The [96-trial report](token-efficiency/report.md) covers eight configurations on GPT-5.6 Luna at a pinned revision. Short tool descriptions were the only candidate to meet the rule. The default is unchanged. Full, balanced and maximum profiles are available and the Inspector flags repeated reads. Automatic reuse, batching and external ranking are experiments without a demonstrated whole-task benefit.
 
 **Question:** can a developer pin one model and still spend materially less per verified task? Start with the Output Store, replay and Inspector from seven. Use nine's live suite to decide what ships. No new provider is required.
 
@@ -280,7 +280,7 @@ For Jev, evaluate structured relevance decisions, not prose generation. Shortlis
 
 [Spec and tickets](chief-workers/spec.md)
 
-Status: built on `milestone-ten`, tickets 01–08. `delegate` (resident, last in the tool set) runs 1–4 workers at once on chosen models, read-only in the chief's folder or writing in their own worktrees; their permission prompts reach the chief one at a time, labelled; each reports its reply, diff and verdict, within time, token and context limits, and can be cancelled. Workers nest under their chief in the sidebar; `qm cost --tree` and the Usage tab total a tree by unit; the Workers tab (the Combined view) accepts a worker's changes by three-way patch, conflicts left alone, then runs the chief's checks, or discards its worktree. The done-when test (`test/workers.test.ts`) passes. Left: ticket 09, the manual check with real models. Gaps: a chief continued or started from a Handoff shows its workers only on the next list snapshot; after accepting into an ended chief its checks are not run.
+**Implemented through ticket 08.** Two real Luna workers completed isolated edits on a translation fixture. Both changes together passed verification. A false conflict across Windows line endings was fixed with a regression test. Actual overlaps still stop. The sidebar subscribes during continuation and Handoff. A running chief checks accepted work automatically. For an ended chief use **Continue and verify**. The real trial used a fixture, so ticket 09's work on this repository and a matched single-agent comparison remain open.
 
 - The Chief delegates separable work only when likely to save time or cost. Reuse Handoff briefs: objective, constraints, relevant symbols and artifact references, acceptance checks, owned files, allowed tools and hard limits. Do not clone the entire parent history.
 - Each Worker has its own record, Inspector, cancellation and cost. Use isolated worktrees for writes. Share only authorised evidence with a known version. Manual workers inherit the pinned model unless explicitly configured otherwise. A different model is never assumed available.
@@ -292,7 +292,7 @@ Status: built on `milestone-ten`, tickets 01–08. `delegate` (resident, last in
 
 [Spec and tickets](code-intelligence/spec.md)
 
-The TypeScript tools and their comparison suite are integrated.
+**Implemented and compared.** All four tasks passed for both models with and without code tools. Requests fell from 114 to 102 across the two models, but total elapsed time increased. Tool availability alone does not prove which operations saved calls. Keep text search available.
 
 Start with TypeScript. Maintain a local incremental map of symbols, imports, references, callers and related tests. Rank the smallest useful subgraph for the task rather than injecting a whole repository map. Use language services for diagnostics, targeted reads, safe renames and mechanical transformations. Version symbol handles, reject stale edits, preview diffs and fall back to text search when unsupported.
 
@@ -302,7 +302,7 @@ Start with TypeScript. Maintain a local incremental map of symbols, imports, ref
 
 [Spec and tickets](routing-budgets/spec.md)
 
-Roles, pins, opt-in fallback rules and budgets are integrated.
+**Implemented.** Manual model selection, roles, pinning, opt-in fallbacks, worker allowlists, per-delegation limits and session, tree, day and month budgets. Request slots are reserved within a tree. Token and price limits act at request boundaries. Automatic economic routing and hard pre-authorisation of monetary exposure remain open.
 
 - **Manual:** pin the selected provider/model, including across continuation and Handoffs unless explicitly changed. Apply all local efficiency features. A rate limit offers wait, retry, stop or an explicit switch, never an automatic paid substitution.
 - **Auto:** opt in to an allowlist and Economy, Balanced or Maximum Quality objective. Choose the least costly capable option using task evidence, actual plan pricing, context capacity, cache continuity and observed reliability. Prefer staying on the current model when switching costs outweigh benefits. Require explicit fallback permission. Consider making Auto the default only after measured success and user consent.
@@ -315,7 +315,7 @@ Roles, pins, opt-in fallback rules and budgets are integrated.
 
 [Spec and tickets](memory-workflows/spec.md)
 
-Provenance, retirement, stale and conflicting memory flags, stages and approval gates are integrated.
+**Implemented.** Provenance, retirement, flags for stale and conflicting memories, stages, approval gates and transfer across Handoffs. The local benchmark verifies a project recipe, changes its build script and detects invalidation. The effect on live rediscovery calls is unmeasured.
 
 Extend file-backed Memory (ADR-0015) with provenance, approval, last verification and invalidation. Separate task state from durable project decisions. Verified Recipes capture successful procedures, prerequisites, checks and relevant file versions. Revalidate when the environment changes. A workflow links stages and approval gates; neither a recipe nor a Skill grants permission to run commands.
 
@@ -325,13 +325,15 @@ Extend file-backed Memory (ADR-0015) with provenance, approval, last verificatio
 
 [Spec and tickets](browser-verification/spec.md)
 
-Edge isolation and the browser tool are integrated. Evidence and visual checks are in progress.
+**Implemented through ticket 04.** Local Edge fixtures catch a broken button and a shifted layout and pass after repair. The Checks tab shows attached screenshots and console evidence. Tests cover blocked navigation, redirects, sensitive fields and keyboard retrieval. See the [local measurements](evaluation.md) for text and screenshot sizes.
 
 Use an isolated browser against approved local apps. Attach screenshots, interaction evidence and console errors to acceptance criteria. Prefer the changed region or relevant diagnostic over repeatedly sending entire screens. Keep sensitive data out of shared reports and require approval before external image processing.
 
 **Done when:** a repeatable UI scenario catches a broken interaction and layout regression, records evidence and passes after the fixes. Compare image, text and retrieval costs.
 
 ## Milestone sixteen: A fluid desktop experience
+
+**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. The final isolated runs met typing and opening targets. One of three scroll runs exceeded 50 ms. Packaging coincided with additional delays, and cold graphics stalls remain visible in a heavy fixture. Assistive technology, physical touch and the developer's real-use walkthrough remain open.
 
 Critique the entire app, not just the Exchange. Keep what works. Use Claude Desktop and Codex as references for perceived responsiveness, visual rhythm and streaming, not as evidence of how they render. Carry forward six's reading position and long-session budget, nine's performance baselines and fifteen's visual checks. Record the reported uneven streaming as a symptom; establish its cause before choosing a fix.
 

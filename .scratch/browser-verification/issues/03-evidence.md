@@ -6,4 +6,4 @@
 
 **Covers stories:** 3
 
-**Status:** not started
+**Status** — Implemented. `ui/components/evidence.tsx` and the Checks tab show console and screenshot evidence. `test/ui-checks.test.ts` checks keyboard access and lazy retrieval.

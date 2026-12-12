@@ -6,4 +6,4 @@
 
 **Covers stories:** all
 
-**Status:** not started
+**Status** — Partial. Two real Luna workers completed a translation fixture. The combined check passed. A live change to Quartermaster itself remains open.

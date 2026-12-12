@@ -6,4 +6,4 @@
 
 **Covers stories:** 1, 2
 
-**Status:** not started
+**Status** — Implemented. See `src/browser/tool.ts`, `test/session-browser.test.ts` and `test/verify-cli.test.ts` for origin and evidence checks.

@@ -1,6 +1,6 @@
 # Spec: Chief and workers (milestone ten)
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–08 done (08, the done-when test, is `test/workers.test.ts`), 09 (the manual check) not started. Builds on milestones eight (worktrees, checkpoints, restore) and nine (checks, verdict).
+Tickets 01–08 implemented, including the combined test in `test/workers.test.ts`. Ticket 09 used real workers on a translation fixture. A live change to the harness itself remains open. See the [roadmap](../roadmap.md) for current acceptance criteria.
 
 Labels: ready-for-agent
 

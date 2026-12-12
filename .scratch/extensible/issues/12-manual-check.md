@@ -16,7 +16,7 @@
 
 **Blocked by:** all
 
-**Status:** not started
+**Status** — Partial. Release binaries exercised through WebView2 and Luna records rebuilt. The full multi-provider and extension walkthrough on an installed copy remains open.
 
 **Covers stories:** 52, and the milestone as a whole
 

@@ -1,6 +1,6 @@
 # Spec: Verification and evaluations (milestone nine)
 
-Status: spec written 2026-12-12 from `grilling.md` (every question answered with its default, at the developer's request); tickets 01–04 done, 05–09 not started. Builds on milestone eight (starting state, `file_changed`, worktrees).
+Tickets 01–09 implemented and exercised. Project checks, a verified Codex session and four tasks on two real models are covered in the [evaluation](../evaluation.md). See the [roadmap](../roadmap.md) for current acceptance criteria.
 
 Labels: ready-for-agent
 

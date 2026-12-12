@@ -1,6 +1,6 @@
 # Spec: milestone fourteen, Browser integration and visual verification
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–04 not started.
+Tickets 01–04 implemented and tested on Windows on 2026-12-12. See milestone fifteen in the [roadmap](../roadmap.md).
 
 Labels: ready-for-agent
 

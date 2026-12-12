@@ -6,4 +6,4 @@
 
 **Covers stories:** all
 
-**Status:** not started
+**Status** — Done. Fast project checks are configured. A real session passed verification and two Luna models each ran four tasks in two configurations. See [results](../../evaluation.md).

@@ -1,6 +1,6 @@
 # Spec: Checkpoints and workspace isolation (milestone eight)
 
-Status: spec written 2026-12-12 from `grilling.md` (every question answered with its default, at the developer's request); tickets 01–10 not started.
+Tickets 01–09 implemented. Ticket 10 has Codex and local desktop evidence. Additional real providers remain open. See the [roadmap](../roadmap.md) for current acceptance criteria.
 
 Labels: ready-for-agent
 

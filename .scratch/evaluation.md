@@ -1,0 +1,66 @@
+# Quartermaster Windows evaluation
+
+12 December 2026 · Windows 11 Pro · Core i7-8700K · Bun 1.4.5 · x64
+
+**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The existing installation was left alone.
+
+## What ran
+
+- The [original 96 trials](token-efficiency/report.md) used GPT-5.6 Luna at revision `25ee34e`. Of these, 90 verified. Both the baseline and the short tool descriptions passed 12 of 12. Short descriptions reduced estimated cost per verified task by 3.1% but increased requests from 166 to 185. The audit checked 1,485 requests and 2,127 stored results. Keep the default until the result generalises.
+- The next 20 live sessions used Codex. Rebuilding all 240 requests from those records passed the hash and message checks. Sixteen cross-file tasks accounted for 216 requests, one chief and two workers for 17, and a restore scenario for seven. Prices below are estimates of API-equivalent usage. The subscription's actual billed amount and remaining allowance were not measured.
+- The two-model comparison used `10fca35`. Each row contains one run each of rename, signature change, unused exports and type repair. Verification required typechecking, the fixture tests and the task-specific assertion. Timings include contention with other local work.
+
+| Model | Code tools | Verified | Requests | Total seconds | Estimated USD | Run ID |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| GPT-6 Luna | on | 4/4 | 49 | 252.860 | 0.00842946 | `20261212-180023-4464ee` |
+| GPT-6 Luna | off | 4/4 | 55 | 192.494 | 0.00773992 | `20261212-180436-160f0c` |
+| GPT-5.6 Luna | on | 4/4 | 53 | 229.994 | 0.02418228 | `20261212-180750-aebdf2` |
+| GPT-5.6 Luna | off | 4/4 | 59 | 222.632 | 0.02545196 | `20261212-181141-12ca43` |
+
+Only GPT-6 Luna used the rename operation, once. Availability coincided with 12 fewer requests and higher elapsed time. One run per task cannot establish causation, model superiority or a reliable cost saving. Compare the IDs with `qm eval compare` on the machine that holds the records.
+
+**Worker trial.** Chief `20261212-180719-0e5ba5` delegated one translation file each to two Luna workers in separate Git worktrees. Each isolated check correctly failed because the other language was missing. A checkout line ending difference initially blocked acceptance. After the fix both changes were accepted and the combined translations check exited 0. A separate local three-worker test includes cancellation, overlap and discard. No direct live single-agent speed comparison was made.
+
+**Restore trial.** Session `20261212-181657-5c75b0` encountered a new developer commit and changed one file by edit and one via shell. Checks passed. The shell file came back with different line endings during Restore. After the fix, an isolated desktop replay with the local provider restored exact bytes and retained the developer commit. The live subscription run was not repeated. Mixed line endings, custom Git filters and interrupted shells warrant caution.
+
+## Build and regression evidence
+
+The development runs exposed stale executable and newly added test mismatches, rounding of scroll targets, tool-description length drift and changed Bun failure output. For the clean comparison, tests used the compiled CLI at `6ac09cf` and isolated test homes. Across 183 distinct files, 1,554 tests passed in groups, counting the five repeated tool budget checks once. This includes fixture tests and the subsequent keyboard screenshot check. No live provider was needed for these suites.
+
+The final build `fd4376c` changes compact Usage layout and Escape handling. It also includes project check configuration, documentation and a standalone local benchmark. The core and Rust code are unchanged from `6ac09cf`. The final candidate's nine-file desktop and version run passed 59 of 61 checks. During packaging, opening a 2,000-entry session took 1,415 ms and the slowest frame took 83 ms. Both exceeded their budgets. Three isolated reruns against the extracted ZIP opened in 837, 706 and 802 ms. Worst scroll frames were 56, 7 and 7 ms, with a 13 ms worst keypress each time. Eleven of twelve isolated checks passed. The intermittent scroll miss remains open. Thresholds were unchanged.
+
+The extracted ZIP matched the packaged executables by SHA-256. In the real WebView2 window a local provider exercised edit, shell, Restore and history after exit. F5, Ctrl+R and native reload retained a draft. The unauthenticated sessions endpoint returned 401. The desktop process exited on both launches. The unsigned NSIS installer was built and hashed but was not run over the developer's installation.
+
+## Local performance
+
+Use `bun scripts/bench-inspector.ts` for Inspector attribution and `bun scripts/bench-local.ts` for storage, project memory, TypeScript and local Edge. Both create synthetic inputs. The latter uses an isolated temporary folder and loopback server. Its CPU and peak RSS counters cover Bun only. Child processes are included in elapsed time. The measurements here were taken while other tests were running.
+
+| Workload | Observed result | Interpretation |
+| --- | --- | --- |
+| Inspector, 2,000 pairs | 49.43 → 3.38 ms median | A sorted lookup replaces repeated scans of subsequent requests. |
+| Inspector, 10,000 pairs | 1,087.1 → 13.8 ms median | Seven measured passes after warm-up. Ranges 1,008–1,305 and 11–23 ms. This measures one computation only. |
+| Shell log, 25,000 lines | 1,200,013 bytes stored, 5,087 shown | Seven samples. Median store 13.89 ms, preview 1.24 ms and retrieve 4.92 ms. The final error remained visible and retrieval exactly matched the input. |
+| 101 project memories | 4.73 ms initial refresh, 0.30 ms median lookup | Changing the build script invalidated the verified recipe. A flag calls for review and does not revoke command permissions. |
+| 101 TypeScript files | 452 ms first reference search, 74 ms warm median, 12.7 ms literal scan median | One edit reduced references from 201 to 199. Use a literal scan for an unambiguous string and semantic tools when symbol identity matters. |
+| Local 1024 × 768 page | 975 ms first Edge startup, 56-byte snapshot, 6,899-byte PNG | Seven samples. Median text snapshot 6.27 ms and PNG capture 35.05 ms. Base64 expanded the image to 9,200 bytes. This measures local data only. |
+| 2,000-entry exchange | 647 ms to open, 14 ms slowest scroll frame, 14 ms worst key to paint | The standard fixture streams 100 deltas per second. The existing budgets are one second to open and 50 ms per frame or key. |
+
+**Heavy streaming.** Three cold Edge runs per version used 300 code lines, fragmented Markdown, a table and 54 typed characters. During the final 30 keystrokes, worst delays fell from 24–28 ms to 7–9 ms. Across the entire run, cold worst keys rose from 108–166 ms to 135–192 ms. First visible content took 33–35 ms before and 36–52 ms after. A trace showed long GPU tasks and the candidate had no recorded long main-thread task in these runs. With acceleration disabled the candidate's worst key was 16–18 ms. That diagnostic does not establish every user's cause. Hardware acceleration remains unchanged. Keep the cold case open and measure it in real work.
+
+## Desktop review by surface
+
+| Surface and controls | Decision and evidence |
+| --- | --- |
+| Sessions, sidebar, new session, folder picker and tabs | Simplify the empty state and compact navigation. Three open tabs retain drafts and one stream each after F5 and Ctrl+R. Navigation closes on Escape and returns focus. |
+| Providers, login links, model menu and settings | Keep explicit sign-in, per-setting sources, preview and pinning. Local fixtures cover login, failure, settings persistence and model controls. The complete provider onboarding walkthrough remains open. |
+| Live exchange, past session, turns, Markdown, tool cards and tasks | Group streamed updates per frame and highlight settled code. Recheck final content, table boundaries, reading position and keyboard latency. Keep the heavy cold-start exception visible. |
+| Composer, context meter, Stop, steering and queue | Guard against double submission while stopping and retain the draft. Use labeled controls and keep steering distinct from a queued follow-up. |
+| Dialogs, permissions, budget decisions, workflow gates and worktree offers | Keep scope, cost and destructive actions explicit. Local tests cover denial, limits, approval on Handoff and conflict paths. Check keyboard focus around new prompts during real use. |
+| Details drawer, Usage, tree totals, Inspector and repricing | Wrap analysis tabs and use arrow keys, Home and End. Group per-turn counters in compact panels. Keep missing prices visible, flag repeated reads and distinguish actual usage from attribution estimates. |
+| Changes, diffs, workers, checks and browser evidence | Keep preview before Restore. Show conflicts and stale results. Verify the merged state through the chief. Load local screenshots on expansion and preserve console evidence. |
+| Handoff, continuation, project memory, proposals and suggestions | Keep source sessions, pending approvals and stale markers visible. Keep human control over accepting or retiring knowledge. |
+| Evaluation runs, shared notices, update banner and recovery | Keep links to records, explicit pending or unknown states and user-initiated updates. Do not count a skipped or stale check as passing. |
+
+A local Edge pass used 410, 720, 960, 1,133 and 1,360 CSS pixels with 150% scaling, reduced motion, light, dark and forced colors. It checked the exchange's page width and controls. A narrow drawer screenshot exposed colliding headers even when the overall page fit. The regression test checks actual cell widths and the message. The visual lint pass reported three existing side borders on quoted text, merge conflicts and stale-memory explanations. They remain as semantic cues alongside text.
+
+**Limits.** These are grouped dispositions and automated cases. Physical touch, a screen reader, user recognition of controls, the developer's uninterrupted walkthrough and sustained use still require observation. Resource limits across concurrent processes, full hard spending reservations, opt-in automatic economic routing, partial conflict application and crash recovery for shell writes are not certified. See the [single roadmap](roadmap.md) for the acceptance criteria.

@@ -1,6 +1,6 @@
 # Spec: milestone eleven, Semantic code intelligence
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–05 done; the real with-and-without comparison is part of the manual check. Ticket 01 found TypeScript 7 has no tsserver: the language service is spoken to over the Language Server Protocol (ADR-0025).
+Tickets 01–05 implemented. The [comparison](../evaluation.md) ran on GPT-6 Luna and GPT-5.6 Luna with and without code tools. TypeScript 7 uses the Language Server Protocol (ADR-0025). See the [roadmap](../roadmap.md) for current acceptance criteria.
 
 Labels: ready-for-agent
 

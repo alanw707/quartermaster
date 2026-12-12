@@ -6,4 +6,4 @@
 
 **Covers stories:** 4
 
-**Status:** not started
+**Status** — Implemented. `test/visual-check.test.ts` exercises a broken interaction, shifted layout and successful repair.

@@ -1,6 +1,6 @@
 # Milestone five: Extensible
 
-Status: spec approved (2026-12-09); tickets 01–12 not started
+Tickets 01–11 shipped. Ticket 12 has partial desktop and record evidence. The full live extension and multi-provider walkthrough remains open. See the [roadmap](../roadmap.md) for current acceptance criteria.
 
 Labels: ready-for-agent
 

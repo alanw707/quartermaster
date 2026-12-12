@@ -11,4 +11,4 @@
 
 **Covers stories:** all
 
-**Status:** not started
+**Status** — Partial. Real Codex edit, shell, moved HEAD and Restore exercised. After the LF fix the built Windows app restored exact bytes with a local provider. Other real providers remain open.
