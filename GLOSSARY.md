@@ -190,3 +190,7 @@ _Avoid_: tsserver, language service, LSP (the protocol, not the process)
 **Summariser**:
 A context rule that shows the model the evidence in one kind of command output instead of the whole of it: a test run's counts and failures, a type check's errors by file, `git status`'s paths by state, an install's result and warnings, or any output with its repeated lines collapsed. The whole output stays in the session's stored outputs, and the summary says where. It answers only for output it recognises, and passes anything else on unchanged. Each is switched on by name, for new sessions or in a replay.
 _Avoid_: Filter, compressor, log parser
+
+**History Summary**:
+An experiment, off by default (ADR-0028): one user message, written by Quartermaster from the record and not by a model, sent in place of a session's oldest messages once a request passes a share of the context limit. It names the user's messages, the replies trimmed, and each tool call with where its full output is stored. Recorded (`history_summarised`) before the request that first sends it; the newest one recorded covers the conversation from its first message. Not a **Summariser**, which shortens one tool output, and not compaction: the record keeps every message.
+_Avoid_: Compaction, compressed history

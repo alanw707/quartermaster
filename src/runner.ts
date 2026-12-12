@@ -7,6 +7,7 @@ import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./con
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import { withSummarisers } from "./context/summarisers.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
+import { applySummary, chooseSummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import type { Connection, ContextLimit } from "./gateway.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
@@ -221,6 +222,10 @@ export class Session {
   private readonly masking: Masking | null;
   /** The masks in force: tool call id to the line sent in its result's place. Each is in a recorded `context_masked`. */
   private readonly masks = new Map<string, string>();
+  /** History summaries (milestone 7B, ADR-0028), fixed for the session; null when off. */
+  private readonly summarising: Summarising | null;
+  /** The summary in force: the first messages sent as one, by a recorded `history_summarised`; null when none. */
+  private summary: Summary | null = null;
   /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
   private readonly jobs = new Jobs();
   /** The code tools (milestone eleven; ADR-0025), when the session has them: their language server, stopped with the session. */
@@ -339,14 +344,15 @@ export class Session {
   /**
    * The messages a request is sent with (ADR-0020): the conversation, with each masked tool result as its
    * one-line reference. When the request would pass the masking threshold, the next batch is chosen and
-   * recorded here, before the request goes. Nothing else may change what is sent (ADR-0013).
+   * recorded here, before the request goes. With history summaries on (ADR-0028, an experiment), the older
+   * messages then go as one summary, decided and recorded the same way. Nothing else may change what is sent (ADR-0013).
    */
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
     // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
     const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
+    if ((this.masking || this.summarising) && limit) this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
     if (this.masking && limit) {
-      this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
-      const tokens = estimateRequest(applyMasks(messages, this.masks), this.fixedChars);
+      const tokens = estimateRequest(applySummary(applyMasks(messages, this.masks), this.summary), this.fixedChars!);
       const items = maskItems(messages);
       const batch = chooseBatch(items, new Set(this.masks.keys()), { tokens, limit, masking: this.masking });
       if (batch) {
@@ -354,7 +360,18 @@ export class Session {
         for (const item of items) if (batch.toolCallIds.includes(item.id)) this.masks.set(item.id, item.mask!);
       }
     }
-    return applyMasks(messages, this.masks);
+    const masked = applyMasks(messages, this.masks);
+    // History summaries (ADR-0028): the older messages as one, by a decision recorded here, before the request.
+    if (this.summarising && limit) {
+      const tokens = estimateRequest(applySummary(masked, this.summary), this.fixedChars!);
+      const batch = chooseSummary(masked, this.summary, { tokens, limit, summarising: this.summarising });
+      if (batch) {
+        const range = summaryRange(readRecord(this.record.path, () => {}), batch.messages);
+        this.record.append("history_summarised", { range, text: batch.text, rule: "summarise", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
+        this.summary = { messages: batch.messages, text: batch.text };
+      }
+    }
+    return applySummary(masked, this.summary);
   }
   /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
   private fixedChars: number | undefined;
@@ -456,6 +473,7 @@ export class Session {
     // A new session adds the summarisers the settings name (milestone 7B); a continued one keeps the rules it recorded.
     this.previewRules = recorded?.previewRules ?? withSummarisers(DEFAULT_PREVIEW_RULES, settings.summarisers);
     this.masking = recorded ? recorded.masking : resolveMasking(settings.masking, settings.handoff.contextShare);
+    this.summarising = recorded ? recorded.summarising : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
@@ -640,6 +658,7 @@ export class Session {
       this.record = new SessionRecord(recorded.sessionId, (earlier.at(-1)?.seq ?? -1) + 1);
       this.messages.push(...recorded.messages);
       for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
+      this.summary = summaryInForce(earlier);
       this.meter.carryOn(recorded.turns);
       this.turns = recorded.turns.length;
       this.autoContinueCount = recorded.autoContinueCount;
@@ -671,6 +690,7 @@ export class Session {
         toolOutputCap: this.toolOutputCap,
         previewRules: this.previewRules,
         ...(this.masking ? { masking: this.masking } : {}),
+        ...(this.summarising ? { summarise: this.summarising } : {}),
         permissionLevel: this.permissionLevel,
         shell: this.shell.recorded,
         projectFiles: this.projectFiles,
@@ -1115,7 +1135,7 @@ export class Session {
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
       ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
       convertToLlm: (messages) => messages as Message[],
-      // Old tool outputs go as references, by decisions recorded before the request (ADR-0020).
+      // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
       transformContext: async (sent) => this.maskOld(sent),
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
@@ -1574,6 +1594,8 @@ export class Session {
 type Recorded = {
   /** The masking it was started with; null for off, and for a record from before masking. */
   masking: Masking | null;
+  /** The history summarising it was started with (ADR-0028); null for off, and for a record from before it. */
+  summarising: Summarising | null;
   sessionId: string;
   cwd: string;
   systemPrompt: string;
@@ -1619,6 +1641,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   return {
     lookup,
     masking: recordedMasking(start),
+    summarising: recordedSummarising(start),
     sessionId: start.sessionId,
     cwd: start.cwd,
     systemPrompt: start.systemPrompt,

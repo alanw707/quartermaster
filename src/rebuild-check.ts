@@ -2,6 +2,7 @@ import type { SessionEvent } from "./record.ts";
 import { rebuildRequest, requestEvents } from "./requests.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { masksInForce } from "./context/masking.ts";
+import { isMessageEvent, summaryInForce } from "./context/summary.ts";
 
 /**
  * The per-message rebuild check (milestone five, ticket 03; ADR-0013).
@@ -106,6 +107,9 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
   const pieces: RecordPiece[] = [];
   // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
   const masks = masksInForce(events, before);
+  // A summarised range was sent as one user message carrying its recorded summary (ADR-0028), in place of its messages.
+  const summary = summaryInForce(events, before);
+  let messageCount = 0;
   // Pi's second pass: a tool call with no result by the next reply or user message is answered for it.
   let pending: { id: string; seq: number }[] = [];
   const answered = new Set<string>();
@@ -121,6 +125,14 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
     const message = event.message as Json;
     if (!isObject(message)) continue;
     const at = { seq: event.seq, type: event.type };
+    if (summary && isMessageEvent(event)) {
+      const n = messageCount++;
+      if (n < summary.messages) {
+        // The first message of the range stands for the summary; the rest are covered by it, calls with their results.
+        if (n === 0) pieces.push({ kind: "user", text: summary.text, seq: summarySeq(events, before), type: "history_summarised" });
+        continue;
+      }
+    }
     if (event.type === "user_message") {
       settle();
       const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
@@ -158,6 +170,11 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
   }
   settle();
   return pieces;
+}
+
+/** The seq of the `history_summarised` in force before `before`: the event a summary message is explained by. */
+function summarySeq(events: readonly SessionEvent[], before: number): number {
+  return events.findLast((event) => event.type === "history_summarised" && event.seq < before)!.seq;
 }
 
 /** A request body's messages (`messages`, or responses' `input`), each with its position. */

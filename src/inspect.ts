@@ -1,5 +1,6 @@
 import { countTokensLocally, messageCharacters, type Tokens } from "./cost.ts";
 import { masksInForce } from "./context/masking.ts";
+import { isMessageEvent } from "./context/summary.ts";
 import type { SessionEvent } from "./record.ts";
 import { opOf } from "./tools/file-op.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
@@ -243,11 +244,23 @@ function subjectOf(args: unknown): string {
  * by tool. A request carries a result when it was recorded after it; from the
  * first request after a masking batch that names it (the requests
  * `masksInForce(events, request.seq)` gives its mask for), it carries the mask
- * line instead. Pure: a function of the record alone.
+ * line instead. From the first request after a history summary that covers it
+ * (ADR-0028), no request carries it. Pure: a function of the record alone.
  */
 export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
   const requests = requestEvents(events).map((e) => e.seq);
-  const requestsAfter = (seq: number) => requests.filter((s) => s > seq).length;
+  // The requests after `seq` and before `until`: those that carried a result recorded at `seq`.
+  const requestsAfter = (seq: number, until = Infinity) => requests.filter((s) => s > seq && s < until).length;
+  // Each result's message, by its event's seq, to the first history summary that covers it.
+  const summarisedAt = new Map<number, number>();
+  const messageSeqs: number[] = [];
+  for (const event of events) {
+    if (isMessageEvent(event)) messageSeqs.push(event.seq);
+    if (event.type === "history_summarised") {
+      const n = Number((event.range as { messages?: unknown } | undefined)?.messages ?? 0);
+      for (const seq of messageSeqs.slice(0, n)) if (!summarisedAt.has(seq)) summarisedAt.set(seq, event.seq);
+    }
+  }
   // Each masked result's line, and the batch that first named it: the same masks
   // `masksInForce` gives request by request, found in one pass over the record.
   const lines = masksInForce(events);
@@ -273,10 +286,11 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     const op = opOf(name, args);
     const tool = op ? `${name} ${op}` : name;
     const text = messageCharacters(message);
-    const sent = requestsAfter(event.seq);
+    const until = summarisedAt.get(event.seq) ?? Infinity;
+    const sent = requestsAfter(event.seq, until);
     const line = lines.get(id);
     const from = maskedAt.get(id);
-    const masked = line !== undefined && from !== undefined ? requestsAfter(Math.max(from, event.seq)) : 0;
+    const masked = line !== undefined && from !== undefined ? requestsAfter(Math.max(from, event.seq), until) : 0;
     const whole = sent - masked;
     costs.push({
       toolCallId: id,
@@ -494,8 +508,8 @@ export type CachedPrefix =
 export type CacheMissCause = {
   /** The request compared with. */
   against: number;
-  /** What changed first: "model", "tools", "system", "message", a recorded masking batch ("masked", ADR-0020), or "nothing". */
-  what: "model" | "tools" | "system" | "message" | "masked" | "nothing";
+  /** What changed first: "model", "tools", "system", "message", a recorded masking batch ("masked", ADR-0020), a recorded history summary ("summarised", ADR-0028), or "nothing". */
+  what: "model" | "tools" | "system" | "message" | "masked" | "summarised" | "nothing";
   /** For a changed message that is still sent: its part in this request. */
   part?: number;
   /** Milliseconds from that request's answer to this request, when the record has both times. */
@@ -774,6 +788,13 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
         if (cause.what === "message" && masked > 0) {
           const from = cause.part !== undefined ? `, from part ${cause.part} on` : "";
           cause = { ...cause, what: "masked", text: `What changed first against request ${earlier.index}: a masking batch sent ${masked} old tool output${masked === 1 ? "" : "s"} as references${from}. The cache holds only what comes before it, and later requests reuse the shorter prefix.` };
+        }
+        // Likewise a history summary (ADR-0028): it replaces the conversation from its first message, so it changes the first message.
+        const summarised = events.filter((e) => e.type === "history_summarised" && e.seq > earlier.event.seq && e.seq < place.event.seq).at(-1);
+        if ((cause.what === "message" || cause.what === "masked") && summarised) {
+          const n = Number((summarised.range as { messages?: unknown } | undefined)?.messages ?? 0);
+          const from = cause.part !== undefined ? `, from part ${cause.part} on` : "";
+          cause = { ...cause, what: "summarised", text: `What changed first against request ${earlier.index}: a history summary sent the conversation's first ${n.toLocaleString("en-US")} messages as one${from}. The cache holds only what comes before it, and later requests reuse the shorter prefix.` };
         }
       }
     }

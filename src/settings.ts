@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
+import { DEFAULT_HISTORY_SETTINGS, type HistorySettings } from "./context/summary.ts";
 import { SUMMARISER_NAMES } from "./context/summarisers.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
@@ -78,6 +79,12 @@ export type Settings = {
    */
   masking: MaskingSettings;
   /**
+   * History summaries, an experiment (milestone 7B, ADR-0028). `summarise`: new sessions send the older
+   * messages as one summary past `contextShare` (null: as `masking.contextShare`'s null). `keep`: the
+   * newest messages never summarised. Off by default.
+   */
+  history: HistorySettings;
+  /**
    * Summarisers (milestone 7B): preview rules that show the model a command's evidence instead of its
    * log, by name (`bun-test`, `tsc`, `git-status`, `install`, `collapse`). New sessions ask them in the
    * order named, after `slice` and before `outline` and `preview`; none by default. Replaced whole.
@@ -135,6 +142,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextCap: DEFAULT_CONTEXT_CAP,
   handoff: DEFAULT_HANDOFF_SETTINGS,
   masking: DEFAULT_MASKING_SETTINGS,
+  history: DEFAULT_HISTORY_SETTINGS,
   summarisers: [],
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
@@ -202,6 +210,11 @@ const SCHEMA = {
   },
   masking: {
     on: boolean,
+    contextShare: share("a share worked out from handoff.contextShare"),
+    keep: positiveInteger,
+  },
+  history: {
+    summarise: boolean,
     contextShare: share("a share worked out from handoff.contextShare"),
     keep: positiveInteger,
   },
