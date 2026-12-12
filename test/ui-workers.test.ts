@@ -91,12 +91,12 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
 
   // Under the delegate card: both workers; worker 1 reports, worker 2 runs until cancelled.
   const rows = page.locator(".delegate-workers .worker");
-  await page.locator(".delegate-workers .worker.reported", { hasText: "Worker 1" }).waitFor();
-  const second = page.locator(".delegate-workers .worker", { hasText: "Worker 2" });
+  await page.locator(".delegate-workers .worker.reported", { hasText: "Job 1" }).waitFor();
+  const second = page.locator(".delegate-workers .worker", { hasText: "Job 2" });
   expect(await rows.count()).toBe(2);
   await second.getByRole("button", { name: "Cancel" }).click();
   // Once the delegate call returns, its turn folds away: the row is in the page, if not shown.
-  await page.locator(".delegate-workers .worker.cancelled", { hasText: "Worker 2" }).waitFor({ state: "attached" });
+  await page.locator(".delegate-workers .worker.cancelled", { hasText: "Job 2" }).waitFor({ state: "attached" });
   expect(await second.getByRole("button", { name: "Cancel" }).count()).toBe(0);
   await page.getByText("Worker one reported; worker two was cancelled.").waitFor();
 

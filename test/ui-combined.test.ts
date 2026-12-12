@@ -1,0 +1,170 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * The Combined view in the app (milestone ten, ticket 06), in the installed Edge through Playwright against
+ * the real `qm serve`: the delegate card's one list of workers links to the drawer's Workers tab, which shows
+ * each worker's diff, verdict and cost with the conflict between them marked; Accept previews, applies, and
+ * the chief's checks run after; a conflicting file stops and is left as it is; Discard asks, then removes
+ * the worktree and its branch.
+ */
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+const BASE = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+
+let browser: Browser;
+let page: Page;
+let fake: FakeProvider;
+let box: Sandbox;
+let core: Served | undefined;
+
+beforeAll(async () => {
+  browser = await chromium.launch({ channel: "msedge" });
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], KEY + "\n");
+  page = await browser.newPage();
+});
+
+afterEach(async () => {
+  fake.release();
+  await page.close();
+  await core?.stop();
+  core = undefined;
+  await fake.stop();
+  box.cleanup();
+});
+
+function git(...args: string[]): string {
+  const run = Bun.spawnSync(["git", "-C", box.work, ...args], { stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
+  return run.stdout.toString().trim();
+}
+
+const post = (path: string, body: unknown = {}) => core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("the Combined view shows both workers' diffs, verdicts and costs with their conflict marked; Accept patches and runs the chief's checks; a conflicting file is left; Discard removes the worktree on a yes", async () => {
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  git("config", "core.autocrlf", "false");
+  writeFileSync(join(box.work, "app.txt"), BASE);
+  mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
+  writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ checks: [{ name: "typecheck", command: "Write-Output 'no errors'; exit 0" }] }));
+  git("add", ".");
+  git("commit", "-q", "-m", "start");
+  fake.script(
+    { chunks: [], toolUse: { id: "call_cv", name: "delegate", input: { jobs: [{ brief: "CV-ONE: edit one.", access: "write" }, { brief: "CV-TWO: edit one too.", access: "write" }] } } },
+    { chunks: [], toolUse: { id: "v1a", name: "read", input: { path: "app.txt" } }, match: "CV-ONE" },
+    { chunks: [], toolUse: { id: "v2a", name: "read", input: { path: "app.txt" } }, match: "CV-TWO" },
+    { chunks: [], toolUse: { id: "v1b", name: "edit", input: { path: "app.txt", oldText: "one", newText: "ONE" } }, match: "CV-ONE" },
+    { chunks: [], toolUse: { id: "v2b", name: "edit", input: { path: "app.txt", oldText: "one", newText: "uno" } }, match: "CV-TWO" },
+    { chunks: [], toolUse: { id: "v1c", name: "write", input: { path: "a.txt", content: "from one\n" } }, match: "CV-ONE" },
+    { chunks: [], toolUse: { id: "v2c", name: "write", input: { path: "b.txt", content: "from two\n" } }, match: "CV-TWO" },
+    { chunks: ["Done one."], match: "CV-ONE" },
+    { chunks: ["Done two."], match: "CV-TWO" },
+    { chunks: ["Both reported."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0", QM_NO_BROWSER: "1" });
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(core.open);
+  const started = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  expect(started.status).toBe(201);
+  const id = ((await started.json()) as any).id as string;
+  await page.locator(`#sidebar [data-session="${id}"] .status`, { hasText: "idle" }).waitFor();
+  await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
+  await page.locator("#composer textarea").waitFor();
+  expect((await post(`/api/sessions/${id}/messages`, { text: "split it" })).status).toBe(202);
+  await page.getByText("Both reported.").waitFor();
+
+  // The delegate card's one list: each job once, with every link, the duplicate gone.
+  const card = page.locator('.tool.card[data-tool="delegate"]');
+  await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
+  expect(await page.locator(".delegate-workers li").count()).toBe(2);
+  expect(await page.locator(".worker-links").count()).toBe(0);
+  await page.locator("details.worked > summary").first().click();
+  const first = card.locator(".delegate-workers li").first();
+  await first.locator(".worker-combined").waitFor();
+  expect(await first.locator(".worker-job").textContent()).toBe("Job 1");
+  expect(await first.locator(".worker-open").count()).toBe(1);
+  expect(await first.locator(".worker-inspector").count()).toBe(1);
+
+  // Combined view: the drawer's Workers tab on this call.
+  await first.locator(".worker-combined").click();
+  const drawer = page.locator("#drawer");
+  await drawer.getByRole("tab", { name: "Workers", selected: true }).waitFor();
+  const jobs = drawer.locator(".combined-worker");
+  await jobs.nth(1).waitFor();
+  expect(await jobs.locator("h3").allTextContents()).toEqual(["Job 1", "Job 2"]);
+  // The conflict: app.txt, both changed line 1; marked on both workers' files.
+  await drawer.locator(".combined-conflicts li", { hasText: "app.txt" }).waitFor();
+  expect(await drawer.locator(".combined-conflicts li").textContent()).toContain("Job 1 and Job 2 both changed the same lines");
+  expect(await drawer.locator('.combined-file.conflict[data-path="app.txt"]').count()).toBe(2);
+  expect(await drawer.locator('.combined-file.conflict[data-path="a.txt"]').count()).toBe(0);
+  // Each worker's diff, verdict and cost.
+  const one = jobs.nth(0);
+  expect(await one.locator('.combined-file[data-path="app.txt"] .counts').textContent()).toBe("+1 -1");
+  expect(await one.locator(".combined-verdict").textContent()).toBe("Its checks: Verified");
+  expect((await one.locator(".cost").textContent())!.length).toBeGreaterThan(0);
+
+  // Accept job 1: previewed, nothing written yet; confirmed, both files are in, the chief's checks run and verify.
+  await one.getByRole("button", { name: "Accept" }).click();
+  const preview = drawer.locator(".accept-preview");
+  await preview.waitFor();
+  const planned = preview.locator(".changes-file");
+  expect(await Promise.all([0, 1].map(async (n) => `${await planned.nth(n).getAttribute("data-path")} ${await planned.nth(n).getAttribute("data-result")}`))).toEqual([
+    "a.txt applied",
+    "app.txt applied",
+  ]);
+  expect(existsSync(join(box.work, "a.txt"))).toBe(false);
+  await preview.getByRole("button", { name: "Accept 2 files" }).click();
+  await drawer.locator(".combined-told", { hasText: "Job 1: Accepted: 2 files applied." }).waitFor();
+  expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE.replace("one", "ONE"));
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe("from one\n");
+  await drawer.locator(".combined-chief-verdict", { hasText: "The chief's files: Verified" }).waitFor();
+  await jobs.nth(0).locator(".combined-accepted", { hasText: "Accepted: 2 files applied" }).waitFor();
+
+  // Accept job 2: app.txt stops as a conflict and is left; b.txt is applied.
+  await jobs.nth(1).getByRole("button", { name: "Accept" }).click();
+  await preview.locator('.changes-file[data-path="app.txt"][data-result="conflict"]').waitFor();
+  expect(await preview.locator('.changes-file[data-path="app.txt"] .conflict-hunk .diff').textContent()).toContain("uno");
+  await preview.getByRole("button", { name: "Accept 1 file" }).click();
+  await drawer.locator(".combined-told", { hasText: "Job 2: Accepted: 1 file applied, 1 left in conflict." }).waitFor();
+  expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE.replace("one", "ONE"));
+  expect(readFileSync(join(box.work, "b.txt"), "utf8")).toBe("from two\n");
+
+  // Discard job 2: asked first; No keeps it, Yes removes its worktree and branch.
+  const two = jobs.nth(1);
+  const worktree = (await two.locator(".combined-where code").textContent())!;
+  const branch = (await two.locator(".combined-where").textContent())!.match(/Branch (\S+) in/)![1]!;
+  await two.getByRole("button", { name: "Discard" }).click();
+  await two.getByRole("button", { name: "No" }).click();
+  expect(existsSync(worktree)).toBe(true);
+  await two.getByRole("button", { name: "Discard" }).click();
+  await two.getByRole("button", { name: "Yes, discard" }).click();
+  await drawer.locator(".combined-told", { hasText: "Discarded job 2" }).waitFor();
+  expect(existsSync(worktree)).toBe(false);
+  expect(git("branch", "--list", branch)).toBe("");
+  await jobs.nth(1).locator(".combined-note", { hasText: "Discarded" }).waitFor();
+
+  // The chief's record: the accepts and the discard, the applied files as file_changed by "worker", checks after.
+  const chief = box.records().find((events) => events[0]!.sessionId === id)!;
+  expect(chief.filter((e) => ["worker_accepted", "worker_discarded"].includes(e.type)).map((e) => [e.type, e.job])).toEqual([
+    ["worker_accepted", 1],
+    ["worker_accepted", 2],
+    ["worker_discarded", 2],
+  ]);
+  expect(chief.filter((e) => e.type === "file_changed" && e.by === "worker").map((e) => e.path)).toEqual(["a.txt", "app.txt", "b.txt"]);
+  expect(chief.findIndex((e) => e.type === "check_run" && !e.baseline)).toBeGreaterThan(chief.findIndex((e) => e.type === "worker_accepted"));
+}, 90_000);

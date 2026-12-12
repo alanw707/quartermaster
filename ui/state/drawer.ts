@@ -1,6 +1,6 @@
 /**
  * The drawer beside the conversation: whether it is open, and which of its
- * tabs (Usage, Changes, Checks, Inspector, Handoff, Proposals) it shows. It shows the current
+ * tabs (Usage, Changes, Checks, Inspector, Handoff, Workers, Proposals) it shows. It shows the current
  * session (`currentSessionId` in route.ts). Kept in the page's local storage,
  * so it stays as the developer left it.
  */
@@ -14,6 +14,8 @@ export const DRAWER_TABS = [
   ["checks", "Checks"],
   ["inspector", "Inspector"],
   ["handoff", "Handoff"],
+  // The Combined view of a `delegate` call's workers: their diffs, verdicts and costs, Accept and Discard (milestone ten, ticket 06).
+  ["workers", "Workers"],
   // Across sessions, not of the current one (ticket 10): shown with no session open too.
   ["proposals", "Proposals"],
 ] as const;

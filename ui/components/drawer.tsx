@@ -5,7 +5,8 @@
  * turn changed, and restoring them), Checks (milestone nine: each check's verdict, command, output
  * and baseline), Inspector (the requests, each taken
  * apart in place) and Handoff (the session's Handoff, to start or as
- * started), and Proposals (ticket 10: every ended session's Improvement
+ * started), Workers (milestone ten, ticket 06: the Combined view of a delegate call's workers, to accept
+ * or discard each one's changes), and Proposals (ticket 10: every ended session's Improvement
  * Proposals waiting for a decision, open or not). Each view reloads when the session changes (a turn ends, a
  * prompt is asked, it ends), from the session list's stream.
  *
@@ -27,6 +28,7 @@ import { InspectorScreen, RequestsSection, requestsPath, type RequestList } from
 import { UsageView } from "../views/usage.tsx";
 import { ChangesPanel } from "./changes.tsx";
 import { ChecksPanel } from "./checks.tsx";
+import { CombinedPanel } from "./combined.tsx";
 import { Link, LoadFailure, useLoad } from "./common.tsx";
 import { HandoffPanel, HandoffStarted } from "./handoff.tsx";
 import { ProposalsPanel } from "./proposals.tsx";
@@ -80,6 +82,7 @@ function Panel({ id, tab }: { id: string; tab: DrawerTab }) {
       {tab === "checks" && <ChecksPanel id={id} />}
       {tab === "inspector" && <InspectorPanel id={id} />}
       {tab === "handoff" && <HandoffPanelOf id={id} />}
+      {tab === "workers" && <CombinedPanel id={id} />}
     </LoadFailure.Provider>
   );
 }

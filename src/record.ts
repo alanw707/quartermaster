@@ -167,6 +167,21 @@ export async function appendToIdleRecord(
   fields: Record<string, unknown> | (() => Record<string, unknown>),
   isRunning?: (sessionId: string) => boolean,
 ): Promise<SessionEvent> {
+  // Fields given as a function are made here, after the checks: the work they describe (a restore's writes) is done only when the event can be recorded.
+  const [event] = await appendAllToIdleRecord(path, () => [{ type, fields: typeof fields === "function" ? fields() : fields }], isRunning);
+  return event!;
+}
+
+/** An event to append: its type and fields. */
+export type NewEvent = { type: string; fields: Record<string, unknown> };
+
+/**
+ * Append several events at once to the record of a session no process is running, under one claim and
+ * the checks `appendToIdleRecord` makes: an accepted worker's changes (milestone ten, ticket 06), each
+ * file's `file_changed` and then the `worker_accepted` that sums them up. `make` is called under the
+ * claim once the checks pass, and does the work its events describe. Returns the events appended.
+ */
+export async function appendAllToIdleRecord(path: string, make: () => readonly NewEvent[], isRunning?: (sessionId: string) => boolean): Promise<SessionEvent[]> {
   const sessionIdOf = (events: readonly SessionEvent[]) => String(events.find((event) => event.type === "session_start")?.sessionId ?? "");
   const id = sessionIdOf(readRecord(path, () => {}));
   if (!id) throw new RecordBusy(`the record ${path} has no session_start`);
@@ -180,7 +195,7 @@ export async function appendToIdleRecord(
     if (isRunning?.(id) || holder !== undefined) {
       throw new RecordBusy(`session ${id} is running${holder !== undefined ? ` (process ${holder})` : ""}; its record is written by that session`);
     }
-    // Fields given as a function are made here, after the checks: the work they describe (a restore's writes) is done only when the event can be recorded.
-    return new SessionRecord(id, (events.at(-1)?.seq ?? -1) + 1).append(type, typeof fields === "function" ? fields() : fields);
+    const record = new SessionRecord(id, (events.at(-1)?.seq ?? -1) + 1);
+    return make().map(({ type, fields }) => record.append(type, fields));
   });
 }
