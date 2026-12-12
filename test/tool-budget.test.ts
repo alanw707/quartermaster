@@ -20,10 +20,14 @@ import { sandbox } from "./harness.ts";
  * answered by an outline and the range that matters, not by its first 30,000
  * characters. 3,984 characters with them.
  *
+ * Raised to 4,450 for the `job` tool (milestone seven, ticket 05): about 420
+ * characters, 105 tokens a request. With it a command past its timeout runs
+ * on instead of being stopped and run again from the start.
+ *
  * Characters, not tokens: they are exact and need no tokenizer. When this
  * fails, raise the budget on purpose, here, or trim a description or schema.
  */
-const BUDGET = 4_000;
+const BUDGET = 4_450;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;
@@ -44,7 +48,7 @@ test("the default Resident Tools' definitions stay within their budget", async (
   process.env.QM_AGENTS_HOME = box.agents;
 
   const preview = await previewPrompts(box.work);
-  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks"]);
+  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks"]);
   // Without memory the memory tools are left out, and the preview says so (ADR-0016).
   expect(preview.notices).toContain(NO_MEMORY_NOTICE);
   const size = JSON.stringify(preview.tools).length;

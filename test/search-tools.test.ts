@@ -332,7 +332,7 @@ test("every built-in tool is on by default, the search tools after the others", 
   await box.run(RUN, "hi\n", env);
 
   // Then the task list's tool (ticket 07), a built-in extension's.
-  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "tasks"]);
+  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks"]);
 });
 
 // ------------------------------------------------------------------- shell

@@ -1,0 +1,178 @@
+import { expect, test } from "bun:test";
+import { Jobs, jobTool, MAX_JOBS } from "../src/tools/job.ts";
+import { chooseShell, shellTool } from "../src/tools/shell.ts";
+import { startFakeProvider } from "./fake-provider.ts";
+import { sandbox } from "./harness.ts";
+
+/**
+ * Milestone seven, ticket 05: a command still running at its timeout runs on
+ * as a job, the `job` tool asks after it, and jobs end with the session.
+ */
+
+const shell = chooseShell("powershell")!;
+const text = (result: any): string => result.content[0].text.replaceAll("\r", "");
+
+/** Whether a process is still there. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until(condition: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (condition()) return true;
+    await Bun.sleep(100);
+  }
+  return condition();
+}
+
+test("a command past its timeout keeps running as a job; job with wait returns its exit code and the output since", async () => {
+  const jobs = new Jobs();
+  const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
+  const job = jobTool(jobs);
+
+  const started = Date.now();
+  const result = await run.execute("call", { command: "'one'; Start-Sleep 4; 'two'; exit 3", timeout: 1 }, undefined);
+  // Back at the timeout, not at the command's end, and not as an error.
+  expect(Date.now() - started).toBeLessThan(3500);
+  expect(text(result)).toStartWith("The command is still running after 1 seconds, its timeout, and runs on as job 1.");
+  expect(text(result)).toContain("one");
+  expect(text(result)).not.toContain("two");
+  expect(result.details).toEqual({ job: 1 });
+
+  // Asked at once, it is still running and has printed nothing new.
+  const early = await job.execute("call", { id: 1 }, undefined);
+  expect(text(early)).toMatch(/^Job 1 \('one'; Start-Sleep 4; 'two'; exit 3\): still running after \d+ s\.\n\n\(no new output\)$/);
+  expect(early.details).toEqual({ job: 1, running: true });
+
+  // Waited for, it ends: the exit code, and only what came since the timeout.
+  const done = await job.execute("call", { id: 1, wait: 30 }, undefined);
+  expect(text(done)).toMatch(/: exit code 3 after \d+ s\.\n\ntwo\n$/);
+  expect(done.details).toEqual({ job: 1, running: false, exitCode: 3 });
+
+  // Asked again, it has nothing new, and still says how it ended.
+  const again = await job.execute("call", { id: 1 }, undefined);
+  expect(text(again)).toMatch(/: exit code 3 after \d+ s\.\n\n\(no new output\)$/);
+}, 30_000);
+
+test("a wait shorter than the command comes back with it still running; stop ends it", async () => {
+  const jobs = new Jobs();
+  const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
+  const job = jobTool(jobs);
+  await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined);
+
+  const started = Date.now();
+  const waited = await job.execute("call", { id: 1, wait: 1 }, undefined);
+  expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+  expect(waited.details).toEqual({ job: 1, running: true });
+
+  const stopped = await job.execute("call", { id: 1, stop: true }, undefined);
+  expect(text(stopped)).toMatch(/: stopped after \d+ s\./);
+  expect(stopped.details).toEqual({ job: 1, running: false });
+}, 30_000);
+
+test("a job there is none of is an error that lists the jobs there are", async () => {
+  const jobs = new Jobs();
+  const job = jobTool(jobs);
+  const none = await job.execute("call", { id: 7 }, undefined).catch((error) => error);
+  expect(none.message).toBe("There is no job 7. There are no jobs.");
+
+  const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
+  await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined);
+  const other = await job.execute("call", { id: 7 }, undefined).catch((error) => error);
+  expect(other.message).toMatch(/^There is no job 7\. Jobs: 1 \(still running after \d+ s\)\.$/);
+  jobs.stopAll();
+}, 30_000);
+
+test("a fifth timeout stops the command and says why; ending the session kills every job's process tree", async () => {
+  const jobs = new Jobs();
+  const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
+  // Each prints its own process id, so the test can see it stopped.
+  const command = "$PID; Start-Sleep 120";
+  const pids: number[] = [];
+  for (let n = 1; n <= MAX_JOBS; n++) {
+    const result = await run.execute("call", { command, timeout: 2 }, undefined);
+    expect(text(result)).toContain(`runs on as job ${n}.`);
+    pids.push(Number(text(result).match(/\n(\d+)\n/)![1]));
+  }
+  expect(pids.every(alive)).toBe(true);
+
+  const fifth = await run.execute("call", { command, timeout: 2 }, undefined).catch((error) => error);
+  expect(fifth).toBeInstanceOf(Error);
+  expect(fifth.message).toContain("so it and everything it started were stopped.");
+  expect(fifth.message).toContain(`It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end.`);
+  const fifthPid = Number(fifth.message.replaceAll("\r", "").match(/\n(\d+)\n?/)![1]);
+  expect(await until(() => !alive(fifthPid), 5000)).toBe(true);
+  // The four jobs were left alone.
+  expect(pids.every(alive)).toBe(true);
+
+  jobs.stopAll();
+  expect(await until(() => !pids.some(alive), 10_000)).toBe(true);
+}, 60_000);
+
+test("without jobs, as in a session from before them, a timed-out command is stopped as it always was", async () => {
+  const run = shellTool({ cwd: process.cwd() }, shell);
+  const failure = await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined).catch((error) => error);
+  expect(failure.message).toContain("so it and everything it started were stopped. If it needs longer");
+  expect(failure.message).not.toContain("job");
+}, 30_000);
+
+const KEY = "sk-ant-test-0000-not-a-real-key";
+
+function toolResults(request: { json: any }): string[] {
+  const found: string[] = [];
+  for (const message of request.json.messages) {
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (block.type === "tool_result") found.push((typeof block.content === "string" ? block.content : block.content.map((c: any) => c.text ?? "").join("")).replaceAll("\r", ""));
+    }
+  }
+  return found;
+}
+
+test("a real session: the job tool is sent after the built-ins and needs no permission; the session's end stops a job still running", async () => {
+  const fake = startFakeProvider();
+  const box = sandbox();
+  try {
+    await box.run(["login", "anthropic"], KEY + "\n");
+    fake.script(
+      { chunks: [], toolUse: { name: "shell", input: { command: "$PID; Start-Sleep 3; 'finished'", timeout: 1 } } },
+      { chunks: [], toolUse: { name: "job", input: { id: 1, wait: 30 } } },
+      { chunks: [], toolUse: { name: "shell", input: { command: "$PID; Start-Sleep 120", timeout: 1 } } },
+      { chunks: ["One finished, one left running."] },
+    );
+    // Allow-edits lets nothing but edits through unasked: the two commands are answered "y", the job call is not asked about.
+    const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "run them\ny\ny\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+    expect(result.code).toBe(0);
+
+    const names = fake.requests[0]!.json.tools.map((tool: any) => tool.name);
+    expect(names.slice(names.indexOf("ls"), names.indexOf("ls") + 2)).toEqual(["ls", "job"]);
+
+    const [first, waited, second] = toolResults(fake.requests[3]!);
+    expect(first).toStartWith("The command is still running after 1 seconds, its timeout, and runs on as job 1.");
+    expect(waited).toMatch(/^Job 1 \(.*\): exit code 0 after \d+ s\.\n\nfinished\n$/);
+    expect(second).toContain("runs on as job 2.");
+
+    const events = box.records()[0]! as any[];
+    const decisions = events.filter((event) => event.type === "permission").map((event) => [event.name, event.decision, event.how]);
+    expect(decisions).toEqual([
+      ["shell", "allowed", "asked"],
+      ["job", "allowed", "read_only"],
+      ["shell", "allowed", "asked"],
+    ]);
+    const results = events.filter((event) => event.type === "tool_result").map((event) => event.message);
+    expect(results[0].isError).toBe(false);
+    expect(results[0].details.job).toBe(1);
+
+    // The session has ended: the second command's processes are gone.
+    const pid = Number(second!.match(/\n(\d+)\n/)![1]);
+    expect(await until(() => !alive(pid), 10_000)).toBe(true);
+  } finally {
+    await fake.stop();
+    box.cleanup();
+  }
+}, 60_000);

@@ -7,7 +7,7 @@ import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
 import { ConfigError, loadSettings } from "./settings.ts";
 import { discoverSkills } from "./skills.ts";
-import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
+import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
 
 /**
  * What a new session in a folder would be told (Settings' Prompts tab, story
@@ -106,7 +106,7 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const hasMemory = memory.exists(now);
     const available = undescribedTools(
       { cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore },
-      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}) },
+      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs() },
     );
     const memoryStart = memory.start(now);
     const found = discoverSkills(cwd, settings.skills.off);
