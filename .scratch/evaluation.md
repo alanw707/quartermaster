@@ -23,6 +23,55 @@ Only GPT-6 Luna used the rename operation, once. Availability coincided with 12 
 
 **Restore trial.** Session `20261212-181657-5c75b0` encountered a new developer commit and changed one file by edit and one via shell. Checks passed. The shell file came back with different line endings during Restore. After the fix, an isolated desktop replay with the local provider restored exact bytes and retained the developer commit. The live subscription run was not repeated. Mixed line endings and custom Git filters warrant caution. Interrupted shell differences require manual review.
 
+## Recording usage, memory and keyboard access · efb69ac and 124c2f7
+
+**What changed.** The Usage view shows how many replies and tokens have a price. Expand the row to see request bytes, retries and failures. Missing usage on a failed request leaves its cost unknown. A price of zero still counts as priced. The same accounting works for a single session, delegated work and Handoffs. At 410 pixels the worker total used to extend past the right edge. Two lines now keep the name, status and cost in view. The layout checks exercise 360, 410, 768 and 1,400 pixels.
+
+**Offline audit of the original live records.** All 116 passed request reconstruction. For each session, the Inspector's total of sent and output tokens agreed with the recorded turn totals. The 1,725 responses have prices for all 14,735,298 tokens, including 11,349,120 cached input tokens. All prices are API-equivalent estimates. No trial was repeated. None of the live requests failed at the transport level. The evaluation classified five of the six unverified context trials as regressions and one as a false completion claim. Separate local tests cover a failed request with no usage followed by a successful retry.
+
+| Saved sessions | Requests | Request bytes | Input excluding cache | Cache reads | Output |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 96 context trials | 1,485 | 85,186,301 | 2,936,605 | 10,720,384 | 170,187 |
+| 16 cross-file trials | 216 | 7,314,366 | 239,817 | 609,920 | 19,332 |
+| Chief, two workers and Restore | 24 | 238,507 | 19,133 | 18,816 | 1,104 |
+
+There were no reported cache writes. Bytes describe the recorded request bodies. They exclude network framing and responses.
+
+**Project memory.** Search and retrieval describe approval, conflicting evidence and stale recipes. A file edited in place can retain its size and modification time. The index now revalidates older rows, and explicit recipe reads and selected recall results verify the current bytes. The upgrade test preserves existing Handoffs and usage history. A scoped search also checks for conflicts declared outside its result set.
+
+The local script `bun scripts/bench-memory.ts` uses the returned document or project files to find the same validation command. It runs in isolated homes with a scripted provider. This demonstrates a way to avoid two lookups. It does not measure how often a live model will choose it.
+
+| Recipe | Tools to find the command | Requests | Request bytes |
+| --- | --- | ---: | ---: |
+| Absent or retired | Three file reads | 4 | 28,942 |
+| Approved and current | One memory lookup | 2 | 16,881 |
+| Stale | Three file reads | 4 | 35,542 |
+| Unapproved | Three file reads | 4 | 35,534 |
+
+The current recipe reduced bytes by 41.7%. Stale and unapproved material added about 6.6 kB over the absent case, so retire obsolete recipes. Every scenario returned the correct command and passed record reconstruction.
+
+| Documents | Open index (ms) | Index bytes | Search (ms) | Get (ms) | Detect changed script (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 21.6 | 57,344 | 3.3 | 3.1 | 5.7 |
+| 100 | 40.2 | 143,360 | 8.6 | 8.2 | 6.3 |
+| 1,000 | 192.0 | 933,888 | 22.2 | 22.1 | 22.7 |
+
+Search and retrieval are medians of ten warm calls at each size. Index creation and invalidation each have one observation. Total index file size was unchanged at the end of each run.
+
+**Windows accessibility.** With the earlier build, Windows UI Automation showed focus on the document when Restore replaced the list. The model name and status ran together and both Copy path buttons had the same accessible name. On the new build, the preview heading receives focus first. Escape and Cancel return to the control that opened it. Confirming once returns to Changes. The tab includes the model, status and session title or ID. Open and Copy path identify the target. A failed preview leaves the list available for a retry. A test forces a 503, then clicks twice on both the retry and the confirmation. The server receives one retry and one restore.
+
+Windows UI Automation checked the extracted app across 13 states, including all seven drawer tabs, preview, cancellation, confirmation and Settings. The unnamed native host pane contained a named document. All visible, enabled, focusable action controls inspected had names. This verifies information exposed to Windows. Screen reader speech and real touch input remain open.
+
+**Build checks.** The earlier `33546cd` executable passed 1,595 tests in 185 files. On `efb69ac`, 1,597 tests passed in three groups covering 185 distinct files with 10,673 assertions. These included the seven generated evaluation fixture files. The 186th file, UI performance, ran separately.
+
+In the first five isolated runs on `efb69ac`, 22 of 25 checks passed. On the fourth run, opening a nested edit diff timed out. The shared browser closed and the next two checks failed. A new test activates eight edit cards as soon as they appear. On that build one closed again because a deferred initialization reset the click. `124c2f7` keeps each reader choice until the next global details command. The expanded test covers both immediate activation and Ctrl+O. No timing thresholds were raised.
+
+The follow-up build `124c2f7` changed only the UI and its tests. We reran all 28 UI files against the extracted CLI. A composer test originally searched for a partial label that also matched the new session tab title “first message”. After switching to the exact Message textbox role and name, all eight composer tests passed on the same executable. That leaves 129 distinct functional UI tests passing. Across the suite, 1,469 non-UI cases on the unchanged backend, 129 final UI cases and six performance cases give 1,604 distinct passing checks. Repeats are excluded. These counts combine the two revisions.
+
+The CLI and desktop executable matched the release directory after extraction. The unsigned installer matched the NSIS build output and was not installed. Four more launches with an isolated local provider checked draft retention through reloads, exact file restoration with a separate developer commit, reopening the session and saving and clearing the renderer preference. The installed app and the original live records were left unchanged.
+
+The final five isolated runs on `124c2f7` passed all 30 checks. A 2,000-entry session opened in 498, 474, 463, 495 and 448 ms (median 474 ms). The longest scroll frame in each run took 7 ms. Worst keypress-to-paint delays were 10, 12, 13, 13 and 11 ms while streaming 100 deltas per second. The local budgets are 1,000 ms to open, 50 ms per scroll frame and 50 ms per keypress. These measurements used Edge against the extracted CLI on this Windows machine. Native WebView2 was checked separately for interaction and restart behavior.
+
 ## Worker review · 33546cd
 
 **Why the review changed.** A reproduced stale preview returned success after the file in the worker changed. A failed startup could leave a job missing from the list. The Workers tab now counts each path once, identifies jobs that could not start, shows conflicts and distinguishes the chief's verification from each worker's checks. Discard focuses No and Escape cancels the prompt. The desktop test exercised a real edit between preview and confirmation and confirmed the refreshed content. Separate layout checks covered 410, 768 and 1,400 pixel widths.

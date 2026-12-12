@@ -218,7 +218,7 @@ Before two agents can write at once, I need to know whose changes I am looking a
 
 [Spec and tickets](verification/spec.md)
 
-**Implemented and exercised.** The project now runs typechecking and a focused tool budget check. A recorded baseline of at least two minutes prompts once before repeating it. Checks run with normal permissions and distinguish new, existing and stale failures. The two-model comparison covered four cross-file tasks with tools enabled and disabled. All 16 verified. See the [evaluation](evaluation.md) for the four run IDs.
+**Implemented and exercised.** The project now runs typechecking and a focused tool budget check. A recorded baseline of at least two minutes prompts once before repeating it. Checks run with normal permissions and distinguish new, existing and stale failures. The two-model comparison covered four cross-file tasks with tools enabled and disabled. All 16 verified. The offline audit rebuilt all 1,725 requests from the 116 approved sessions. See the [evaluation](evaluation.md) for run IDs, verdicts and the latest regression results.
 
 A model saying it is done and the harness verifying its work are two different things.
 
@@ -304,7 +304,7 @@ Start with TypeScript. Maintain a local incremental map of symbols, imports, ref
 
 [Spec and tickets](routing-budgets/spec.md)
 
-**Implemented.** Manual model selection, roles, pinning, opt-in fallbacks, worker allowlists, per-delegation limits and session, tree, day and month budgets. Optional hard limits reserve token or price ceilings before each attempt. A local lock coordinates calendar budgets across processes. Auto is opt-in for ordinary messages in an unpinned main session and uses comparable local evaluations. [Offline results](evaluation.md) cover selection and cache estimates. Live end-to-end timing, actual plan costs and the sustained-use check remain open.
+**Implemented.** Manual model selection, roles, pinning, opt-in fallbacks, worker allowlists, per-delegation limits and session, tree, day and month budgets. Optional hard limits reserve token or price ceilings before each attempt. A local lock coordinates calendar budgets across processes. Auto is opt-in for ordinary messages in an unpinned main session and uses comparable local evaluations. [Offline results](evaluation.md) cover selection and cache estimates. Usage shows how many replies and tokens have a price for individual sessions, worker trees and Handoffs. Failed attempts with missing usage have unknown cost. Live end-to-end timing, actual plan costs and the sustained-use check remain open.
 
 - **Manual:** pin the selected provider/model, including across continuation and Handoffs unless explicitly changed. Apply all local efficiency features. A rate limit offers wait, retry, stop or an explicit switch, never an automatic paid substitution.
 - **Auto:** opt in to an allowlist and Economy, Balanced or Maximum Quality objective. Choose the least costly capable option using task evidence, actual plan pricing, context capacity, cache continuity and observed reliability. Prefer staying on the current model when switching costs outweigh benefits. Require explicit fallback permission. Consider making Auto the default only after measured success and user consent.
@@ -317,7 +317,7 @@ Start with TypeScript. Maintain a local incremental map of symbols, imports, ref
 
 [Spec and tickets](memory-workflows/spec.md)
 
-**Implemented.** Provenance, retirement, flags for stale and conflicting memories, stages, approval gates and transfer across Handoffs. The local benchmark verifies a project recipe, changes its build script and detects invalidation. The effect on live rediscovery calls is unmeasured.
+**Implemented.** Provenance, retirement, flags for stale and conflicting memories, stages, approval gates and transfer across Handoffs. Explicit reads and selected recall results recheck the underlying files. In the [local benchmark](evaluation.md), a current recipe reduced three file reads to one memory lookup. Stale and unapproved recipes still needed three reads and added about 6.6 kB. The effect on live rediscovery is unmeasured.
 
 Extend file-backed Memory (ADR-0015) with provenance, approval, last verification and invalidation. Separate task state from durable project decisions. Verified Recipes capture successful procedures, prerequisites, checks and relevant file versions. Revalidate when the environment changes. A workflow links stages and approval gates; neither a recipe nor a Skill grants permission to run commands.
 
@@ -335,7 +335,7 @@ Use an isolated browser against approved local apps. Attach screenshots, interac
 
 ## Milestone sixteen: A fluid desktop experience
 
-**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. On the extracted `43cd611` build, five isolated runs opened the 2,000-entry session in 498, 510, 536, 494 and 387 ms. Each run’s slowest scroll frame measured 7 ms. Each run’s worst keypress-to-paint time was 13 ms. All 25 checks passed. The earlier build missed budgets under load. Smooth streaming keeps GPU acceleration and reduced median worst first-reply key delay from 122 to 8 ms in three native pairs. One frame gap reached 66 ms. General settings are searchable and all eight sections fit the six tested widths. Cross-device results are still needed. Assistive technology, physical touch and the developer's real-use walkthrough remain open.
+**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. On the extracted `124c2f7` build, five isolated runs opened the 2,000-entry session in 448–498 ms. The slowest scroll frame took 7 ms and the worst keypress-to-paint time was 13 ms. All 30 checks passed, including immediate expansion of older edit diffs. The earlier build missed budgets under load. Smooth streaming keeps GPU acceleration and reduced median worst first-reply key delay from 122 to 8 ms in three native pairs. One frame gap reached 66 ms. General settings are searchable and all eight sections fit the six tested widths. Cross-device results are still needed. Windows UI Automation checked 13 states including keyboard focus during Restore. The seven drawer tabs and narrow worker cost rows were checked. A screen reader, physical touch and the developer's real-use walkthrough remain open.
 
 Critique the entire app, not just the Exchange. Keep what works. Use Claude Desktop and Codex as references for perceived responsiveness, visual rhythm and streaming, not as evidence of how they render. Carry forward six's reading position and long-session budget, nine's performance baselines and fifteen's visual checks. Record the reported uneven streaming as a symptom; establish its cause before choosing a fix.
 
