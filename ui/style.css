@@ -732,3 +732,23 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .item.meta.usage > summary::-webkit-details-marker { display: none; }
 .item.meta.usage > summary:hover { color: var(--text); }
 .item.meta.usage > pre { margin: var(--s-1) 0 0; white-space: pre-wrap; }
+
+/* The drawer's Changes tab (milestone eight, ticket 06): each turn's changed files with their hunks, and the restore preview. */
+.changes-note, .changes-restored { font-size: var(--text-sm); margin: 0 0 var(--s-2); }
+.changes-turn { margin-bottom: var(--s-5); }
+.changes-turn-head { display: flex; align-items: baseline; gap: var(--s-3); }
+.changes-turn-head h3 { margin: var(--s-3) 0 var(--s-2); }
+.changes-turn-head button { font-size: var(--text-sm); }
+.changes-file { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-2) var(--s-3); margin: var(--s-2) 0; background: var(--bg); }
+.changes-file-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); font-size: var(--text-sm); }
+.changes-file-head code { font-weight: 600; overflow-wrap: anywhere; }
+.changes-file-head .counts { font-family: var(--font-mono); font-size: var(--text-xs); }
+.changes-file-head button { margin-left: auto; font-size: var(--text-sm); }
+.changes-file-head .warn { color: var(--warn); }
+.changes-file.planned.conflict { border-color: var(--warn-line); }
+.conflict-hunk p { font-size: var(--text-xs); margin: var(--s-2) 0 0; }
+.conflict-hunk pre.file-now { font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; padding: var(--s-1) var(--s-2); background: var(--warn-bg); border-radius: 4px; }
+.restore-preview > p.muted { font-size: var(--text-sm); }
+.restore-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.restore-actions button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.restore-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }

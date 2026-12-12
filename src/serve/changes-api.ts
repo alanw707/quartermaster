@@ -1,0 +1,225 @@
+import { randomBytes } from "node:crypto";
+import { appendToIdleRecord, RecordBusy, type SessionEvent } from "../record.ts";
+import { sessionHasGit, sessionStore } from "../checkpoints/session-store.ts";
+import type { CheckpointStore } from "../checkpoints/store.ts";
+import {
+  applyRestore,
+  changesOf,
+  planRestore,
+  readIn,
+  type ChangeFilter,
+  type ChangeToUndo,
+  type FilePlan,
+  type Restored,
+  type RestoredFile,
+  type RestorePlan,
+} from "../checkpoints/restore.ts";
+import { SessionEnded, TurnRunning, type LiveSessions } from "./live-sessions.ts";
+import { ApiError, json, type Router } from "./router.ts";
+import { openRecord } from "./sessions-api.ts";
+import { findRecord } from "../reprint.ts";
+
+/**
+ * The app's Changes tab (milestone eight, ticket 06; ADR-0021), over the same
+ * core as `qm changes` and `qm restore`:
+ *
+ *   GET  /api/sessions/:id/changes        each turn's changed files, with their
+ *                                         contents before and after (from the
+ *                                         checkpoint store), the restores made,
+ *                                         and whether the folder is a git repository
+ *   POST /api/sessions/:id/restore/plan   { turn?, file? } → the restore worked out,
+ *                                         per file: applied (with the file now and
+ *                                         after), conflict (its hunks) or skipped
+ *                                         (why); nothing written. Its `planToken`
+ *                                         carries it out.
+ *   POST /api/sessions/:id/restore        { planToken } → writes the applied files
+ *                                         (each re-checked against its hash), records
+ *                                         `restored` in the session, says what happened.
+ *                                         409 while the session's turn runs.
+ *
+ * A plan is kept in memory for half an hour, and used once.
+ */
+
+/** One file's changes in one turn: its content before the turn's first change to it, and after its last. */
+export type ChangedFile = {
+  path: string;
+  /** The tools that changed it (`write`, `edit`, `shell`). */
+  by: string[];
+  toolCallIds: string[];
+  /** SHA-256 before and after; null: no file. */
+  before: string | null;
+  after: string | null;
+  stored: boolean;
+  /** The contents, for the diff; absent when they cannot be had (`note` says why). */
+  beforeText?: string | null;
+  afterText?: string | null;
+  note?: string;
+};
+
+export type ChangedTurn = { turn: number; files: ChangedFile[] };
+
+/** A `restored` event, counted: which turn or file it undid, and how many files each way. */
+export type RestoreSummary = { turn?: number; file?: string; applied: number; conflict: number; skipped: number; changed: number };
+
+export type ChangesView = { git: boolean; turns: ChangedTurn[]; restores: RestoreSummary[] };
+
+/** One file of a plan as the app shows it: an applied file also has its content now, for the diff. */
+export type PlannedFile = (Extract<FilePlan, { result: "applied" }> & { now: string | null }) | Exclude<FilePlan, { result: "applied" }>;
+
+export type PlanView = { planToken: string; turn?: number; file?: string; files: PlannedFile[] };
+
+export type RestoreDone = { turn?: number; file?: string; files: RestoredFile[] };
+
+const PLAN_LIFETIME_MS = 30 * 60 * 1000;
+const MAX_PLANS = 50;
+
+type HeldPlan = { sessionId: string; filter: ChangeFilter; toolCallIds: string[]; plan: RestorePlan; made: number };
+
+export function addChangesRoutes(router: Router, live: LiveSessions): void {
+  const plans = new Map<string, HeldPlan>();
+
+  router.get("/api/sessions/:id/changes", async ({ params }) => {
+    const record = await openRecord(params.id!, live);
+    const cwd = cwdOf(record.events);
+    return json(changesView(record.events, sessionStore(record.events, cwd)) satisfies ChangesView);
+  });
+
+  router.post("/api/sessions/:id/restore/plan", async ({ params, request }) => {
+    const record = await openRecord(params.id!, live);
+    const body = (await request.json().catch(() => ({}))) as { turn?: unknown; file?: unknown };
+    const filter = filterOf(body);
+    const changes = changesOf(record.events, filter);
+    if (changes.length === 0) throw new ApiError(404, `No file changes in ${scopeOf(filter)}, so nothing to restore.`);
+    const cwd = cwdOf(record.events);
+    const store = sessionStore(record.events, cwd);
+    const read = readIn(cwd);
+    const plan = planRestore(changes, read, (sha) => store.get(sha));
+    forgetOld(plans);
+    const planToken = randomBytes(16).toString("hex");
+    plans.set(planToken, {
+      sessionId: record.session.id,
+      filter,
+      toolCallIds: [...new Set(changes.map((change) => change.toolCallId))],
+      plan,
+      made: Date.now(),
+    });
+    const files = plan.files.map((file): PlannedFile => {
+      if (file.result !== "applied") return file;
+      const bytes = read(file.path);
+      return { ...file, now: bytes === null ? null : Buffer.from(bytes).toString("utf8") };
+    });
+    return json({ planToken, ...filter, files } satisfies PlanView);
+  });
+
+  router.post("/api/sessions/:id/restore", async ({ params, request }) => {
+    const body = (await request.json().catch(() => ({}))) as { planToken?: unknown };
+    const record = await openRecord(params.id!, live);
+    const token = typeof body.planToken === "string" ? body.planToken : "";
+    const held = plans.get(token);
+    if (!held || held.sessionId !== record.session.id || Date.now() - held.made > PLAN_LIFETIME_MS) {
+      throw new ApiError(409, "This preview is out of date. Preview the restore again.");
+    }
+    const cwd = cwdOf(record.events);
+    const store = sessionStore(record.events, cwd);
+    let files: RestoredFile[] = [];
+    // Called only once the event can be recorded: the files are written under the same check.
+    const fields = (): Restored => {
+      files = applyRestore(held.plan, cwd, store);
+      return { ...held.filter, toolCallIds: held.toolCallIds, files };
+    };
+    const running = live.get(record.session.id);
+    try {
+      let recorded = false;
+      if (running) {
+        try {
+          running.recordBetweenTurns("restored", fields);
+          recorded = true;
+        } catch (error) {
+          if (error instanceof TurnRunning) throw new ApiError(409, "A turn is running in this session. Restore when it ends.");
+          // Ended meanwhile: its record is appended to as an ended session's.
+          if (!(error instanceof SessionEnded)) throw error;
+        }
+      }
+      if (!recorded) await appendToIdleRecord(findRecord(record.session.id), "restored", fields);
+    } catch (error) {
+      if (error instanceof RecordBusy) throw new ApiError(409, error.message);
+      throw error;
+    }
+    plans.delete(token);
+    return json({ ...held.filter, files } satisfies RestoreDone);
+  });
+}
+
+function cwdOf(events: readonly SessionEvent[]): string {
+  const start = events.find((event) => event.type === "session_start");
+  if (!start) throw new ApiError(422, "the record has no session_start");
+  return String(start.cwd);
+}
+
+function filterOf(body: { turn?: unknown; file?: unknown }): ChangeFilter {
+  const { turn, file } = body;
+  if (turn !== undefined && !(typeof turn === "number" && Number.isInteger(turn) && turn > 0)) throw new ApiError(400, "turn is a turn number, from 1");
+  if (file !== undefined && !(typeof file === "string" && file.length > 0)) throw new ApiError(400, "file is a path");
+  if (turn === undefined && file === undefined) throw new ApiError(400, "Say what to restore: a turn, a file, or both.");
+  return { ...(turn !== undefined ? { turn } : {}), ...(file !== undefined ? { file } : {}) };
+}
+
+function scopeOf(filter: ChangeFilter): string {
+  return [filter.turn !== undefined ? `turn ${filter.turn}` : "", filter.file ?? ""].filter(Boolean).join(", ");
+}
+
+function forgetOld(plans: Map<string, HeldPlan>): void {
+  const now = Date.now();
+  for (const [token, held] of plans) if (now - held.made > PLAN_LIFETIME_MS) plans.delete(token);
+  while (plans.size >= MAX_PLANS) plans.delete(plans.keys().next().value!);
+}
+
+/** A session's changes by turn and file, with their contents, and its restores. */
+export function changesView(events: readonly SessionEvent[], store: CheckpointStore): ChangesView {
+  const turns: ChangedTurn[] = [];
+  const byKey = new Map<string, { file: ChangedFile; changes: ChangeToUndo[] }>();
+  for (const change of changesOf(events)) {
+    let turn = turns.at(-1);
+    if (turn?.turn !== change.turn) turns.push((turn = { turn: change.turn, files: [] }));
+    const shown = change.path.replaceAll("\\", "/");
+    const key = `${change.turn}\n${process.platform === "win32" ? shown.toLowerCase() : shown}`;
+    const known = byKey.get(key);
+    if (known) {
+      known.changes.push(change);
+      continue;
+    }
+    const file: ChangedFile = { path: change.path, by: [], toolCallIds: [], before: change.before, after: change.after, stored: true };
+    turn.files.push(file);
+    byKey.set(key, { file, changes: [change] });
+  }
+  const text = (sha: string | null) => (sha === null ? null : store.get(sha)?.toString("utf8"));
+  for (const { file, changes } of byKey.values()) {
+    file.by = [...new Set(changes.map((change) => change.by))];
+    file.toolCallIds = [...new Set(changes.map((change) => change.toolCallId))];
+    file.after = changes.at(-1)!.after;
+    file.stored = changes.every((change) => change.stored);
+    if (!file.stored) {
+      file.note = "Not stored: a binary file, or over 10 MB.";
+      continue;
+    }
+    const beforeText = text(file.before);
+    const afterText = text(file.after);
+    if (beforeText === undefined || afterText === undefined) file.note = "Its contents are missing from the checkpoint store.";
+    else Object.assign(file, { beforeText, afterText });
+  }
+  const restores = events
+    .filter((event) => event.type === "restored")
+    .map((event): RestoreSummary => {
+      const files = (event.files as RestoredFile[] | undefined) ?? [];
+      const count = (result: RestoredFile["result"]) => files.filter((file) => file.result === result).length;
+      return {
+        ...(typeof event.turn === "number" ? { turn: event.turn } : {}),
+        ...(typeof event.file === "string" ? { file: event.file } : {}),
+        applied: count("applied"),
+        conflict: count("conflict"),
+        skipped: count("skipped"),
+        changed: count("changed"),
+      };
+    });
+  return { git: sessionHasGit(events), turns, restores };
+}

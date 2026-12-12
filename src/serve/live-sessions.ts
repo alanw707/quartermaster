@@ -19,7 +19,7 @@ import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
-import { newSessionId } from "../record.ts";
+import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
@@ -366,6 +366,17 @@ export class LiveSession {
         console.error(`qm serve: session ${this.id} listener failed: ${(error as Error).stack ?? error}`);
       }
     }
+  }
+
+  /**
+   * Record a decision made about the session from outside its turns (a restore of its
+   * changes, milestone eight) in its own record, so its numbering stays its own. Refused
+   * with `TurnRunning` while a turn runs and `SessionEnded` once it has ended. `fields`
+   * is called only once the event can be recorded: the work it describes is done there.
+   */
+  recordBetweenTurns(type: string, fields: () => Record<string, unknown>): SessionEvent {
+    this.refuseUnlessIdle();
+    return this.session.record.append(type, fields());
   }
 
   /** Refused while a turn runs or once the session has ended. */
