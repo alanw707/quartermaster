@@ -43,6 +43,7 @@ import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
 import { fileStateOf, type CheckRun } from "./checks/events.ts";
 import { runCheck } from "./checks/run.ts";
+import { parseTests } from "./checks/parsers.ts";
 import { verdict, type Verdict } from "./checks/verdict.ts";
 import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 
@@ -1273,7 +1274,7 @@ export class Session {
     // Told to the model at the next turn (ticket 03): any run but the baseline alone, when `checks.tellModel` is on.
     if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
     const found = this.verdict();
-    this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words }) => ({ name, required, outcome, words })) });
+    this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });
     return found;
   }
 
@@ -1324,6 +1325,9 @@ export class Session {
         outputRef: result.outputRef,
         tail: result.tail,
       };
+      // The tests its output names (ticket 04), read from the whole output, so the verdict is per test.
+      const tests = result.exitCode !== undefined && !result.missing ? parseTests(check.format, result.output) : undefined;
+      if (tests && tests.length > 0) fields.tests = tests;
     }
     this.record.append("check_run", fields);
     this.emit({ type: "check_run", ...fields });

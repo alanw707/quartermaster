@@ -5,7 +5,7 @@ import type { PreviousContent } from "./tools/previous.ts";
 import type { QueuedMessage, QueueKind } from "./queue.ts";
 import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
 import type { CheckRun } from "./checks/events.ts";
-import type { CheckOutcome } from "./checks/verdict.ts";
+import type { CheckOutcome, FailingTests } from "./checks/verdict.ts";
 import type { ReportedVerdict } from "./checks/notice.ts";
 
 /**
@@ -122,8 +122,8 @@ export type RunnerEvent =
    * `notice: "checks"`, after the `checks_reported` event holding `verdict`.
    */
   | { type: "checks_reported"; verdict: ReportedVerdict; text: string }
-  /** The checks are over: the verdict after them (checks/verdict.ts). */
-  | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string }[] };
+  /** The checks are over: the verdict after them (checks/verdict.ts), with each failed check's failing tests by class (ticket 04). */
+  | { type: "checks_ended"; verified: boolean; whyNot: string[]; checks: { name: string; required: boolean; outcome: CheckOutcome; words: string; tests?: FailingTests }[] };
 
 /**
  * A call an extension's `tool_call` handler blocked (ticket 03; ADR-0013), as the record's `permission`

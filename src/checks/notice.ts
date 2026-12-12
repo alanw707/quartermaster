@@ -1,5 +1,5 @@
 import type { SessionEvent } from "../record.ts";
-import type { CheckOutcome, Verdict } from "./verdict.ts";
+import type { CheckOutcome, FailingTests, Verdict } from "./verdict.ts";
 
 /**
  * Telling the model the checks' results (milestone nine, ticket 03; ADR-0013,
@@ -16,8 +16,7 @@ export const NOTICE_TAIL_LINES = 5;
 /** How many failing tests the notice names per check and class; the rest are counted. */
 export const NOTICE_TESTS = 10;
 
-/** A check's failing tests by class (ticket 04). */
-export type FailingTests = { new: string[]; preexisting: string[]; known: string[] };
+export type { FailingTests };
 
 /** One check as `checks_reported` records it: its outcome, and for one that did not pass, the end of its output. */
 export type ReportedCheck = {
@@ -48,7 +47,7 @@ export function reportedVerdict(found: Pick<Verdict, "verified" | "whyNot" | "ch
     whyNot: found.whyNot,
     checks: found.checks.map((check) => {
       const tail = check.outcome !== "pass" && check.latest?.tail ? lastLines(check.latest.tail, NOTICE_TAIL_LINES) : "";
-      const tests = (check as { tests?: FailingTests }).tests;
+      const tests = check.tests;
       return {
         name: check.name,
         required: check.required,

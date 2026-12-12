@@ -160,7 +160,7 @@ A command a project names in its config (`checks`: a name, a command, whether it
 _Avoid_: Test, hook, gate
 
 **Verdict**:
-What the record says of each **Check** on the files as they are now, a pure function of its events: `pass`, `fail-new` (failing now, not at the start), `fail-preexisting` (failing at the baseline too), `fail-known` (named in `checks.knownFailures`), `timeout`, `skipped` (not run, denied or stopped), `missing` (its command not found) or `stale` (it ran on another file state: a file the session changed, or HEAD moved, since).
+What the record says of each **Check** on the files as they are now, a pure function of its events: `pass`, `fail-new` (failing now, not at the start), `fail-preexisting` (failing at the baseline too), `fail-known` (named in `checks.knownFailures`), `timeout`, `skipped` (not run, denied or stopped), `missing` (its command not found) or `stale` (it ran on another file state: a file the session changed, or HEAD moved, since). With a parser (`format`), a failure is judged per test: new, already failing at start, or known (`check:test`).
 _Avoid_: Status, test result, score
 
 **Verified**:

@@ -225,3 +225,37 @@ test("the notice: failing tests by class, the output's end otherwise, and a word
   const reported = reportedVerdict({ verified: true, whyNot: [], checks: [{ name: "x", command: "x", required: true, outcome: "pass", words: "x passed", latest: { tail: "ok" } as any }] });
   expect(reported.checks[0]).toEqual({ name: "x", required: true, outcome: "pass", words: "x passed" });
 });
+
+test("a check with a format records its tests, and the verdict and the notice name the failing ones, new apart from old", async () => {
+  // TAP: "flaky" fails from the start; "adds" fails once broken.txt is there.
+  writeConfig([
+    {
+      name: "tests",
+      format: "tap",
+      command: "Write-Output 'not ok 1 - flaky'; if (Test-Path broken.txt) { Write-Output 'not ok 2 - adds' } else { Write-Output 'ok 2 - adds' }; exit 1",
+    },
+  ]);
+  fake.script(call("w1", "write", { path: "broken.txt", content: "x\n" }), { chunks: ["Done."] }, { chunks: ["Seen."] });
+  const { s, events, record } = await session();
+  await s.turn("break it");
+  await s.turn("and?");
+  s.end("user_exit");
+  const recorded = record();
+  const runs = recorded.filter((e) => e.type === "check_run");
+  expect(runs.map((e) => e.tests)).toEqual([
+    [{ name: "flaky", passed: false }, { name: "adds", passed: true }],
+    [{ name: "flaky", passed: false }, { name: "adds", passed: false }],
+  ]);
+  const ended = events.filter((e) => e.type === "checks_ended").at(-1)!;
+  expect(ended).toMatchObject({ verified: false, checks: [{ name: "tests", outcome: "fail-new", tests: { new: ["adds"], preexisting: ["flaky"], known: [] } }] });
+  const notice = textOfUser(recorded.find((e) => e.notice === "checks"));
+  expect(notice).toBe(
+    [
+      "Quartermaster ran the project's checks on the files as they are now: 0 of 1 pass; not verified.",
+      "- tests failed (new)",
+      "  failing tests, new: adds",
+      "  failing tests, already failing at start: flaky",
+      "A failure already there when the session started was not caused by your changes.",
+    ].join("\n"),
+  );
+});
