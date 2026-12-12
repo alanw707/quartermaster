@@ -25,7 +25,7 @@ import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions 
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
-import { handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
+import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
@@ -250,7 +250,8 @@ export class Session {
    * recorded here, before the request goes. Nothing else may change what is sent (ADR-0013).
    */
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
-    const limit = this.meter.contextLimit;
+    // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
+    const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
     if (this.masking && limit) {
       this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
       const tokens = estimateRequest(applyMasks(messages, this.masks), this.fixedChars);
@@ -481,7 +482,7 @@ export class Session {
       tools: toolDefinitions(this.tools),
       contextLimit: connection.contextLimit?.tokens,
     });
-    this.warnings = new TurnWarnings(this.settings.settings.warnings);
+    this.warnings = new TurnWarnings(this.settings.settings.warnings, this.settings.settings.contextCap);
     this.handoffSettings = this.settings.settings.handoff;
     this.autoContinueCount = options.startedFrom?.autoContinueCount ?? 0;
     if (earlier && recorded) {
@@ -864,7 +865,7 @@ export class Session {
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
     // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
-    this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage);
+    this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage, this.settings.settings.contextCap);
     for (const warning of this.warnings.endTurn(usage, marker ? "drafting" : this.due ? "next" : undefined)) {
       this.record.append("warning", warning);
       this.emit({ type: "warning", warning });
