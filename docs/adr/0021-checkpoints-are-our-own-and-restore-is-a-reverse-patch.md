@@ -7,7 +7,7 @@ Before two agents write at once, the developer has to see whose changes they are
 - **A content-addressed store of our own.** Every content a session's changes need to be undone is kept once, by its SHA-256, at `<home>/checkpoints/<project id>/blobs/<sha256>` (`src/checkpoints/store.ts`). The project id is the SHA-256 of the main worktree's path in a git repository, so a repository's worktrees share one store, and of the folder's real path outside git.
   - It works in a folder without git.
   - It never touches the developer's branches, index, stash, reflog or objects.
-  - A blob is written atomically (`replaceFile`) and before the change it belongs to, so a crash never leaves a recorded change whose contents are lost.
+  - A blob is written atomically (`replaceFile`) and before the change it belongs to, so a crash never leaves a recorded change whose contents are lost. A `write` or `edit` cut off by a crash is reconciled at recovery: the file now is compared with the call's before and after, and a change found is recorded as `file_changed { recovered: true }` (`src/checkpoints/recover.ts`, ticket 09).
   - Binary files (a NUL in the first 8 KB) and files over 10 MB are hashed, not stored. Their events say `stored: false`, and restoring them is refused with the reason.
 - **Changes are record events, per tool call.** `write` and `edit` store the file's content before and after, replace the file, and report the change in their result's `details.change`. The runner records it as `file_changed { toolCallId, path, before, after, by, stored }` right before the call's `tool_result` (`null` for a file that did not exist). A turn's checkpoint is its calls' changes. `shell` changes are found by a git status scan around each command, in a git repository only, and recorded the same way with `by: "shell"` (`src/checkpoints/shell-scan.ts`, ticket 02).
 - **The starting state is HEAD plus the dirty files.** A `workspace { cwd, git?: { head, branch, worktreeOf? }, dirty }` event follows `session_start` (after `started_from` when there is one, which must stay the second event) and every `session_resumed`. Each modified or untracked file that git does not ignore is hashed and stored. Committed content can always be read back from git by its commit, so the tree is never copied.
@@ -23,6 +23,6 @@ Before two agents write at once, the developer has to see whose changes they are
 ## Consequences
 
 - `file_changed` and `workspace` are not messages: they change nothing sent, and the rebuild check (ADR-0013) passes as before.
-- The store grows with every content a session changes. `qm delete` removes blobs no remaining record refers to (a later ticket); until then they stay.
+- The store grows with every content a session changes. `qm delete` removes the blobs of the deleted session's project that no record, live or trashed, refers to and that are over an hour old (`src/checkpoints/gc.ts`): a trashed session still restores whole, and a running session's contents stored before their event is written are never taken. A record that cannot be read stops the collection.
 - A restore can stop at a conflict where an overwrite would have "worked". That is the point: nothing is overwritten silently.
 - Shell changes are tracked only in a git repository; outside git the Changes view and `qm changes` say so.

@@ -37,6 +37,7 @@ import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.
 import type { FileChange } from "./checkpoints/change.ts";
 import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
+import { reconcileCall } from "./checkpoints/recover.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -1140,6 +1141,9 @@ export class Session {
     const calls = reply.content.filter((part) => part.type === "toolCall" && !answered.has(part.id));
     for (const call of calls) {
       if (call.type !== "toolCall") continue;
+      // A `write` or `edit` cut off may have changed its file: reconciled as found, before its result (ticket 09).
+      const change = reconcileCall(earlier, call.id, { cwd: this.cwd, store: this.checkpoints, seen: this.seen, ...(this.repo ? { repo: this.repo } : {}) });
+      if (change) this.record.append("file_changed", { toolCallId: call.id, ...change });
       const message: Message = { role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: CUT_OFF_REASON }], isError: true, timestamp: Date.now() };
       this.record.append("tool_result", { message, recovered: true });
       this.messages.push(message);
