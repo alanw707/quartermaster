@@ -1,6 +1,6 @@
 # Spec: milestone eleven, Semantic code intelligence
 
-Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); tickets 01–05 not started.
+Status: spec written 2026-12-12 from `grilling.md` (every default taken, at the developer's request); ticket 01 done, 02–05 not started. Ticket 01 found TypeScript 7 has no tsserver: the language service is spoken to over the Language Server Protocol (ADR-0025).
 
 Labels: ready-for-agent
 
@@ -10,7 +10,7 @@ The model finds code by text. A rename across files is a dozen greps and edits, 
 
 ## Solution
 
-- Four TypeScript-backed tools (definition, references, diagnostics, rename) through tsserver, present when the folder holds TypeScript, failing over visibly to text search, with renames applied through checkpoints.
+- Four TypeScript-backed tools (definition, references, diagnostics, rename) through TypeScript 7's language server (`tsc --lsp --stdio`), present when the folder holds TypeScript, failing over visibly to text search, with renames applied through checkpoints.
 - An adapter interface for later languages.
 - An evaluation against text search alone.
 
@@ -24,15 +24,16 @@ The model finds code by text. A rename across files is a dozen greps and edits, 
 
 ## Implementation Decisions
 
-- `src/code/tsserver.ts`: a client for tsserver's protocol (stdin/stdout JSON), started lazily, one per folder, killed with the session.
-- `src/code/adapter.ts`: `LanguageAdapter { definition, references, diagnostics, rename }`; TypeScript is the only one.
+- `src/code/lsp.ts`: a Language Server Protocol client (JSON-RPC over stdio), started lazily, one server per project root, stopped with the session. TypeScript 7 ships no tsserver; its compiler serves LSP (ADR-0025).
+- `src/code/adapter.ts`: `LanguageAdapter { definition, references, diagnostics, rename, filesChanged, stop }`, positions 1-based in code points for the model; `LspAdapter` implements it over any language server.
+- `src/code/typescript.ts`: TypeScript is the only language: present with a tsconfig.json, jsconfig.json or `typescript` in package.json; the server is the project's own TypeScript 7, else the harness's.
 - Tools in `src/tools/` (`definition`, `references`, `diagnostics`, `rename`), prompt files under `prompts/tools/`; included at start when TypeScript is present.
 - `rename` returns the edits, goes through the permission check as one write with a diff per file, and is applied with milestone eight's checkpointed writes.
 
 ## Testing Decisions
 
 - A fixture TypeScript project: definition, references, diagnostics and a cross-file rename that passes `tsc`.
-- Fallback: a folder whose tsserver cannot start returns the fallback message.
+- Fallback: a folder whose language server cannot start returns the fallback message.
 - Evaluation: the suite with and without the tools on the fake provider; live runs in the manual check.
 
 ## Out of Scope
@@ -42,4 +43,4 @@ Languages other than TypeScript; refactors beyond rename; code actions.
 ## Further Notes
 
 - ADR-0025: code intelligence tools are resident only where their language is present, and fall back visibly. Written in ticket 01.
-- New GLOSSARY terms: Language Service.
+- New GLOSSARY terms: Language Server.

@@ -178,3 +178,7 @@ _Avoid_: Benchmark, test run
 **Trial**:
 One run of one evaluation task: a clean worktree at the task's revision, its setup, one headless session sent the prompt (yolo, in the worktree), then the checks. Its outcome is `completed` (**Verified**), `regression` (a required check passing at the revision fails now), `false-claim` (the model changed files and ended its turn, unverified), `failed` (unverified, no claim), `timeout` or `error` (the harness could not run it). Linked to its session's record by id.
 _Avoid_: Attempt, sample
+
+**Language Server**:
+A process that answers questions about one project's code in one language (where a symbol is declared, where it is used, what errors a file has, what a rename would change) over the Language Server Protocol. One is started per project root on the first question and stopped when the session ends; for TypeScript it is TypeScript 7's own compiler, `tsc --lsp --stdio` (ADR-0025).
+_Avoid_: tsserver, language service, LSP (the protocol, not the process)

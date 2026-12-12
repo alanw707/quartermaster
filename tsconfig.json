@@ -12,5 +12,6 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "test", "scripts", "extensions"]
+  "include": ["src", "test", "scripts", "extensions"],
+  "exclude": ["test/fixtures/code"]
 }
