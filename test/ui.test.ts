@@ -219,6 +219,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
   await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await page.locator("#live").getByText("session ended (user_exit)").waitFor();
   // The header says so too: it was written while the session ran.
@@ -240,7 +241,9 @@ test("a write asked about in a session from the app is allowed from the page, an
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByLabel("Permissions").selectOption("ask");
   await page.getByRole("button", { name: "Start" }).click();
-  expect(await page.getByRole("button", { name: "Interrupt" }).isDisabled()).toBe(true);
+  // No turn running: no Interrupt (live#6), rather than a faded one.
+  await page.getByLabel("Message").waitFor();
+  expect(await page.getByRole("button", { name: "Interrupt" }).count()).toBe(0);
 
   await page.getByLabel("Message").fill("write the file");
   await page.getByRole("button", { name: "Send" }).click();
@@ -253,7 +256,7 @@ test("a write asked about in a session from the app is allowed from the page, an
   expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
   expect(await live.textContent()).toContain("write: allowed (by user)");
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
-  await page.getByRole("button", { name: "Interrupt" }).and(page.locator(":disabled")).waitFor();
+  await page.getByRole("button", { name: "Interrupt" }).waitFor({ state: "detached" });
   expect(readFileSync(join(box.work, "from-page.txt"), "utf8")).toBe("allowed\n");
 }, 30_000);
 

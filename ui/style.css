@@ -464,8 +464,6 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .composer-row .buttons { display: flex; gap: var(--s-1); flex: none; }
 .composer-row .buttons button:not([type="submit"]) { background: none; border-color: transparent; color: var(--muted); }
 .composer-row .buttons button:not([type="submit"]):hover:not(:disabled) { background: var(--surface); color: var(--text); }
-/* Interrupt waits, faint, until a turn runs. */
-.composer-row .buttons button:disabled { background: none; border-color: transparent; opacity: 0.45; }
 .composer-row button[type="submit"] { border-radius: 999px; padding-inline: var(--s-4); }
 #completions { list-style: none; margin: var(--s-1) 0 0; padding: var(--s-1) 0; max-width: 60rem; max-height: 14rem; overflow-y: auto; border: 1px solid var(--raised-line); border-radius: var(--radius); background: var(--bg-raised); box-shadow: var(--shadow-raised); }
 #completions li { padding: 0.125rem var(--s-2); cursor: pointer; font-family: var(--font-mono); font-size: var(--text-sm); }

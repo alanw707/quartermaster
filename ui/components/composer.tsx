@@ -251,9 +251,12 @@ export function Composer({ session }: { session: LiveSession }) {
             )}
           </span>
           <span class="buttons">
-            <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-              Interrupt
-            </button>
+            {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
+            {busy && (
+              <button type="button" onClick={() => void session.interrupt()}>
+                Interrupt
+              </button>
+            )}
             {busy && (
               <button type="button" onClick={() => void session.submit(true)}>
                 Follow up
