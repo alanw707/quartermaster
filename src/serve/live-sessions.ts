@@ -25,6 +25,7 @@ import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
+import type { PendingGate } from "../workflows/state.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -150,11 +151,19 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
 export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor; writing?: true };
 
 /** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
-export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string };
+/** `gate` (milestone thirteen, ticket 04): a workflow stage waits for the developer's approval. */
+export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string } | { kind: "gate"; workflow: string; stage: string };
 
 export function liveStatus(live: LiveSession): LiveStatus {
   const dialog = live.pendingDialogs[0];
-  const waitingFor: WaitingFor | undefined = live.pendingPrompt ? { kind: "permission" } : dialog ? { kind: "dialog", by: dialog.by } : undefined;
+  const gate = live.pendingGate;
+  const waitingFor: WaitingFor | undefined = live.pendingPrompt
+    ? { kind: "permission" }
+    : dialog
+      ? { kind: "dialog", by: dialog.by }
+      : gate
+        ? { kind: "gate", workflow: gate.name, stage: gate.stage }
+        : undefined;
   const writing = live.writing ? { writing: true as const } : {};
   return waitingFor ? { status: "waiting", busy: live.busy, waitingFor, ...writing } : { status: "running", busy: live.busy, ...writing };
 }
@@ -264,7 +273,7 @@ export class LiveSession {
         // Every worker of a `delegate` call has ended by its result: each is told ended (ticket 07).
         if (event.type === "tool_result" && event.name === "delegate") this.owner.workersReported?.(this.id);
         this.broadcast(event);
-        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
+        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "workflow_stage", "workflow_gate"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
       // Later than now: the session may start one while it is being made, before this live session is registered.
@@ -322,6 +331,39 @@ export class LiveSession {
   /** The skills that are commands in this session (`Session.skills`). */
   get skills(): readonly Skill[] {
     return this.session.skills;
+  }
+
+  /** The workflow gate waiting for the developer's approval (milestone thirteen, ticket 04), if any. */
+  get pendingGate(): PendingGate | undefined {
+    return this.session.pendingGate;
+  }
+
+  /**
+   * `/workflow <name> [request]` (ticket 03): start a workflow, its first stage's turn running, as a skill
+   * runs. Refused while a turn runs; the runner's `WorkflowError` for a workflow that cannot start.
+   */
+  startWorkflow(name: string, request: string): void {
+    this.refuseUnlessIdle();
+    this.handoff = undefined;
+    this.track(this.session.startWorkflow(name, request).then(() => this.afterTurn()));
+  }
+
+  /** `/workflow stop`: the running workflow stops where it stands. */
+  stopWorkflow(): void {
+    this.refuseUnlessIdle();
+    this.session.stopWorkflow();
+  }
+
+  /**
+   * The developer's answer at the gate (ticket 04), from the app's gate prompt: the only route by which
+   * `qm serve` passes a gate. Approved, the next stage's turn starts. Refused while a turn runs; the
+   * runner's `WorkflowError` when no gate waits, or the one waiting is another stage's.
+   */
+  answerGate(stage: string, decision: "approved" | "rejected"): void {
+    this.refuseUnlessIdle();
+    this.session.answerGate(stage, decision, "app");
+    this.owner.changed(this);
+    if (this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
   /** The extensions' dialogs waiting for an answer (ticket 04), oldest first. */
@@ -507,7 +549,13 @@ export class LiveSession {
    * before the next message is taken. A drafting turn clears it.
    */
   private async afterTurn(): Promise<void> {
-    for (let due = this.session.handoffDue; due; due = this.session.handoffDue) await this.draft(due);
+    for (;;) {
+      const due = this.session.handoffDue;
+      if (due) await this.draft(due);
+      // Milestone thirteen: a workflow stage started (its checks passed with no gate, or its gate approved) runs its turn.
+      else if (this.session.workflowStageDue) await this.session.runWorkflowStage();
+      else return;
+    }
   }
 
   /** Ask for a Handoff, as `/handoff` does; refused while a turn runs. Also the retry after a drafting failure. */

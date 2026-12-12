@@ -6,4 +6,4 @@
 
 **Covers stories:** 4
 
-**Status:** not started
+**Status:** done (2026-12-11): `src/workflows/` (file.ts, state.ts, tool.ts), `/workflow`, `stage_done`, `workflow_started` and `workflow_stage` events, stage checks; test/workflow-files.test.ts

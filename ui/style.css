@@ -863,3 +863,12 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .memory-flag.stale, .memory-flag.conflict { border-color: var(--warn, var(--accent)); color: var(--warn, var(--accent)); font-weight: 600; }
 .memory-why { font-size: var(--text-sm); border-left: 3px solid var(--warn, var(--accent)); padding: 0 var(--s-2); }
 @media (max-width: 40rem) { .memory-provenance { grid-template-columns: repeat(2, minmax(7rem, auto)); } }
+
+/* Milestone thirteen: workflow gates (ui/components/workflow-gate.tsx) and the workflow's lines in the Exchange. */
+.workflow-gate { border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: var(--radius); padding: var(--s-3) var(--s-4); margin-bottom: var(--s-2); }
+.workflow-gate p { margin: 0 0 var(--s-2); }
+.workflow-gate .gate-question { font-weight: 600; }
+.workflow-gate .gate-checks { font-size: var(--text-sm); color: var(--muted); }
+.workflow-gate .answer { display: flex; gap: var(--s-2); }
+.item.meta.workflow.gate-pending { color: var(--warn); }
+.item.meta.workflow.gate-approved { color: var(--ok-text); }

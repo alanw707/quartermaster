@@ -5,6 +5,7 @@ import type { EndReason } from "../events.ts";
 import { body, runningSession } from "./live-api.ts";
 import { SessionEnded, TurnRunning, type LiveSession, type LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import { WorkflowError } from "../runner.ts";
 
 /**
  * What the app's composer asks of the core (milestone four, ticket 10):
@@ -87,6 +88,31 @@ const BUILTIN: Command[] = [
     run(live) {
       refusing(() => live.verify());
       return json({ checks: "started" }, 202);
+    },
+  },
+  {
+    name: "workflow",
+    description: "Start a workflow from .quartermaster/workflows (stop: stop the running one)",
+    argument: "<name> [request] | stop",
+    // Not marked as starting a turn: `stop` starts none. The first stage's `turn_started` marks the session busy.
+    startsTurn: false,
+    whileBusy: false,
+    // Milestone thirteen: `<name> [request]` starts one, its first stage's turn running → 202 { turn: "started" };
+    // `stop` → 200 { stopped: true }. 400 with no argument; 409 for a workflow that cannot start or stop.
+    run(live, argument) {
+      if (!argument) throw new ApiError(400, "name a workflow: /workflow <name> [request], or /workflow stop");
+      try {
+        if (argument === "stop") {
+          refusing(() => live.stopWorkflow());
+          return json({ stopped: true });
+        }
+        const [, name = "", request = ""] = /^(\S+)\s*([\s\S]*)$/.exec(argument) ?? [];
+        refusing(() => live.startWorkflow(name, request));
+      } catch (error) {
+        if (error instanceof WorkflowError) throw new ApiError(409, error.message);
+        throw error;
+      }
+      return json({ turn: "started" }, 202);
     },
   },
 ];

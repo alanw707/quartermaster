@@ -44,6 +44,8 @@ export function itemRole(item: any): Role {
     // Milestone nine: checks run between turns, and show there; so does telling the model their results.
     case "check_run":
     case "checks_reported":
+    // Milestone thirteen: a workflow's stages and gates move between turns.
+    case "workflow":
     case "session_end":
     case "continued":
       return "apart";
@@ -180,6 +182,13 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
           <summary>{item.text}</summary>
           <pre>{`> ${item.command}${item.tail ? `\n${item.tail}` : ""}`}</pre>
         </details>
+      );
+    case "workflow":
+      // Milestone thirteen: a stage moved, or the developer answered a gate; a quiet line.
+      return (
+        <div class={`item meta workflow${item.gate === "pending" ? " gate-pending" : ""}${item.decision ? ` gate-${item.decision}` : ""}`} data-workflow={item.name} data-stage={item.stage}>
+          {item.text}
+        </div>
       );
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
