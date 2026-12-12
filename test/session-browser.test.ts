@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir } from "../src/browser/session-browser.ts";
+import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir, sweepStaleProfiles } from "../src/browser/session-browser.ts";
 
 /**
  * A session's own browser (milestone fourteen, ticket 01; ADR-0029): the installed Edge through
@@ -162,3 +162,28 @@ function killEdge(dir: string): void {
   expect(result.stdout.toString().trim()).toMatch(/^\d+$/);
 }
 
+
+// Reproduce the Windows sharing violation directly. A real crash sometimes
+// releases every handle before the first removal, even with a busy browser.
+test.skipIf(process.platform !== "win32")("a locked Edge file is retried after the helper releases it", async () => {
+  const root = join(home, "cleanup-test");
+  const dir = join(root, "closed-01234567");
+  mkdirSync(dir, { recursive: true });
+  const holder = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+    "$f=[IO.File]::Open($env:QM_LOCK_TEST,'Create','ReadWrite','None'); try { [Console]::WriteLine('ready'); [void][Console]::ReadLine() } finally { $f.Dispose() }"],
+    { env: { ...process.env, QM_LOCK_TEST: join(dir, "cache.db") }, stdin: "pipe", stdout: "pipe" });
+  try {
+    const start = await holder.stdout.getReader().read();
+    expect(new TextDecoder().decode(start.value)).toContain("ready");
+    const removed = sweepStaleProfiles(root, () => false);
+    await Bun.sleep(350);
+    expect(existsSync(dir)).toBe(true);
+    holder.stdin.end();
+    expect(await holder.exited).toBe(0);
+    expect(await removed).toEqual([dir]);
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    if (holder.exitCode === null) holder.kill();
+    await holder.exited;
+  }
+});

@@ -162,7 +162,7 @@ export class SessionBrowser {
       await running.context.close().catch(() => {});
       this.remove(running.profileDir);
     }
-    // Every profile folder this session made is gone once this returns, a crashed one's included.
+    // Finish bounded cleanup for every profile, including crashed ones.
     await Promise.all(this.removing);
   }
 
@@ -311,11 +311,21 @@ const safeName = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, "_").slice(0
 
 /** Delete a profile folder. Edge's helper processes may hold its files a few seconds after it exits, so retry. */
 async function removeProfile(dir: string): Promise<void> {
-  live.delete(dir);
+  // Bun can return immediately on a Windows sharing violation even with
+  // maxRetries. Keep this path protected from other sweeps until we finish.
+  const deadline = performance.now() + 8000;
   try {
-    await rm(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
-  } catch {
-    // Left behind: under QM_HOME, named for its session, and never read again.
+    for (let delay = 50; ; delay = Math.min(delay * 2, 500)) {
+      try {
+        await rm(dir, { recursive: true, force: true });
+      } catch {
+        // The next launch also sweeps leftovers if a handle remains locked.
+      }
+      if (!existsSync(dir) || performance.now() + delay > deadline) return;
+      await Bun.sleep(delay);
+    }
+  } finally {
+    live.delete(dir);
   }
 }
 
