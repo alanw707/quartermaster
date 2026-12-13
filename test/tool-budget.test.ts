@@ -145,6 +145,7 @@ test("built-in desktop prompt stays under 100 o200k tokens with project rules an
     "---\ndescription: Clear completed lists\ntype: feedback\ncreated: 2026-12-11\n---\nOnly recall this when relevant.");
   const preview = await previewPrompts(box.work, new Date("2026-12-13T12:00:00"), true);
   expect(preview.systemPrompt).toContain(rules);
+  expect(preview.systemPrompt).not.toMatch(/full (test )?suite|minutes/i);
   expect(preview.systemPrompt).toContain("Branch: qm/473450");
   expect(preview.systemPrompt).not.toContain("Clear completed lists");
   expect(preview.tools.map(t => t.name)).toContain("memory_search");

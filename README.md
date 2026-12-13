@@ -318,7 +318,7 @@ Run `bun run typecheck` and `bun run test:affected` for local changes. This sele
 
 CI runs all test files on six Windows runners using Bun's timing weights in `.github/test-timings.json` from main run 49079926800. Refresh that file with `bun test --timeout 30000 --timings=.github/test-timings.json --update-timings` in a clean checkout during a full run. README and documentation-only Markdown edits skip CI. New commits supersede old PR checks. Main and tagged releases reuse a successful six-part run only for identical source. Otherwise they run the suite. Tags also run the packaged desktop walkthrough with local providers before publishing.
 
-To run the test suite against the executable instead of the source:
+Reserve the full suite for explicit requests and release verification. To test the executable instead of the source:
 
 ```
 bun run test:exe
