@@ -88,7 +88,7 @@ export function callRow(call: { name: string; inner?: string; arguments?: unknow
 }
 
 /** How a queued message the loop took is named (milestone five, ticket 05). */
-export const DELIVERY = { steer: "steer", followUp: "follow-up", nextTurn: "next turn" } as const;
+export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next turn" } as const;
 
 /** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
 export function ExchangeItem({ item, results, live }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string }) {

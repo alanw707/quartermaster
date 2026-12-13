@@ -280,6 +280,7 @@ export class Session {
   private summary: Summary | null = null;
   /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
   private readonly jobs = new Jobs();
+  get backgroundJobs() { return this.jobs.snapshot(); }
   /** The code tools (milestone eleven; ADR-0025), when the session has them: their language server, stopped with the session. */
   private readonly code: CodeTools | undefined;
   /** Every result's full text, outside the record (milestone seven); opened on the first result. */
@@ -384,7 +385,10 @@ export class Session {
    * Messages queued for the running turn (ticket 05): steers and follow-ups,
    * taken by the loop and recorded only then. Open only while a turn runs.
    */
-  readonly queue = new MessageQueue((items) => this.emit({ type: "queue_changed", items }));
+  readonly queue = new MessageQueue((items) => {
+    this.emit({ type: "queue_changed", items });
+    if (this.options.onWorker) this.jobs.steer(items.some(item => item.kind === "steer"));
+  });
   /** The queued messages the loop has taken and not yet recorded, how each was delivered, and the extension that sent it. */
   private readonly delivering = new Map<AgentMessage, { kind: QueueKind; by?: string }>();
   /**
@@ -649,6 +653,10 @@ export class Session {
   }
 
   constructor(private readonly options: SessionOptions) {
+    if (options.onWorker) {
+      this.jobs.backgroundAfterMs = 12000;
+      this.jobs.onChange = jobs => { if (!this.ended) this.emit({ type: "background_jobs", jobs }); };
+    }
     const { connection } = options;
     const earlier = options.continuing;
     this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;

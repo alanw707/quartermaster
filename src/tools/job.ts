@@ -26,6 +26,7 @@ type Job = {
   exitCode: number | undefined;
   endedAt: number | undefined;
   stopped: boolean;
+  advice?: string;
   ended: Promise<void>;
   kill(): void;
 };
@@ -36,14 +37,46 @@ export type Adopted = {
   startedAt: number;
   /** Resolves with the shell's exit code. */
   exited: Promise<number>;
+  onExit?: (code: number) => string | undefined;
   /** Stops the shell and everything it started. */
   kill(): void;
 };
+
+export type JobStatus = { output?: string; id: number; command: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
 
 /** One session's jobs. */
 export class Jobs {
   private readonly jobs = new Map<number, Job>();
   private next = 1;
+  private readonly wake = new Set<() => void>();
+  private steering = false;
+  private readonly previews = new Map<number, string>();
+  private publishTimer?: ReturnType<typeof setTimeout>;
+  backgroundAfterMs?: number;
+  onChange?: (jobs: JobStatus[]) => void;
+
+  snapshot(): JobStatus[] {
+    return [...this.jobs.values()].filter(job => !job.endedAt || job.id >= this.next - 8)
+      .map(({ id, command, startedAt, endedAt, exitCode, stopped }) =>
+        ({ id, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), startedAt, endedAt, exitCode, stopped }));
+  }
+
+  // An interrupt kills foreground processes. Steering only releases the wait.
+  steer(pending: boolean) {
+    this.steering = pending;
+    if (pending) for (const notify of this.wake) notify();
+  }
+
+  yieldPoint(after?: number) {
+    let notify!: () => void;
+    const ready = new Promise<"yield">(resolve => { notify = () => resolve("yield"); });
+    this.wake.add(notify);
+    if (this.steering) notify();
+    const timer = after === undefined ? undefined : setTimeout(notify, after);
+    return { ready, close: () => { clearTimeout(timer); this.wake.delete(notify); } };
+  }
+
+  canAdopt() { return this.running().length < MAX_JOBS; }
 
   private running(): Job[] {
     return [...this.jobs.values()].filter((job) => job.endedAt === undefined);
@@ -70,6 +103,10 @@ export class Jobs {
     job.ended = run.exited.then(
       (code) => {
         job.exitCode = code;
+        if (!job.stopped && run.onExit) {
+          const advice = run.onExit(code);
+          if (advice) job.advice = advice;
+        }
         job.endedAt = Date.now();
       },
       () => {
@@ -77,9 +114,21 @@ export class Jobs {
       },
     );
     this.jobs.set(job.id, job);
+    for (const id of this.previews.keys()) {
+      if (id < this.next - 8 && this.jobs.get(id)?.endedAt) this.previews.delete(id);
+    }
+    this.onChange?.(this.snapshot());
+    void job.ended.then(() => this.onChange?.(this.snapshot()));
     return {
       id: job.id,
       heard: (piece) => {
+        if (this.onChange) {
+          this.previews.set(job.id, ((this.previews.get(job.id) ?? "") + piece).slice(-500));
+          this.publishTimer ??= setTimeout(() => {
+            this.publishTimer = undefined;
+            this.onChange?.(this.snapshot());
+          }, 350);
+        }
         job.unread += piece;
         if (job.unread.length > UNREAD_CHARS) {
           job.dropped += job.unread.length - UNREAD_CHARS;
@@ -144,9 +193,11 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
         let onAbort = () => {};
         const interrupted = new Promise<void>((resolve) => (onAbort = () => resolve()));
         signal?.addEventListener("abort", onAbort, { once: true });
+        const point = jobs.yieldPoint(Math.min(wait, MAX_JOB_WAIT) * unit);
         try {
-          await Promise.race([job.ended, Bun.sleep(Math.min(wait, MAX_JOB_WAIT) * unit), interrupted]);
+          await Promise.race([job.ended, point.ready, interrupted]);
         } finally {
+          point.close();
           signal?.removeEventListener("abort", onAbort);
         }
       }
@@ -157,6 +208,7 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
       job.unread = "";
       job.dropped = 0;
       let text = `Job ${job.id} (${job.command}): ${statusOf(job)}.\n`;
+      if (job.advice) text += job.advice + "\n";
       if (dropped > 0) text += `\n[${dropped} earlier characters of output were not kept.]`;
       text += output ? `\n${output}` : "\n(no new output)";
       const running = job.endedAt === undefined;

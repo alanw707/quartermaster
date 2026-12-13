@@ -35,8 +35,9 @@ jobs:
     if: ${{ !cancelled() && (!startsWith(github.ref, 'refs/tags/v') || needs.checks.result == 'success') }}
     runs-on: windows-latest
     permissions:
-      contents: write
-      id-token: write # npm provenance: the package links to this run
+      contents: read
+    outputs:
+      manifest: ${{ steps.package.outputs.manifest }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +69,7 @@ jobs:
       # The installer, a portable zip of the same two exes for machines that
       # block installers, qm.exe alone for the command line, and their SHA-256s.
       - name: Collect the installer, portable zip and qm.exe
+        id: package
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
@@ -79,6 +81,7 @@ jobs:
           Get-ChildItem out -File | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content out/SHA256SUMS.txt
+          "manifest=$((Get-FileHash out/SHA256SUMS.txt).Hash)" >> $env:GITHUB_OUTPUT
           Get-ChildItem out | Format-Table Name, Length
           Get-Content out/SHA256SUMS.txt
 
@@ -90,18 +93,81 @@ jobs:
           bun run npm:stage
           npm pack ./dist/npm/win32-x64 ./dist/npm/quartermaster --dry-run
 
-      - name: Check the packaged desktop app against local fixtures
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        run: |
-          $env:QM_CLI = (Resolve-Path portable/qm.exe).Path
-          bun scripts/check-desktop-studio.ts
-
       - uses: actions/upload-artifact@v4
         with:
           name: quartermaster-windows
           path: out/*
+          overwrite: true
           if-no-files-found: error
+
+  # Re-running failed jobs reuses the successful build from this workflow run.
+  smoke:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@v4
+        with:
+          name: quartermaster-windows
+          path: out
+      - name: Verify and extract the exact build
+        env:
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
+        run: ./scripts/unpack-desktop.ps1
+      - run: bun install --frozen-lockfile
+      - name: Ensure WebView2 Runtime
+        run: |
+          $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Get-WebViewVersion {
+            foreach ($key in "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id", "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$id") {
+              $v = Get-ItemPropertyValue -LiteralPath $key -Name pv -ErrorAction SilentlyContinue
+              if ($v -and $v -ne '0.0.0.0') { return $v }
+            }
+          }
+          if (!(Get-WebViewVersion)) { choco install webview2-runtime -y --no-progress }
+          if (!(Get-WebViewVersion)) { throw 'Missing WebView2 Runtime after installation' }
+          Write-Host "WebView2 Runtime $(Get-WebViewVersion)"
+      - name: Check the packaged desktop app against local fixtures
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          $env:QM_CLI = (Resolve-Path portable/qm.exe).Path
+          bun scripts/check-desktop-studio.ts
+
+  publish:
+    needs: [build, smoke]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs.smoke.result == 'success' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@v4
+        with:
+          name: quartermaster-windows
+          path: out
+      - name: Verify and extract the exact build
+        env:
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
+        run: ./scripts/unpack-desktop.ps1
+      - run: bun run npm:stage portable
 
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')

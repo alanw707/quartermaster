@@ -19,6 +19,8 @@ import type { BrowserActionFields } from "./browser/tool.ts";
  * sends them to the app as they are, so every field is plain JSON.
  */
 export type RunnerEvent =
+  | { type: "background_jobs"; jobs: import("./tools/job.ts").JobStatus[] }
+  | { type: "worker_activity"; workerId: string; activity: import("./workers/running.ts").WorkerActivity }
   /**
    * A workflow stage moved (milestone thirteen), as the record's `workflow_stage` holds it: started, claimed done,
    * its checks failed, waiting at its gate (`approval: "pending"`), done, or stopped.

@@ -237,6 +237,7 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
     // The messages queued for the running turn (milestone five, ticket 05).
     queue: live.queued,
+    backgroundJobs: live.backgroundJobs,
     // A workflow gate waiting for the developer's approval (milestone thirteen), if any.
     ...(live.pendingGate ? { gate: live.pendingGate } : {}),
     // The extensions' dialogs waiting for an answer (ticket 04), if any.

@@ -35,6 +35,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const record = await openRecord(params.id!, live);
     return json({
       session: record.session,
+      ...(record.session.brief ? { activity: live?.get(record.session.brief.chief)?.workers.find(w => w.workerId === record.session.id)?.activity } : {}),
       start: startFacts(record.events),
       ...(record.notice ? { notice: record.notice } : {}),
       exchange: exchange(record.events),

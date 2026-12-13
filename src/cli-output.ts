@@ -55,6 +55,9 @@ export function cliText(event: RunnerEvent): CliText {
       if (event.saved) return out(`(always allowed from now on: ${describeRule(event.saved)}, saved in ${event.saved.file})\n`);
       if (event.notSaved) return out(`(allowed, but the rule was not saved: ${event.notSaved})\n`);
       return out("");
+    case "background_jobs":
+    case "worker_activity":
+      return out("");
     case "worker_started":
       return err(`qm: worker ${event.job} started (${event.workerId}, ${event.provider}/${event.model}${event.worktree ? `, in its worktree ${event.worktree.path} on ${event.worktree.branch}` : ", read-only"}).\n`);
     case "worker_ended":

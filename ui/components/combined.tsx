@@ -7,6 +7,8 @@
  * shown here. Discard asks first, then removes the worker's worktree and branch.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
+import { listed } from "../state/session-list.ts";
+import { TeamMap } from "./team.tsx";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { acceptedWords, reviewSummary } from "../state/worker-review.ts";
@@ -30,6 +32,13 @@ import { diffCounts, LineDiff } from "./diff.tsx";
 const path = (id: string, rest: string) => `/api/sessions/${encodeURIComponent(id)}/${rest}`;
 
 export function CombinedPanel({ id }: { id: string }) {
+  const chief = listed.value.find(entry => entry.id === id)?.brief?.chief ?? id;
+  return <><TeamMap id={chief}/><Changes key={chief} id={chief}/></>;
+}
+
+function Changes({ id }: { id: string }) {
+  const session = openSessions.value.get(id);
+  const reports = session?.reports.value;
   const [calls, setCalls] = useState<DelegateCall[]>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
@@ -41,7 +50,7 @@ export function CombinedPanel({ id }: { id: string }) {
     return () => {
       current = false;
     };
-  }, [id]);
+  }, [id, reports]);
   if (problem)
     return (
       <p class="error" role="alert">
@@ -49,6 +58,7 @@ export function CombinedPanel({ id }: { id: string }) {
       </p>
     );
   if (!calls) return null;
+  if (!calls.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
   if (calls.length === 0) return <p class="muted">No workers in this session yet. When its delegate call returns, its workers' changes are here to accept or discard.</p>;
   const picked = combinedCall.value?.chief === id && calls.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : calls.at(-1)!.toolCallId;
   return (
@@ -62,7 +72,7 @@ export function CombinedPanel({ id }: { id: string }) {
           ))}
         </div>
       )}
-      <CombinedCall key={picked} id={id} callId={picked} />
+      <CombinedCall key={picked + ":" + reports} id={id} callId={picked} />
     </div>
   );
 }

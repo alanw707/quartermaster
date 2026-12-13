@@ -8,6 +8,7 @@
  * The rows come from the chief's live session while this page watches it run (`worker_started`,
  * `worker_ended`), else from the session list, whose stream tells a worker's start and end.
  */
+import { Beacon } from "./team.tsx";
 import { combinedCall, workerRows, type WorkerRow } from "../state/combined.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { listed, openListed } from "../state/session-list.ts";
@@ -40,6 +41,7 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
     <ul class="delegate-workers" aria-label="Workers of this call">
       {rows.map((row) => (
         <li key={row.id} class={`worker ${row.state}`} data-worker={row.id}>
+          {row.running && <Beacon active />}
           <span class="worker-job">{`Job ${row.job}`}</span>
           <span class="worker-model">{row.model}</span>
           <span class="worker-status">{row.words}</span>
@@ -52,6 +54,7 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
           <a href="#" class="worker-combined" title="Its changes beside the other workers', to accept or discard" onClick={link(() => openCombined(chief, callId))}>
             Combined view
           </a>
+          {row.running && session?.workers.value.get(row.id)?.activity && <span class="team-status">{session.workers.value.get(row.id)?.activity?.action}</span>}
           {row.running && session && (
             <button type="button" class="cancel-worker" title={`Cancel job ${row.job} (${row.id}); its worktree and record are kept`} onClick={() => void session.cancelWorker(row.id)}>
               Cancel

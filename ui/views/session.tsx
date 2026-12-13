@@ -1,3 +1,7 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { openSessions } from "../state/sessions.ts";
+import { listed } from "../state/session-list.ts";
+import { Beacon } from "../components/team.tsx";
 import { endStatus } from "../state/session-words.ts";
 import { Coverage } from "../components/coverage.tsx";
 /**
@@ -50,7 +54,50 @@ async function load(id: string): Promise<Loaded> {
  */
 export function SessionView({ id }: { id: string }) {
   useDetailsKey();
-  const loaded = useLoad(() => load(id));
+  const initial = useLoad(() => load(id));
+  const [fresh, setFresh] = useState<Loaded>();
+  const entry = listed.value.find(e => e.id === id);
+  const chief = entry?.brief?.chief ?? initial?.body.session.brief?.chief;
+  const worker = openSessions.value.get(chief)?.workers.value.get(id);
+  const running = worker ? ["running", "cancelling"].includes(worker.state) : (entry ?? initial?.body.session)?.status === "running";
+  const activity = worker?.activity ?? (fresh ?? initial)?.body.activity;
+  useEffect(() => {
+    if (!chief || !initial || initial.body.session.status === "ended") return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    async function refresh() {
+      try {
+        if (!running) {
+          const latest = await load(id);
+          if (current) setFresh(latest);
+          return;
+        }
+        const body = await api(`/api/sessions/${encodeURIComponent(id)}`);
+        if (current) setFresh({ ...initial!, body });
+      } catch {
+        // A record can still be flushing when its last event arrives.
+        if (++failures >= 3 && !running) return;
+      }
+      if (current && !(running && worker)) timer = setTimeout(refresh, 1500);
+    }
+    if (worker && running) {
+      // Stream deltas draw immediately. Read the record only at step boundaries.
+      timer = setTimeout(refresh, 180);
+    } else void refresh();
+    return () => { current = false; clearTimeout(timer); };
+  }, [id, initial, chief, running, worker?.activity?.steps, worker?.activity?.action]);
+  const loaded = fresh ?? initial;
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    const view = document.getElementById("view");
+    if (!view || !chief || !loaded || initial?.body.session.status === "ended") return;
+    // Keep the new text in sight until the reader scrolls up to inspect earlier steps.
+    if (following.current) view.scrollTop = view.scrollHeight;
+    const track = () => { following.current = view.scrollHeight - view.scrollTop - view.clientHeight < 48; };
+    view.addEventListener("scroll", track);
+    return () => view.removeEventListener("scroll", track);
+  }, [chief, loaded, activity, running]);
   if (!loaded) return null;
   const { body, cost, chain, handoff, requests } = loaded;
   const s = body.session;
@@ -68,7 +115,18 @@ export function SessionView({ id }: { id: string }) {
       {s.status === "interrupted" && (s.recoverable ? <ContinueOffer id={s.id} endReason={undefined} recover /> : <p class="continue-offer">Another qm is still running this session, so it cannot be continued here.</p>)}
       <section id="exchange" aria-label="Exchange">
         <ExchangeList items={body.exchange} mark={notVerifiedMark(loaded.verdict)} />
+        {chief && running && <div class="worker-now">
+          <strong class="team-status"><Beacon active />{activity?.action ?? "Working"}</strong>
+          {activity?.action === "Writing" && <p>{activity.reply}</p>}
+          {activity?.output && <pre>{activity.output}</pre>}
+        </div>}
       </section>
+      {chief ? <details class="worker-details">
+        <summary>Cost, session history and requests</summary>
+        <CostTable cost={cost} id="cost" />
+        <ChainSection chain={chain} />
+        {!inDrawer && <RequestsSection id={s.id} list={requests} />}
+      </details> : <>
       {/* After the Exchange, as in the live view: the session's Handoff, with a start when none has started from it. */}
       {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
       <Notes notes={cost.notes} />
@@ -96,6 +154,7 @@ export function SessionView({ id }: { id: string }) {
       ) : (
         <RequestsSection id={s.id} list={requests} />
       )}
+      </>}
     </div>
   );
 }

@@ -106,7 +106,13 @@ git tag -a vX.Y.Z -m "Quartermaster X.Y.Z"
 git push origin main vX.Y.Z
 ```
 
-The App workflow checks that the tag names the version in the four version files, builds the app, publishes the GitHub release, then publishes both npm packages (about 5–13 minutes). It publishes `@alanw707/quartermaster-win32-x64` first, so the launcher never names a platform package that is not there yet. A version such as `0.2.0-rc.1` goes to npm under the `next` dist-tag, so `@latest` stays on the last full release. A version that is already on npm cannot be published again: if a release fails after the npm step, bump the version instead of moving the tag.
+Use the normal local typecheck and affected tests before release. The version commit does not need another local full suite when CI covers the same source.
+
+The App workflow checks the tag, builds once and uploads the Windows package. A separate smoke job verifies its checksums and exercises the packaged desktop app. Only a passing tagged build and smoke check can publish to GitHub and npm.
+
+For a failure, inspect `gh run view RUN_ID --log-failed`. After resolving a transient problem, use `gh run rerun RUN_ID --failed` to reuse a successful build within the same run. A full rerun, expired artifact or changed source requires a new build. If the same failure repeats, investigate before retrying.
+
+The workflow publishes `@alanw707/quartermaster-win32-x64` first, so the launcher never names a platform package that is not there yet. A version such as `0.2.0-rc.1` goes to npm under the `next` dist-tag, so `@latest` stays on the last full release. A version that is already on npm cannot be published again: if a release fails after the npm step, bump the version instead of moving the tag.
 
 Publishing to npm uses the repository secret `NPM_TOKEN`. It is a granular npm access token with read and write access to packages, and with "bypass 2FA" ticked so that CI can use it. It expires, so renew it with `gh secret set NPM_TOKEN -R alanw707/quartermaster` before a release if needed. npm is restricting tokens that bypass 2FA from January 2027; before then, the workflow should move to npm's Trusted Publishing, which needs no token.
 

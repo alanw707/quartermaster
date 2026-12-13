@@ -256,7 +256,7 @@ export function Composer({ session }: { session: LiveSession }) {
             rows={2}
             cols={80}
             value={draft}
-            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer now · Ctrl+Enter to queue" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}
@@ -293,7 +293,7 @@ export function Composer({ session }: { session: LiveSession }) {
               </>
             ) : busy ? (
               <>
-                <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
+                <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> queues for later
               </>
             ) : (
               <>
@@ -320,11 +320,11 @@ export function Composer({ session }: { session: LiveSession }) {
               </button>
             )}
             {busy && !image && (
-              <button type="button" disabled={session.submitting.value} onClick={() => void session.submit(true)}>
-                Follow up
+              <button type="button" disabled={session.submitting.value} title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => void session.submit(true)}>
+                Queue
               </button>
             )}
-            <button type="submit" disabled={session.switching.value || attaching || (busy && !!image)} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : undefined} onClick={event => {
+            <button type="submit" disabled={session.switching.value || attaching || (busy && !!image)} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Send at the next model step. Running commands continue in the background." : undefined} onClick={event => {
               // A second pointer click at Stop must not send a draft as the controls move.
               if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
             }}>{busy && !image ? "Steer" : "Send"}</button>

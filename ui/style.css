@@ -1320,3 +1320,48 @@ details.largest { overflow-x: auto; }
   .edit-stage,.assignment,.studio-limits {padding:var(--s-3)}
   .studio .library-item {padding-inline:0}
 }
+
+/* The chief, delegated work and local processes share one activity rail. */
+.beacon { flex: none; color: var(--muted); vertical-align: middle; }
+.beacon.moving, .team-status { color: var(--running); overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .beacon.moving path { transform-origin: center; animation: team-wave 1.2s ease-in-out infinite alternate; }
+  .beacon.moving path:nth-child(2) { animation-delay: -.8s; }
+  .beacon.moving path:nth-child(3) { animation-delay: -.4s; }
+}
+@keyframes team-wave { from { transform: scaleY(.45) } to { transform: scaleY(1.8) } }
+button.team-strip, .team-map header, .worker-now strong {
+  display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);
+}
+button.team-strip {
+  width: 100%; min-width: 0; padding: 5px 10px; margin: 0 0 4px;
+  background: var(--surface); border-color: transparent; color: var(--text);
+}
+button.team-strip:hover, button.team-member:hover { background: var(--surface-hover); }
+.team-strip span { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.team-strip b, .team-link { color: var(--accent); font-weight: 600; }
+.team-map { padding: 8px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.team-map header strong { font-size: var(--text-md); }
+.team-map header span { margin-left: auto; color: var(--muted); }
+.team-map ul { list-style: none; margin: 0; padding: 0 0 0 10px; }
+.team-map li { position: relative; margin: 0; padding: 10px 0 0 20px; }
+.team-map li::before, .team-map li::after { content: ""; position: absolute; left: 0; border-left: 1px solid var(--control-line); }
+.team-map li::before { top: 0; height: 32px; width: 20px; border-bottom: 1px solid var(--control-line); border-bottom-left-radius: 10px; }
+.team-map li:not(:last-child)::after { top: 22px; bottom: 0; }
+.team-map .team-member {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 4px 9px;
+  width: 100%; padding: 11px; text-align: left; font: inherit; font-size: var(--text-sm);
+  white-space: normal; overflow-wrap: anywhere; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 12px;
+}
+.team-member > :not(svg) { grid-column: 2; }
+.team-member strong, .team-member q { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.team-member small, .team-member q { color: var(--muted); font-size: var(--text-xs); }
+.worker-now, .worker-details { padding: 12px; overflow-wrap: anywhere; }
+.worker-now pre, .worker-now p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.worker-details summary { cursor: pointer; color: var(--muted); }
+
+.job-preview { white-space: pre-wrap; }
+.job-finished { display: flex; justify-content: space-between; align-items: center; }
+.job-finished button { font-size: var(--text-sm); border: none; background: transparent; color: var(--accent); }
+.job-finished button:hover { text-decoration: underline; }

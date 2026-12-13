@@ -6,7 +6,17 @@ import type { Access } from "./jobs.ts";
  */
 
 /** A running worker as the app sees it. */
+export type WorkerActivity = {
+  brief: string;
+  started: number;
+  action: string;
+  steps: number;
+  reply: string;
+  output: string;
+};
+
 export type RunningWorker = {
+  activity?: WorkerActivity;
   workerId: string;
   /** The chief's `delegate` call it belongs to. */
   toolCallId: string;
@@ -27,6 +37,11 @@ export class RunningWorkers {
 
   add(worker: Omit<RunningWorker, "cancelling">, cancel: () => void): void {
     this.running.set(worker.workerId, { ...worker, cancelling: false, cancel });
+  }
+
+  update(workerId: string, activity: WorkerActivity) {
+    const worker = this.running.get(workerId);
+    if (worker) worker.activity = activity;
   }
 
   remove(workerId: string): void {
