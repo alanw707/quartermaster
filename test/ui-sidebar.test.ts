@@ -95,6 +95,8 @@ test("with many sessions only they scroll: the update banner, Settings and the v
   const overflow = (selector: string) => page.locator(selector).evaluate((element: any) => element.scrollHeight - element.clientHeight);
   expect(await overflow("#sidebar .sidebar-sessions")).toBeGreaterThan(0);
   expect(await overflow("#sidebar")).toBeLessThanOrEqual(0);
+  // Offscreen timestamps must not give the document a second scrollbar.
+  expect(await overflow("html")).toBe(0);
   for (const locator of [banner(), page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }), page.locator("#app-version")]) {
     const box = (await locator.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(480);

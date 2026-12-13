@@ -118,7 +118,8 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .session-item .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-item .item-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-item .item-model { color: var(--muted); font-size: var(--text-xs); }
-.session-item .when { font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+/* Keep the absolute, screen-reader-only .stamp-full inside its scrolling row. */
+.session-item .when { position: relative; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 .session-item .status { color: var(--muted); font-size: var(--text-xs); }
 .session-item.current .title { font-weight: 600; }
 .session-item.busy .status, .tab[data-state="busy"] .status { color: var(--running); font-weight: 600; }
