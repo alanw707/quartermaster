@@ -177,6 +177,41 @@ test("an interrupted check and its final cleanup both wait for the same browser 
   }
 });
 
+test("another process sweeping abandoned profiles leaves a running visual check intact", async () => {
+  // Visual checks use a disposable browser and have no session running mark.
+  const browser = session("check");
+  await browser.open(`${origin}/page`);
+  const dir = browser.profileDir!;
+  const file = join(dir, "check-in-progress.txt");
+  await Bun.write(file, "keep");
+  const sweep = Bun.spawn([process.execPath, "-e", `
+    import { sweepStaleProfiles } from "./src/browser/session-browser.ts";
+    await sweepStaleProfiles();
+  `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, QM_HOME: home }, stderr: "inherit" });
+  expect(await sweep.exited).toBe(0);
+  expect(existsSync(file)).toBe(true);
+  expect(await said(browser)).toContain("cookie=");
+  await browser.close();
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("the sweep reclaims a dead owner's profile and respects older session marks", async () => {
+  const root = join(home, "abandoned");
+  const owner = Bun.spawn([process.execPath, "-e", "process.exit(0)"]);
+  expect(await owner.exited).toBe(0);
+  const stale = join(root, `check-1234abcd.pid${owner.pid}`);
+  const legacy = join(root, "running-abcdef12");
+  const unrelated = join(root, "profile-not-a-check");
+  for (const dir of [stale, legacy, unrelated]) mkdirSync(dir, { recursive: true });
+  const file = join(root, `other-abcdef12.pid${owner.pid}`);
+  await Bun.write(file, "unrelated");
+  expect(await sweepStaleProfiles(root, id => id === "running")).toEqual([stale]);
+  expect(existsSync(file)).toBe(true);
+  expect(existsSync(stale)).toBe(false);
+  expect(existsSync(legacy)).toBe(true);
+  expect(existsSync(unrelated)).toBe(true);
+});
+
 test("a navigation past its timeout fails", async () => {
   const browser = session("slow", { navigationTimeoutMs: 500 });
   expect(String(await failure(browser.open(`${origin}/slow`)))).toContain("Timeout 500ms exceeded");

@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { qmHome } from "../paths.ts";
-import { runningIn } from "../running-mark.ts";
+import { processIsAlive, runningIn } from "../running-mark.ts";
 import { originAllowed } from "./origins.ts";
 
 /**
@@ -70,7 +70,7 @@ export class BrowserClosed extends Error {
 
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
 
-/** Where sessions' profile folders are made: `<QM_HOME>/browser-profiles/<session id>-<random>`. */
+/** Where sessions' profile folders are made: `<QM_HOME>/browser-profiles/<session id>-<random>.pid<owner>`. */
 export function browserProfilesDir(): string {
   return join(qmHome(), "browser-profiles");
 }
@@ -185,7 +185,9 @@ export class SessionBrowser {
       swept.add(root);
       void sweepStaleProfiles(root);
     }
-    const profileDir = join(root, `${safeName(this.options.sessionId)}-${randomBytes(4).toString("hex")}`);
+    // The owner is visible as soon as the directory exists. A separate owner
+    // file would leave a gap between mkdir and the first write.
+    const profileDir = join(root, `${safeName(this.options.sessionId)}-${randomBytes(4).toString("hex")}.pid${process.pid}`);
     mkdirSync(profileDir, { recursive: true });
     live.add(profileDir);
     const startedMs = performance.now();
@@ -290,22 +292,24 @@ const swept = new Set<string>();
 const live = new Set<string>();
 
 /**
- * Delete the profile folders under `root` whose session is not running (`runningIn`): those a qm left
- * when it stopped without ending its session (a kill, a crash). One still in use by a running session,
- * in this process or another, is kept. Returns the folders deleted.
+ * Remove profiles left by a stopped process. The owner covers standalone visual checks
+ * and session shutdown after the running mark disappears. A reused PID conservatively
+ * defers removal. Older profiles still use the session mark.
  */
 export async function sweepStaleProfiles(root: string = browserProfilesDir(), running: (sessionId: string) => unknown = runningIn): Promise<string[]> {
   let names: string[];
   try {
-    names = readdirSync(root);
+    names = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
   } catch {
     return [];
   }
   const deleted: string[] = [];
   for (const name of names) {
-    const sessionId = /^(.+)-[0-9a-f]{8}$/.exec(name)?.[1];
+    const match = /^(.+)-[0-9a-f]{8}(?:\.pid([1-9]\d{0,9}))?$/.exec(name);
+    if (!match) continue;
     const dir = join(root, name);
-    if (!sessionId || live.has(dir) || running(sessionId)) continue;
+    if (live.has(dir)) continue;
+    if (match[2] ? processIsAlive(Number(match[2])) : running(match[1]!)) continue;
     await removeProfile(dir);
     if (!existsSync(dir)) deleted.push(dir);
   }
