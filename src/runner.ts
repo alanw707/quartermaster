@@ -305,7 +305,10 @@ export class Session {
    * afresh when a session is continued; its `session_start` keeps what the
    * model was told.
    */
-  readonly skills: Skill[];
+  private commandSkillList: Skill[];
+  get skills(): readonly Skill[] { return this.commandSkillList; }
+  private readonly skillReadRoots: string[];
+  private readonly baseReadRoots: readonly string[];
   /** Warning lines about skills that are not commands because a built-in command has their name (and, continued, skills skipped). */
   readonly skillNotices: string[];
   /** The extensions loaded at start, in `session_start` order, with what they registered. */
@@ -712,10 +715,11 @@ export class Session {
     const found = discoverSkills(this.cwd, settings.skills.off);
     // A continued session also reaches the folders of skills found now: one may be run as a command.
     // And inside its own outputs folder, where a shortened result says the whole output is (milestone seven).
-    const readRoots = [...(recorded?.skillFolders ?? []), ...found.skills.map((skill) => skill.folder), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
+    this.baseReadRoots = [...(recorded?.skillFolders ?? found.skills.map(skill => skill.folder)), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
+    const readRoots = this.skillReadRoots = [...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)])];
     // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
-    this.skills = commands.skills;
+    this.commandSkillList = commands.skills;
     // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
     this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
     // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
@@ -1867,6 +1871,15 @@ export class Session {
       refreshIndex(this.cwd);
     }
     return recorded;
+  }
+
+  /** Reload explicit skill commands without changing the recorded prompt or tool definitions. */
+  refreshSkills(): { count: number; notices: string[] } {
+    const found = discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off);
+    const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...this.extensions.commands.map(command => command.name)]);
+    this.commandSkillList = commands.skills;
+    this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)]));
+    return { count: commands.skills.length, notices: [...found.notices, ...commands.notices] };
   }
 
   /**

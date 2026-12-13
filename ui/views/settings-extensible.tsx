@@ -165,11 +165,15 @@ export function Skills({ cwd }: { cwd: string }) {
   const v = view.data;
   return (
     <section id="settings-skills" aria-label="Skills">
-      <p class="facts">
-        Skills are found in these folders, first found winning a name: {v.folders.map((f: any) => f.path).join(", ")}. Each is a <code>/name</code> command; one not
-        command-only is also listed in the system prompt.
-      </p>
-      {chooser}
+      <div class="skills-controls">
+        {chooser}
+        <button type="button" class="small" onClick={view.reload}>Refresh skills</button>
+      </div>
+      <p class="facts">Refresh updates this list. In an idle chat, run <code>/refresh-skills</code> to reload skill commands. Start a fresh session to update the model’s skill list.</p>
+      <details class="skills-folders">
+        <summary>Skill folders</summary>
+        <ul>{v.folders.map((f: { path: string }) => <li key={f.path}><code>{f.path}</code></li>)}</ul>
+      </details>
       <ListLine name="skills.off" list={v.off} />
       {v.notices.map((notice: string) => (
         <p class="notice">{notice}</p>
@@ -182,8 +186,6 @@ export function Skills({ cwd }: { cwd: string }) {
             <tr>
               <th>On</th>
               <th>Skill</th>
-              <th>From</th>
-              <th>Use</th>
             </tr>
           </thead>
           <tbody>
@@ -193,17 +195,14 @@ export function Skills({ cwd }: { cwd: string }) {
                   <Switch on={s.on} label={`Skill ${s.name}`} onChange={(on) => write("skills.off", s.name, !on)} />
                 </td>
                 <td>
-                  <code>
-                    /{s.name}
-                    {s.argumentHint ? ` ${s.argumentHint}` : ""}
-                  </code>
+                  <div class="skill-heading">
+                    <code>/{s.name}{s.argumentHint ? " " + s.argumentHint : ""}</code>
+                    <Source layer={s.layer} />
+                    <span class="skill-use muted">{s.commandOnly ? "Command only" : "Available to model"}</span>
+                  </div>
                   <div class="muted">{s.description}</div>
-                  <FilePath path={s.path} />
+                  <FilePath path={s.path} compact />
                 </td>
-                <td data-caption="Source">
-                  <Source layer={s.layer} />
-                </td>
-                <td data-caption="Use">{s.commandOnly ? "command only" : "command, and listed for the model"}</td>
               </tr>
             ))}
           </tbody>

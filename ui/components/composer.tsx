@@ -331,6 +331,7 @@ export function Composer({ session }: { session: LiveSession }) {
           </span>
         </div>
       </div>
+      {session.commandNotice.value && <div class="facts" role="status">{session.commandNotice.value}</div>}
       <ProblemLine problem={session.problem} />
     </form>
   );

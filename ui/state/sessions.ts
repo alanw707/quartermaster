@@ -197,6 +197,7 @@ export class LiveSession {
   readonly toasts = signal<Toast[]>([]);
   /** The last problem to tell (a failed request, a lost stream), if any. */
   readonly problem = signal<string | undefined>(undefined);
+  readonly commandNotice = signal<string | undefined>(undefined);
   /**
    * Counts the messages this page put in the Exchange as a new turn (Send, a skill, a
    * follow-up delivered): each moves the view once, so the message sits at the top (milestone six).
@@ -765,6 +766,7 @@ export class LiveSession {
   }
 
   private async submitOnce(followUp: boolean): Promise<void> {
+    this.commandNotice.value = undefined;
     const text = this.draft.value.trim();
     if (this.draftImage.peek()) {
       if (this.busy.peek()) {
@@ -878,7 +880,12 @@ export class LiveSession {
       }
     });
     try {
-      await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
+      const result = await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
+      if (command.name === "refresh-skills") {
+        this.commands.value = result.commands;
+        this.commandNotice.value = `Refreshed skill commands (${result.count} available).`;
+        for (const notice of result.notices) this.line("warning", notice);
+      }
       this.remember(text);
     } catch (error) {
       batch(() => {

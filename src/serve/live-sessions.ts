@@ -387,6 +387,11 @@ export class LiveSession {
     return this.session.skills;
   }
 
+  refreshSkills(): { count: number; notices: string[] } {
+    this.refuseUnlessIdle();
+    return this.session.refreshSkills();
+  }
+
   /** The workflow gate waiting for the developer's approval (milestone thirteen, ticket 04), if any. */
   get pendingGate(): PendingGate | undefined {
     return this.session.pendingGate;

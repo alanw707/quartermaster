@@ -45,9 +45,9 @@ export type SlashCommand = {
 type Command = SlashCommand & { run(live: LiveSession, argument: string | undefined): Promise<Response> | Response };
 
 /** A refusal for a session that has ended or is mid-turn, as the routes give it. */
-function refusing(run: () => void): void {
+function refusing<T>(run: () => T): T {
   try {
-    run();
+    return run();
   } catch (error) {
     if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);
     throw error;
@@ -77,6 +77,16 @@ const BUILTIN: Command[] = [
       const reason: EndReason = "user_exit";
       await live.end(reason);
       return json({ id: live.id, reason });
+    },
+  },
+  {
+    name: "refresh-skills",
+    description: "Reload this chat’s skill commands without restarting the session",
+    startsTurn: false,
+    whileBusy: false,
+    run(live) {
+      const refreshed = refusing(() => live.refreshSkills());
+      return json({ ...refreshed, commands: slashCommands(live) });
     },
   },
   {

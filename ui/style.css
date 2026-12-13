@@ -835,6 +835,16 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 #settings .settings-data :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
 #settings .settings-data code { white-space: normal; }
 #settings .settings-data td button { max-width: 100%; }
+#settings-skills .skills-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+#settings-skills .skills-folders { font-size: var(--text-sm); overflow-wrap: anywhere; }
+#settings #skills-table { table-layout: fixed; width: 100%; }
+#settings #skills-table :is(th, td):first-child { width: 5.5rem; }
+#skills-table td { vertical-align: top; }
+#skills-table .skill-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); }
+#skills-table .skill-heading .source { white-space: nowrap; }
+#skills-table .skill-use { font-size: var(--text-xs); }
+#skills-table .file-path-compact { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1); margin-top: var(--s-1); }
+#settings #skills-table .file-path-compact code { flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: 400; color: var(--muted); }
 #settings .settings-tools td:first-child { width: 52%; }
 #settings .settings-data td:first-child { min-width: 0; }
 #settings #network-log td.call { word-break: normal; }
@@ -848,6 +858,8 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
   #settings .settings-data td[data-caption]::before { content: attr(data-caption); color: var(--muted); font-size: var(--text-xs); font-weight: 600; margin-right: var(--s-2); }
   #settings .settings-data tr.from-project td:first-child { box-shadow: none; }
   #settings .settings-data td button { margin-block: 2px; }
+  #settings #skills-table tr { grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); }
+  #settings #skills-table td:first-child { width: auto; }
   #settings #mcp-table td.catalogue { min-width: 0; }
   #settings #prompt-files td:last-child::before { display: block; }
   #settings #prompt-files td:first-child code, #settings #permission-rules td:first-child { font-weight: 600; }
