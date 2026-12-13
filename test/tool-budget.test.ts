@@ -102,16 +102,16 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
  * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
  * read, write and edit. Measured when written, in a folder without memory or TypeScript:
  *
- *   default  5,681 characters (read, write and edit 1,283)
- *   short    5,030 (read, write and edit 1,179): 651 fewer, about 163 tokens a request
- *   file     5,476 (file 1,078): 205 fewer, about 51 tokens a request
+ *   default  5,611 characters (read, write and edit 1,283)
+ *   short    4,960 (read, write and edit 1,179): 651 fewer, about 163 tokens a request
+ *   file     5,406 (file 1,078): 205 fewer, about 51 tokens a request
  *
  * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
  */
 const ARMS = {
-  default: { size: 5_681, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
-  short: { size: 5_030, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
-  file: { size: 5_476, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  default: { size: 5_611, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  short: { size: 4_960, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  file: { size: 5_406, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
 } as const;
 
 for (const [arm, { size, names }] of Object.entries(ARMS)) {

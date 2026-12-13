@@ -1,1 +1,1 @@
-Keep the task list, shown to the user. Each call replaces the whole list: send every task, in order. Write it before work of more than one step, keep one task in_progress at a time, and mark each done as soon as it is. Skip it for a quick question.
+Use a visible task list when progress tracking helps with substantial work. Send the full list in order, keep at most one task in_progress and mark completed tasks done promptly.

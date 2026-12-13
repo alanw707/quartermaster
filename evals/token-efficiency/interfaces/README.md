@@ -12,7 +12,7 @@ per verified task, without more errors? The same tasks run three times, once in 
 
 Each arm's definitions are fixed when its session starts and recorded in `session_start.tools` (ADR-0006); a
 continued session keeps its arm whatever the setting says later. Their sizes are pinned in `test/tool-budget.test.ts`:
-5,681 characters for `default`, 5,030 for `short`, 5,476 for `file`, in a folder without memory or TypeScript.
+5,611 characters for `default`, 4,960 for `short`, 5,406 for `file`, in a folder without memory or TypeScript.
 
 | Task | What it asks |
 | --- | --- |
