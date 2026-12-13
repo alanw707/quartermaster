@@ -138,6 +138,7 @@ jobs:
           Write-Host "WebView2 Runtime $(Get-WebViewVersion)"
       - name: Check the packaged desktop app against local fixtures
         env:
+          QM_NATIVE_LOOPBACK: "1"
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
