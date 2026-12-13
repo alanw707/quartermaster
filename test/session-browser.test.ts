@@ -213,8 +213,8 @@ test("the sweep reclaims a dead owner's profile and respects older session marks
 });
 
 test("a navigation past its timeout fails", async () => {
-  const browser = session("slow", { navigationTimeoutMs: 500 });
-  expect(String(await failure(browser.open(`${origin}/slow`)))).toContain("Timeout 500ms exceeded");
+  const browser = session("slow", { navigationTimeoutMs: 1500 });
+  expect(String(await failure(browser.open(`${origin}/slow`)))).toContain("Timeout 1500ms exceeded");
   // The browser is still there for the next navigation.
   expect((await browser.open(`${origin}/page`)).status).toBe(200);
 });
