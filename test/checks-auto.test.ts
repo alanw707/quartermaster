@@ -86,7 +86,8 @@ test("a turn that changes files is followed by the checks; the verdict is sent a
   const order = events.filter((e) => ["turn_started", "checks_started", "checks_ended", "turn_ended"].includes(e.type));
   expect(order.map((e) => e.type)).toEqual(["checks_started", "checks_ended", "turn_started", "checks_started", "checks_ended", "turn_ended"]);
   expect(order[3]).toMatchObject({ names: ["status", "fine"], baseline: false, afterTurn: true });
-  expect(order[4]).toMatchObject({ verified: false, whyNot: ["status failed (new)"] });
+  expect(order[1]).toMatchObject({ withinTurn: true });
+  expect(order[4]).toMatchObject({ withinTurn: true, verified: false, whyNot: ["status failed (new)"] });
   const afterFirst = record();
   expect(afterFirst.filter((e) => e.type === "check_run" && !e.baseline).map((e) => [e.name, e.exitCode])).toEqual([["status", 1], ["fine", 0]]);
   // Nothing told yet: the model hears it at the next turn.

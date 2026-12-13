@@ -106,6 +106,7 @@ test("/verify runs every check, records each as check_run with its file state an
   const ended = await events.until((e) => e.type === "checks_ended");
   expect(events.events.find((e) => e.type === "checks_started")).toMatchObject({ names: ["pass", "fail", "gone", "slow"], baseline: false });
   expect(ended).toMatchObject({ verified: false, whyNot: ["fail failed (new)", "gone command not found"] });
+  expect(ended.withinTurn).toBeUndefined();
   expect(ended.checks.map((c: any) => c.outcome)).toEqual(["pass", "fail-new", "missing", "timeout"]);
 
   const runs = recordOf(id).filter((e) => e.type === "check_run");

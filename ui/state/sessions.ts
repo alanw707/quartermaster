@@ -647,8 +647,11 @@ export class LiveSession {
         this.loadVerdict(0);
         return;
       case "checks_ended":
-        this.stopping.value = false;
-        this.busy.value = this.run.value?.status === "running";
+        // Only standalone Verify finishes here. Baseline and automatic checks belong to the turn.
+        if (!event.withinTurn) {
+          this.stopping.value = false;
+          this.busy.value = this.run.value?.status === "running";
+        }
         this.loadVerdict(0);
         return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
       case "workflow_stage": {

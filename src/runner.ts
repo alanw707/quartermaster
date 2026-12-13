@@ -2254,7 +2254,7 @@ export class Session {
     if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
     const found = this.verdict();
     this.refreshGate(found);
-    this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });
+    this.emit({ type: "checks_ended", ...(baselineOnly || afterTurn ? { withinTurn: true as const } : {}), verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });
     return found;
   }
 
