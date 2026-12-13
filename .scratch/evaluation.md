@@ -2,7 +2,21 @@
 
 12 December 2026 · Windows 11 Pro · Core i7-8700K · Bun 1.4.5 · x64
 
-**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The existing installation was left alone.
+**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation was updated to 0.4.8 at 6b4cb9f after the Windows checks.
+
+## Keyboard controls and Windows installation · 6b4cb9f
+
+The keyboard walkthrough on e98e0a3 lost focus after changing the thinking level. Recovering the control took 19 Tab presses in that session. Escape in the message box also failed to interrupt a reply. The first fixes landed in fef7a41. A cold menu then exposed a third issue. Escape could miss the visible menu while the list was still loading. Holding the models response reproduced it reliably. In 6b4cb9f, the menu itself takes focus until an item can receive it. Both Escape and Tab work before the response arrives.
+
+The thinking control stays focusable while the switch is pending. A second change is blocked until acknowledgement, and focus stays wherever the user moved it. Escape closes a suggestion list first. During a reply it interrupts from the message box and keeps the next draft. The keyboard tests include repeated keys and delayed responses.
+
+To repeat the packaged walkthrough, set `QM_CLI` to the path of `qm.exe` beside `quartermaster.exe` and run `bun scripts/check-desktop-keyboard.ts` on Windows. Using a temporary home and a local provider, it starts a session from the sidebar, opens and closes the menu, changes Medium to Low and back, denies a write with Escape, allows the next with Enter, compares the bytes on disk and interrupts a reply with an unsent draft. The extracted and globally installed copies passed.
+
+**Layout.** In WebView2, controls on 372 and 734 CSS pixel rows stayed aligned. The model name ended six pixels before the arrow. Vertical differences between the labels and chevrons were below 0.01 pixels. A separate Edge run checked six widths from 360 to 1,360 pixels, each with light, dark and forced colors, reduced motion and a device scale factor of 1.5. In all 18 cases simulated taps opened and dismissed the menu without changing the draft. Physical touch and screen reader operation still need direct observation.
+
+**Release checks.** Type checking passed. The extracted executable passed 1,635 functional tests in 185 files with 10,976 assertions. The remaining file holds seven distinct performance cases. All seven passed in five consecutive runs. A 2,000-entry conversation opened in 442–522 ms. The longest scrolling frame was 7 ms. During the large reply the slowest keypress to the second frame was 18 ms. Stop showed feedback in 5–10 ms and disappeared in 37–42 ms. The desktop passed 12 review reproductions, 13 Windows UI Automation views, selection retention while streaming, all three locally simulated provider flows, extensions, skills, the real filesystem MCP scenario below, Handoff, memory recall, rename and restore. No additional provider quota was used.
+
+**Install.** Both ZIP binaries matched the offline npm staging install and the updated global executables. The wrapper scripts and package manifest matched the existing installation. The previous pair was backed up before replacement. Both CLI launchers reported 0.4.8 at 6b4cb9f, and the global desktop launcher reached the local core. The unsigned installer was built and hashed only.
 
 ## Installed filesystem MCP and skills · e98e0a3
 
