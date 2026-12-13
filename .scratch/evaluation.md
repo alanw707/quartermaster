@@ -2,7 +2,13 @@
 
 12 December 2026 · Windows 11 Pro · Core i7-8700K · Bun 1.4.5 · x64
 
-**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at 806a6a3.
+**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at ebd4653.
+
+## Concurrent visual checks · ebd4653
+
+A second Quartermaster process could delete a file from a running visual check's temporary profile. The check had no session running mark. The regression test failed before the fix. The profile name now includes its owner's process ID from the moment the folder is created. Cleanup skips live owners and ordinary files, removes folders with exited owners and uses session marks for legacy folders. If Windows reuses an ID, cleanup waits until that process exits.
+
+Type checking passed. The four affected test files passed 24 tests with 116 assertions. Six checks with the packaged executable rejected the broken action and 120-pixel shift on both fixtures, then measured zero difference after repair. Profile cleanup took 279–548 ms. The installed Windows desktop opened and connected to the local core. The keyboard walkthrough verified focus, thinking selection, file permissions and draft preservation on cancellation. No new provider calls were made. The full suite result below belongs to the earlier build.
 
 ## Browser shutdown · 806a6a3
 
