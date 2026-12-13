@@ -3,22 +3,19 @@
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startFakeProvider, type Script } from "../test/fake-provider.ts";
+import type { Script } from "../test/fake-provider.ts";
 import { sandbox } from "../test/harness.ts";
-import { desktopWindow } from "./bench-webview.ts";
+import { desktopFixture } from "./desktop-fixtures.ts";
 
 const box = sandbox();
-const server = startFakeProvider();
+const fixture = desktopFixture(box);
+const server = fixture.server;
 const fixtures = join(import.meta.dir, "..", "test", "fixtures");
 const calls = join(box.home, "server-starts.txt");
 const notes = join(box.work, "notes.txt");
 const skill = join(box.work, ".agents", "skills", "review", "SKILL.md");
 const call = (id: string, name: string, input: Record<string, unknown>): Script => ({ chunks: [], toolUse: { id, name, input } });
-const output = (id: string) => {
-  const entry = box.records()[0]!.find(e => e.type === "tool_result" && (e.message as any).toolCallId === id);
-  assert(entry?.type === "tool_result", id);
-  return (entry.message as any).content[0].text as string;
-};
+const { output } = fixture;
 try {
   mkdirSync(box.home, { recursive: true });
   mkdirSync(join(skill, ".."), { recursive: true });
@@ -30,21 +27,15 @@ try {
     env: { MCP_FIXTURE_LOG: calls, MCP_FIXTURE_NOTES: notes },
   };
   writeFileSync(join(box.home, "mcp.json"), JSON.stringify({ mcpServers: { fx } }));
-  const app = await desktopWindow(box, server.url, false, { QM_NO_BROWSER: "1" });
+  const app = await fixture.launch();
   try {
     const page = app.page;
     page.setDefaultTimeout(25_000);
     const link = (name: string) => page.locator("#sidebar").getByRole("link", { name, exact: true });
-    await link("Providers").click();
-    const card = page.locator('#providers [data-provider="anthropic"]');
-    await card.getByRole("button", { name: "Log in", exact: true }).click();
-    await card.getByLabel("Anthropic API key").fill("sk-ant-local-not-real");
-    await card.getByRole("button", { name: "Save key" }).click();
-    await card.locator(".login-state", { hasText: /^Logged in/ }).waitFor();
+    await fixture.login(page);
     await link("New session").click();
     await page.getByLabel("Project folder", { exact: true }).fill(box.work);
-    await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
-    await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
+    await fixture.select(page);
     await page.getByLabel("Permissions", { exact: true }).selectOption("ask");
     await page.getByRole("button", { name: "Start", exact: true }).click();
     const input = page.getByRole("textbox", { name: "Message", exact: true });
@@ -138,7 +129,7 @@ try {
     await app.stop();
   }
 } finally {
-  await server.stop();
+  await fixture.stop();
   box.cleanup();
 }
 console.log("Desktop extension record rebuilt.");

@@ -4,6 +4,32 @@
 
 **Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at 7056e37.
 
+## Installed desktop provider checks · 7056e37
+
+The installed WebView2 app and core matched the portable binaries. All nine scenarios below passed in fresh temporary profiles. The model servers, sign-ins and token counts were local fixtures. The filesystem scenario used the official MCP server 2.4.3. No live inference, API charge or subscription trial was involved.
+
+| Local fixture | Extensions and skills | Filesystem MCP | Last turn below threshold | First Handoff |
+| --- | --- | --- | ---: | ---: |
+| Anthropic Messages | Passed | Passed | 71,999 | 72,000 |
+| Copilot Chat Completions | Passed | Passed | 23,039 | 23,040 |
+| Codex Responses | Passed | Passed | 97,919 | 97,920 |
+
+Each Handoff occurred once at 40% of the 90% context cap. The Copilot fixture uses its 64,000-token prompt limit. Open tasks carried forward, the unsent draft survived tab switching and an approved memory could be found after restarting. The tests checked recorded usage and reconstructed each request at cleanup.
+
+Each provider ran a project command, a dialog, a skill with arguments, a skill read requested by the scripted model, an extension tool, steering and a queued follow-up. The real filesystem server read a Unicode path, preserved the original after denial, wrote only after approval and stopped with each session. A second session reused the catalogue, deferred startup until the read and retrieved the approved bytes. Separate sign-in, restart, Restore and sign-out tests passed on all three fixtures. The rename walkthrough rejected stale approval, passed at four widths and preserved an external edit after Restore.
+
+The first Codex extension and filesystem checks failed in the test reader. Responses appends an item ID to the call ID. The test now recognizes the fixture's item suffix only on Codex and requires one matching result. The app and its records were unchanged. All nine cases passed with the shared reader.
+
+To repeat on Windows, set `QM_CLI` to the installed `qm.exe` beside `quartermaster.exe`. Set `QM_TEST_PROVIDER` to `anthropic`, `copilot` or `codex` in a test shell. Run each command for each fixture, with `$entry` pointing to the installed filesystem server's `dist/index.js`.
+
+```powershell
+bun scripts/check-desktop-extensible.ts
+bun scripts/check-desktop-filesystem.ts $entry
+bun scripts/check-desktop-chain.ts
+```
+
+Run `bun scripts/check-desktop-providers.ts` once for all three account flows and `bun scripts/check-desktop-rename.ts` once for rename and Restore. These tests leave [the live account walkthrough](extensible/issues/12-manual-check.md) open.
+
 ## Held keys and permission decisions · 7056e37
 
 **High severity.** On ebd4653 a held Enter activated Allow after focus moved from the composer. The installed desktop received a repeated Enter on Allow, dispatched a click, wrote the test file and sent the next scripted request. An isolated probe cancelled just the repeated keydown. The file stayed absent and the provider had one request. The automated regression also reproduced the write when Enter moved from an unsent draft to the prompt.

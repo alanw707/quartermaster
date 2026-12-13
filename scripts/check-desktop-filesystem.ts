@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { startFakeProvider, type Script } from "../test/fake-provider.ts";
+import type { Script } from "../test/fake-provider.ts";
 import { sandbox } from "../test/harness.ts";
-import { desktopWindow } from "./bench-webview.ts";
+import { desktopFixture } from "./desktop-fixtures.ts";
 
 const node = Bun.which("node");
 assert(node && process.argv[2], "Supply the filesystem server entry point and put node on PATH");
@@ -16,7 +16,8 @@ assert.equal(manifest.name, "@modelcontextprotocol/server-filesystem");
 assert(existsSync(entry));
 console.log("Filesystem MCP", manifest.version);
 const box = sandbox();
-const provider = startFakeProvider();
+const fixture = desktopFixture(box);
+const provider = fixture.server;
 const folder = join(box.work, "sample files");
 const path = join(folder, "Résumé 東京.txt");
 const original = "Café, 東京 — original\n";
@@ -39,16 +40,10 @@ const call = (id: string, name: string, input: Record<string, unknown>): Script 
 const search = (id: string, tool: string) => call(id, "tool_search", { query: tool.replaceAll("_", " ") });
 const use = (id: string, tool: string, args: Record<string, unknown>) =>
   call(id, "use_tool", { name: "mcp__files__" + tool, arguments: args });
-const output = (id: string) => {
-  const matches = box.records().flat().filter(e => e.type === "tool_result" && (e.message as any).toolCallId === id);
-  assert.equal(matches.length, 1, id);
-  const result = matches[0]!;
-  assert(result.type === "tool_result");
-  return (result.message as any).content[0].text as string;
-};
+const { output } = fixture;
 
 try {
-  assert.equal((await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n")).code, 0);
+  mkdirSync(box.home, { recursive: true });
   mkdirSync(folder);
   writeFileSync(path, original);
   const skill = join(box.work, ".agents", "skills", "review-note");
@@ -58,7 +53,7 @@ try {
   writeFileSync(probe, `require("node:fs").appendFileSync(${JSON.stringify(starts)}, process.pid + "\\n")`);
   const files = { command: node, args: ["--require", probe, entry, folder] };
   writeFileSync(join(box.home, "mcp.json"), JSON.stringify({ mcpServers: { files } }));
-  const app = await desktopWindow(box, provider.url, false, { QM_NO_BROWSER: "1" });
+  const app = await fixture.launch();
   try {
     const { page } = app;
     page.setDefaultTimeout(20000);
@@ -72,8 +67,7 @@ try {
     const start = async () => {
       await page.locator("#sidebar").getByRole("link", { name: "New session", exact: true }).click();
       await page.getByLabel("Project folder", { exact: true }).fill(box.work);
-      await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
-      await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
+      await fixture.select(page);
       await page.getByLabel("Permissions", { exact: true }).selectOption("ask");
       await page.getByRole("button", { name: "Start", exact: true }).click();
       await input.waitFor();
@@ -85,6 +79,7 @@ try {
       await input.waitFor({ state: "detached" });
       checkServer(false);
     };
+    await fixture.login(page);
     await start();
     provider.script({ chunks: ["Ready to review."] });
     await send("Wait for the note.");
@@ -94,7 +89,7 @@ try {
     provider.script(search("cold", "read_text_file"), use("read", "read_text_file", { path }), { chunks: ["Note read."] });
     await send("/review-note quarterly");
     await done("Note read.");
-    assert(JSON.stringify(provider.requests[1]!.json.messages).includes("review note quarterly."));
+    assert(JSON.stringify(fixture.messages(1)).includes("review note quarterly."));
     assert(output("cold").includes("\nmcp__files__read_text_file (from "));
     assert.equal(output("read"), original);
     assert.equal(count(), 1);
@@ -140,7 +135,7 @@ try {
     await app.stop();
   }
 } finally {
-  await provider.stop();
+  await fixture.stop();
   box.cleanup();
 }
 console.log("Both records rebuilt.");

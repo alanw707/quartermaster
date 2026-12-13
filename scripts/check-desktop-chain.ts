@@ -4,12 +4,13 @@ import type { Page } from "playwright-core";
 import assert from "node:assert/strict";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startFakeProvider, type Script } from "../test/fake-provider.ts";
+import type { Script } from "../test/fake-provider.ts";
 import { sandbox } from "../test/harness.ts";
-import { desktopWindow } from "./bench-webview.ts";
+import { desktopFixture } from "./desktop-fixtures.ts";
 
 const box = sandbox();
-const server = startFakeProvider();
+const fixture = desktopFixture(box);
+const server = fixture.server;
 const call = (id: string, name: string, input: Record<string, unknown>): Script => ({ chunks: [], toolUse: { id, name, input } });
 const project = join(box.work, ".quartermaster");
 const memories = join(project, "memory");
@@ -23,10 +24,10 @@ const proposal = {
   action: "add", layer: "project", type: "mistake",
   description: "Rename widgets with the rename script", body: "Run `scripts/rename.ts`.",
 };
-const messages = (index: number) => JSON.stringify(server.requests.at(index)!.json.messages);
+const messages = (index: number) => JSON.stringify(fixture.messages(index));
 
 async function withDesktop<T>(check: (page: Page) => Promise<T>): Promise<T> {
-  const app = await desktopWindow(box, server.url, false, { QM_NO_BROWSER: "1" });
+  const app = await fixture.launch();
   try {
     app.page.setDefaultTimeout(25_000);
     return await check(app.page);
@@ -42,8 +43,7 @@ async function withDesktop<T>(check: (page: Page) => Promise<T>): Promise<T> {
 async function newSession(page: Page) {
   await page.locator("#sidebar").getByRole("link", { name: "New session", exact: true }).click();
   await page.getByLabel("Project folder", { exact: true }).fill(box.work);
-  await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
-  await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
+  await fixture.select(page);
   await page.getByLabel("Permissions", { exact: true }).selectOption("ask");
   await page.getByRole("button", { name: "Start", exact: true }).click();
   const input = page.getByRole("textbox", { name: "Message", exact: true });
@@ -65,19 +65,14 @@ try {
   }));
   writeFileSync(join(memories, "use-bun-1a2b3c.md"), '---\ndescription: "' + query + '"\ntype: "project"\n---\n\nUse `bun test`.\n');
   const memoryId = await withDesktop(async page => {
-    const link = (name: string) => page.locator("#sidebar").getByRole("link", { name, exact: true });
-    await link("Providers").click();
-    const card = page.locator('#providers [data-provider="anthropic"]');
-    await card.getByRole("button", { name: "Log in", exact: true }).click();
-    await card.getByLabel("Anthropic API key").fill("sk-ant-local-not-real");
-    await card.getByRole("button", { name: "Save key" }).click();
-    await card.locator(".login-state", { hasText: /^Logged in/ }).waitFor();
+    await fixture.login(page);
     const { ready, send, done } = await newSession(page);
-    // 40% of the default 90% cap on 200k is 72,000. Test one token below and exactly at it.
+    // Test one token below and exactly at 40% of each model's capped limit.
+    const threshold = Math.ceil(Math.floor(fixture.limit * 0.9) * 0.4);
     server.script(
       call("find", "memory_search", { query }),
       call("get", "memory_get", { id: "use-bun-1a2b3c" }),
-      { chunks: ["Found the test command."], usage: { input: 71_899, output: 100 } },
+      { chunks: ["Found the test command."], usage: { input: threshold - 101, output: 100 } },
     );
     await send(query);
     await done("Found the test command.");
@@ -85,7 +80,7 @@ try {
     assert.equal(server.requests.length, 3);
     assert(messages(0).includes("use-bun-1a2b3c"));
     assert(box.records()[0]!.some(e => e.type === "user_message" && e.by === "memory"));
-    assert(JSON.stringify(server.requests[1]!.json.messages.at(-1)).includes("use-bun-1a2b3c"));
+    assert(JSON.stringify(fixture.messages(1).at(-1)).includes("use-bun-1a2b3c"));
     assert(messages(2).includes("Use `bun test`."));
     assert.equal(box.records().length, 1);
     console.log("Recall, search and read succeeded below the Handoff threshold.");
@@ -93,7 +88,7 @@ try {
     const summary = "## Goal\nRename the widget.\n\n## Next steps\nFinish the remaining checks.";
     server.script(
       call("tasks", "tasks", { items: plan }),
-      { chunks: ["Found", " it."], holdLast: true, usage: { input: 71_900, output: 100 } },
+      { chunks: ["Found", " it."], holdLast: true, usage: { input: threshold - 100, output: 100 } },
       { chunks: [summary] },
       { chunks: ["Continuing the widget work."] },
     );
@@ -110,7 +105,7 @@ try {
     const next = records.find(r => r.some(e => e.type === "started_from"))!;
     const first = records.find(r => r !== next)!;
     const usage = first.filter(e => e.type === "turn_usage").slice(0, 2);
-    assert.deepEqual(usage.map(e => (e.context as { tokens: number }).tokens), [71_999, 72_000]);
+    assert.deepEqual(usage.map(e => (e.context as { tokens: number }).tokens), [threshold - 1, threshold]);
     const from = next.find(e => e.type === "started_from")!;
     assert.equal(from.sessionId, first[0]!.sessionId);
     assert.equal(from.autoContinueCount, 1);
@@ -181,7 +176,7 @@ try {
     console.log("After restart an independent session recalled and read the accepted project memory.");
   });
 } finally {
-  await server.stop();
+  await fixture.stop();
   box.cleanup();
 }
 console.log("All three desktop records rebuilt.");

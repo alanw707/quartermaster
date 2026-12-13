@@ -7,52 +7,16 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
-import { startFakeCodex } from "../test/fake-codex.ts";
-import { startFakeCopilot } from "../test/fake-copilot.ts";
-import { startFakeProvider, type Script } from "../test/fake-provider.ts";
+import type { Script } from "../test/fake-provider.ts";
 import { sandbox } from "../test/harness.ts";
-import { desktopWindow } from "./bench-webview.ts";
+import { desktopFixtures } from "./desktop-fixtures.ts";
 
 const box = sandbox();
-const anthropic = startFakeProvider();
-const copilot = startFakeCopilot();
-const codex = startFakeCodex();
-const providers = [
-  ["anthropic", "claude-sonnet-4-5", anthropic],
-  ["copilot", "gpt-4.1", copilot.chat],
-  ["codex", "gpt-5.6-luna", codex.chat],
-] as const;
-const key = "sk-ant-local-fixture-not-a-real-key";
-const launch = () => desktopWindow(box, anthropic.url, false, { ...copilot.env, ...codex.env, QM_NO_BROWSER: "1" });
+const { providers, launch, signIn, secrets, stop } = desktopFixtures(box);
 const link = (page: Page, name: string) => page.locator("#sidebar").getByRole("link", { name, exact: true });
 const button = (container: Page | Locator, name: string) => container.getByRole("button", { name, exact: true });
 const panel = (page: Page, provider: string) => page.locator('#providers [data-provider="' + provider + '"]');
 const call = (id: string, name: string, input: unknown): Script => ({ chunks: [], toolUse: { id, name, input } });
-
-async function signIn(page: Page) {
-  await link(page, "Providers").click();
-  const ready = (name: string) => panel(page, name).locator(".login-state", { hasText: /^Logged in/ }).waitFor();
-  const ant = panel(page, "anthropic");
-  await button(ant, "Log in").click();
-  await ant.getByLabel("Anthropic API key").fill(key);
-  await button(ant, "Save key").click();
-  await ready("anthropic");
-
-  copilot.pendingPolls = 3;
-  const gh = panel(page, "copilot");
-  await button(gh, "Log in").click();
-  await gh.locator(".user-code", { hasText: copilot.userCode }).waitFor();
-  await ready("copilot");
-
-  const oa = panel(page, "codex");
-  await button(oa, "Log in").click();
-  const address = await oa.locator(".login-flow .address").textContent();
-  assert(address && address.startsWith(codex.url + "/oauth/authorize?"));
-  const back = (await fetch(address, { redirect: "manual" })).headers.get("location");
-  assert(back && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/auth\/callback/.test(back));
-  assert.equal((await fetch(back, { redirect: "error" })).status, 200);
-  await ready("codex");
-}
 
 function project(provider: string) {
   const folder = join(box.work, provider);
@@ -147,10 +111,11 @@ try {
         replies.push(response.text().catch(() => ""));
       }
     });
-    await signIn(page);
+    await link(page, "Providers").click();
+    for (const [provider] of providers) await signIn(page, provider);
     for (const entry of providers) restores.push(await exercise(page, entry));
     const texts = [...await Promise.all(replies), await page.content(), JSON.stringify(box.records())].join("\n");
-    for (const secret of [key, copilot.deviceCode, copilot.githubToken, ...copilot.copilotTokens, codex.accountId, ...codex.accessTokens, ...codex.refreshTokens, ...codex.codes]) {
+    for (const secret of secrets()) {
       assert(!texts.includes(secret), "Credential appeared in the UI, a JSON response or a session");
     }
   } finally {
@@ -170,7 +135,7 @@ try {
     await second.stop();
   }
 } finally {
-  await Promise.all([anthropic.stop(), copilot.stop(), codex.stop()]);
+  await stop();
   box.cleanup();
 }
 console.log("Three local sign-ins, permission checks, restarts, restores, sign-outs and offline record rebuilds passed.");
