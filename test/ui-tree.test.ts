@@ -106,7 +106,7 @@ test("workers nest under their chief, collapsed, running while they run; the del
 
   // Inspector: the worker's session, with the drawer open on its Inspector.
   await card.locator(`.delegate-workers li[data-worker="${workers[1]}"] .worker-inspector`).click();
-  await page.getByRole("heading", { name: `Session ${workers[1]}` }).waitFor();
+  await page.locator(`h2[data-conversation="${workers[1]}"]`).waitFor();
   await page.locator("#drawer").waitFor();
   expect(await page.locator("#drawer-tab-inspector").getAttribute("aria-selected")).toBe("true");
   // The shown worker is marked current in the sidebar, its chief's workers open.
@@ -117,6 +117,7 @@ test("workers nest under their chief, collapsed, running while they run; the del
   const total = page.locator("#tree-total");
   await total.waitFor();
   expect(await total.locator("h3").textContent()).toBe("Session Tree: the chief and 2 workers");
+  await total.locator(".worker-cost-detail summary").click();
   expect(await total.locator("tbody tr").count()).toBe(3);
   const tree = await core.json(`/api/sessions/${chief}/tree`);
   expect(await total.locator(".tree-totals li").allTextContents()).toEqual(tree.totals.map((t: any) => t.text));
@@ -138,5 +139,5 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
   await page.locator("details.worked > summary").first().click();
   await card.locator(`.delegate-workers li[data-worker="${workers[0]}"] .worker-open`).click();
-  await page.getByRole("heading", { name: `Session ${workers[0]}` }).waitFor();
+  await page.locator(`h2[data-conversation="${workers[0]}"]`).waitFor();
 }, 60_000);

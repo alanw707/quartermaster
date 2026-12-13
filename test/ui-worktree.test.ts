@@ -117,7 +117,7 @@ test("with another session here that has changed files, a new worktree is the de
   await newSession(box.work);
   await workIn().waitFor();
   await page.getByRole("radio", { name: "a new worktree", checked: true }).waitFor();
-  expect(await workIn().locator(".hint").textContent()).toContain(`Session ${writer} is running here and has changed files, so a new worktree is the default`);
+  expect(await workIn().locator(".hint").textContent()).toContain(`Another session is running here and has changed files, so a new worktree is the default`);
 
   // Picked by hand, the choice stays; picked back, the worktree it is.
   await page.getByRole("radio", { name: "this folder" }).check();

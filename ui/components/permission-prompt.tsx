@@ -62,7 +62,7 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
   return (
     <div class={`item meta prompt${prompt.worker ? " from-worker" : ""}`} data-tool={prompt.name} {...(prompt.worker ? { "data-worker": prompt.worker.id } : {})}>
       {prompt.worker && (
-        <p class="worker-asks" title={`Worker ${prompt.worker.job}: session ${prompt.worker.id}`}>{`Worker ${prompt.worker.job} asks:`}</p>
+        <p class="worker-asks">{`Worker ${prompt.worker.job} asks:`}</p>
       )}
       {asDiff ? (
         <>
@@ -158,6 +158,7 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
   return (
     <div
       class="answer"
+      aria-busy={sending}
       ref={box}
       onKeyDown={(event) => {
         // Enter answers with the button that has the focus, as a button does; Escape denies.
@@ -186,6 +187,7 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
             {`Always allow ${prompt.name} in this project`}
           </button>
         )}{" "}
+        {sending && <span role="status">Sending decision…</span>}
         <span class="keys">
           <kbd>Enter</kbd> answers · <kbd>Esc</kbd> denies
         </span>

@@ -70,7 +70,7 @@ function ContextNow({ turn, limit }: { turn: any; limit: number | null }) {
       </p>
       {limit !== null && <Meter share={total / limit} />}
       {/* Apart from the limit's meter, and said to be the make-up of the figure, not a full context (critique usage#1). */}
-      <p class="made-of muted">{`What the ${tokens(total)} is made of (estimated):`}</p>
+      <p class="made-of muted">Context breakdown · estimated</p>
       <Bar turn={turn} scale={total} big />
       <ul class="legend">
         {CATEGORIES.map(([key, label]) => (
@@ -111,9 +111,11 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
   const allUnpriced = responded.length > 0 && responded.every((t: any) => t.priceUnknown);
   const newOf = (t: any) => t.input + t.cacheWrite;
 
+  const contexts = new Map<number, any>(context.turns.map((turn: any) => [turn.turn, turn]));
+  const messages = new Map(heads.map(h => [h.turn, h.message]));
   const rows = cost.turns.map((turn: any) => {
-    const c = context.turns.find((t: any) => t.turn === turn.turn);
-    const message = heads.find((h) => h.turn === turn.turn)?.message ?? "";
+    const c = contexts.get(turn.turn);
+    const message = messages.get(turn.turn) ?? "";
     return (
       <tr>
         <td class="num">{String(turn.turn)}</td>
@@ -128,7 +130,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
             </div>
           )}
         </td>
-        <td class="num" title={`${count(newOf(turn.tokens))} tokens`}>
+        <td class="num" title={`${count(turn.tokens.input)} input + ${count(turn.tokens.cacheWrite)} cache writes`}>
           {tokens(newOf(turn.tokens))}
         </td>
         <td class="num" title={`${count(turn.tokens.cacheRead)} tokens`}>
@@ -148,7 +150,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
   return (
     <>
       {!embedded && <BackToSession id={id} />}
-      {!embedded && <h2>{`Usage of session ${id}`}</h2>}
+      {!embedded && <h2>Usage</h2>}
       <Notes notes={cost.notes} />
       {context.notice && (
         <p class="notice" role="status">
@@ -156,6 +158,12 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
         </p>
       )}
       {latest && <ContextNow turn={latest} limit={latest.limit.tokens} />}
+      {cost.turns.length ? <p class="usage-overview">
+        <span>{cost.turns.length} {cost.turns.length === 1 ? "turn" : "turns"} · {tokens(all.output)} output tokens</span>
+        <strong><CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} total={cost.total} /></strong>
+      </p> : <p class="muted">Usage will appear after the first reply.</p>}
+      {cost.turns.length > 0 && <details class="usage-turns">
+        <summary>Usage by turn</summary>
       <div class="usage-breakdown">
         <p class="key muted compact-key">Tokens by turn · estimated breakdown</p>
         <p class="key muted wide-key">By turn, in tokens; the kinds are estimated. Hover a heading for what it counts.</p>
@@ -203,11 +211,12 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
           </tbody>
         </table>
       </div>
+      </details>}
       <Coverage value={cost.coverage} requests={loaded.requests} />
       <UnpricedHint unpriced={unpriced} />
       {/* A chief or a worker: the Session Tree's total by unit (milestone ten, ticket 07). */}
       {hasTree(id) && <TreeTotal id={id} />}
-      <details class="largest">
+      {context.largestParts.length > 0 && <details class="largest">
         <summary>{context.lastRequest === null ? "Largest parts" : `Largest parts of the last request (${context.lastRequest})`}</summary>
         {context.largestParts.length === 0 ? (
           <p>No successful request.</p>
@@ -237,7 +246,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
             </tbody>
           </table>
         )}
-      </details>
+      </details>}
     </>
   );
 }

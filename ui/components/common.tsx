@@ -2,6 +2,7 @@
 import { cloneElement, createContext, type ComponentChildren, type JSX } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 import type { Problem } from "../state/start-settings.ts";
+import { sessionName } from "../state/session-list.ts";
 import { fail, openSessionView } from "../state/route.ts";
 import { ProblemText } from "./login-link.tsx";
 
@@ -22,7 +23,11 @@ export function Link({ action, children }: { action: () => void; children: Compo
 
 /** A link to a session: its live view when this core is running it, else the past-session view. */
 export function SessionLink({ id, status }: { id: string; status?: string }) {
-  return <Link action={() => openSessionView(id, status)}>{id}</Link>;
+  const name = sessionName(id);
+  return <a href="#" class="session-link" data-session-link={id} title={name} onClick={event => {
+    event.preventDefault();
+    openSessionView(id, status);
+  }}>{name}</a>;
 }
 
 /** A table with a header row. `numeric` columns are right-aligned. */

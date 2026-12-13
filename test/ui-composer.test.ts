@@ -130,7 +130,7 @@ test("Escape dismisses completion first, then interrupts only the reply and pres
   expect(fake.requests).toHaveLength(1);
 }, 30000);
 
-test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter queues a steer", async () => {
+test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter redirects a held reply", async () => {
   fake.script({ chunks: ["First ", "reply."], holdLast: true }, { chunks: ["Second reply."] });
   await openLive();
 
@@ -144,20 +144,18 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   await cleared();
   expect(lastUserText()).toBe("line one\nline two");
 
-  // The reply is held: a turn runs. The composer takes text; Send waits, and Enter
-  // queues it as a steer (milestone five, ticket 05, where ui-queue.test.ts covers it).
+  // A steer must reach the next request before the held stream is released.
   expect(await composer().isEditable()).toBe(true);
   await page.keyboard.type("next");
   // While a turn runs the submit button steers it (the UI polish pass); there is no Send.
   await page.getByRole("button", { name: "Steer", exact: true }).waitFor();
   expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
   await page.keyboard.press("Enter");
-  await page.locator("#queue .chip-text", { hasText: "next" }).waitFor();
+  await page.locator("#live").getByText("Second reply.").waitFor({ timeout: 5000 });
   await cleared();
-  expect(fake.requests).toHaveLength(1);
-
+  expect(fake.requests).toHaveLength(2);
+  expect(await page.locator("#queue .chip-text").count()).toBe(0);
   fake.release();
-  await page.locator("#live").getByText("Second reply.").waitFor();
   expect(lastUserText()).toBe("next");
 }, 30_000);
 
@@ -440,3 +438,62 @@ test("pick, remove and paste a screenshot; send it with a caption and see it aft
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click({ timeout: 5_000 });
   await page.getByAltText("Attached screenshot").waitFor({ timeout: 5_000 });
 }, 30_000);
+
+test("a screenshot alone protects a draft and a new session offers all three work modes", async () => {
+  const id = await openLive();
+  for (const [choice, selected] of [["Run a workflow", "Workflows"], ["Set a goal", "Set goal"], ["Delegate", "Delegate"]] as const) {
+    await page.locator(".session-start").getByRole("button", { name: new RegExp(choice) }).click({ timeout: 4000 });
+    await page.locator("dialog.studio nav").getByRole("button", { name: selected, pressed: true }).waitFor({ timeout: 4000 });
+    await page.keyboard.press("Escape");
+  }
+  await page.locator("#composer input[type=file]").setInputFiles({ name: "draft.png", mimeType: "image/png", buffer: screenshot });
+  await page.getByAltText("Screenshot preview").waitFor({ timeout: 5000 });
+  await page.locator(`#tabs [data-session="${id}"] .close`).click();
+  await page.getByRole("button", { name: "Keep editing" }).click({ timeout: 3000 });
+  expect(await page.getByAltText("Screenshot preview").isVisible()).toBe(true);
+  expect(fake.requests).toHaveLength(0);
+}, 25000);
+
+test("Ctrl+K finds sessions on narrow screens and Escape clears then returns focus", async () => {
+  const id = await openLive();
+  await page.setViewportSize({ width: 750, height: 640 });
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("searchbox", { name: "Find sessions" });
+  await search.waitFor({ timeout: 4000 });
+  await page.waitForFunction('document.activeElement?.id === "find-session"', undefined, { timeout: 3000 });
+  await search.fill("no such session");
+  await page.getByText("No sessions found").waitFor({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+  expect(await search.inputValue()).toBe("");
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "hidden", timeout: 3000 });
+  expect(await page.evaluate('document.activeElement?.getAttribute("aria-label")')).toBe("Sessions and settings");
+  await page.keyboard.press("Control+k");
+  await search.fill(id);
+  await search.press("Enter");
+  await search.waitFor({ state: "hidden", timeout: 3000 });
+  expect(await composer().isVisible()).toBe(true);
+}, 20000);
+
+for (const action of ["Steer", "Queue"]) test(action + " delivers a screenshot during a reply", async () => {
+  fake.script({ chunks: ["Still running", " finished."], holdLast: true }, { chunks: ["Screenshot received."] });
+  await openLive();
+  await composer().fill("Start");
+  await composer().press("Enter");
+  await page.locator("#live").getByText("Still running", { exact: true }).waitFor();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach screenshot" }).click()]);
+  await chooser.setFiles({ name: "screen.png", mimeType: "image/png", buffer: screenshot });
+  await page.getByAltText("Screenshot preview").waitFor();
+  if (action === "Steer") await composer().fill("Check this");
+  await page.getByRole("button", { name: action, exact: true }).click();
+  if (action === "Queue") {
+    await page.getByAltText("Queued screenshot").waitFor();
+    expect(fake.requests.length).toBe(1);
+  }
+  fake.release();
+  await page.getByAltText("Attached screenshot").waitFor();
+  await page.locator("#live").getByText("Screenshot received.", { exact: true }).waitFor();
+  const content = fake.requests.at(-1)!.json.messages.at(-1).content;
+  expect(content).toContainEqual(expect.objectContaining({ type: "image", source: expect.objectContaining({ data: screenshot.toString("base64") }) }));
+  if (action === "Steer") expect(content).toContainEqual(expect.objectContaining({type:"text",text:"Check this"}));
+}, 25000);

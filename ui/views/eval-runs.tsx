@@ -10,7 +10,7 @@ import { useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { localTime, messageOf } from "../format.ts";
 import { go } from "../state/route.ts";
-import { Link, useLoad } from "../components/common.tsx";
+import { SessionLink, Link, useLoad } from "../components/common.tsx";
 import { Markdown } from "../components/markdown.tsx";
 
 const OUTCOMES = ["completed", "failed", "false-claim", "regression", "timeout", "error"] as const;
@@ -60,7 +60,7 @@ function RunSummary({ run, path }: { run: any; path: string }) {
           <li>
             <strong>{`${t.task} #${t.trial}`}</strong>
             {`: ${words(t.outcome)} (${t.why}) `}
-            {t.sessionId && <Link action={() => go({ view: "session", id: t.sessionId })}>{t.sessionId}</Link>}
+            {t.sessionId && <SessionLink id={t.sessionId} />}
           </li>
         ))}
       </ul>
@@ -152,7 +152,7 @@ export function EvalRuns() {
             <RunSummary run={shown.summary.run} path={shown.summary.path} />
           ) : (
             <div class="eval-compare" onClick={openSessionLink}>
-              <Markdown text={shown.compare.markdown} />
+              <Markdown text={shown.compare.markdown.replace(/\[([^\]]+)\]\(<#session\/\1>\)/g, "[Open conversation](<#session/$1>)")} />
             </div>
           )}
         </div>

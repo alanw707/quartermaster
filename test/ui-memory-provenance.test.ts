@@ -89,7 +89,7 @@ test("the Memory view's columns and flags; an outdated decision traced to its se
 
   // The columns: each with its heading.
   expect(await row("widgets-build-111111").locator(".memory-provenance dt").allTextContents()).toEqual(["From", "Approved", "Verified", "Reached", "Flags"]);
-  expect(await col("widgets-build-111111", "source").textContent()).toBe(SOURCE);
+  expect(await col("widgets-build-111111", "source").textContent()).toMatch(/^work · /);
   expect(await col("widgets-build-111111", "approved").textContent()).toBe(fresh);
   expect(await col("widgets-build-111111", "verified").textContent()).toBe(fresh);
   expect(await col("widgets-build-111111", "used").textContent()).toBe("1 session");
@@ -108,8 +108,8 @@ test("the Memory view's columns and flags; an outdated decision traced to its se
   await build.getByRole("button", { name: "Widgets are built in src/w.ts" }).click();
   await build.locator(".memory-why.stale", { hasText: "src/w.ts changed since it was verified" }).waitFor();
   await build.locator(".memory-why.conflict", { hasText: "widgets-elsewhere-333333 disagrees with it: they name different files" }).waitFor();
-  await build.locator(".memory-uses", { hasText: `${SOURCE} (recalled 2026-12-01)` }).waitFor();
-  expect(await build.locator(".memory-provenance [data-col='source']").getByRole("link", { name: SOURCE }).count()).toBe(1);
+  await build.locator(".memory-uses", { hasText: "(recalled 2026-12-01)" }).waitFor();
+  expect(await build.locator(".memory-provenance [data-col='source']").locator(`a[data-session-link="${SOURCE}"]`).count()).toBe(1);
   // In-page: the flags carry their reasons as a title too.
   const title = await page.evaluate(`document.querySelector('[data-memory="widgets-elsewhere-333333"] .memory-flag.conflict').title`);
   expect(title).toBe("disagrees with widgets-build-111111: they name different files");

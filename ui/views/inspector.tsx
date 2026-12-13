@@ -411,7 +411,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
     <>
       {!embedded && (
         <p>
-          <Link action={() => go({ view: "session", id })}>{`Session ${id}`}</Link>
+          <Link action={() => go({ view: "session", id })}>Back to conversation</Link>
         </p>
       )}
       <h2>

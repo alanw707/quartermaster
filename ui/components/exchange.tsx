@@ -37,6 +37,7 @@ export function itemRole(item: any): Role {
       return item.by ? "work" : "developer";
     case "reply":
       return item.stopReason === "error" || item.stopReason === "aborted" ? "keep" : "reply";
+    case "team_update":
     case "warning":
     case "dialog":
     case "interrupt":
@@ -98,7 +99,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       return (
         // `source` (ticket 11): whose words these are; live items the record has not given one are the developer's.
         <div class={`item user${item.requestedBy || item.source === "quartermaster" ? " quartermaster" : ""}`} data-source={item.source ?? (item.by ? "extension" : "developer")}>
-          <Who text={item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")} />
+          <Who text={item.source === "handoff" ? "Handoff" : item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")} />
           {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
           {item.text && <pre>{item.text}</pre>}
@@ -107,6 +108,12 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
       );
     case "thinking":
       return <Thinking text={item.text} ms={item.ms} />;
+    case "team_update":
+      return <section class="team-update">
+        <strong>{item.blocked ? "Some work needs attention" : "Team results"}</strong>
+        {item.reports.map((report: { brief: string; text: string }, index: number) =>
+          <div key={index}><h4>{report.brief}</h4><Markdown text={report.text} /></div>)}
+      </section>;
     case "reply":
       return (
         <div class="item reply">

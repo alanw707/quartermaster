@@ -60,6 +60,8 @@ export function TeamMap({ id }: { id: string }) {
   return <section class="team-map" aria-label="Team activity">
     <header><Beacon active={!!session?.busy.value}/><strong>Chief</strong>
       <span>{count ? count + " active" : "No active tasks"}</span></header>
+    <details class="activity-history" open={count > 0}>
+    <summary>{count ? "Live activity" : "Activity history"}</summary>
     <ul>
       {rows.map(row => {
         const a = session?.workers.value.get(row.id)?.activity;
@@ -87,5 +89,6 @@ export function TeamMap({ id }: { id: string }) {
         </div>
       </li>)}
     </ul>
+    </details>
   </section>;
 }

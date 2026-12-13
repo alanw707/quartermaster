@@ -44,6 +44,7 @@ export function Drawer() {
       drawerOpen.value = false;
       document.getElementById("drawer-toggle")?.focus();
     }}>
+      <div class="analysis-nav">
       <div role="tablist" class="drawer-tabs" aria-label="Session analysis" onKeyDown={event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
@@ -75,7 +76,12 @@ export function Drawer() {
           );
         })}
       </div>
-      <div role="tabpanel" id="drawer-panel" class="drawer-panel" aria-labelledby={`drawer-tab-${tab}`}>
+      <button type="button" class="analysis-close" aria-label="Close analysis" title="Close analysis (Esc)" onClick={() => {
+        drawerOpen.value = false;
+        document.getElementById("drawer-toggle")?.focus();
+      }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
+      </div>
+      <div role="tabpanel" tabIndex={0} id="drawer-panel" class="drawer-panel" aria-labelledby={`drawer-tab-${tab}`}>
         {tab === "proposals" || id === undefined ? <ProposalsPanel key={`proposals ${version}`} /> : <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />}
       </div>
     </aside>

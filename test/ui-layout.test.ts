@@ -112,7 +112,7 @@ test("the sidebar groups sessions by folder and shows each one's status changing
 
   // An ended session opens its past view from the sidebar.
   await item(id).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   expect(await page.locator("#exchange").textContent()).toContain("Written.");
 }, 30_000);
 
@@ -133,7 +133,8 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
 
   await item(b).getByRole("link").click();
   await tab(b).waitFor();
-  expect(await page.locator("h2").textContent()).toBe(`Session ${b}`);
+  expect(await page.locator("h2").getAttribute("data-conversation")).toBe(b);
+  expect(await page.locator("h2").innerText()).not.toContain(b);
   await page.getByLabel("Message").fill("go beta");
   await page.getByRole("button", { name: "Send" }).click();
   await page.locator("#live").getByText("Beta replied.").waitFor();
@@ -152,7 +153,7 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
   expect(await live.textContent()).toContain("go alpha");
 
   expect(await tab(a).ariaSnapshot()).toContain("go alpha idle · claude-sonnet-4-5");
-  expect(await tab(a).getAttribute("aria-description")).toBe(a);
+  expect(await tab(a).ariaSnapshot()).not.toContain(a);
 
   // Each tab's stream was opened once; switching opened nothing.
   expect(asked.filter((x) => x === `GET /api/sessions/${a}/events`)).toHaveLength(1);
@@ -160,8 +161,8 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
   expect(await page.locator("#tabs [aria-pressed]").count()).toBe(2);
 
   // Closing the shown tab shows the one beside it; the closed session keeps running in the core.
-  await page.getByRole("button", { name: `Close tab ${a}` }).click();
-  await page.locator("h2", { hasText: `Session ${b}` }).waitFor();
+  await page.locator(`#tabs [data-session="${a}"] .close`).click();
+  await page.locator(`h2[data-conversation="${b}"]`).waitFor();
   expect(await page.locator("#tabs [aria-pressed]").count()).toBe(1);
   expect(await item(a).locator(".status").textContent()).toBe("idle");
 }, 30_000);
@@ -245,8 +246,12 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await item(id).getByRole("link").click();
   // The past session's page reads as the conversation first: the Exchange comes before Cost and Requests.
   await page.locator("#exchange").getByText("Read it.").waitFor();
-  const order = await page.locator(".past-session").evaluate((view) => [...view.querySelectorAll("#exchange, #cost, #requests")].map((e) => e.id));
-  expect(order).toEqual(["exchange", "cost", "requests"]);
+  const order = await page.locator(".past-session").evaluate((view) => [...view.querySelectorAll("#exchange, .archive-total, .archive-requests")].map((e) => e.id || e.className));
+  expect(order).toEqual(["exchange", "archive-total", "archive-requests"]);
+  expect(await page.locator(".past-session #cost").count()).toBe(0);
+  expect(await page.locator(".archive-requests").getAttribute("open")).toBeNull();
+  expect(await page.locator(".past-session #requests").count()).toBe(0);
+  await page.locator(".archive-requests > summary").click();
   // The archive and the drawer can be side by side. The center pane, rather
   // than the window width, determines whether all counters fit on one line.
   const viewport = page.viewportSize()!;
@@ -262,11 +267,12 @@ test("the drawer's tabs show the current session's cost, context, requests and H
       return outside.map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth]);
     });
     expect(overflow).toEqual([]);
-    expect(await view.locator("#cost tbody td").count()).toBe(12);
+    expect(await view.locator(".archive-total").isVisible()).toBe(true);
     expect(await view.locator("#requests .did a").count()).toBe(2);
   }
   await page.setViewportSize(viewport);
   // Usage: one row per turn, and the total; the context by kind.
+  await drawer.locator(".usage-turns > summary").click();
   await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();
   expect(await drawer.locator("#context-turns tbody tr").count()).toBe(2);
   const original = page.viewportSize()!;
@@ -713,7 +719,7 @@ test("a session's header shows its project files and its permission level; yolo 
   const asked = await startByApiIn(join(box.work, "plain"));
   await page.goto(core.open);
   await item(yolo).getByRole("link").click();
-  await page.getByRole("heading", { name: `Session ${yolo}` }).waitFor();
+  await page.locator(`h2[data-conversation="${yolo}"]`).waitFor();
   expect(await page.locator("#permission-level").textContent()).toContain("permission level yolo");
   expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/APPEND_SYSTEM.md");
   await item(asked).getByRole("link").click();
@@ -773,7 +779,7 @@ test("closing a tab protects the unsent draft until explicit discard", async () 
   await item(id).getByRole("link").click();
   const input = page.getByLabel("Message", { exact: true });
   await input.fill("  keep this draft  ");
-  const close = page.getByRole("button", { name: "Close tab " + id });
+  const close = page.locator(`#tabs [data-session="${id}"] .close`);
   await close.click();
   const dialog = page.getByRole("dialog", { name: "Discard unsent draft?" });
   await dialog.waitFor();
@@ -881,7 +887,7 @@ test("Usage distinguishes retry attempts from replies and preserves missing usag
   if (process.env.QM_RETRY_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_RETRY_SHOT });
 }, 45_000);
 
-test("auto-continue keeps an unsent draft, follows once and lets the previous tab stay open", async () => {
+test("auto-continue keeps one conversation, its earlier messages and the unsent draft", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const a = await startByApi();
@@ -901,16 +907,22 @@ test("auto-continue keeps an unsent draft, follows once and lets the previous ta
   await page.locator("#live").getByText("Resumed the menu work.").waitFor();
   const b = (await page.locator("#tabs .current").getAttribute("data-session"))!;
   expect(b).not.toBe(a);
-  const carried = await input.inputValue();
-  await tab(a).click();
-  await page.locator("#handoff-started").waitFor({ timeout: 4000 });
-  expect(await tab(a).getAttribute("aria-pressed")).toBe("true");
+  await page.locator("#live").getByText("Update the menu", { exact: true }).waitFor({ timeout: 4000 });
+  expect(await tab(a).count()).toBe(0);
+  expect(await item(a).count()).toBe(0);
+  expect(await page.locator("#tabs .tab").count()).toBe(1);
+  expect(await page.locator("#tabs .tab-title").innerText()).toBe("Update the menu");
+  expect(await page.locator("#live").innerText()).not.toContain("Check the keyboard.");
   expect(await page.locator("#handoff-panel").count()).toBe(0);
-  await page.locator("#handoff-started").getByRole("link", { name: b }).click();
-  await input.waitFor();
-  expect(carried).toBe(draft);
   expect(await input.inputValue()).toBe(draft);
   expect(fake.requests.length).toBe(3);
+  // The UI shows both sessions, but the new request starts from the handoff alone.
+  const resumed = fake.requests[2]!.json.messages;
+  expect(resumed).toHaveLength(1);
+  expect(resumed).toMatchObject([{ role: "user" }]);
+  expect(JSON.stringify(resumed)).toContain("Check the keyboard.");
+  expect(JSON.stringify(resumed)).not.toContain("Working on it.");
+  expect(await page.locator(".session-head h2").innerText()).toBe("Update the menu");
   expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Keep the whitespace.");
 }, 30_000);
 
@@ -972,7 +984,77 @@ test("the selected session stays visible as space changes and tabs support keybo
   expect(await page.locator("#tabs [aria-pressed]").evaluateAll(all => all.filter(t => t.tabIndex === 0).length)).toBe(1);
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  await page.locator("h2", { hasText: ids[2] }).waitFor();
+  await page.locator(`h2[data-conversation="${ids[2]}"]`).waitFor();
   expect(await tab(ids[2]!).evaluate(el => el.matches(":focus"))).toBe(true);
   expect(fake.requests.length).toBe(4);
 }, 30_000);
+
+test("steering during automatic handoff reaches the resumed chief without exposing the drafting prompt", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const a = await startByApi();
+  await item(a).getByRole("link").click();
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  fake.script(
+    { chunks: ["First response."], usage: { input: 120000, output: 10 } },
+    { chunks: ["Internal draft", " for continuity."], holdLast: true },
+    { chunks: ["New direction taken."] },
+  );
+  await input.fill("Start here");
+  await input.press("Enter");
+  await page.getByText("Continuing your conversation…").waitFor({ timeout: 5000 });
+  expect(await page.locator("#live").innerText()).not.toContain("Internal draft");
+  await page.locator(`#tabs [data-session="${a}"] .close`).click();
+  await item(a).getByRole("link").click();
+  await page.getByText("Continuing your conversation…").waitFor({ timeout: 5000 });
+  expect(await page.locator("#live").innerText()).not.toContain("Internal draft");
+  expect(await page.locator("#live").innerText()).not.toContain("Handoff requested by Quartermaster");
+  await input.fill("Use local fixtures");
+  await input.press("Enter");
+  await page.locator("#queue .chip").waitFor({ timeout: 3500 });
+  fake.release();
+  await page.locator("#live").getByText("New direction taken.").waitFor({ timeout: 6000 });
+  expect(JSON.stringify(fake.requests[1]!.json.messages)).not.toContain("Use local fixtures");
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Use local fixtures");
+  expect(await page.locator("#tabs .tab").count()).toBe(1);
+  expect(await page.locator("#live").innerText()).not.toContain("Internal draft");
+}, 30000);
+
+for (const stale of [false, true]) test("consecutive automatic handoffs preserve the draft with a " + (stale ? "stale" : "delayed") + " session response", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const a = await startByApi();
+  await item(a).getByRole("link").click();
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  const full = { input: 120000, output: 10 };
+  fake.script(
+    { chunks: ["Initial", " reply"], holdLast: true, usage: full },
+    { chunks: ["First summary"] },
+    { chunks: ["Intermediate reply"], usage: full },
+    { chunks: ["Second summary"] },
+    { chunks: ["Latest reply"] },
+  );
+  await input.fill("Review the menu");
+  await input.press("Enter");
+  await page.locator("#live").getByText("Initial", { exact: true }).waitFor();
+  await input.fill("Keep my draft");
+  await page.route(/\/api\/sessions\/[^/]+$/, async route => {
+    const until = Date.now() + 4000;
+    while (fake.requests.length < 5 && Date.now() < until) await Bun.sleep(10);
+    if (!stale) return route.continue();
+    // Simulate a GET that left the server just before the second session ended.
+    const response = await route.fetch();
+    const body = await response.json();
+    body.session.status = "running";
+    delete body.session.endReason;
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  fake.release();
+  await page.locator("#live").getByText("Latest reply").waitFor({ timeout: 7000 });
+  expect(await input.inputValue()).toBe("Keep my draft");
+  expect(await page.locator("#tabs .tab").count()).toBe(1);
+  await page.getByRole("button", { name: "Show earlier messages" }).click();
+  await page.locator("#live").getByText("Initial reply").waitFor({ timeout: 3000 });
+  expect(await page.locator("#live").innerText()).not.toContain("summary");
+  expect(fake.requests).toHaveLength(5);
+}, 20000);

@@ -38,6 +38,7 @@ export type SessionSummary = {
   /** Lines that could not be parsed, normally one torn last line. */
   unreadableLines: number;
   /** The session this one was started from, by its `started_from` event (ADR-0002). */
+  autoFrom?: string;
   from?: string;
   /** True when the record holds a Handoff (`handoff`), started or not. */
   handoff: boolean;
@@ -116,6 +117,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     endReason: end ? String(end.reason ?? "ended") : undefined,
     unreadableLines,
     ...(from ? { from } : {}),
+    ...(from && typeof startedFrom?.autoContinueCount === "number" ? { autoFrom: from } : {}),
     handoff: events.some((e) => e.type === "handoff"),
     ...(continued > 0 ? { continued } : {}),
     ...withTitle((brief ? briefTitle(startedFrom?.text) : undefined) ?? titleOf(events)),
@@ -188,6 +190,7 @@ export type SessionListEntry = {
   countedLocally: boolean;
   cacheUnreported: boolean;
   /** The session this one was started from by a Handoff. */
+  autoFrom?: string;
   from?: string;
   /** How many times the session was continued after it ended (ticket 06); absent when never. */
   continued?: number;
@@ -297,6 +300,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     countedLocally: s.total.countedLocally,
     cacheUnreported: s.total.cacheUnreported,
     ...(s.from ? { from: s.from } : {}),
+    ...(s.autoFrom ? { autoFrom: s.autoFrom } : {}),
     ...(s.continued ? { continued: s.continued } : {}),
     ...withTitle(s.title),
     ...(s.brief ? { brief: s.brief } : {}),

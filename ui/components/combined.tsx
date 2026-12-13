@@ -59,7 +59,7 @@ function Changes({ id }: { id: string }) {
     );
   if (!calls) return null;
   if (!calls.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
-  if (calls.length === 0) return <p class="muted">No workers in this session yet. When its delegate call returns, its workers' changes are here to accept or discard.</p>;
+  if (calls.length === 0) return <p class="muted">No worker activity yet. Use Run → Delegate to assign a task.</p>;
   const picked = combinedCall.value?.chief === id && calls.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : calls.at(-1)!.toolCallId;
   return (
     <div class="combined">
@@ -178,7 +178,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
     }
   };
   if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
-  if (view.pending) return <p class="muted">The workers are still running. Their changes show here once the delegate call returns.</p>;
+  if (view.pending) return <p class="muted">Workers are still running. Changes will appear here when they finish.</p>;
   if (preview)
     return (
       <AcceptPreview
@@ -258,40 +258,46 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
   }, [asking]);
   const line = worker.verdict && verificationLine(worker.verdict);
   const open = worker.worktree?.exists === true && !!worker.revision;
+  const brief = listed.value.find(e => e.id === worker.workerId)?.title;
+  const files = [...worker.files].sort((a,b) => Number(b.conflict) - Number(a.conflict));
   return (
     <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={`Job ${worker.job}`}>
       <div class="combined-worker-head">
         <h3>{`Job ${worker.job}`}</h3>
-        <code class="model">{`${worker.provider}/${worker.model}`}</code>
         <span class="muted state">{STATE_WORDS[worker.state]}</span>
-        <span class="muted cost">{worker.cost}</span>
+        {files.length > 0 && <span class="muted">{files.length} {files.length === 1 ? "file" : "files"}</span>}
       </div>
+      {brief && <p class="review-brief">{brief}</p>}
       <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only: no changes." : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
+      <details class="review-details">
+        <summary>Model, cost{worker.worktree ? " and branch" : ""}</summary>
+        <code class="model">{worker.model}</code> <span class="muted cost">{worker.cost}</span>
       {worker.worktree && (
         <p class="muted combined-where">
           {`Branch ${worker.worktree.branch} in `}
           <code>{worker.worktree.path}</code>
         </p>
       )}
+      </details>
       {worker.accepted && <p class="combined-accepted">{acceptedWords(worker.accepted)}</p>}
       {worker.note && <p class="muted combined-note">{worker.note}</p>}
       {open && worker.files.length === 0 && !worker.note && <p class="muted">No changes.</p>}
-      {worker.files.map((file) => (
-        <div class={`changes-file combined-file${file.conflict ? " conflict" : ""}`} data-path={file.path}>
-          <div class="changes-file-head">
+      {files.map((file) => (
+        <details key={file.path} class={`changes-file combined-file${file.conflict ? " conflict" : ""}`} data-path={file.path}>
+          <summary class="changes-file-head">
             <code>{file.path}</code>
             <span class="muted">{file.before === null && !file.binary ? "created" : file.after === null && !file.binary ? "deleted" : "changed"}</span>
             {!file.binary && <span class="muted counts">{diffCounts(file.before ?? "", file.after ?? "")}</span>}
-            {file.conflict && <span class="warn">Conflicts with another worker</span>}
-          </div>
+            {file.conflict && <span class="warn">Conflict</span>}
+          </summary>
           {file.binary ? <p class="muted">A binary file, or over 10 MB: not shown.</p> : <LineDiff before={file.before ?? ""} after={file.after ?? ""} numbered />}
-        </div>
+        </details>
       ))}
       {open && (
         <div class="combined-actions">
           {worker.files.length > 0 && (
             <button type="button" class="accept-worker" disabled={pending || asking} onClick={accept}>
-              Accept
+              Review changes
             </button>
           )}
           {!asking && (
@@ -349,7 +355,7 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
     setWriting(true);
     try {
       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
-      const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. To verify the combined files, run qm verify " + id + "." : "";
+      const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. Verify the combined files before continuing." : "";
       done(`Job ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
     } catch (error) {
       failed(error);
@@ -358,7 +364,7 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
   return (
     <section class="accept-preview" aria-label="Accept preview">
       <h3 ref={heading} tabIndex={-1}>{`Accept job ${plan.job}`}</h3>
-      <p class="muted">Nothing is written until you confirm. Files in conflict are left as they are.</p>
+      <p class="muted">{applying} of {plan.files.length} files ready to apply. Nothing is written until you confirm. Files in conflict are left as they are.</p>
       {plan.files.map((file) => (
         <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
           <div class="changes-file-head">

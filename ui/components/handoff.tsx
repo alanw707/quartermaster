@@ -72,7 +72,7 @@ export function HandoffStarted({ handoff }: { handoff: any }) {
     <div id="handoff-started">
       <Heading handoff={handoff} />
       <p>
-        This Handoff started session <SessionLink id={handoff.startedSessionId} status={entryOf(handoff.startedSessionId)?.status} />.
+        Continued in <SessionLink id={handoff.startedSessionId} status={entryOf(handoff.startedSessionId)?.status} />.
       </p>
       <details>
         <summary>Handoff as drafted</summary>

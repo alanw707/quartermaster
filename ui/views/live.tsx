@@ -3,6 +3,7 @@
  * (held by the open session in state/sessions.ts), with the composer to send
  * a message, interrupt the running turn, hand off or end the session.
  */
+import { EarlierMessages } from "../components/history.tsx";
 import { endStatus } from "../state/session-words.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
@@ -25,7 +26,8 @@ import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
 import { useLastContext } from "../components/context-meter.tsx";
 import { notVerifiedMark, VerificationFoot } from "../components/checks.tsx";
-import { GoalReview, RunBar } from "../components/studio.tsx";
+import { GoalReview, RunBar, SessionStart } from "../components/studio.tsx";
+import { sessionName } from "../state/session-list.ts";
 import { WorkflowGate } from "../components/workflow-gate.tsx";
 
 /**
@@ -64,9 +66,9 @@ export function Live({ session }: { session: LiveSession }) {
       <div class="live-foot">
         <TeamStrip session={session} />
         <div class="foot-line">
-          {session.running && <WorkingLine session={session} />}
+          {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}
           <VerificationFoot view={session.verdict.value} session={session} />
-          <JumpLatest jump={jump} busy={session.busy.value} />
+          <JumpLatest jump={jump} />
           {/* Only once there is a card to open. */}
           {hasCards(session.entries.value) && (
             <span class="foot-hint">
@@ -87,7 +89,7 @@ export function Live({ session }: { session: LiveSession }) {
           {!session.running && session.draft.value && (
             <label class="unsent-draft">Unsent draft<textarea readOnly value={session.draft.value} /></label>
           )}
-          {ready && (continuedIn
+          {ready && !session.refreshing.value && !continuedIn?.auto && (continuedIn
             ? <HandoffStarted handoff={{ ...ready.handoff, startedSessionId: continuedIn.id }} />
             : <HandoffPanel ready={ready} reveal />)}
         </div>
@@ -99,12 +101,12 @@ export function Live({ session }: { session: LiveSession }) {
 }
 
 /** Jump to latest, in the footer: not over the Exchange, where it covered the text under it (critique live#3). */
-function JumpLatest({ jump, busy }: { jump: Signal<(() => void) | undefined>; busy: boolean }) {
+function JumpLatest({ jump }: { jump: Signal<(() => void) | undefined> }) {
   const go = jump.value;
   if (!go) return null;
   return (
     <button type="button" class="jump-latest" onClick={go}>
-      {busy ? "Jump to latest · running" : "Jump to latest"}
+      <span aria-hidden="true">↓ </span>Jump to latest
     </button>
   );
 }
@@ -124,6 +126,7 @@ export function shortFolder(path: string, max = 40): string {
  */
 function SessionHead({ session, ended }: { session: LiveSession; ended: string | undefined }) {
   const s = session.session;
+  const title = sessionName(s.id, s);
   const yolo = session.start?.permissionLevel === "yolo";
   const folder = s.cwd ?? "?";
   const worktree = session.start?.worktree;
@@ -131,7 +134,7 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
   return (
     <div class="session-head">
       <div class="head-line">
-        <h2>{`Session ${s.id}`}</h2>
+        <h2 data-conversation={s.id} title={title}>{title}</h2>
         {/* The header's facts: the status is kept up to date as the session ends. */}
         <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
           {` · ${s.model ?? "?"} · `}
@@ -139,11 +142,11 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
           {worktree && <span class="branch" title={`worktree of ${worktree.repo}`}>{` · ${worktree.branch}`}</span>}
           {status && ` · ${status}`}
         </span>
-        {yolo && <span class="yolo-badge">yolo</span>}
+        {yolo && <span class="yolo-badge" title="Actions can run without asking for permission">yolo</span>}
         {session.start && (
           <details class="head-details">
             {/* Not "Details": the tab bar's Details opens the drawer, a different thing. */}
-            <summary>Session details</summary>
+            <summary title="Model, project and access settings">Session details</summary>
             <div class="head-details-body">
               <p class="start-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}</p>
               <StartFacts start={session.start} />
@@ -222,9 +225,6 @@ const keyOf = (entry: LiveEntry) => {
   return key;
 };
 
-/** About one line of the Exchange, in px: the room kept above a message moved to the top, and the slack before "Jump to latest" shows. */
-const LINE = 24;
-
 /**
  * The developer's own scrolls of the Exchange, up (reading back) and down (chasing), for the
  * 30-minute session (spec section 10): `window.qmScrolls`. Scrolls the page makes (on send,
@@ -234,25 +234,15 @@ const LINE = 24;
 const scrolls = ((globalThis as any).qmScrolls ??= { up: 0, down: 0 }) as { up: number; down: number };
 const GESTURE_MS = 300;
 
-/** Where the Exchange's content ends, in px below the Exchange's visible bottom (negative when it ends above it). */
-function endBelow(scroller: HTMLElement, content: HTMLElement): number {
-  return content.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
-}
-
 /** The last turn's section: the one a message just sent starts. */
 const lastTurn = (content: HTMLElement) => content.querySelector<HTMLElement>(":scope > .turn:last-of-type");
 
-/**
- * The Exchange (milestone six): it moves only when the developer moves it, with three
- * exceptions made once each: a message sent from this page goes to the top; a session
- * opened shows its end; Jump to latest goes to the end. Output arriving never moves it.
- */
+/** Follow streamed output until the reader scrolls back. */
 function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void) | undefined> }) {
   const entries = session.entries.value;
   const busy = session.busy.value;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const spacer = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   /**
    * Whether there is more below than shows: the Exchange's foot fades (live#12) and Jump to latest is
@@ -265,70 +255,39 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     pane.current?.classList.toggle("more-below", now);
     jump.value = now ? toEnd : undefined;
   };
-  // Jump to latest: the end, once, smoothly.
+  const position = (element: HTMLElement, top: number) => {
+    element.scrollTop = top;
+    session.scrollTop = element.scrollTop;
+  };
   const toEnd = () => {
+    session.followLatest = true;
     const element = scroller.current;
-    const inner = content.current;
-    if (element && inner) scrollTo(element.scrollTop + endBelow(element, inner) + LINE, true);
+    if (element) position(element, element.scrollHeight);
+    setBelow(false);
   };
-  useEffect(() => () => void (jump.value = undefined), []);
-  /** When the page last scrolled the Exchange itself: scroll events until then are not the developer's. */
-  const ours = useRef(0);
-
-  /** Scroll to `top`, as the page (not counted as the developer's). */
-  const scrollTo = (top: number, smooth = false) => {
-    const element = scroller.current;
-    if (!element) return;
-    ours.current = Date.now() + (smooth ? 400 : 50);
-    element.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
-  };
-
-  /**
-   * The spacer: tall enough for the last turn to sit at the top, and no taller, so the newest
-   * message can reach the top while what is below it is short. Then whether to offer Jump to latest.
-   */
-  const fit = () => {
-    const element = scroller.current;
-    const inner = content.current;
-    if (!element || !inner || !spacer.current) return;
-    const turn = lastTurn(inner);
-    const turnHeight = turn ? inner.getBoundingClientRect().bottom - turn.getBoundingClientRect().top : 0;
-    spacer.current.style.height = `${Math.max(0, Math.ceil(element.clientHeight - turnHeight - LINE / 2) + 1)}px`;
-    setBelow(endBelow(element, inner) > LINE);
-  };
-
-  // Opening the tab: where it was when last shown; else the last turn at the top if it fits, else the end.
   useLayoutEffect(() => {
     const element = scroller.current;
     const inner = content.current;
     if (!element || !inner) return;
+    if (!session.followLatest) position(element, session.scrollTop ?? 0);
+    const remaining = () => element.scrollHeight - element.clientHeight - element.scrollTop;
+    const fit = () => {
+      if (session.followLatest && remaining() > 1) position(element, element.scrollHeight);
+      setBelow(remaining() > 2);
+    };
     fit();
-    if (session.scrollTop !== undefined) return scrollTo(session.scrollTop);
-    const turn = lastTurn(inner);
-    if (!turn) return;
-    const top = element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2;
-    const end = element.scrollTop + endBelow(element, inner) + LINE;
-    scrollTo(turn.getBoundingClientRect().bottom - turn.getBoundingClientRect().top <= element.clientHeight - LINE ? top : end);
-  }, []);
-
-  // As the content or the Exchange's height changes: the spacer and Jump to latest. Never a scroll.
-  useEffect(() => {
-    const element = scroller.current;
-    const inner = content.current;
-    if (!element || !inner) return;
-    const observer = new ResizeObserver(() => fit());
+    const observer = new ResizeObserver(fit);
     observer.observe(element);
     observer.observe(inner);
-    let last = element.scrollTop;
     let quietUntil = 0;
     const onScroll = () => {
+      const moved = element.scrollTop - (session.scrollTop ?? 0);
+      // A scroll event from position() can arrive after the next chunk has grown the content.
+      if (!moved) return;
       session.scrollTop = element.scrollTop;
-      setBelow(endBelow(element, inner) > LINE);
+      session.followLatest = remaining() <= 2;
+      setBelow(!session.followLatest);
       const now = Date.now();
-      const moved = element.scrollTop - last;
-      last = element.scrollTop;
-      if (now <= ours.current || moved === 0) return;
-      // One gesture is one scroll, counted by the way it went.
       if (now > quietUntil) moved < 0 ? scrolls.up++ : scrolls.down++;
       quietUntil = now + GESTURE_MS;
     };
@@ -336,21 +295,16 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     return () => {
       element.removeEventListener("scroll", onScroll);
       observer.disconnect();
+      jump.value = undefined;
     };
   }, [session]);
 
-  // A message sent from this page: its turn's top at the Exchange's top, once.
   const sent = session.sent.value;
   const seen = useRef(sent);
   useLayoutEffect(() => {
     if (sent === seen.current) return;
     seen.current = sent;
-    const element = scroller.current;
-    const inner = content.current;
-    const turn = inner && lastTurn(inner);
-    if (!element || !turn) return;
-    fit();
-    scrollTo(Math.ceil(element.scrollTop + turn.getBoundingClientRect().top - element.getBoundingClientRect().top - LINE / 2));
+    toEnd();
   }, [sent]);
 
   const { results, runs, pending } = useCalls(session);
@@ -381,22 +335,23 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const element = scroller.current;
     const inner = content.current;
     if (!lastFinished || was || !element || !inner) return;
-    fit();
+    if (session.followLatest) return toEnd();
     const at = before.current;
     before.current = undefined;
     const answer = lastTurn(inner)?.querySelector<HTMLElement>(".item.reply:last-of-type");
     if (at === undefined || !answer) return;
     const now = answer.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    if (now !== at) scrollTo(element.scrollTop + now - at);
+    if (now !== at) position(element, element.scrollTop + now - at);
   }, [lastFinished]);
 
   return (
     <div class="exchange-pane" ref={pane}>
       <div id="live" ref={scroller}>
         <div class="exchange-content" ref={content}>
+          {session.running && !busy && !entries.length && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
+          <EarlierMessages from={session.session.autoFrom}/>
           <Turns rows={rows} running={busy} mark={notVerifiedMark(session.verdict.value)} />
         </div>
-        <div class="exchange-spacer" ref={spacer} aria-hidden="true" />
       </div>
     </div>
   );

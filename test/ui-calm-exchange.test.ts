@@ -53,7 +53,7 @@ async function open(): Promise<string> {
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   return id;
 }
 
@@ -250,8 +250,8 @@ test("queued chips sit in the composer's column, no wider than it, and show thei
   await page.locator("#live").getByText("Working on it").waitFor();
   const long = "also check the README and every file it links to, then the changelog, then the docs folder from top to bottom";
   await page.getByLabel("Message").fill(long);
-  await page.getByLabel("Message").press("Enter");
-  const chip = page.locator("#queue .chip.steer");
+  await page.getByLabel("Message").press("Control+Enter");
+  const chip = page.locator("#queue .chip.followUp");
   await chip.waitFor();
   const box = (await page.locator(".composer-box").boundingBox())!;
   const list = (await page.locator("#queue").boundingBox())!;

@@ -1,3 +1,4 @@
+import { teamUpdate, type Progress } from "./studio.ts";
 import type { Tokens, TurnUsage } from "./cost.ts";
 import { readReason, type SwitchReason } from "./model-roles.ts";
 import type { SessionEvent } from "./record.ts";
@@ -47,6 +48,7 @@ export type ExchangeItem = { time: string } & (
    */
   | { kind: "thinking"; text: string; ms?: number }
   /** A model reply's text. Tool calls it made follow as `tool_call` items. */
+  | NonNullable<ReturnType<typeof teamUpdate>>
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. `inner`: for `use_tool`, the tool it calls (ticket 02). */
   | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
@@ -204,7 +206,13 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
     const time = event.time;
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
+      case "desktop_run": {
+        const summary = teamUpdate(event.progress as Progress);
+        if (summary) items.push({ ...summary, time });
+        break;
+      }
       case "user_message":
+        if (event.by === "worker reports" || (event.by === "quartermaster" && event.notice === "workers")) break;
         // The HEAD-moved notice shows as its `head_moved` line.
         if (event.notice === "head_moved" && event.by === "quartermaster") break;
         // So does the checks notice, as its `checks_reported` line.

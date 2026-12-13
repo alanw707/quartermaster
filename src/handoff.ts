@@ -392,6 +392,7 @@ export type StartFromHandoff = {
    * this one included, from `session.autoContinue`. Recorded in `started_from`.
    */
   autoContinueCount?: HandoffStart["autoContinueCount"];
+  beforeFirstTurn?: (session: Session) => void;
 };
 
 /**
@@ -446,5 +447,6 @@ export async function startFromHandoff(
       },
     });
   });
+  options.beforeFirstTurn?.(session);
   return { session, firstTurn: session.turn(text) };
 }

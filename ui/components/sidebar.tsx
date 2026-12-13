@@ -20,6 +20,8 @@ import {
   listed,
   listKnown,
   statusWords,
+  conversations,
+  sessionName,
   treeByFolder,
   workersWords,
   type ListEntry,
@@ -27,6 +29,7 @@ import {
 } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
+import { openSessions } from "../state/sessions.ts";
 import { LibraryButton } from "./studio.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
 import { update, type UpdateState } from "../state/update.ts";
@@ -49,7 +52,14 @@ function Place({ view, id, label }: { view: "suggestions" | "providers" | "setti
 }
 
 export function Sidebar() {
-  const groups = treeByFolder(listed.value);
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const entries = conversations(listed.value);
+  const matches = (entry: ListEntry) => [entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
+    .some(value => value?.toLowerCase().includes(query));
+  // Keep workers with their parent even when the title filter hides other projects.
+  const ids = new Set(query ? entries.filter(matches).map(e => e.brief?.chief ?? e.id) : []);
+  const groups = treeByFolder(query ? entries.filter(e => ids.has(e.brief?.chief ?? e.id)) : entries);
   const labels = folderLabels(groups.map((group) => group.folder));
   const current = currentSessionId.value;
   return (
@@ -80,13 +90,31 @@ export function Sidebar() {
         </a>
         <LibraryButton />
       </p>
+      <div class="session-search">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.6 4.6"/>
+        </svg>
+        <input type="search" id="find-session" aria-label="Find sessions" aria-keyshortcuts="Control+k" placeholder="Find sessions" value={search}
+          onInput={e => setSearch(e.currentTarget.value)}
+          onKeyDown={e => {
+            if (e.isComposing) return;
+            if (e.key === "Escape" && search) { e.stopPropagation(); e.preventDefault(); setSearch(""); }
+            if (e.key === "Enter" && query) {
+              e.preventDefault();
+              const link = document.querySelector<HTMLAnchorElement>(".sidebar-sessions li a");
+              if (link) { setSearch(""); link.click(); }
+            }
+          }}/>
+        {!search && <kbd aria-hidden="true">Ctrl K</kbd>}
+      </div>
+      {query && <span role="status" class="session-count">{ids.size === 0 ? "No sessions found" : ids.size === 1 ? "1 match" : ids.size + " matches"}</span>}
       {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
       <div class="sidebar-sessions">
         {route.value.route.view !== "error" && !listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
         {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, nodes }) => (
-          <details open class="folder" key={folder.toLowerCase()}>
+          <details open class="folder" key={(query ? "filter:" : "") + folder.toLowerCase()}>
             <FolderHeading folder={folder} label={labels.get(folder) ?? folder} />
             <ul>
               {nodes.map((node) => (
@@ -184,7 +212,7 @@ function Node({ node, current }: { node: ListNode; current: string | undefined }
               if (now !== open) workersOpen.value = new Map(workersOpen.value).set(id, now);
             }}
           >
-            <summary aria-label={`Workers of session ${id}`}>{workersWords(node)}</summary>
+            <summary aria-label={`Workers for ${sessionName(id)}`}>{workersWords(node)}</summary>
             <ul>
               {node.workers.map((worker) => (
                 <Node key={worker.session.id} node={worker} current={current} />
@@ -213,7 +241,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
     >
       <a
         href="#"
-        title={`${entry.title ? `${entry.title}\n` : ""}${entry.id}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
+        title={`${entry.title ? `${entry.title}\n` : ""}${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
         onClick={(event) => {
           event.preventDefault();
           openListed(entry);
@@ -229,7 +257,9 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
           <span class="status">{words}</span>
           {entry.title && entry.model && <span class="item-model">{` · ${entry.model}`}</span>}
         </span>
-        {entry.status !== "running" && !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
+        {entry.status === "running"
+          ? !worker && entry.live && <LiveDelete entry={entry} onProblem={setProblem} />
+          : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
       {problem && (
         <p class="error delete-problem" role="alert">
@@ -238,6 +268,49 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
       )}
     </li>
   );
+}
+
+function TrashIcon() {
+  return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 5h14M7 5V3h6v2M5 5l.8 12h8.4L15 5M8.5 8v6M11.5 8v6" />
+  </svg>;
+}
+
+/** Confirm the consequence before ending a live session. Cancel has initial focus. */
+function LiveDelete({ entry, onProblem }: { entry: ListEntry; onProblem: (message: string | undefined) => void }) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const deleting = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => { if (asking) modal.current?.showModal(); }, [asking]);
+  const session = asking && openSessions.value.get(entry.id);
+  const hasDraft = session && (session.draft.value || session.draftImage.value || session.queue.value.length);
+  return <>
+    <button class="delete-session" type="button" aria-label={`Delete session ${sessionName(entry.id)}`}
+      title="Stop and move this session to Trash" onClick={() => { onProblem(undefined); setAsking(true); }}><TrashIcon /></button>
+    {asking && <dialog onClose={() => setAsking(false)} class="dialog delete-live" ref={modal} aria-label="Delete session?" onCancel={event => { if (deleting.current) event.preventDefault(); }}>
+      <h3>Delete session?</h3>
+      <p><strong>{entry.title || entry.model}</strong></p>
+      <p>This stops the session and any running work, then moves its record to Trash. Project files stay as they are.</p>
+      {!!hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
+      {entry.autoFrom && <p>Earlier sessions from automatic handoffs will remain in your history.</p>}
+      <div class="answer">
+        <button type="button" disabled={pending} onClick={() => modal.current?.close()}>Cancel</button>
+        <button type="button" class="danger" disabled={pending} onClick={async () => {
+          if (deleting.current) return;
+          deleting.current = true;
+          setPending(true);
+          try { await deleteSession(entry.id, true); }
+          catch (error) {
+            deleting.current = false;
+            setPending(false);
+            modal.current?.close();
+            onProblem(messageOf(error));
+          }
+        }}>{pending ? "Stopping…" : "Stop and delete"}</button>
+      </div>
+    </dialog>}
+  </>;
 }
 
 /**
@@ -264,19 +337,20 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
         ref={button}
         type="button"
         class="delete-session"
-        aria-label={`Delete session ${id}`}
+        title="Move this session to Trash"
+        aria-label={`Delete session ${sessionName(id)}`}
         onClick={() => {
           pressed.current = true;
           onProblem(undefined);
           setAsking(true);
         }}
       >
-        Delete
+        <TrashIcon />
       </button>
     );
   }
   return (
-    <span class="delete-confirm" role="group" aria-label={`Delete session ${id}?`}>
+    <span class="delete-confirm" onKeyDown={event => { if (event.key === "Escape" && !deleting) { event.stopPropagation(); setAsking(false); } }} role="group" aria-label={`Delete session ${sessionName(id)}?`}>
       Delete?
       <button
         ref={yes}

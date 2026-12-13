@@ -1,3 +1,5 @@
+import { isChatImage } from "../chat-image.ts";
+import { SwitchRefused } from "../runner.ts";
 import { isQueueKind, QueueClosed } from "../queue.ts";
 import { body, runningSession } from "./live-api.ts";
 import { SessionEnded, type LiveSessions } from "./live-sessions.ts";
@@ -7,7 +9,7 @@ import { ApiError, json, type Router } from "./router.ts";
  * Steering and follow-ups (milestone five, ticket 05): messages queued for a
  * running turn, taken by the loop and recorded only then (src/queue.ts).
  *
- *   POST   /api/sessions/:id/queue          { text, kind: "steer" | "followUp" } → 201 { id };
+ *   POST   /api/sessions/:id/queue          { text?, image?, kind: "steer" | "followUp" } → 201 { id };
  *                                           409 while no turn of the developer's runs to take it
  *   PUT    /api/sessions/:id/queue/:itemId  { text } → 200 { id, text }; 404 once it was taken or removed
  *   DELETE /api/sessions/:id/queue/:itemId  → 200 { id }; 404 as for PUT
@@ -24,11 +26,15 @@ export function addQueueRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/queue", async ({ request, params }) => {
     const live = runningSession(sessions, params.id!);
-    const { text, kind } = await body(request);
+    const { text, kind, immediate, image } = await body(request);
     if (!isQueueKind(kind)) throw new ApiError(400, 'name a kind: "steer" or "followUp"');
+    if (image !== undefined && !isChatImage(image)) throw new ApiError(400, "Attach a PNG or JPEG screenshot up to 5 MiB.");
+    const caption = image && (text === undefined || typeof text === "string") ? text?.trim() ?? "" : queueText(text);
     try {
-      return json({ id: live.enqueue(queueText(text), kind).id }, 201);
+      const attachment = image && { type: "image" as const, data: image.data, mimeType: image.mimeType };
+      return json({ id: live.enqueue(caption, kind, immediate === true, attachment).id }, 201);
     } catch (error) {
+      if (error instanceof SwitchRefused) throw new ApiError(400, error.message);
       if (error instanceof SessionEnded || error instanceof QueueClosed) throw new ApiError(409, error.message);
       throw error;
     }

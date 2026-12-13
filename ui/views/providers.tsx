@@ -47,7 +47,7 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
   return (
     <section class={`provider${focused ? " focused" : ""}`} data-provider={name} aria-labelledby={`login-${name}`}>
       <h3 id={`login-${name}`}>{titleOf(name)}</h3>
-      <p class={`login-state ${entry.loggedIn ? "in" : "out"}`}>
+      <p role="status" class={`login-state ${entry.loggedIn ? "in" : "out"}`}>
         {entry.loggedIn ? "Logged in" : "Not logged in"}
         {entry.enterpriseDomain && ` (GitHub Enterprise: ${entry.enterpriseDomain})`}
       </p>
@@ -69,7 +69,7 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
           )}
           {entry.loggedIn &&
             (confirmingLogOut.value ? (
-              <span class="log-out-confirm" role="group" aria-label={`Log out of ${titleOf(name)}?`}>
+              <span onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); confirmingLogOut.value = false; } }} class="log-out-confirm" role="group" aria-label={`Log out of ${titleOf(name)}?`}>
                 {`Log out of ${titleOf(name)}?`}{" "}
                 <button
                   type="button"
@@ -98,9 +98,10 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
           {problem}
         </p>
       )}
-      <p class="muted">
-        From a terminal: <code>{entry.login}</code>
-      </p>
+      <details class="provider-terminal">
+        <summary>Terminal sign-in</summary>
+        <code>{entry.login}</code>
+      </details>
     </section>
   );
 }

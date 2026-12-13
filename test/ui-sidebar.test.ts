@@ -153,7 +153,7 @@ async function pastSession(): Promise<string> {
   return basename(box.recordFiles().find((f) => !before.has(f) && f.endsWith(".jsonl"))!, ".jsonl");
 }
 
-test("an ended session is deleted from its item: Delete, then Delete? Yes; No keeps it; a running session has no Delete", async () => {
+test("an ended session is deleted from its item: Delete, then Delete? Yes; No keeps it; a live session stops and moves to Trash after confirmation", async () => {
   const kept = await pastSession();
   const shown = await pastSession();
   await open();
@@ -162,24 +162,27 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   const record = (id: string) => join(box.home, "sessions", `${id}.jsonl`);
   const trashed = (id: string) => join(box.home, "trash", "sessions", `${id}.jsonl`);
 
-  expect(await item(running).locator(".delete-session").count()).toBe(0);
+  await item(running).hover();
+  await item(running).locator(".delete-session").click();
+  await page.getByRole("dialog", { name: "Delete session?" }).getByRole("button", { name: "Cancel" }).click();
+  expect(existsSync(record(running))).toBe(true);
 
   // By keyboard: Tab from the item's link reaches Delete; Delete? then No leaves the session.
   await item(kept).locator("a").focus();
   await page.keyboard.press("Tab");
-  expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toBe(`Delete session ${kept}`);
+  expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toMatch(/^Delete session /);
   expect(await page.evaluate(`getComputedStyle(document.activeElement).opacity`)).toBe("1");
   await page.keyboard.press("Enter");
   await item(kept).getByText("Delete?").waitFor();
   await item(kept).getByRole("button", { name: "No" }).click();
-  await item(kept).getByRole("button", { name: `Delete session ${kept}` }).waitFor();
+  await item(kept).getByRole("button", { name: /^Delete session / }).waitFor();
   expect(existsSync(record(kept))).toBe(true);
 
   // The session open in the main pane, by hover: Yes moves its record to the trash and the sessions home shows.
   await item(shown).locator("a").click();
-  await page.getByRole("heading", { name: `Session ${shown}` }).waitFor();
+  await page.locator(`h2[data-conversation="${shown}"]`).waitFor();
   await item(shown).hover();
-  await item(shown).getByRole("button", { name: `Delete session ${shown}` }).click();
+  await item(shown).getByRole("button", { name: /^Delete session / }).click();
   await item(shown).getByRole("button", { name: "Yes" }).click();
   await item(shown).waitFor({ state: "detached" });
   await page.getByRole("heading", { name: "Sessions", exact: true }).waitFor();
@@ -187,6 +190,23 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   expect(existsSync(trashed(shown))).toBe(true);
   expect(await item(kept).count()).toBe(1);
   expect(await item(running).count()).toBe(1);
+  await item(running).locator("a").click();
+  fake.script({ chunks: ["Busy", " done."], holdLast: true });
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  await input.fill("Review this");
+  await input.press("Enter");
+  await page.locator("#live").getByText("Busy", { exact: true }).waitFor({ timeout: 5000 });
+  await input.fill("unsent");
+  await item(running).hover();
+  await item(running).locator(".delete-session").click();
+  const modal = page.getByRole("dialog", { name: "Delete session?" });
+  await modal.getByText(/Unsent drafts/).waitFor({ timeout: 3000 });
+  await modal.getByRole("button", { name: "Stop and delete" }).click();
+  await item(running).waitFor({ state: "detached", timeout: 5500 });
+  fake.release();
+  expect(existsSync(trashed(running))).toBe(true);
+  expect(existsSync(record(running))).toBe(false);
+  expect(existsSync(record(kept))).toBe(true);
 }, 30_000);
 
 test("a session's row is titled by its first message, with its model and its start in local time; until then, by its model", async () => {

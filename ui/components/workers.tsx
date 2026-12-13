@@ -45,7 +45,7 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
           <span class="worker-job">{`Job ${row.job}`}</span>
           <span class="worker-model">{row.model}</span>
           <span class="worker-status">{row.words}</span>
-          <a href="#" class="worker-open" title={row.id} onClick={link(() => openListed(row.entry))}>
+          <a href="#" class="worker-open" title={`Open job ${row.job}`} onClick={link(() => openListed(row.entry))}>
             Open worker
           </a>
           <a href="#" class="worker-inspector" onClick={link(() => openInspector(row))}>
@@ -56,7 +56,7 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
           </a>
           {row.running && session?.workers.value.get(row.id)?.activity && <span class="team-status">{session.workers.value.get(row.id)?.activity?.action}</span>}
           {row.running && session && (
-            <button type="button" class="cancel-worker" title={`Cancel job ${row.job} (${row.id}); its worktree and record are kept`} onClick={() => void session.cancelWorker(row.id)}>
+            <button type="button" class="cancel-worker" title={`Cancel job ${row.job}; its worktree and record are kept`} onClick={() => void session.cancelWorker(row.id)}>
               Cancel
             </button>
           )}
