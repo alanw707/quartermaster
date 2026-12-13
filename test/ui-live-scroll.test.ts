@@ -100,7 +100,7 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   const jump = page.getByRole("button", { name: /Jump to latest/ });
   await jump.waitFor();
   await jump.click();
-  await jump.waitFor({ state: "detached" });
+  await jump.waitFor({ state: "hidden" });
   expect(await bottomGap()).toBeLessThanOrEqual(2);
 
   // Scrolled up to read: a turn started elsewhere does not move the view.
@@ -114,7 +114,7 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
 
   // Manually reaching the bottom resumes following even for externally started turns.
   await scrollTo(1e7);
-  await jump.waitFor({ state: "detached" });
+  await jump.waitFor({ state: "hidden" });
   fake.script({ chunks: [lines("Fourth")] });
   expect((await post(`/api/sessions/${id}/messages`, { text: "continue" })).status).toBe(202);
   await live.getByText("Fourth 59.").waitFor();

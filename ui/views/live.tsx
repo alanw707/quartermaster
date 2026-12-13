@@ -15,7 +15,7 @@ import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
 import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from "../components/exchange.tsx";
-import { elapsed, groupTurns, Thinking, Turns, type Row } from "../components/turns.tsx";
+import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { BudgetPrompt } from "../components/budget-prompt.tsx";
@@ -103,9 +103,9 @@ export function Live({ session }: { session: LiveSession }) {
 /** Jump to latest, in the footer: not over the Exchange, where it covered the text under it (critique live#3). */
 function JumpLatest({ jump }: { jump: Signal<(() => void) | undefined> }) {
   const go = jump.value;
-  if (!go) return null;
+  // Keep the footer height stable so showing the button cannot move the bottom.
   return (
-    <button type="button" class="jump-latest" onClick={go}>
+    <button type="button" class="jump-latest" style={go ? undefined : { visibility: "hidden" }} onClick={go}>
       <span aria-hidden="true">↓ </span>Jump to latest
     </button>
   );
@@ -235,7 +235,6 @@ const scrolls = ((globalThis as any).qmScrolls ??= { up: 0, down: 0 }) as { up: 
 const GESTURE_MS = 300;
 
 /** The last turn's section: the one a message just sent starts. */
-const lastTurn = (content: HTMLElement) => content.querySelector<HTMLElement>(":scope > .turn:last-of-type");
 
 /** Follow streamed output until the reader scrolls back. */
 function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void) | undefined> }) {
@@ -271,14 +270,6 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     if (!element || !inner) return;
     if (!session.followLatest) position(element, session.scrollTop ?? 0);
     const remaining = () => element.scrollHeight - element.clientHeight - element.scrollTop;
-    const fit = () => {
-      if (session.followLatest && remaining() > 1) position(element, element.scrollHeight);
-      setBelow(remaining() > 2);
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(element);
-    observer.observe(inner);
     let quietUntil = 0;
     const onScroll = () => {
       const moved = element.scrollTop - (session.scrollTop ?? 0);
@@ -291,6 +282,18 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
       if (now > quietUntil) moved < 0 ? scrolls.up++ : scrolls.down++;
       quietUntil = now + GESTURE_MS;
     };
+    const fit = () => {
+      // Layout can observe a user's scroll before the browser dispatches its event.
+      onScroll();
+      if (session.followLatest && remaining() > 1) position(element, element.scrollHeight);
+      setBelow(remaining() > 2);
+    };
+    // Establish the initial position before distinguishing user and scripted scrolls.
+    if (session.followLatest) position(element, element.scrollHeight);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    observer.observe(inner);
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       element.removeEventListener("scroll", onScroll);
@@ -314,35 +317,8 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     return waits ? { ...row, pending: waits } : row;
   });
 
-  // A turn that ends folds its work away (turns.tsx). When the developer is at or past its answer,
-  // the answer stays where it was on screen; otherwise the fold is below what they read, and nothing moves.
-  const turns = groupTurns(rows);
-  const lastFinished = !busy || Boolean(turns.at(-1)?.rows.some((row) => row.ends));
-  const before = useRef<number | undefined>(undefined);
-  const wasFinished = useRef(lastFinished);
-  if (lastFinished && !wasFinished.current && scroller.current && content.current) {
-    const turn = lastTurn(content.current);
-    const view = scroller.current.getBoundingClientRect();
-    // The developer's message still on screen: everything folded is below it, and nothing needs to move.
-    const message = turn?.querySelector<HTMLElement>(".item.user")?.getBoundingClientRect().top;
-    const answer = turn?.querySelector<HTMLElement>(".item.reply:last-of-type")?.getBoundingClientRect().top;
-    const reading = message === undefined || message < view.top;
-    before.current = reading && answer !== undefined && answer < view.bottom ? answer - view.top : undefined;
-  }
-  useLayoutEffect(() => {
-    const was = wasFinished.current;
-    wasFinished.current = lastFinished;
-    const element = scroller.current;
-    const inner = content.current;
-    if (!lastFinished || was || !element || !inner) return;
-    if (session.followLatest) return toEnd();
-    const at = before.current;
-    before.current = undefined;
-    const answer = lastTurn(inner)?.querySelector<HTMLElement>(".item.reply:last-of-type");
-    if (at === undefined || !answer) return;
-    const now = answer.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    if (now !== at) position(element, element.scrollTop + now - at);
-  }, [lastFinished]);
+  // ResizeObserver follows folds at the bottom. While reading back, keep the
+  // reader's position even when the active turn is interrupted or folded.
 
   return (
     <div class="exchange-pane" ref={pane}>
