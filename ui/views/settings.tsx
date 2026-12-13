@@ -46,12 +46,12 @@ export function useFresh<T>(path: string | undefined): { data?: T; error?: strin
 }
 
 /** A file's path with what can be done with it: open it in the system's app for it, copy the path. */
-export function FilePath({ path, exists = true }: { path: string; exists?: boolean }) {
+export function FilePath({ path, exists = true, compact = false }: { path: string; exists?: boolean; compact?: boolean }) {
   const [said, setSaid] = useState<string>();
   const cwd = settingsFolder.value;
   return (
-    <span class="file-path">
-      <code>{path}</code>
+    <span class={`file-path${compact ? " file-path-compact" : ""}`}>
+      <code title={compact ? path : undefined}>{path}</code>
       {!exists && <span class="muted"> (not there yet)</span>}{" "}
       {exists && (
         <button

@@ -96,6 +96,8 @@ A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter w
 - Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
 - `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
 
+- In an idle desktop chat, `/refresh-skills` picks up installed or edited slash commands and changes to `skills.off` without a model request. It does not rewrite the session’s system prompt; start a fresh session to update the model’s advertised skills.
+
 ## Handoffs
 
 Quartermaster never compacts a session's context (ADR-0002). When a session gets long, it hands off instead: the session's own model drafts a Handoff, a document with what a fresh session needs to carry on the same work, and that ends the session. A new session then starts from the Handoff, with the Handoff text as its first message, on the same model or another.

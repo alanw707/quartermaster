@@ -265,12 +265,12 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   const menu = page.getByRole("listbox", { name: "Commands" });
   await page.keyboard.type("/");
   await menu.getByRole("option").first().waitFor();
-  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end", "/verify", "/workflow", "/retro"]);
+  expect(await menu.locator(".choice").allTextContents()).toEqual(["/handoff", "/end", "/refresh-skills", "/verify", "/workflow", "/retro"]);
   // An unknown command is refused and kept.
   await page.keyboard.type("nope");
   await menu.waitFor({ state: "detached" });
   await page.keyboard.press("Enter");
-  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end, /verify, /workflow, /retro.").waitFor();
+  await page.locator("#composer").getByText("/nope is not a command here; there are /handoff, /end, /refresh-skills, /verify, /workflow, /retro.").waitFor();
   expect(await composer().inputValue()).toBe("/nope");
 
   await composer().fill("");
@@ -320,6 +320,25 @@ test("a skill is a command in the composer: offered with its argument hint, and 
   expect(asked.some((a) => /^POST \/api\/sessions\/[^/]+\/commands\/review$/.test(a))).toBe(true);
   const last = fake.requests[0]!.json.messages.at(-1);
   expect(last.content.map((c: any) => c.text).join("")).toBe("Review src/app.ts for bugs.");
+}, 30_000);
+
+test("/refresh-skills makes a newly installed skill usable in the same chat", async () => {
+  fake.script({ chunks: ["Skill ran."] });
+  await openLive();
+  await composer().click();
+  const skill = join(box.home, "skills", "newly-installed", "SKILL.md");
+  mkdirSync(join(skill, ".."), { recursive: true });
+  writeFileSync(skill, "---\nname: newly-installed\ndescription: Test a refreshed skill\n---\nRun the refreshed skill.\n");
+
+  await composer().fill("/refresh-skills");
+  await composer().press("Control+Enter");
+  await page.getByText("Refreshed skill commands (1 available).").waitFor({ timeout: 5000 });
+  expect(fake.requests).toHaveLength(0);
+  await composer().fill("/newly-installed");
+  await composer().press("Control+Enter");
+  await page.getByText("Skill ran.").waitFor({ timeout: 5000 });
+  expect(JSON.stringify(fake.requests[0]!.json.messages)).toContain("Run the refreshed skill.");
+  expect(JSON.stringify(fake.requests[0]!.json.system)).not.toContain("newly-installed");
 }, 30_000);
 
 test("double submission and a late acknowledgement cannot duplicate a message or erase the next draft", async () => {

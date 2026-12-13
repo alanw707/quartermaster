@@ -121,6 +121,14 @@ test("Skills: each with its source and use; the switch writes skills.off", async
   expect(await row.textContent()).toContain("Review a change for bugs");
   expect(await page.locator("#skills-table tbody tr .source", { hasText: "user" }).count()).toBeGreaterThan(0);
 
+  const freshPath = join(box.home, "skills", "a-very-long-nested-directory-name-for-locally-installed-agent-skills", "fresh-skill", "SKILL.md");
+  write(freshPath, "---\nname: fresh-skill\ndescription: Newly installed skill\n---\nInstructions.\n");
+  await page.getByRole("button", { name: "Refresh skills" }).click();
+  const fresh = page.locator('tr[data-skill="fresh-skill"]');
+  await fresh.getByRole("button", { name: "Copy path for " + freshPath }).waitFor();
+  expect(await fresh.locator(".file-path code").getAttribute("title")).toBe(freshPath);
+  await expectSettingsFit(page);
+
   await page.getByRole("switch", { name: "Skill review" }).click();
   await fileHolds(userConfig(), handEdit({ skills: { off: ["review"] } }));
   await page.locator('[role="switch"][aria-label="Skill review"][aria-checked="false"]').waitFor();

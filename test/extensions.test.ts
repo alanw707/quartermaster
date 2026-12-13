@@ -142,7 +142,7 @@ test("an extension command is listed and run by the composer's routes", async ()
   ]);
 
   const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "verify", "workflow", "retro", "folder", "hello", "shared"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "refresh-skills", "verify", "workflow", "retro", "folder", "hello", "shared"]);
   expect(commands.find((c: any) => c.name === "hello")).toEqual({
     name: "hello",
     description: "Say hello (the greet extension)",
