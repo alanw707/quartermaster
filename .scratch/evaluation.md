@@ -16,6 +16,27 @@ Four batches passed 1,632 tests across 185 files using the final executable. The
 
 Three local provider simulations passed sign-in, approvals and denials, restart, Restore, sign-out and record rebuild. Desktop checks passed for skills, local MCP discovery and permissions, extensions, Handoff, memory recall, a three-file rename and 13 Windows UI Automation views. The installer was built and hashed. Tests used the extracted portable pair and isolated homes. No extra paid calls were made. The supervised walkthrough, installed live-provider checks, touch, screen-reader testing and sustained-use criteria remain open.
 
+## Installed Windows package and streaming on 9169d4a
+
+An offline npm installation in a separate prefix installed the launcher and Windows platform package. Both executables matched the portable pair byte for byte. The npm `qm.cmd` launcher reported 9169d4a. The `quartermaster.ps1` launcher opened the WebView2 desktop. The global command still reported 6a1ec7d despite both reporting 0.4.8. The NSIS installer was not run.
+
+The installed desktop passed the local provider, extension, skills, MCP, session chain and rename scenarios in `scripts/check-desktop-*.ts`. The rename rejected a stale approval, preserved external work and passed typechecking after both the new edit and Restore. See [ticket 12](extensible/issues/12-manual-check.md) for live checks still open. The 13 Windows UI Automation views passed again. An unnamed native pane occurred in each view. All inspected interactive web controls had names. Visual checks now allocate Edge profiles inside the test sandbox. Ten browser tests passed with 54 assertions and neither the outer test home nor the normal profile directory changed.
+
+**Paired workload.** Each build launched six times with the first build alternating by pair. Each launch ran a first session and a repeat with smooth graphics in WebView2 158.0.4370.61. `bun scripts/bench-stream.ts --desktop --composer` exercised 307 local deltas per reply at a requested 8 ms spacing. All 24 sessions retained the draft, 300 code lines, parsed table cell and end marker. No long tasks were observed. Values below are median milliseconds across six sessions per column. For gaps and input, each session contributes its worst value.
+
+| Measurement | 82fb6fc first | 9169d4a first | 82fb6fc repeat | 9169d4a repeat |
+| --- | ---: | ---: | ---: | ---: |
+| First text in DOM | 42.5 | 43 | 14 | 16 |
+| Key to next frame | 25.5 | 7 | 7 | 7 |
+| Key to second frame | 30.5 | 14 | 14 | 14 |
+| Gap between frames | 43.5 | 43.5 | 36.5 | 42.5 |
+| Gap between text updates | 45 | 47.5 | 52.5 | 63 |
+| Pending text | 32.5 | 23 | 27 | 34 |
+
+First-session typing improved in this sample. Repeat updates were less even. One candidate launch took 100 ms to first text and 95 ms to first decode. Its repeat reached a 128 ms decode gap and a 126 ms text gap. Those maxima alone do not establish where the delay occurred. A frame callback also cannot establish physical display latency. This sample does not support a general speed claim.
+
+**Follow-up traces.** The benchmark now compares the provider enqueue interval at the widest decode gap by chunk index, without subtracting clocks in different processes. It also splits the widest gap between DOM text changes at the first intervening decode. Two more launches per build (eight replies) saw 8–9 ms provider intervals at their widest decode gaps of 26–38 ms. Each reply's widest text gap was 41–57 ms, with 22–26 ms before the next decode and 19–32 ms after it. This includes scheduling and intentional Markdown buffering. The original 126 ms pause did not recur. Its cause remains unknown. Keep the same graphics defaults while collecting real-use evidence. The three provider test files passed all 35 cases with 702 assertions after adding the benchmark hook.
+
 ## What ran
 
 - The [original 96 trials](token-efficiency/report.md) used GPT-5.6 Luna at revision `25ee34e`. Of these, 90 verified. Both the baseline and the short tool descriptions passed 12 of 12. Short descriptions reduced estimated cost per verified task by 3.1% but increased requests from 166 to 185. The audit checked 1,485 requests and 2,127 stored results. Keep the default until the result generalises.

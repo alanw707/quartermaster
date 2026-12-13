@@ -86,7 +86,8 @@ const probe = `(() => {
   };
 })()`;
 
-function report(trace: Trace) {
+function report(trace: Trace, sent: number[]) {
+  assert.equal(sent.length, chunks.length);
   const { decoded, updates, frames, keys, next, busy } = trace;
   assert.equal(decoded.length, chunks.length, "Unexpected stream fragmentation. Check the fixture and decoder.");
   assert.equal(keys.length, draft.length);
@@ -104,9 +105,20 @@ function report(trace: Trace) {
     while (cursor < decoded.length && decoded[cursor]! <= update) cursor++;
   }
   assert.equal(cursor, decoded.length, "The last delta did not reach the document");
+  // Compare intervals by chunk index. The provider and WebView clocks have
+  // unrelated origins. Neither a decode nor a DOM update proves a paint.
+  const decodeGaps = gaps(decoded);
+  const textGaps = gaps(updates);
+  const at = decodeGaps.indexOf(Math.max(...decodeGaps));
+  const start = textGaps.indexOf(Math.max(...textGaps));
+  const first = decoded.find(t => t > updates[start]! && t <= updates[start + 1]!);
   return {
+    maxProviderGapMs: max(gaps(sent)),
+    providerGapAtMaxDecodeMs: Math.round(sent[at + 1]! - sent[at]!),
+    maxTextGapBeforeDecodeMs: first === undefined ? null : Math.round(first - updates[start]!),
+    maxTextGapAfterDecodeMs: first === undefined ? null : Math.round(updates[start + 1]! - first),
     deltas: decoded.length, updates: updates.length, firstDeltaMs: Math.round(decoded[0]!),
-    firstTextMs: Math.round(updates[0]!), maxDeltaGapMs: max(gaps(decoded)), maxTextGapMs: max(gaps(updates)),
+    firstTextMs: Math.round(updates[0]!), maxDeltaGapMs: max(decodeGaps), maxTextGapMs: max(textGaps),
     maxPendingMs: max(waits), lastDeltaToTextMs: Math.round(updates.at(-1)! - decoded.at(-1)!),
     maxFrameGapMs: max(gaps(frames)), longTasks: busy.length, maxLongTaskMs: max(busy),
     keyToFrameMs: max(keys), last30KeyToFrameMs: max(keys.slice(-30)), keyToSecondFrameMs: max(next),
@@ -126,7 +138,8 @@ async function measure(page: Page, core: Pick<Served, "api">, box: ReturnType<ty
   const input = page.getByLabel("Message", { exact: true });
   await input.waitFor();
   await page.waitForTimeout(1250);
-  fake.script({ chunks, chunkDelayMs: 8 });
+  const sent: number[] = [];
+  fake.script({ chunks, chunkDelayMs: 8, onChunkSent: () => sent.push(performance.now()) });
   if (composer) {
     await input.fill("");
     await input.pressSequentially("Benchmark", { delay: 70 });
@@ -143,7 +156,7 @@ async function measure(page: Page, core: Pick<Served, "api">, box: ReturnType<ty
   assert.equal(await input.inputValue(), draft);
   assert.equal(await page.locator("#live .markdown pre code").textContent(), code.join(""));
   assert.equal(await page.getByRole("cell", { name: "Saved" }).count(), 1);
-  return report(trace);
+  return report(trace, sent);
 }
 
 const desktop = process.argv.includes("--desktop");

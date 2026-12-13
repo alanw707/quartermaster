@@ -18,6 +18,8 @@ export type Script = {
   holdLast?: boolean;
   /** Wait this long before each text piece after the first: a reply that streams at a steady rate (the performance test). */
   chunkDelayMs?: number;
+  /** Benchmark hook after each text piece enters the response stream. */
+  onChunkSent?: () => void;
   /**
    * Token counts to report. `null` sends a response that carries no usage figures. `"measured"`: input tokens
    * as a quarter of the request's bytes and 20 output tokens, so that a request made smaller costs less (the
@@ -168,6 +170,7 @@ export function scriptedProvider(): ScriptedProvider {
         if (script.holdLast && i === script.chunks.length - 1) await held;
         if (script.chunkDelayMs && i > 0) await Bun.sleep(script.chunkDelayMs);
         onChunk(chunk);
+        script.onChunkSent?.();
       }
       sentLast = true;
     };

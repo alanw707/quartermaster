@@ -1,12 +1,27 @@
-import {test,expect} from "bun:test";
-import {mkdirSync, mkdtempSync, rmSync, copyFileSync} from "node:fs";
-import {tmpdir} from "node:os";
+import {afterEach,beforeEach,test,expect} from "bun:test";
+import {mkdirSync, copyFileSync, existsSync} from "node:fs";
+import {sandbox, type Sandbox} from "./harness.ts";
 import {join} from "node:path";
 import {runVisual} from "../src/browser/visual.ts";
 import {SessionBrowser,fillPlainText} from "../src/browser/session-browser.ts";
 import {FileOutputStore} from "../src/context/output-store.ts";
 import {checkListProblem,filledCheck} from "../src/checks/config.ts";
 import {turnHeads} from "../src/inspect.ts";
+
+// These checks call the browser directly in the test process. Subprocess
+// environment overrides alone would leave Edge profiles in the user's home.
+let box: Sandbox;
+let originalHome: string | undefined;
+beforeEach(() => {
+  box = sandbox();
+  originalHome = process.env.QM_HOME;
+  process.env.QM_HOME = box.home;
+});
+afterEach(() => {
+  if (originalHome === undefined) delete process.env.QM_HOME;
+  else process.env.QM_HOME = originalHome;
+  box.cleanup();
+});
 
 test("workflow instructions appear in the Inspector when there is no typed message",()=>{
   expect(turnHeads([{type:"user_message",by:"workflow",workflow:{name:"Build",stage:"Review"}}] as any)).toEqual([{turn:1,message:"Workflow Build · Review"}]);
@@ -19,7 +34,7 @@ test("visual checks reject ambiguous commands, unsafe baseline paths and bad thr
 });
 
 test("visual check catches a broken button and a shifted layout, saves evidence, and passes after repair",async()=>{
-  const root=mkdtempSync(join(tmpdir(),"qm-visual-"));
+  const root=box.work;
   const dir=join(root,"out");
   const store=new FileOutputStore(dir);
   const base=join(root,".quartermaster","visual");
@@ -32,6 +47,7 @@ test("visual check catches a broken button and a shifted layout, saves evidence,
     const spec={name:"Save",kind:"visual",url:app.url.href,steps:[{action:"click",selector:"button"}],expectText:"Saved",viewport:{width:480,height:320}};
     const seed=await runVisual(filledCheck(spec),root,{dir,store});
     expect(seed.output).toBe("Visual check passed.");
+    expect(existsSync(join(box.home, "browser-profiles"))).toBe(true);
     copyFileSync(seed.visual!.actual!.path,join(base,"saved.png"));
     const check=filledCheck({...spec,baseline:"saved.png",threshold:0.0001});
     broken=true;
@@ -48,7 +64,7 @@ test("visual check catches a broken button and a shifted layout, saves evidence,
     const fixed=await runVisual(check,root,{dir,store});
     expect(fixed.exitCode).toBe(0);
     expect(fixed.visual!.difference).toBe(0);
-  }finally{app.stop(true);rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+  }finally{app.stop(true);store.close();}
 },60000);
 
 test("refuses credential entry and unapproved links and redirects before reaching another server",async()=>{
@@ -59,6 +75,7 @@ test("refuses credential entry and unapproved links and redirects before reachin
   const session=new SessionBrowser({sessionId:"origins",origins:[app.url.origin],onRefused:url=>refused.push(url)});
   try{
     await session.open(app.url.href);
+    expect(session.profileDir?.startsWith(join(box.home, "browser-profiles", "origins-"))).toBe(true);
     const page=await session.page();
     await expect(fillPlainText(page.locator("input"),"fake")).rejects.toThrow("Credentials");
     await page.locator("a").click({timeout:3000}).catch(()=>{});
