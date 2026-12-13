@@ -1,3 +1,4 @@
+import { revealLength } from "./streaming-markdown.ts";
 import { endStatus } from "./session-words.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 /**
@@ -313,6 +314,21 @@ export class LiveSession {
   private pendingReply = "";
   private replyFrame?: number;
 
+  private drawReply = (): void => {
+    this.replyFrame = undefined;
+    if (!this.reply || !this.pendingReply) return;
+    if (!this.smooth()) return this.flushReply();
+    const n = revealLength(this.pendingReply);
+    this.reply.value += this.pendingReply.slice(0, n);
+    this.pendingReply = this.pendingReply.slice(n);
+    if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
+  };
+
+  private smooth(): boolean {
+    return typeof document !== "undefined" && document.documentElement.hasAttribute("data-smooth")
+      && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
   private flushReply(): void {
     if (this.replyFrame !== undefined) cancelAnimationFrame(this.replyFrame);
     this.replyFrame = undefined;
@@ -447,10 +463,14 @@ export class LiveSession {
         this.thinking = undefined;
         return;
       case "text_delta":
-        if (!this.reply) this.streamReply(event.text);
-        else {
+        if (!this.reply) {
+          const n = this.smooth() ? revealLength(event.text) : event.text.length;
+          this.streamReply(event.text.slice(0, n));
+          this.pendingReply = event.text.slice(n);
+          if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
+        } else {
           this.pendingReply += event.text;
-          this.replyFrame ??= requestAnimationFrame(() => this.flushReply());
+          this.replyFrame ??= requestAnimationFrame(this.drawReply);
         }
         return;
       case "tool_call": {

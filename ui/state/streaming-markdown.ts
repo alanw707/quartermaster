@@ -69,3 +69,13 @@ export function settledMarkdown(text: string): string {
   if (first?.trimStart().startsWith("|") && !finished.some((line) => DELIMITER.test(line) && line.includes("-"))) kept = kept.slice(0, blockStart);
   return kept.join("\n");
 }
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Pace small deltas and catch up quickly on bursts. Never split a visible character. */
+export function revealLength(text: string): number {
+  if (text.length <= 2 || text.length > 2048) return text.length;
+  const target = Math.max(2, Math.ceil(text.length / 6));
+  const last = graphemes.segment(text).containing(target - 1)!;
+  return last.index + last.segment.length;
+}

@@ -181,7 +181,7 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
   return (
     <details class="item thinking">
       <summary>
-        {label}
+        <span class="thought-label">{label}</span>
         {about && <span class="about" title={about}>{` · ${about}`}</span>}
       </summary>
       <Markdown text={text} />

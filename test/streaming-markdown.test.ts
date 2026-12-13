@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import MarkdownIt from "markdown-it";
-import { settledMarkdown } from "../ui/state/streaming-markdown.ts";
+import { revealLength, settledMarkdown } from "../ui/state/streaming-markdown.ts";
 
 /**
  * Milestone six: no raw Markdown while a reply streams. Every prefix of a reply,
@@ -49,4 +49,11 @@ test("a table shows once its delimiter row has arrived, not before", () => {
 test("an open code fence is drawn as code while it streams", () => {
   const text = "Code:\n\n```ts\nconst a = 1;\n| not a table";
   expect(settledMarkdown(text)).toBe(text);
+});
+
+test("smooth reveal paces bursts without splitting graphemes or delaying large pastes", () => {
+  expect(revealLength("Hello world")).toBe(2);
+  expect(revealLength("a👩🏽‍💻b")).toBe("a👩🏽‍💻".length);
+  expect(revealLength("ab\u0301c")).toBe(3);
+  expect(revealLength("x".repeat(3000))).toBe(3000);
 });

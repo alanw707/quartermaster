@@ -200,7 +200,7 @@ test("a session's row is titled by its first message, with its model and its sta
   expect(await item(past).locator(".status").textContent()).toBe("ended");
   const started = ((await core!.json("/api/sessions")) as any).sessions.find((s: any) => s.id === past).started as string;
   const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Pacific/Auckland", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(started));
-  expect(await item(past).locator(".when").textContent()).toBe(local);
+  expect(await item(past).locator(".when .stamp-full").textContent()).toBe(local);
   // Nothing says UTC.
   expect(await page.locator("#sidebar").innerHTML()).not.toContain("UTC");
 

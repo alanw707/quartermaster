@@ -499,7 +499,11 @@ function WorkingLine({ session }: { session: LiveSession }) {
   const doing = waits ? ` · ${waits.what}${waits.since === undefined ? "" : ` for ${elapsed(now - waits.since)}`}` : "";
   return (
     <div class="working-line" aria-live="off">
-      {`Working ${start === undefined ? "" : elapsed(now - start)}${doing}`}
+      <strong class="activity">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 2v4 M12 18v4 M2 12h4 M18 12h4" />
+          <path d="M5 5l3 3 M16 16l3 3 M5 19l3-3 M16 8l3-3" opacity=".55" />
+        </svg>{`Working ${start === undefined ? "" : elapsed(now - start)}`}</strong>{doing}
       {figures}
     </div>
   );

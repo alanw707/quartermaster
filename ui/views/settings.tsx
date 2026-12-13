@@ -296,7 +296,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
             {active === "external" ? "WebView2 launch options control this window." :
               active && active !== row.value ? "Close and reopen Quartermaster to apply this change." :
               "Applies on desktop restart."}
-            {" "}Try System default if text or scrolling looks wrong.
+            {" "}Smooth streaming reveals replies gradually unless reduced motion is on. Choose System default for immediate updates.
           </p>
         )}
         {row.key === "models.auto" && <p class="setting-help">Approve models and matching evaluation IDs here. Turn on Auto from the model menu for each session.</p>}

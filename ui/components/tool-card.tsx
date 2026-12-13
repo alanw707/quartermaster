@@ -287,7 +287,7 @@ export function ToolCard({
   // A command with no result that is running, or has printed something, shows its latest lines.
   const tail = name === "shell" && !result && (running || live !== undefined);
   return (
-    <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name}>
+    <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name} data-running={running && !result ? "true" : undefined}>
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
       <details open={open} onToggle={onToggle}>
         <summary>

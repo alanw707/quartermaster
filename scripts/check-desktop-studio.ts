@@ -30,7 +30,7 @@ try {
     await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
     await button("Start").click();
     await message.fill("Keep my draft");
-    await button("Workflows, goals and workers").click();
+    await button("Run workflows, goals and workers").click();
     await dlg.waitFor();
     assert.equal(await dlg.locator(".library-item").count(), 7);
     await shot("library");
@@ -96,7 +96,7 @@ try {
     await page.keyboard.press("Escape");
     await dlg.waitFor({ state: "hidden" });
     assert.equal(await message.inputValue(), "Keep my draft");
-    await button("Workflows, goals and workers").click();
+    await button("Run workflows, goals and workers").click();
     await pick("Delegate").click();
     await dlg.getByLabel("Brief", { exact: true }).fill("Inspect the files");
     await pick("Add worker").click();

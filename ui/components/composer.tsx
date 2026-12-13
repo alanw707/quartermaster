@@ -259,7 +259,7 @@ export function Composer({ session }: { session: LiveSession }) {
             placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
-            aria-controls="completions"
+            aria-controls={menu ? "completions" : undefined}
             aria-activedescendant={menu ? option(menu.selected) : undefined}
             onInput={(event) => {
               const target = event.currentTarget;

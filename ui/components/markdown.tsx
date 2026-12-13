@@ -129,5 +129,5 @@ export function Markdown({ text, streaming = false }: { text: string; streaming?
     template.innerHTML = html;
     updateChildren(target, template.content);
   }, [html]);
-  return <div class="markdown" ref={root} />;
+  return <div class="markdown" data-streaming={streaming || undefined} ref={root} />;
 }

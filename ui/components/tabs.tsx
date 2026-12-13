@@ -23,7 +23,7 @@ export function TabBar() {
     const active = row.querySelector<HTMLElement>(".current");
     if (closing.current) {
       closing.current = false;
-      (row.querySelector<HTMLElement>('[role=tab][tabindex="0"]') ?? document.getElementById("drawer-toggle"))?.focus();
+      (row.querySelector<HTMLElement>('[aria-pressed][tabindex="0"]') ?? document.getElementById("drawer-toggle"))?.focus();
     }
     // Scroll this strip only. Opening Details or resizing must not move the reader in the exchange.
     const reveal = () => {
@@ -44,10 +44,10 @@ export function TabBar() {
   }, [shown, sessions.length]);
   return (
     <div id="tabbar">
-      <div id="tabs" ref={strip} role="tablist" aria-label="Open sessions" onKeyDown={event => {
+      <div id="tabs" ref={strip} role="group" aria-label="Open sessions" onKeyDown={event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+        const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[aria-pressed]')];
         const index = tabs.findIndex(tab => tab === event.target);
         if (index < 0) return;
         event.preventDefault();
@@ -117,10 +117,9 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
     <span class={`tab${selected ? " current" : ""}`} data-session={session.id} data-state={dot}>
       <button
         type="button"
-        role="tab"
-        aria-selected={selected}
+        aria-pressed={selected}
         tabIndex={focusable ? 0 : -1}
-        aria-label={`${s.model ?? "Session"}, ${state}, ${entry?.title || session.id}`}
+        aria-label={`${title} ${state} · ${s.model ?? "?"}, ${session.id}`}
         title={`${title}\n${s.model ?? "Session"} · ${state}\n${session.id}\n${s.cwd ?? "?"}`}
         onClick={() => { if (!selected) go({ view: "live", id: session.id }); }}
       >

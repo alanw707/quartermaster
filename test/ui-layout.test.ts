@@ -76,7 +76,7 @@ async function startByApi(permissionLevel = "ask"): Promise<string> {
 /** A session's entry in the sidebar. */
 const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
 /** A session's tab. */
-const tab = (id: string) => page.locator(`#tabs [data-session="${id}"]`).getByRole("tab");
+const tab = (id: string) => page.locator(`#tabs [data-session="${id}"]`).locator("button[aria-pressed]");
 
 test("the sidebar groups sessions by folder and shows each one's status changing live, without polling", async () => {
   fake.script({ chunks: ["Hello."], usage: { input: 10, output: 2 } });
@@ -151,18 +151,18 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
   await live.getByText("turn 1 cost: $0.000450 (anthropic, USD)").waitFor({ state: "attached" });
   expect(await live.textContent()).toContain("go alpha");
 
-  expect(await tab(a).getAttribute("aria-label")).toContain("claude-sonnet-4-5, idle, ");
+  expect(await tab(a).getAttribute("aria-label")).toContain("go alpha idle · claude-sonnet-4-5, ");
   expect(await tab(a).getAttribute("aria-label")).not.toBe(await tab(b).getAttribute("aria-label"));
 
   // Each tab's stream was opened once; switching opened nothing.
   expect(asked.filter((x) => x === `GET /api/sessions/${a}/events`)).toHaveLength(1);
   expect(asked.filter((x) => x === `GET /api/sessions/${b}/events`)).toHaveLength(1);
-  expect(await page.locator("#tabs [role=tab]").count()).toBe(2);
+  expect(await page.locator("#tabs [aria-pressed]").count()).toBe(2);
 
   // Closing the shown tab shows the one beside it; the closed session keeps running in the core.
   await page.getByRole("button", { name: `Close tab ${a}` }).click();
   await page.locator("h2", { hasText: `Session ${b}` }).waitFor();
-  expect(await page.locator("#tabs [role=tab]").count()).toBe(1);
+  expect(await page.locator("#tabs [aria-pressed]").count()).toBe(1);
   expect(await item(a).locator(".status").textContent()).toBe("idle");
 }, 30_000);
 
@@ -198,7 +198,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
   await live.locator(".item.meta pre", { hasText: "Session ended by user" }).waitFor();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator("#tabs [role=tab]").count()).toBe(1);
+  expect(await page.locator("#tabs [aria-pressed]").count()).toBe(1);
 }, 30_000);
 
 const HANDOFF = ["## Goal\nRename the widget.", "## Next steps\nRename it."].join("\n\n");
@@ -804,7 +804,7 @@ test("refresh with three running sessions keeps tabs, streams and drafts", async
     const refreshed = page.waitForResponse(r => r.url().endsWith("/api/sessions/events"));
     await page.keyboard.press(key);
     expect((await refreshed).status()).toBe(200);
-    expect(await page.locator("#tabs [role=tab]").count()).toBe(3);
+    expect(await page.locator("#tabs [aria-pressed]").count()).toBe(3);
     expect(await page.getByText("Loading sessions…").count()).toBe(0);
   }
   for (const [i, id] of ids.entries()) {
@@ -904,7 +904,7 @@ test("auto-continue keeps an unsent draft, follows once and lets the previous ta
   const carried = await input.inputValue();
   await tab(a).click();
   await page.locator("#handoff-started").waitFor({ timeout: 4000 });
-  expect(await tab(a).getAttribute("aria-selected")).toBe("true");
+  expect(await tab(a).getAttribute("aria-pressed")).toBe("true");
   expect(await page.locator("#handoff-panel").count()).toBe(0);
   await page.locator("#handoff-started").getByRole("link", { name: b }).click();
   await input.waitFor();
@@ -953,23 +953,23 @@ test("the selected session stays visible as space changes and tabs support keybo
   const picker = page.getByRole("combobox", { name: "Switch open session" });
   await picker.selectOption(ids[1]!);
   await settle();
-  expect(await tab(ids[1]!).getAttribute("aria-selected")).toBe("true");
+  expect(await tab(ids[1]!).getAttribute("aria-pressed")).toBe("true");
   expect(await inView()).toBe(true);
   await picker.selectOption(ids.at(-1)!);
   await settle();
   await last.focus();
   await page.keyboard.press("ArrowRight");
   await settle();
-  expect(await first.evaluate(el => el.matches(":focus") && el.getAttribute("aria-selected") === "true")).toBe(true);
+  expect(await first.evaluate(el => el.matches(":focus") && el.getAttribute("aria-pressed") === "true")).toBe(true);
   expect(await inView()).toBe(true);
   await page.keyboard.press("End");
   await settle();
-  expect(await last.evaluate(el => el.matches(":focus") && el.getAttribute("aria-selected") === "true")).toBe(true);
+  expect(await last.evaluate(el => el.matches(":focus") && el.getAttribute("aria-pressed") === "true")).toBe(true);
   expect(await inView()).toBe(true);
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowLeft");
   expect(await last.evaluate(el => el.matches(":focus"))).toBe(true);
-  expect(await page.locator("#tabs [role=tab]").evaluateAll(all => all.filter(t => t.tabIndex === 0).length)).toBe(1);
+  expect(await page.locator("#tabs [aria-pressed]").evaluateAll(all => all.filter(t => t.tabIndex === 0).length)).toBe(1);
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await page.locator("h2", { hasText: ids[2] }).waitFor();

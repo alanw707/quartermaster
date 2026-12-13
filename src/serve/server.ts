@@ -44,10 +44,13 @@ import { json, Router } from "./router.ts";
 
 /** The page, bundled when the core is built (see bundle-ui.ts). */
 const PAGE = bundleUi();
+const html = process.env.QM_APP_PID && process.env.QM_WINDOW_GRAPHICS === "smooth"
+  ? PAGE.html.replace("<html ", "<html data-smooth ")
+  : PAGE.html;
 
 const STATIC: Record<string, { body: string; type: string }> = {
-  "/": { body: PAGE.html, type: "text/html; charset=utf-8" },
-  "/index.html": { body: PAGE.html, type: "text/html; charset=utf-8" },
+  "/": { body: html, type: "text/html; charset=utf-8" },
+  "/index.html": { body: html, type: "text/html; charset=utf-8" },
   "/app.js": { body: PAGE.js, type: "text/javascript; charset=utf-8" },
   "/style.css": { body: PAGE.css, type: "text/css; charset=utf-8" },
   // The parts of the page loaded on demand, such as the highlighter's languages (ticket 09).

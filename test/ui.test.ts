@@ -502,7 +502,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   expect(fake.requests[2]!.json.model).toBe("claude-haiku-4-5");
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Rename it to gadget.");
   expect(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()).toBe("");
-  await page.locator(`#tabs [data-session="${first}"] [role=tab]`).click();
+  await page.locator(`#tabs [data-session="${first}"] [aria-pressed]`).click();
   await page.locator("#handoff-started").getByRole("link", { name: second }).waitFor();
   expect(await page.getByRole("textbox", { name: "Unsent draft", exact: true }).inputValue()).toBe("Private draft for the original model.");
   expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);

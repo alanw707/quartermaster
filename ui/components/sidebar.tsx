@@ -194,6 +194,9 @@ function Node({ node, current }: { node: ListNode; current: string | undefined }
 
 function Item({ entry, current, worker = false }: { entry: ListEntry; current: boolean; worker?: boolean }) {
   const words = statusWords(entry);
+  const stamp = localTime(entry.started);
+  const compact = stamp.startsWith(localTime(new Date().toISOString()).slice(0, 10))
+    ? stamp.slice(11) : stamp.slice(0, 4) === String(new Date().getFullYear()) ? stamp.slice(5, 10) : stamp.split(" ")[0];
   const state = entry.live ? (entry.live.status === "waiting" ? "waiting" : entry.live.busy ? "busy" : "idle") : entry.status;
   /** Why the last delete was refused, shown in the item until the next try. */
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -213,7 +216,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
       >
         {/* Titled by its first message; until one is sent, by its model. */}
         <span class="title">{entry.title ?? entry.model ?? "?"}</span>
-        <span class="when">{localTime(entry.started)}</span>
+        <span class="when" title={stamp}><span class="stamp-full">{stamp}</span><span aria-hidden="true">{compact}</span></span>
       </a>
       <div class="item-foot">
         <span class="item-meta">

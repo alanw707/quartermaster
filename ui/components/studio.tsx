@@ -66,7 +66,7 @@ export function StudioButton({ session }: { session: LiveSession }) {
       type="button"
       class="studio-trigger"
       title="Workflows, goals and workers"
-      aria-label="Workflows, goals and workers"
+      aria-label="Run workflows, goals and workers"
       onClick={() => show(session.id)}
     >
       <Icon name="workflow" />
