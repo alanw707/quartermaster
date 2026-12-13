@@ -59,6 +59,48 @@ function session(id: string, options: Partial<ConstructorParameters<typeof Sessi
   return browser;
 }
 
+// Exercise the patched launcher itself. A helper can still own Edge's diagnostic
+// pipes after the browser exits. No browser or global process mock is needed.
+test.skipIf(process.platform !== "win32" || !Bun.which("node"))("Edge cleanup is independent of inherited stdout and stderr after exit", async () => {
+  const { launchProcess } = require("playwright-core/lib/coreBundle").utils;
+  const ready = join(home, "helper-ready");
+  const release = join(home, "release-helper");
+  const done = join(home, "helper-done");
+  const helper = `
+    const fs = require("fs");
+    fs.writeFileSync(process.env.READY, "ready");
+    const end = Date.now() + 4000;
+    const check = setInterval(() => {
+      if (fs.existsSync(process.env.RELEASE) || Date.now() >= end) {
+        fs.writeFileSync(process.env.DONE, "done");
+        clearInterval(check);
+      }
+    }, 20);
+  `;
+  const owner = `
+    const child = require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(helper)}],
+      { stdio: ["ignore", "inherit", "inherit"], windowsHide: true, detached: true });
+    child.unref();
+    setInterval(() => { if (require("fs").existsSync(process.env.READY)) process.exit(0); }, 20);
+    setTimeout(() => process.exit(1), 3000);
+  `;
+  const closed = Promise.withResolvers<number>();
+  await launchProcess({
+    command: Bun.which("node"), args: ["-e", owner], stdio: "pipe", tempDirectories: [],
+    env: { ...process.env, READY: ready, RELEASE: release, DONE: done },
+    log: () => {}, attemptToGracefullyClose: async () => {}, onExit: closed.resolve,
+  });
+  try {
+    expect(await closed.promise).toBe(0);
+    expect(existsSync(ready)).toBe(true);
+    expect(existsSync(done)).toBe(false);
+  } finally {
+    await Bun.write(release, "release");
+    for (let n = 0; n < 150 && !existsSync(done); n++) await Bun.sleep(20);
+  }
+  expect(existsSync(done)).toBe(true);
+});
+
 const said = async (browser: SessionBrowser) => (await browser.page()).locator("#said").textContent();
 
 /**
