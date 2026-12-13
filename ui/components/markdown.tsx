@@ -50,6 +50,9 @@ function updateChildren(parent: Element, rendered: DocumentFragment | Element) {
         old.appendData(next.textContent!.slice(old.length));
       } else if (old instanceof Element && next.nodeType === Node.ELEMENT_NODE &&
           old.cloneNode(false).isEqualNode(next.cloneNode(false))) {
+        // Keep the scroller, but insert a highlighted code subtree as one
+        // node. Moving thousands of spans individually stalls the last frame.
+        if (parent.localName === "pre" && (next as Element).childElementCount > 0) break;
         updateChildren(old, next as Element);
       } else {
         break;
@@ -65,8 +68,9 @@ function updateChildren(parent: Element, rendered: DocumentFragment | Element) {
     old.remove();
     old = rest;
   }
-  // Move the new suffix together, even for thousands of highlighted spans.
-  if (next) {
+  if (next && !next.nextSibling) {
+    parent.append(next);
+  } else if (next) {
     const tail = document.createRange();
     tail.selectNodeContents(rendered);
     tail.setStartBefore(next);
