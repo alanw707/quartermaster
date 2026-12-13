@@ -327,7 +327,7 @@ Extend file-backed Memory (ADR-0015) with provenance, approval, last verificatio
 
 [Spec and tickets](browser-verification/spec.md)
 
-**Implemented through ticket 04.** Local Edge fixtures catch a broken button and a shifted layout and pass after repair. The Checks tab shows attached screenshots and console evidence. Tests cover blocked navigation, redirects, sensitive fields and keyboard retrieval. The [local measurements](evaluation.md) include image capture, transfer, comparison, browser processes and retained bytes. On 8e47ab1, overlapping cancellation and cleanup callers wait for the same shutdown. Reopening a pending image shares its request. Two of 18 visual checks spent about 15 seconds closing Edge. The Checks panel identifies slow cleanup. The underlying delay remains open.
+**Implemented through ticket 04.** Local Edge fixtures catch a broken button and a shifted layout and pass after repair. The Checks tab shows attached screenshots and console evidence. Tests cover blocked navigation, redirects, sensitive fields and keyboard retrieval. The [local measurements](evaluation.md) include image capture, transfer, comparison, browser processes and retained bytes. On 8e47ab1, overlapping cancellation and cleanup callers wait for the same shutdown. Reopening a pending image shares its request. Two of 18 visual checks spent about 15 seconds closing Edge. The Checks panel identifies slow cleanup. On 806a6a3, diagnostic streams still open after process exit are released after a short drain period. Six packaged checks cleaned up in 247–449 ms.
 
 Use an isolated browser against approved local apps. Attach screenshots, interaction evidence and console errors to acceptance criteria. Prefer the changed region or relevant diagnostic over repeatedly sending entire screens. Keep sensitive data out of shared reports and require approval before external image processing.
 
@@ -335,7 +335,7 @@ Use an isolated browser against approved local apps. Attach screenshots, interac
 
 ## Milestone sixteen: A fluid desktop experience
 
-**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. The installed Windows build is 8e47ab1. It passed 1,644 distinct tests, including five rounds of the seven performance cases. See the [Windows evaluation](evaluation.md) for visual verification and the intermittent Edge exit delay.
+**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. The installed Windows build is 806a6a3. See the [Windows evaluation](evaluation.md) for the shutdown fix and focused checks. The preceding build 8e47ab1 passed 1,644 distinct tests, including five rounds of the seven performance cases. See the [Windows evaluation](evaluation.md) for visual verification and the intermittent Edge exit delay.
 
 On 6b4cb9f, the keyboard walkthrough covered changes to model selection and interruption. Escape and Tab work while the model list loads, thinking changes retain focus, and Escape in the message box stops a reply without losing the draft. The keyboard walkthrough passed on the extracted and installed builds. All 1,642 distinct tests passed, including five rounds of the seven performance cases. Simulated taps passed 18 layouts. The [Windows evaluation](evaluation.md) distinguishes local results from the remaining real-use checks.
 

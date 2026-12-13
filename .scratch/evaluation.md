@@ -2,7 +2,15 @@
 
 12 December 2026 · Windows 11 Pro · Core i7-8700K · Bun 1.4.5 · x64
 
-**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation was updated to 0.4.8 at 8e47ab1 after the Windows checks.
+**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at 806a6a3.
+
+## Browser shutdown · 806a6a3
+
+The Windows trace separated process exit from stream closure. The Edge process exited after 239 ms. Windows confirmed it was gone, but stdout and stderr stayed open until 15,106 ms. Playwright logged the later close event as process exit. Reducing the shutdown grace period did not fix this and was discarded.
+
+The pinned Playwright patch on Windows with Bun gives the two diagnostic streams 100 ms to drain after process exit. It leaves the live browser, protocol pipes and profile cleanup alone. The test in `test/session-browser.test.ts` reproduces the problem with a helper inheriting both streams. It failed before the fix and passed afterward. The prototype removed all 27 temporary profiles in 250–487 ms per shutdown. On the new core, three button checks and three table checks took 247–449 ms to clean up. Both fixtures rejected a broken action and a shifted layout and passed after repair.
+
+Type checking and 16 focused browser, visual and Checks tests passed with 94 assertions. The installed desktop launched and reached the updated core. The native shell was unchanged. The full 1,644-test run below applies to the preceding build.
 
 ## Visual checks and cancellation · 8e47ab1
 
