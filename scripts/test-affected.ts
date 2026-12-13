@@ -32,7 +32,7 @@ export function affected(changes: string[], files: string[], deep = false): stri
   for (const f of changes) {
     if (/^(README\.md|docs\/.*\.md)$/.test(f)) continue;
     if (/^(prompts\/|AGENTS\.md|src\/(prompts|prompt-preview|memory\/))/.test(f))
-      add(/\/(prompts|memory|serve-settings|tool-budget|skills-session)\.test/);
+      add(/\/(prompts|memory|serve-settings|ui-settings-extensible|tool-budget|skills-session)\.test/);
     if (/^ui\//.test(f)) add(/\/ui(-layout)?\.test/);
     if (/inspector/.test(f)) add(/\/serve-inspector(-wires)?\.test/);
     if (/^(src\/serve\/|src\/runner|src\/cli)/.test(f)) add(/\/(runner-events|serve-settings|desktop-run)\.test/);

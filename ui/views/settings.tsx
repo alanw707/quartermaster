@@ -441,7 +441,7 @@ function PromptParts({ preview: p }: { preview: any }) {
         Memory <code class="placeholder">{"{{memory}}"}</code>
       </h3>
       {p.memory.index.length === 0 ? (
-        <p class="muted">No memories: the part is empty.</p>
+        <p class="muted">No memory entries in this prompt. Search and recall can still use available memories.</p>
       ) : (
         <ul class="prompt-parts" id="preview-memory">
           {p.memory.index.map((memory: any) => (
