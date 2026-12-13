@@ -198,6 +198,11 @@ function stopWords(stop: WorkerStop, job: Job, share: number | null): string {
   return `Stopped with its context at the Handoff threshold${share !== null ? ` (${Math.round(share * 100)}%)` : ""}: a worker reports instead of handing off; this is what it had.`;
 }
 
+const actionWords: Record<string, string> = {
+  shell: "Running", read: "Reading", write: "Writing file", edit: "Editing", grep: "Searching for",
+  find: "Finding", ls: "Listing", job: "Checking background job", diagnostics: "Checking",
+};
+
 /**
  * One job, run to its report: for a writing job its worktree made first; the worker made, its brief sent as its
  * first turn under its limits, its last reply taken; for a writing job its checks run (if any were not run on its
@@ -208,6 +213,22 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   const base = { job: number, provider: spec.provider, model: spec.model, access: job.access };
   if (run.signal?.aborted) return { ...base, problem: "The chief's turn was interrupted before this worker started." };
   const sessionId = newSessionId();
+  let activity = { brief: job.brief.slice(0, 240), started: Date.now(), action: "Starting", steps: 0, reply: "", output: "" };
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const publish = () => {
+    pending = undefined;
+    host.emit({ type: "worker_activity", workerId: sessionId, activity });
+  };
+  const progress = (patch: Partial<typeof activity>, streaming = false) => {
+    activity = { ...activity, ...patch };
+    host.workers.update(sessionId, activity);
+    if (streaming) {
+      pending ??= setTimeout(publish, 100);
+    } else {
+      clearTimeout(pending);
+      publish();
+    }
+  };
   const label: WorkerLabel = { id: sessionId, job: number };
   let worker: WorkerSession;
   let worktree: SessionWorktree | undefined;
@@ -259,6 +280,17 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       // The role the job named, recorded as `session_start.role`: a fallback listed for it applies (ADR-0026).
       ...(spec.role !== undefined ? { role: spec.role } : {}),
       onEvent: (event: RunnerEvent) => {
+        if (event.type === "thinking_start") progress({ action: "Thinking", output: "" });
+        if (event.type === "text_delta") progress({ action: "Writing", reply: ((activity.action === "Writing" ? activity.reply : "") + event.text).slice(-2000), output: "" }, activity.action === "Writing");
+        if (event.type === "tool_call") {
+          const args = event.arguments as Record<string, unknown> | undefined;
+          const subject = [args?.path, args?.pattern, args?.command, args?.query].find(v => typeof v === "string");
+          const name = event.inner ?? event.name;
+          progress({ action: (actionWords[name] ?? name) + (subject ? " · " + String(subject).split("\n")[0]!.slice(0, 140) : ""), steps: activity.steps + 1, output: "" });
+        }
+        if (event.type === "tool_output") progress({ output: event.text.slice(-500) }, true);
+        if (event.type === "tool_result") progress({ action: event.isError ? "Reviewing an error" : "Reviewing results", output: event.text.slice(-320) });
+        if (event.type === "permission_asked") progress({ action: "Waiting for approval" });
         if (event.type === "failure") failure = event.text.replace(/^qm: /, "");
         // A budget's stop (milestone twelve, ticket 03) ended its turn at a request boundary: it reports what it had.
         if (event.type === "budget_stopped" && !stop && !cancelled) stop = "budget";
@@ -289,6 +321,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
     worker.interrupt();
   });
   host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access, ...kept });
+  progress({ action: "Working" });
   const interrupt = () => worker.interrupt();
   run.signal?.addEventListener("abort", interrupt);
   const timer = setTimeout(() => stopAt("time"), job.timeLimitMinutes * 60_000);
@@ -354,6 +387,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
     ...(cancelled ? { cancelled: true } : {}),
     ...kept,
   });
+  progress({ action: "Finishing" });
   worker.end(cancelled ? "cancelled" : interrupted ? "interrupt" : "reported");
   host.workers.remove(sessionId);
   const outcome = cancelled ? "cancelled" : report.stopped ? "stopped" : problem ? "failed" : "reported";

@@ -46,13 +46,13 @@ afterEach(async () => {
 });
 
 /** The core, the page on it, and a live session started through the API, open in its tab. */
-async function openLive(): Promise<string> {
+async function openLive(permissionLevel = "allow-edits"): Promise<string> {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await core.api("/api/sessions", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "allow-edits" }),
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel }),
   });
   expect(response.status).toBe(201);
   const id = ((await response.json()) as any).id;
@@ -100,7 +100,7 @@ test("while a turn runs, Enter queues a steer and Ctrl+Enter a follow-up as chip
   await enter("then write tests", "Control+Enter");
   await enter("drop this");
   await chipsRead(["look in src", "then write tests", "drop this"]);
-  expect(await chips().locator(".kind").allTextContents()).toEqual(["steer", "follow-up", "steer"]);
+  expect(await chips().locator(".kind").allTextContents()).toEqual(["steer", "queued", "steer"]);
 
   // Click to edit: Enter saves the new text.
   await chips().getByRole("button", { name: "look in src", exact: true }).click();
@@ -123,7 +123,7 @@ test("while a turn runs, Enter queues a steer and Ctrl+Enter a follow-up as chip
   await chipsRead([]);
   // Each shows in the exchange as it was delivered, marked.
   const who = await page.locator("#live .item.user .who").allTextContents();
-  expect(who).toEqual(["you", "you (steer)", "you (follow-up)"]);
+  expect(who).toEqual(["you", "you (steer)", "you (queued)"]);
 }, 30_000);
 
 test("Stop hands the queued messages back to the composer, after what is written there", async () => {
@@ -192,3 +192,25 @@ for (const accepted of [true, false]) {
     expect(fake.requests).toHaveLength(1);
   }, 30_000);
 }
+
+test("Queue waits but Steer reaches the model while the original shell is still running", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "watch", name: "shell", input: { command: "echo watching; Start-Sleep 20", timeout: 60 } } },
+    { chunks: ["Changed direction."] },
+    { chunks: ["Now the queued task."] },
+  );
+  await openLive("yolo");
+  await enter("watch it");
+  await page.locator("#live .tool pre").filter({ hasText: "watching" }).first().waitFor({ timeout: 6000 });
+  await enter("afterwards", "Control+Enter");
+  await chipsRead(["afterwards"]);
+  expect(fake.requests).toHaveLength(1);
+  await enter("change course");
+  await page.locator(".team-strip").waitFor({ timeout: 4000 });
+  await page.locator("#live").getByText("Now the queued task.").waitFor({ timeout: 4000 });
+  expect(lastUserText(1)).toContain("change course");
+  expect(lastUserText(1)).not.toContain("afterwards");
+  expect(lastUserText(2)).toContain("afterwards");
+  await page.locator(".team-strip").click();
+  await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
+}, 30000);

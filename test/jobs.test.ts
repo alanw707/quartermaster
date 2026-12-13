@@ -176,3 +176,32 @@ test("a real session: the job tool is sent after the built-ins and needs no perm
     box.cleanup();
   }
 }, 60_000);
+
+test("steering releases both waits and preserves the original process and its output", async () => {
+  const jobs = new Jobs();
+  const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
+  const job = jobTool(jobs);
+  const shellResult = run.execute("call", { command: "Start-Sleep 3; 'still here'", timeout: 30 }, undefined);
+  await Bun.sleep(150);
+  jobs.steer(true);
+  expect((await shellResult).details).toEqual({ job: 1 });
+  jobs.steer(false);
+  const waiting = job.execute("wait", { id: 1, wait: 30 }, undefined);
+  await Bun.sleep(100);
+  jobs.steer(true);
+  expect((await waiting).details).toEqual({ job: 1, running: true });
+  jobs.steer(false);
+  expect(text(await job.execute("finish", { id: 1, wait: 30 }, undefined))).toContain("still here");
+}, 10000);
+
+test("a slow foreground command moves to a tracked job without a steer", async () => {
+  const jobs = new Jobs();
+  jobs.backgroundAfterMs = 100;
+  const seen: boolean[] = [];
+  jobs.onChange = statuses => seen.push(statuses[0]!.endedAt !== undefined);
+  const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
+  const result = await run.execute("call", { command: "Start-Sleep 1", timeout: 30 }, undefined);
+  expect(result.details).toEqual({ job: 1 });
+  await jobTool(jobs).execute("finish", { id: 1, wait: 30 }, undefined);
+  expect(seen).toEqual([false, true]);
+});

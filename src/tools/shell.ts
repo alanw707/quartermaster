@@ -1,3 +1,4 @@
+import { ActionsRetries } from "./actions-retries.ts";
 import { Type } from "@mariozechner/pi-ai";
 import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
@@ -137,6 +138,7 @@ function report(exit: string, stdout: string, stderr: string): string {
  * session recorded before there were jobs, the command is stopped.
  */
 export function shellTool(context: ToolContext, shell: ShellChoice, timing: ShellTiming = {}, jobs?: Jobs): UndescribedTool<ReturnType<typeof parametersFor>> {
+  const retries = new ActionsRetries();
   const settleMs = timing.settleMs ?? SETTLE_MS;
   const maxSettleMs = timing.maxSettleMs ?? MAX_SETTLE_MS;
   return {
@@ -145,6 +147,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
     parameters: parametersFor(shell),
     async execute(_id, { command, timeout }, signal, onUpdate) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
+      retries.check(command);
       let child;
       try {
         child = Bun.spawn(commandLine(shell, command), {
@@ -188,23 +191,29 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       };
       const stdout = collect(child.stdout, heard);
       const stderr = collect(child.stderr, heard);
+      const point = jobs?.canAdopt() ? jobs.yieldPoint(jobs.backgroundAfterMs) : undefined;
       try {
-        if ((await Promise.race([child.exited, timeoutPassed])) === "timeout") {
-          job = jobs?.adopt({ command, startedAt, exited: child.exited, kill: () => killProcessTree(pid) });
+        const reason = await Promise.race(point ? [child.exited, timeoutPassed, point.ready] : [child.exited, timeoutPassed]);
+        if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
+          job = jobs?.adopt({ command, startedAt, exited: child.exited, onExit: code => retries.finished(command, code), kill: () => killProcessTree(pid) });
           if (job) {
             // It outlives this call, and an interrupt of the turn: only `job` with `stop`, or the session's end, stops it.
             signal?.removeEventListener("abort", onAbort);
             const text = report(
-              `The command is still running after ${waited}, its timeout, and runs on as job ${job.id}. ` +
+              (reason === "yield" ? `The command continues in the background as job ${job.id}. Do not restart it. ` :
+                `The command is still running after ${waited}, its timeout, and runs on as job ${job.id}. `) +
                 `Call job with id ${job.id} to wait for it, read its new output, or stop it. This is its output so far.`,
               stdout.text(),
               stderr.text(),
             );
             return { content: [{ type: "text", text }], details: { job: job.id } as unknown as { exitCode: number } };
           }
-          timedOut = true;
-          noRoom = jobs !== undefined;
-          killProcessTree(pid);
+          // If another call filled the last slot, retain the original timeout.
+          if (reason === "timeout" || await Promise.race([child.exited, timeoutPassed]) === "timeout") {
+            timedOut = true;
+            noRoom = jobs !== undefined;
+            killProcessTree(pid);
+          }
         }
         const exitCode = await child.exited;
         // The shell is gone. Its output normally ends with it; when something it
@@ -238,10 +247,13 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
           );
         }
         let text = report(`Exit code: ${exitCode}`, stdout.text(), stderr.text());
+        const advice = retries.finished(command, exitCode);
+        if (advice) text = advice + "\n" + text;
         if (!closed) text += "\n\n[A process this command started is still running and holds the output open. The shell itself has exited; later output is not shown.]";
         return { content: [{ type: "text", text }], details: { exitCode } };
       } finally {
         clearTimeout(timer);
+        point?.close();
         clearTimeout(telling);
         signal?.removeEventListener("abort", onAbort);
       }

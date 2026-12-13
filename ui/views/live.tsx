@@ -7,6 +7,7 @@ import { endStatus } from "../state/session-words.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
 import { fail } from "../state/route.ts";
+import { TeamStrip } from "../components/team.tsx";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
@@ -61,6 +62,7 @@ export function Live({ session }: { session: LiveSession }) {
       <RunBar session={session} />
       <Log session={session} jump={jump} />
       <div class="live-foot">
+        <TeamStrip session={session} />
         <div class="foot-line">
           {session.running && <WorkingLine session={session} />}
           <VerificationFoot view={session.verdict.value} session={session} />

@@ -37,6 +37,7 @@ import type { GateView } from "../components/workflow-gate.tsx";
  * or how it ended. Cancel is offered while it runs.
  */
 export type WorkerView = {
+  activity?: import("../../src/workers/running.ts").WorkerActivity;
   workerId: string;
   toolCallId: string;
   job: number;
@@ -182,6 +183,8 @@ export class LiveSession {
   /** Messages queued for the running turn, shown as chips above the composer until the loop takes them (ticket 05). */
   readonly queue = signal<QueuedMessage[]>([]);
   /** The workers its `delegate` calls started while this page watched, or were running as it opened, by worker id (milestone ten). */
+  readonly reports = signal(0);
+  readonly backgroundJobs = signal<import("../../src/tools/job.ts").JobStatus[]>([]);
   readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
   readonly asking = signal(false);
@@ -431,6 +434,8 @@ export class LiveSession {
         this.queue.value = event.session.queue ?? [];
         if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
         // Workers running as the page opened (milestone ten), each still cancellable.
+        this.backgroundJobs.value = event.session.backgroundJobs ?? [];
+        this.workers.value = new Map([...this.workers.peek()].filter(([, w]) => w.state !== "running" && w.state !== "cancelling"));
         for (const worker of event.session.workers ?? []) this.setWorker({ ...worker, state: worker.cancelling ? "cancelling" : "running" });
         this.loadVerdict(0);
         return;
@@ -496,6 +501,14 @@ export class LiveSession {
         return this.line("meta budget", cliLine(event));
       case "budget_stopped":
         return this.line("meta budget", cliLine(event));
+      case "background_jobs":
+        this.backgroundJobs.value = event.jobs;
+        return;
+      case "worker_activity": {
+        const known = this.workers.peek().get(event.workerId);
+        if (known) this.setWorker({ ...known, activity: event.activity });
+        return;
+      }
       case "worker_started": {
         const { toolCallId, job, workerId, provider, model, access, worktree } = event;
         return this.setWorker({ toolCallId, job, workerId, provider, model, access, ...(worktree ? { worktree } : {}), state: "running" });
@@ -509,6 +522,7 @@ export class LiveSession {
         this.outputs.value = new Map(this.outputs.value).set(event.toolCallId, event.text);
         return;
       case "tool_result":
+        if (event.name === "delegate") this.reports.value++;
         // A write, an edit or a command may have changed files: a result checked before is stale now.
         this.loadVerdict();
         if (this.outputs.value.has(event.toolCallId)) {

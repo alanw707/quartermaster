@@ -78,7 +78,17 @@ test("workers nest under their chief, collapsed, running while they run; the del
   expect(await workerItems.locator(".title").allTextContents()).toEqual(["UI-ONE: look at a.", "UI-TWO: look at b."]);
   expect(await workerItems.locator(".status").allTextContents()).toEqual(["running", "running"]);
 
+  await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
+  await page.locator(".team-strip").click({ timeout: 6000 });
+  const team = page.locator(".team-map");
+  await team.getByText("2 active").waitFor({ timeout: 5000 });
+  await team.locator("q").filter({ hasText: "One" }).waitFor({ timeout: 5000 });
+  expect(await team.locator("button.team-member").count()).toBe(2);
+  if (process.env.QM_TEAM_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_TEAM_SHOT });
+  await team.locator("button.team-member").filter({ hasText: "UI-ONE" }).click();
+  await page.locator(".worker-now").getByText("One", { exact: true }).waitFor({ timeout: 5000 });
   fake.release();
+  await page.locator(".past-session #exchange").getByText("One done.", { exact: true }).waitFor({ timeout: 5000 });
   await count.getByText("2 workers", { exact: true }).waitFor();
   await workerItems.locator(".status", { hasText: "reported" }).nth(1).waitFor();
   const workers = [(await workerItems.nth(0).getAttribute("data-session"))!, (await workerItems.nth(1).getAttribute("data-session"))!];

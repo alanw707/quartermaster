@@ -319,8 +319,7 @@ export class LiveSession {
           this.budgetAsk = asked;
         }
         if (event.type === "budget_decided") this.budgetAsk = undefined;
-        // Every worker of a `delegate` call has ended by its result: each is told ended (ticket 07).
-        if (event.type === "tool_result" && event.name === "delegate") this.owner.workersReported?.(this.id);
+        if (event.type === "worker_ended") this.owner.workersReported?.(this.id, event.workerId);
         this.broadcast(event);
         if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "budget_asked", "budget_decided", "workflow_stage", "workflow_gate"].includes(event.type)) this.owner.changed(this);
       },
@@ -776,6 +775,8 @@ export class LiveSession {
   }
 
   /** The workers this session's `delegate` call is running now (milestone ten, ticket 05). */
+  get backgroundJobs() { return this.session.backgroundJobs; }
+
   get workers(): RunningWorker[] {
     return this.session.workers.list();
   }
@@ -889,12 +890,16 @@ export class LiveSessions {
     for (const watcher of this.workerWatchers) watcher({ type: "started", chief, id: worker.sessionId, record: worker.record });
   }
 
-  /** Called by a live session when a `delegate` call's result is in, or it ended: its workers have all ended. */
-  workersReported(chief: string): void {
+  /** Retire each worker independently. Session shutdown also clears any remaining workers. */
+  workersReported(chief: string, workerId?: string): void {
     const workers = this.runningWorkers.get(chief);
     if (!workers) return;
-    this.runningWorkers.delete(chief);
-    for (const [id, record] of workers) for (const watcher of this.workerWatchers) watcher({ type: "ended", chief, id, record });
+    for (const [id, record] of workers) {
+      if (workerId && workerId !== id) continue;
+      workers.delete(id);
+      for (const watcher of this.workerWatchers) watcher({ type: "ended", chief, id, record });
+    }
+    if (!workers.size) this.runningWorkers.delete(chief);
   }
 
   /** A session now running in this core: kept, its folder counted as used, and told. */
