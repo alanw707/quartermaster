@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { desktopWindow } from "../scripts/bench-webview.ts";
 import { startFakeProvider, type FakeProvider, type Script } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -14,6 +15,10 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
  * - paints a keypress in the composer within 50 ms while a reply streams 100 deltas a second.
  * On CI the thresholds are doubled: its machines are slower, and the local figures are the ones that count.
  *
+ * Set QM_PERF_DESKTOP=1 and QM_CLI to the installed qm.exe to run the same
+ * cases in its WebView2 window. This keeps the native window size and the
+ * local limits. The default uses a separate browser at a fixed viewport.
+ *
  * The record is written by a fixture writer before anything is measured: one real turn is
  * made through the fake provider, then its exchange events (not its requests, which the page
  * never reads) are written 200 times into an ended session's record, which is then continued,
@@ -22,7 +27,8 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const TURNS = 200;
-const SCALE = process.env.CI ? 2 : 1;
+const desktop = process.env.QM_PERF_DESKTOP === "1";
+const SCALE = process.env.CI && !desktop ? 2 : 1;
 const OPEN_MS = 1000 * SCALE;
 const FRAME_MS = 50 * SCALE;
 const KEY_MS = 50 * SCALE;
@@ -31,7 +37,7 @@ let browser: Browser;
 let page: Page;
 let fake: FakeProvider;
 let box: Sandbox;
-let core: Served;
+let core: Served | Awaited<ReturnType<typeof desktopWindow>>;
 let id: string;
 /** The 200-turn record's session. */
 let big: string;
@@ -39,9 +45,15 @@ let big: string;
 const post = (path: string, body: unknown = {}) =>
   core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
+async function sessionView(sessionId: string) {
+  const response = await core.api(`/api/sessions/${sessionId}`);
+  if (response.status !== 200) throw new Error(`Session view returned ${response.status}`);
+  return await response.json() as { session: { live?: { busy: boolean } }; exchange: unknown[] };
+}
+
 async function idle(): Promise<void> {
   for (let i = 0; i < 400; i++) {
-    const s = (await core.json(`/api/sessions/${id}`)).session;
+    const s = (await sessionView(id)).session;
     if (s.live && !s.live.busy) return;
     await Bun.sleep(10);
   }
@@ -89,7 +101,9 @@ beforeAll(async () => {
   box = sandbox();
   await box.run(["login", "anthropic"], KEY + "\n");
   await Bun.write(`${box.work}/a.txt`, "alpha\nbeta\n");
-  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  core = desktop
+    ? await desktopWindow(box, fake.url, false, { QM_NO_BROWSER: "1" })
+    : await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
   id = ((await response.json()) as { id: string }).id;
   await idle();
@@ -100,9 +114,14 @@ beforeAll(async () => {
   // Continued, it runs again, and opens in the live view as any running session does.
   const continued = await post(`/api/sessions/${big}/continue`);
   expect(continued.status).toBeLessThan(300);
-  browser = await chromium.launch({ channel: "msedge" });
-  page = await browser.newPage();
-  await page.setViewportSize({ width: 1400, height: 900 });
+  if ("page" in core) {
+    page = core.page;
+    console.log("WebView2", core.edge, await page.evaluate("[innerWidth, innerHeight, devicePixelRatio]"), core.graphics);
+  } else {
+    browser = await chromium.launch({ channel: "msedge" });
+    page = await browser.newPage();
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
 }, 600_000);
 
 afterAll(async () => {
@@ -114,9 +133,9 @@ afterAll(async () => {
 });
 
 test("a session of 2,000 entries opens to its last turn in under a second", async () => {
-  const exchange = (await core.json(`/api/sessions/${big}`)).exchange as unknown[];
+  const exchange = (await sessionView(big)).exchange;
   expect(exchange.length).toBeGreaterThanOrEqual(2000);
-  await page.goto(core.open);
+  if ("open" in core) await page.goto(core.open);
   const link = page.locator(`#sidebar [data-session="${big}"]`).getByRole("link");
   await link.waitFor();
   await page.evaluate("window.qmOpenedAt = performance.now()");

@@ -4,6 +4,22 @@
 
 **Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at 7056e37.
 
+## Native desktop performance · 7056e37
+
+All seven long-session cases passed on each of five fresh WebView2 launches with the installed Windows binaries. This was the 1,133 × 756 desktop viewport at device pixel ratio 1.06 with Smooth streaming and WebView2 158.0.4370.61. The app ran against a local provider in isolated profiles. All timings are rounded milliseconds. Frame, typing and readback columns show the slowest observed event in each run.
+
+| Run | Open 2,000 entries | Scroll frame | Typing at 100 deltas/s | Typing during readback | Stop feedback | Stop control removed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 336 | 7 | 12 | 14 | 5 | 37 |
+| 2 | 311 | 7 | 13 | 10 | 9 | 37 |
+| 3 | 277 | 7 | 11 | 15 | 4 | 33 |
+| 4 | 292 | 7 | 12 | 15 | 9 | 38 |
+| 5 | 291 | 7 | 12 | 15 | 9 | 37 |
+
+Median session opening took 292 ms from the session link in the running app to the frame after the last turn appeared. Opening stayed under 1,000 ms. Scrolling, keyboard response and Stop feedback stayed under 50 ms. Typing used the second animation frame after the key event. Stop feedback means the button became disabled or disappeared. The test separately checked the interrupt message, retained draft, reading position and request count. The split Markdown case verified the complete 300-line code block, table cell and unsent draft. These results cover the local interface. They exclude startup, physical display latency and live model response time.
+
+To repeat, set `QM_CLI` to the installed `qm.exe`, set `QM_PERF_DESKTOP=1` and run `bun test --timeout 30000 test/ui-performance.test.ts`. The native option retains the original local thresholds. The default browser mode also passed all seven cases once on this build. Its fixed viewport and launch sequence differ, so its results are separate.
+
 ## Installed desktop provider checks · 7056e37
 
 The installed WebView2 app and core matched the portable binaries. All nine scenarios below passed in fresh temporary profiles. The model servers, sign-ins and token counts were local fixtures. The filesystem scenario used the official MCP server 2.4.3. No live inference, API charge or subscription trial was involved.
