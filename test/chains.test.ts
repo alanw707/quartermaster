@@ -187,6 +187,7 @@ describe("the serve API", () => {
       expect(chain.sessions.map((s: any) => s.session.id)).toEqual([A, B, C, D]);
       expect(chain.previous).toBe(A);
       expect(chain.next).toBe(C);
+      expect(chain.coverage).toMatchObject({ replies: 6, pricedReplies: 6, tokens: 7700, pricedTokens: 7700, notionalReplies: 1 });
       expect(chain.sessions[0].total.costText).toBe("$0.013500 (anthropic, USD)");
       expect(chain.sessions[2].total.costText).toBe("0.450000 (copilot, credits) = $0.004500 (copilot, USD)");
       expect(chain.sessions[3].turns).toHaveLength(1);

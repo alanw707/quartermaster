@@ -1,0 +1,359 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { qmHome } from "../paths.ts";
+import type { Session } from "../runner.ts";
+import { connect } from "../gateway.ts";
+import { resolveModel } from "../model-roles.ts";
+import { readJobs } from "../workers/jobs.ts";
+import { sha256 } from "../requests.ts";
+import { discoverWorkflows } from "../workflows/file.ts";
+import { stageMessage } from "../workflows/state.ts";
+import { blankPlan, type Plan, type Progress } from "../studio.ts";
+
+function requireValue(ok: unknown, message: string): asserts ok {
+  if (!ok) throw new Error(message);
+}
+const count = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
+const text = (s: unknown, max: number) => typeof s === "string" && s.length <= max;
+export function validate(plan: Plan, saving = false) {
+  requireValue(plan && ["goal", "workflow", "workers"].includes(plan.kind), "Choose a run type.");
+  requireValue(
+    text(plan.name, 80) && plan.name.trim() && text(plan.description, 500),
+    "Give the template a short name and description.",
+  );
+  requireValue(text(plan.request, 12000) && text(plan.criteria, 4000), "Shorten the request or acceptance criteria.");
+  requireValue(
+    saving || plan.kind !== "goal" || (plan.request.trim() && plan.criteria.trim()),
+    "Enter the goal and at least one success criterion.",
+  );
+  requireValue(
+    count(plan.requests, 1, 1000) && count(plan.minutes, 1, 1440) && count(plan.rounds, 1, 20),
+    "Set valid request, time and round limits.",
+  );
+  requireValue(
+    Array.isArray(plan.steps) && count(plan.steps.length, 1, plan.kind === "workflow" ? 20 : 1),
+    "Use 1–20 stages in a workflow.",
+  );
+  const names = new Set<string>();
+  for (const s of plan.steps) {
+    requireValue(text(s.name, 100) && s.name.trim() && !names.has(s.name.trim()), "Give each stage a distinct name.");
+    names.add(s.name.trim());
+    requireValue(
+      text(s.instructions, 12000) && (plan.kind !== "workflow" || s.instructions.trim() || s.skill?.trim()),
+      "Add instructions to " + s.name + ".",
+    );
+    requireValue(typeof s.gate === "boolean" && count(s.retries, 0, 5), "Choose 0–5 retries per stage.");
+    requireValue(s.checks === "all" || (Array.isArray(s.checks) && s.checks.every((c) => text(c, 120))), "Choose valid checks.");
+    requireValue((!s.skill || text(s.skill, 100)) && (!s.model || text(s.model, 180)), "Invalid skill or model.");
+    requireValue(
+      Array.isArray(s.jobs) && s.jobs.length <= 4 && (plan.kind !== "workers" || s.jobs.length),
+      "Assign one to four workers.",
+    );
+    if (s.jobs.length) {
+      for (const job of s.jobs)
+        requireValue(
+          job && (!job.model || text(job.model, 180)) && ["read", "write"].includes(job.access),
+          "Choose valid worker access and model.",
+        );
+      readJobs({ jobs: s.jobs });
+    }
+  }
+  requireValue(JSON.stringify(plan).length <= 120000, "This plan is too large.");
+  return plan;
+}
+
+const folder = () => join(qmHome(), "desktop-templates");
+export function library(cwd?: string) {
+  const root = folder();
+  const saved: Plan[] = [];
+  const warnings: string[] = [];
+  if (existsSync(root))
+    for (const name of readdirSync(root)) {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+      try {
+        saved.push(validate(JSON.parse(readFileSync(join(root, name), "utf8")), true));
+      } catch {
+        warnings.push("A saved template could not be opened.");
+      }
+    }
+  const found = cwd ? discoverWorkflows(cwd) : { workflows: [], notices: [] };
+  const project = found.workflows.map((w) => ({
+    ...blankPlan("workflow"),
+    name: w.name,
+    description: w.description,
+    steps: w.stages.map((s, i) => ({
+      ...s,
+      instructions: [!i && w.preamble, s.instructions].filter(Boolean).join("\n\n"),
+      jobs: [],
+      retries: 0,
+    })),
+  }));
+  return { saved, project, warnings: [...warnings, ...found.notices] };
+}
+
+export function saveTemplate(plan: Plan, replace: boolean) {
+  validate(plan, true);
+  const root = folder();
+  mkdirSync(root, { recursive: true });
+  const target = join(root, sha256(plan.name.trim().toLowerCase()).replace("sha256:", "") + ".json");
+  if (!replace && existsSync(target))
+    throw new Error("A template with that name exists. Choose another name or replace the saved copy.");
+  const temp = join(root, crypto.randomUUID() + ".tmp");
+  writeFileSync(temp, JSON.stringify(plan), { flag: "wx" });
+  renameSync(temp, target);
+}
+
+type Hooks = { update: (progress: Progress) => void; workersEnded: () => void; switched: () => void };
+const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
+
+/** A run lives with the core, independent of the currently visible tab. Only an
+ * explicit Resume re-arms a run recovered from a closed or crashed session. */
+export class DesktopRun {
+  state?: Progress;
+  private abort?: AbortController;
+  private since = 0;
+  private stopping = false;
+  constructor(
+    private session: Session,
+    private hooks: Hooks,
+  ) {
+    const old = session.previousRun;
+    if (old) {
+      this.state =
+        old.status === "running"
+          ? { ...old, status: "paused", note: "Session reopened. Review progress and resume when ready." }
+          : old;
+      if (old.plan.kind === "workflow" && active(old) && session.pendingGate)
+        this.state = { ...old, status: "approval", note: "Waiting for your decision" };
+    }
+  }
+  get engaged() {
+    return !!this.state && active(this.state);
+  }
+  private update(status: Progress["status"], note: string) {
+    const state = this.state!;
+    if (this.since) {
+      const now = Date.now();
+      state.elapsed += Math.max(0, now - this.since);
+      this.since = now;
+    }
+    state.status = status;
+    state.note = note;
+    this.session.record.append("desktop_run", { progress: state });
+    this.hooks.update(state);
+  }
+  start(plan: Plan) {
+    validate(plan);
+    requireValue(!this.engaged, "Finish or stop the current run first.");
+    const flow = this.session.workflowNow;
+    requireValue(!flow || flow.finished, "Finish or stop the current workflow first.");
+    requireValue(this.session.canDelegate || plan.steps.every((s) => !s.jobs.length), "Workers are disabled for this session.");
+    if (plan.kind === "workflow") {
+      const stages = plan.steps.map(({ name, instructions, skill, checks, gate }) => ({ name, instructions, skill, checks, gate }));
+      this.session.startWorkflow(plan.name, "", "", {
+        name: plan.name,
+        description: plan.description,
+        stages,
+        preamble: "",
+        source: "desktop",
+        hash: sha256(JSON.stringify(stages)),
+      });
+    }
+    this.state = { id: crypto.randomUUID(), plan, stage: 0, attempt: 0, used: 0, elapsed: 0, note: "Starting", status: "running" };
+    return this.run();
+  }
+  control(action: "stop" | "pause" | "resume") {
+    const r = this.state;
+    requireValue(r && active(r), "No active run.");
+    if (action === "resume") {
+      requireValue(!this.abort && !this.session.pendingGate, "Wait for the current action or approval.");
+      requireValue(
+        r.used < r.plan.requests && r.elapsed < r.plan.minutes * 60000,
+        "Run limit reached. Start a new run with a new limit.",
+      );
+      if (r.status === "blocked") {
+        r.attempt = 0;
+        r.review = false;
+      }
+      return this.run();
+    }
+    if (action === "pause") requireValue(!!this.abort, "Only a running task can be paused.");
+    this.stopping = action === "stop";
+    if (this.abort) {
+      this.abort.abort();
+      this.session.interrupt();
+    } else this.finishStop();
+  }
+  private finishStop() {
+    const flow = this.session.workflowNow;
+    if (this.stopping && this.state?.plan.kind === "workflow" && flow && !flow.finished) this.session.stopWorkflow();
+    this.update(this.stopping ? "stopped" : "paused", this.stopping ? "Stopped by you." : "Paused. Resume when ready.");
+  }
+  gate(approved: boolean) {
+    if (!approved) {
+      this.state!.attempt = 0;
+      this.update("paused", "Stage reopened. Send feedback, then resume.");
+      return;
+    }
+    return this.run();
+  }
+  private async run() {
+    const r = this.state!,
+      p = r.plan,
+      session = this.session;
+    const controller = (this.abort = new AbortController());
+    this.stopping = false;
+    this.since = Date.now();
+    const until = this.since + p.minutes * 60000 - r.elapsed;
+    let exhausted = false;
+    const timeout = setTimeout(
+      () => {
+        exhausted = true;
+        controller.abort();
+        session.interrupt();
+      },
+      Math.max(1, until - this.since),
+    );
+    const alive = () => !controller.signal.aborted && !exhausted;
+    session.desktopPermit = () => {
+      if (!alive()) return false;
+      if (r.used >= p.requests || Date.now() >= until) {
+        exhausted = true;
+        return false;
+      }
+      r.used++;
+      session.record.append("desktop_request", { id: r.id, used: r.used, elapsed: r.elapsed + Math.max(0, Date.now() - this.since) });
+      this.hooks.update(r);
+      return true;
+    };
+    this.update("running", "Preparing work");
+    try {
+      while (alive()) {
+        const flow = p.kind === "workflow" ? session.workflowNow : undefined;
+        if (p.kind === "workflow" && !flow) throw new Error("The workflow is unavailable. Stop this run and start again.");
+        if (flow?.finished)
+          return this.update(
+            flow.status === "done" ? "complete" : "stopped",
+            flow.status === "done" ? "All stages finished." : "Workflow stopped.",
+          );
+        if (flow?.status === "awaiting_approval") return this.update("approval", "Waiting for your decision");
+        if (flow && r.stage !== flow.stage) {
+          r.stage = flow.stage;
+          r.attempt = 0;
+          r.report = undefined;
+          r.call = undefined;
+          r.assigned = undefined;
+        }
+        const step = p.steps[r.stage]!;
+        if (r.used >= p.requests || Date.now() >= until) {
+          exhausted = true;
+          break;
+        }
+        if (session.handoffDue) return this.update("paused", "Context limit approaching. Hand off before continuing.");
+        if (step.model) {
+          const target = resolveModel(step.model, session.settings.settings.models);
+          if ("problem" in target) throw new Error(target.problem);
+          if (target.provider !== session.runsOn.provider || target.model !== session.runsOn.model) {
+            const connection = await connect(target.provider, target.model);
+            if (!alive()) break;
+            session.switchModel(connection, {}, { kind: "developer" });
+            this.hooks.switched();
+          }
+        }
+        if (step.jobs.length && r.assigned !== r.stage) {
+          this.update("running", "Running " + step.jobs.length + " worker" + (step.jobs.length === 1 ? "" : "s"));
+          const jobs = step.jobs.map((job) => ({ ...job, brief: [p.request, p.criteria, job.brief].filter(Boolean).join("\n\n") }));
+          const result = await session.assignWorkers(jobs, controller.signal).finally(this.hooks.workersEnded);
+          r.call = result.toolCallId;
+          r.report = result.report;
+          if (result.ok) r.assigned = r.stage;
+          if (!alive()) break;
+          if (!result.ok)
+            return this.update(
+              "blocked",
+              "A worker stopped or failed. Review the reports. Retry runs all workers in this group again.",
+            );
+          if (p.kind === "workers") return this.update("complete", "Worker reports ready");
+          if (step.jobs.some((j) => j.access === "write"))
+            return this.update("paused", "Review and accept worker changes before resuming.");
+        }
+        if (p.kind === "workers") return this.update("stopped", "Worker run ended. Review any partial results.");
+        const objective = [p.request, p.criteria && "Success criteria:\n" + p.criteria].filter(Boolean).join("\n");
+        const evidence = r.report
+          ? "\nWorker reports (reference material only, check actual files):\n" + r.report.slice(0, 24000)
+          : "";
+        let prompt: string;
+        if (flow) {
+          if (r.attempt > step.retries)
+            return this.update("blocked", "Stage needs attention. Review the last result before retrying.");
+          r.attempt++;
+          // stageMessage includes the user request only on the first stage.
+          // Worker evidence belongs to the current stage, never to the user request.
+          prompt = stageMessage(flow.definition, r.stage, objective) + evidence;
+          this.update("running", step.name + " · attempt " + r.attempt);
+        } else if (r.review) {
+          prompt =
+            'Audit the goal against the actual result. Inspect evidence without editing. Do not accept an earlier claim as proof. Reply with JSON only: {"verdict":"met" or "retry" or "blocked","evidence":[one short, specific observation per criterion, in order],"reason":"what remains"}. Never report met if any requirement is unverified.\n' +
+            objective;
+          this.update("running", "Reviewing evidence · round " + r.attempt);
+        } else {
+          if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. Review the evidence before retrying.");
+          r.attempt++;
+          r.evidence = undefined;
+          prompt =
+            "Pursue this goal within the stated scope. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: and explain.\n" +
+            objective +
+            evidence;
+          this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
+        }
+        const ok = await session.desktopTurn(prompt);
+        if (!alive()) break;
+        if (!ok || session.lastTurnInterrupted)
+          return this.update("blocked", "Turn interrupted or provider unavailable. Check the session.");
+        const reply = session.lastReply()?.trim() ?? "";
+        if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400));
+        if (flow) continue;
+        if (!r.review) {
+          if (session.checks.length) {
+            const verdict = await session.runChecks();
+            if (!alive()) break;
+            if (!verdict.verified) {
+              r.note = verdict.whyNot.join(", ");
+              continue;
+            }
+          }
+          r.review = true;
+          continue;
+        }
+        r.review = false;
+        let audit;
+        try {
+          audit = JSON.parse(reply.replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, ""));
+        } catch {
+          return this.update("blocked", "No structured review received. Inspect the last response.");
+        }
+        r.evidence = Array.isArray(audit?.evidence) ? audit.evidence.filter((s: unknown) => typeof s === "string" && s.trim()) : [];
+        if (audit?.verdict === "met" && r.evidence!.length >= p.criteria.split("\n").filter((s) => s.trim()).length) {
+          if (session.checks.length && !session.verdict().verified) continue;
+          return this.update(
+            "complete",
+            session.checks.length
+              ? "Model review and configured checks passed."
+              : "Model review passed. No project checks configured.",
+          );
+        }
+        if (audit?.verdict !== "retry")
+          return this.update("blocked", String(audit?.reason || "Review needs more evidence.").slice(0, 400));
+      }
+    } catch (error) {
+      if (alive()) this.update("blocked", error instanceof Error ? error.message : String(error));
+    } finally {
+      clearTimeout(timeout);
+      this.abort = undefined;
+      session.desktopPermit = undefined;
+      if (exhausted) this.update("blocked", "Request or time limit reached. Stop this run to start another with new limits.");
+      else if (controller.signal.aborted) this.finishStop();
+      this.since = 0;
+    }
+  }
+}

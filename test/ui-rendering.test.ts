@@ -191,6 +191,9 @@ test("edit and write cards are one line, opened with a click to show the file's 
   writeFileSync(join(box.work, "widget.ts"), "export const widget = 1;\nexport const other = 2;\n");
   writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
   fake.script(
+    // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "widget.ts" } } },
+    { chunks: [], toolUse: { id: "toolu_r2", name: "read", input: { path: "notes.txt" } } },
     {
       chunks: [],
       toolUse: {
@@ -210,6 +213,9 @@ test("edit and write cards are one line, opened with a click to show the file's 
   expect(await edit.locator("summary").first().textContent()).toContain("widget.ts");
   expect(await edit.locator(".status").textContent()).toBe("+2 -1");
   expect(await edit.locator(".tool-name").textContent()).toBe("Edited");
+  // Closed, a card has only its line in the page (milestone six); Ctrl+O shows every card's details.
+  expect(await edit.locator("table.diff").count()).toBe(0);
+  await page.keyboard.press("Control+o");
   expect(await edit.locator("tr.del").allTextContents()).toEqual(["-export const widget = 1;"]);
   expect(await edit.locator("tr.add").allTextContents()).toEqual(["+export const gadget = 1;", "+export const extra = 3;"]);
 
@@ -227,11 +233,12 @@ test("edit and write cards are one line, opened with a click to show the file's 
   expect(await fresh.locator("tr.del, tr.same").count()).toBe(0);
 
   // The card is one line (milestone six); a click opens it (the turn's work opened first: ADR-0017).
+  await page.keyboard.press("Control+o");
   await openTurns(page);
   expect(await edit.locator("summary").first().isVisible()).toBe(true);
   expect(await edit.locator("table.diff").isVisible()).toBe(false);
   await edit.locator("summary").first().click();
-  expect(await edit.locator("table.diff").isVisible()).toBe(true);
+  await edit.locator("table.diff").waitFor();
 
   // The full output: folded, then shown with a click.
   const output = edit.locator(".result pre");
@@ -269,14 +276,24 @@ test("a shell card shows the command, its exit code and its output; read and unk
   expect(await shell.locator("summary .tool-name").textContent()).toBe("Ran");
   expect(await shell.locator("summary .subject").textContent()).toBe("Write-Output 'hello from the shell'");
   expect(await shell.locator("summary .subject").getAttribute("title")).toBe("Write-Output 'hello from the shell'; exit 3");
-  expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
-  expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
-  // A non-zero exit marks the card; like every card, it starts closed.
+  // A non-zero exit marks the card; like every card, it starts closed, with only its line in the page.
   expect(await shell.getAttribute("class")).toContain("failed");
   expect(await shell.locator("> details").getAttribute("open")).toBeNull();
+  expect(await shell.locator("pre.command").count()).toBe(0);
+  // Ctrl+O shows every card's details (milestone six), and hides them again.
+  await page.keyboard.press("Control+o");
+  expect(await shell.locator("pre.command").textContent()).toBe("Write-Output 'hello from the shell'; exit 3");
+  expect(await shell.locator("pre.output").textContent()).toBe("hello from the shell");
   expect(await shell.locator(".result pre").textContent()).toStartWith("Exit code: 3\n");
+  await page.keyboard.press("Control+o");
+  await shell.locator("pre.command").waitFor({ state: "detached" });
 
   await live.getByText("Ran it.").waitFor();
+  // The read and the search after it fold into one Explored row (milestone six), opened to see each call.
+  const explored = live.locator(".card.explored");
+  expect(await explored.locator(".subject").textContent()).toBe("notes.txt, /sec.nd/ in *.txt");
+  await openTurns(page);
+  await explored.locator("summary").first().click();
   const read = live.locator(".card[data-tool='read']");
   expect(await read.locator(".tool-name").textContent()).toBe("Read");
   expect(await read.locator(".subject").textContent()).toBe("notes.txt");
@@ -288,11 +305,13 @@ test("a shell card shows the command, its exit code and its output; read and unk
   expect(await grep.locator(".tool-name").textContent()).toBe("Searched");
   expect(await grep.locator(".subject").textContent()).toBe("/sec.nd/ in *.txt");
   expect(await grep.getAttribute("class")).not.toContain("failed");
+  await grep.locator("summary").click();
   expect(await grep.locator(".result pre").textContent()).toContain("second");
   // Read-only calls are decided without asking (ticket 04); the log shows no line for that.
   expect(await live.textContent()).not.toContain("by read_only");
   // A tool Quartermaster does not know: its arguments as formatted JSON.
   const unknown = live.locator(".card[data-tool='frobnicate']");
+  await unknown.locator("summary").click();
   expect(JSON.parse((await unknown.locator("pre.arguments").textContent())!)).toEqual({ level: 3, targets: ["a", "b"] });
   expect(await unknown.locator("pre.arguments").textContent()).toContain('\n  "level": 3');
 }, 60_000);
@@ -309,7 +328,7 @@ test("a continued session's exchange marks the break where it was continued", as
   // The session's end and the marker sit between turns; each turn's items sit in its section (ADR-0017).
   const items = await page.locator("#exchange > .item, #exchange > .turn .item").allTextContents();
   const at = items.indexOf("continued");
-  expect(items[at - 1]).toContain("session ended");
+  expect(items[at - 1]).toBe("Session ended by user");
   expect(items.slice(at).join("\n")).toContain("After the break.");
   expect(items.slice(0, at).join("\n")).not.toContain("After the break.");
 }, 30_000);
@@ -317,6 +336,8 @@ test("a continued session's exchange marks the break where it was continued", as
 test("a permission prompt shows a write's and an edit's diff, still shown when the session is opened again", async () => {
   writeFileSync(join(box.work, "notes.txt"), "alpha\nbeta\ngamma\n");
   fake.script(
+    // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } },
     { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "notes.txt", content: "alpha\nBETA\ngamma\n" } } },
     { chunks: [], toolUse: { id: "toolu_e1", name: "edit", input: { path: "notes.txt", oldText: "gamma\n", newText: "delta\n" } } },
     { chunks: ["Both done."] },
@@ -333,7 +354,7 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
 
   // Opened again while it waits: the prompt comes back from the stream's opening, diff and all.
   await page.locator("#home").click();
-  await page.locator("#sessions tbody tr", { hasText: "running" }).getByRole("link").first().click();
+  await page.locator("#sessions tbody tr", { hasText: "waiting for permission" }).getByRole("link").first().click();
   const again = page.locator("#live .prompt[data-tool='write']");
   await again.locator("tr.add td.code", { hasText: "BETA" }).waitFor();
   await page.getByRole("button", { name: "Allow", exact: true }).click();
@@ -351,6 +372,76 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
   await openTurns(page);
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   expect(await page.locator("#live .prompt table.diff").count()).toBe(2);
+}, 60_000);
+
+test("holding Enter to focus a permission prompt cannot approve a write", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_hold", name: "write", input: { path: "review.txt", content: "unreviewed" } } },
+    { chunks: ["Finished."] },
+  );
+  await liveSession("propose a write", "ask");
+  const allow = page.getByRole("button", { name: "Allow", exact: true });
+  await allow.waitFor();
+  const message = page.getByLabel("Message");
+  await message.fill("unsent draft");
+  await page.keyboard.down("Enter");
+  try {
+    expect(await allow.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+    await page.keyboard.down("Enter"); // key repeat while Allow has focus
+  } finally {
+    await page.keyboard.up("Enter");
+  }
+  await page.keyboard.press("Escape");
+  await page.getByText("Finished.", { exact: true }).waitFor();
+  expect(await Bun.file(join(box.work, "review.txt")).exists()).toBe(false);
+  expect(await message.inputValue()).toBe("unsent draft");
+});
+
+test("a prompt takes the focus on Allow; Enter in the composer goes to it, not a steer; Escape denies; a write that changes nothing says so", async () => {
+  writeFileSync(join(box.work, "same.txt"), "a\nb\n");
+  fake.script(
+    // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "same.txt" } } },
+    { chunks: [], toolUse: { id: "toolu_same", name: "write", input: { path: "same.txt", content: "a\nb\n" } } },
+    { chunks: [], toolUse: { id: "toolu_sh", name: "shell", input: { command: "Write-Output 'no'" } } },
+    { chunks: ["Done."] },
+  );
+  await liveSession("write it again", "ask");
+  const live = page.locator("#live");
+  const focused = () => page.evaluate(`document.activeElement?.textContent ?? ""`);
+
+  // A write of what the file holds: said in words, no diff of unchanged lines; Allow has the focus.
+  const write = live.locator(".prompt[data-tool='write']");
+  await write.getByText("No change: the file already has this content.").waitFor();
+  expect(await write.locator("table.diff").count()).toBe(0);
+  expect(await focused()).toBe("Allow");
+  expect(await write.getByRole("button", { name: "Always allow write in this project" }).count()).toBe(1);
+
+  // Enter in the composer goes to the prompt: nothing is queued, the draft stays.
+  const message = page.getByLabel("Message");
+  await message.fill("steer me");
+  await message.press("Enter");
+  expect(await focused()).toBe("Allow");
+  expect(await page.locator("#queue .chip").count()).toBe(0);
+  expect(await message.inputValue()).toBe("steer me");
+  // Enter on Allow answers it.
+  await page.keyboard.press("Enter");
+  const shell = live.locator(".prompt[data-tool='shell']");
+  await shell.locator(".answer").waitFor();
+  // From the composer, Enter brings the focus to the next prompt too; Escape denies.
+  await message.focus();
+  await message.press("Enter");
+  expect(await focused()).toBe("Allow");
+  await page.keyboard.press("Escape");
+
+  await live.getByText("Done.").waitFor();
+  await openTurns(page);
+  const text = (await live.textContent())!;
+  expect(text).toContain("write: allowed (by user)");
+  expect(text).toContain("shell: denied");
+  // The card says no change, not "+0 -0".
+  expect(await live.locator(".card[data-tool='write'] .status").textContent()).toBe("no change");
+  expect(await page.locator("#queue .chip").count()).toBe(0);
 }, 60_000);
 
 test("'always allow' on a prompt saves a rule, shown after it, and the next such call is not asked about", async () => {
@@ -394,5 +485,6 @@ test("'always allow' on a prompt saves a rule, shown after it, and the next such
   expect(text).toContain("shell: allowed (by rule)");
   expect(JSON.parse(readFileSync(rulesFile, "utf8")).rules).toEqual([{ tool: "write" }, { tool: "shell", prefix: "Write-Output" }]);
   expect(readFileSync(join(box.work, "b.txt"), "utf8")).toBe("b\n");
+  await page.keyboard.press("Control+o");
   expect(await live.locator(".card[data-tool='shell'] pre.output").allTextContents()).toEqual(["one", "two"]);
 }, 60_000);

@@ -1,3 +1,5 @@
+import { revealLength } from "./streaming-markdown.ts";
+import { endStatus } from "./session-words.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 /**
  * The open sessions and their event streams: the page's one place for a
@@ -15,29 +17,52 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
-import { messageOf, shownCall } from "../format.ts";
+import { messageOf, shownCall, type Money } from "../format.ts";
+import { asOp } from "../../src/tools/file-op.ts";
+import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
 import type { Prompt } from "../components/permission-prompt.tsx";
+import type { BudgetQuestion } from "../components/budget-prompt.tsx";
 import type { AskedDialog, DialogAnswer, Toast } from "../components/dialog.tsx";
 import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
+import type { TurnProgress, TurnTokens } from "./working-line.ts";
+import type { VerdictView } from "./verification.ts";
+import type { GateView } from "../components/workflow-gate.tsx";
+
+/**
+ * A worker a `delegate` call started (milestone ten, tickets 03 and 05), as its card lists it: running, cancelling,
+ * or how it ended. Cancel is offered while it runs.
+ */
+export type WorkerView = {
+  workerId: string;
+  toolCallId: string;
+  job: number;
+  provider: string;
+  model: string;
+  access: "read" | "write";
+  worktree?: { path: string; branch: string; startHead: string };
+  state: "running" | "cancelling" | "reported" | "stopped" | "cancelled" | "failed";
+};
 
 /** One line of a live session's log. */
 export type LiveEntry =
   /** An item as the record holds it, shown as the past-session view shows it. */
   | { kind: "exchange"; item: any }
-  /** A reply streaming: its text grows as pieces arrive. */
-  | { kind: "reply"; text: Signal<string> }
+  /** A reply: its text grows as pieces arrive, while `streaming`; its unfinished last block is held back till then. */
+  | { kind: "reply"; text: Signal<string>; streaming: Signal<boolean>; goalReview?: boolean }
   /** The model thinking (ADR-0017): its summary grows as pieces arrive; `ms` once it has ended. `since`: when it began. */
   | { kind: "thinking"; text: Signal<string>; ms: Signal<number | undefined>; since: number }
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
   | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
-  | { kind: "line"; cls: string; text: string }
+  | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money | "unknown" } }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
   | { kind: "prompt"; prompt: Prompt; waiting: Signal<boolean> }
+  /** A reached budget's question (milestone twelve, ticket 03); `waiting` until it is answered, when its buttons go. */
+  | { kind: "budget"; question: BudgetQuestion; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
 
@@ -46,6 +71,9 @@ export const addedAt = new WeakMap<LiveEntry, number>();
 
 /** A message queued for the running turn (`QueuedMessage` in src/queue.ts; milestone five, ticket 05). */
 export type QueuedMessage = { id: string; text: string; kind: "steer" | "followUp" };
+/** The key a budget's question waits under, beside the permission prompts' tool call ids. */
+const BUDGET_KEY = "budget:";
+
 /** How long a notification shows. */
 const TOAST_MS = 6_000;
 let nextToast = 1;
@@ -71,10 +99,19 @@ export type ModelChoice = {
   contextLimit: ContextWindow | null;
   thinkingLevels: string[];
   contextWindows: ContextWindow[];
+  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
+  role?: string;
+  /** Every role the session's settings map, through the pin when there is one (absent from an older core). */
+  roles?: { role: string; provider: string; model: string }[];
+  pin?: string | null;
+  auto?: "economy" | "balanced" | "quality" | null;
 };
 
-/** A model switch as the app asks for it (`POST /api/sessions/:id/model`). */
-export type ModelSwitch = { provider: string; model: string; thinking?: string; contextWindow?: number };
+/** A model switch as the app asks for it (`POST /api/sessions/:id/model`): a model, or a role (milestone twelve). */
+export type ModelSwitch =
+  | { auto: NonNullable<ModelChoice["auto"]> }
+  | { provider: string; model: string; role?: undefined; thinking?: string; contextWindow?: number }
+  | { role: string; provider?: undefined; model?: undefined; thinking?: string; contextWindow?: number };
 
 function decodeLiveEvent(value: unknown): LiveWireEvent {
   if (!value || typeof value !== "object" || !("type" in value) || typeof value.type !== "string") {
@@ -86,6 +123,25 @@ function decodeLiveEvent(value: unknown): LiveWireEvent {
     !("busy" in value.session) || typeof value.session.busy !== "boolean"
   )) throw new Error("the core sent an invalid session snapshot");
   return value as LiveWireEvent;
+}
+
+/**
+ * The detail fetch and the opening stream snapshot usually contain the same
+ * recorded exchange. Reuse its identical prefix so the view keeps the keys
+ * of already mounted turns. A changed, removed or live-only row ends reuse.
+ * Both sources are decoded JSON, never component or provider objects.
+ */
+function reconcileExchange(previous: LiveEntry[], items: readonly unknown[]): LiveEntry[] {
+  let common = 0;
+  while (common < previous.length && common < items.length) {
+    const entry = previous[common]!;
+    if (entry.kind !== "exchange" || JSON.stringify(entry.item) !== JSON.stringify(items[common])) break;
+    common++;
+  }
+  if (common === items.length && common === previous.length) return previous;
+  const entries = previous.slice(0, common);
+  for (let i = common; i < items.length; i++) entries.push({ kind: "exchange", item: items[i] });
+  return entries;
 }
 
 export class LiveSession {
@@ -101,16 +157,21 @@ export class LiveSession {
   readonly entries: Signal<LiveEntry[]>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
+  /** Wait for the opening snapshot before fetching reports that depend on it. */
+  readonly awaitingSnapshot = signal(false);
   /** What each tool call still running has printed lately, by call id; gone once its result is in. */
   readonly outputs = signal<ReadonlyMap<string, string>>(new Map());
   /** Why the session ended, once it has (while open or before). */
   readonly ended = signal<string | undefined>(undefined);
   /** The Handoff, once drafted: its panel stays after the session ends. */
   readonly handoff = signal<ReadyHandoff | undefined>(undefined);
-  /** The session auto-continue started from this one's Handoff, to follow. */
-  readonly continuedIn = signal<string | undefined>(undefined);
+  /** The session started from this Handoff. A manual start can change the project and provider. */
+  readonly continuedIn = signal<{ id: string; auto: boolean } | undefined>(undefined);
+  readonly run = signal<import("../../src/studio.ts").Progress | undefined>();
   /** The message being written. */
   readonly draft = signal("");
+  readonly draftImage = signal<ChatImage>();
+  readonly readingImage = signal(false);
   /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
   readonly history: Signal<string[]>;
   /** Which of `history` the composer shows while ↑ walks back through it; undefined when not walking. */
@@ -120,16 +181,46 @@ export class LiveSession {
   private commandsLoad: Promise<void> | undefined;
   /** Messages queued for the running turn, shown as chips above the composer until the loop takes them (ticket 05). */
   readonly queue = signal<QueuedMessage[]>([]);
+  /** The workers its `delegate` calls started while this page watched, or were running as it opened, by worker id (milestone ten). */
+  readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
+  /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
+  readonly asking = signal(false);
+  readonly budgetWaiting = signal(false);
+  /** A workflow gate waiting for the developer's approval (milestone thirteen, ticket 04): shown above the composer until answered. */
+  readonly gate = signal<GateView | undefined>(undefined);
   /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
   readonly dialogs = signal<AskedDialog[]>([]);
   /** The extensions' notifications shown now, as toasts. */
   readonly toasts = signal<Toast[]>([]);
   /** The last problem to tell (a failed request, a lost stream), if any. */
   readonly problem = signal<string | undefined>(undefined);
+  /**
+   * Counts the messages this page put in the Exchange as a new turn (Send, a skill, a
+   * follow-up delivered): each moves the view once, so the message sits at the top (milestone six).
+   */
+  readonly sent = signal(0);
+  /**
+   * The running turn's usage for the Working Line (milestone six): the core's figures after each
+   * response, plus what has streamed since, counted locally. Kept after the turn, for its "Last turn" line.
+   */
+  readonly progress = signal<TurnProgress | undefined>(undefined);
+  /**
+   * The verdict (milestone nine, ticket 05), for the footer's Verification line, the Checks tab and the
+   * "Not verified" mark: loaded as the session opens, and again after checks, a tool's result and a turn.
+   */
+  readonly verdict = signal<VerdictView | undefined>(undefined);
+  private verdictTimer: ReturnType<typeof setTimeout> | undefined;
+  private verdictAsked = 0;
+  /** When the running turn started (this page saw it), and how long the last one took. */
+  turnStartedAt: number | undefined;
+  readonly lastTurnMs = signal<number | undefined>(undefined);
+  /** Where the Exchange was scrolled when its tab was last shown; undefined until it has been shown. */
+  scrollTop: number | undefined;
 
   private readonly stop = new AbortController();
   /** The reply being streamed, if any. */
   private reply: Signal<string> | undefined;
+  private replyStreaming: Signal<boolean> | undefined;
   /** The thinking streaming now, until its end. */
   private thinking: Extract<LiveEntry, { kind: "thinking" }> | undefined;
   /** The prompts still waiting, by tool call id. */
@@ -169,11 +260,38 @@ export class LiveSession {
 
   /** Follow the session's events until closed. */
   follow(): void {
-    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).catch((error) => this.say(error));
+    this.awaitingSnapshot.value = true;
+    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).then(() => {
+      if (this.awaitingSnapshot.peek()) throw new Error("The session stream closed before its first update.");
+    }).catch((error) => {
+      if (this.stop.signal.aborted) return;
+      if (this.awaitingSnapshot.peek()) {
+        this.awaitingSnapshot.value = false;
+        this.loadVerdict(0);
+      }
+      this.say(error);
+    });
   }
 
   close(): void {
     this.stop.abort();
+    clearTimeout(this.verdictTimer);
+  }
+
+  /** Load the verdict again, soon: several events close together load it once. */
+  loadVerdict(delayMs = 150): void {
+    clearTimeout(this.verdictTimer);
+    this.verdictTimer = setTimeout(() => {
+      const mine = ++this.verdictAsked;
+      api<VerdictView>(`${this.base}/verdict`, { signal: this.stop.signal }).then(
+        // The same verdict again is left as it is: the Exchange and the footer are not redrawn for it.
+        (view) => {
+          if (mine === this.verdictAsked && JSON.stringify(view) !== JSON.stringify(this.verdict.peek())) this.verdict.value = view;
+        },
+        // The line is quiet: a verdict that cannot be loaded leaves the last one shown.
+        () => {},
+      );
+    }, delayMs);
   }
 
   private say(error: unknown): void {
@@ -193,19 +311,66 @@ export class LiveSession {
     this.add({ kind: "line", cls, text });
   }
 
+  private pendingReply = "";
+  private replyFrame?: number;
+
+  private drawReply = (): void => {
+    this.replyFrame = undefined;
+    if (!this.reply || !this.pendingReply) return;
+    if (!this.smooth()) return this.flushReply();
+    const n = revealLength(this.pendingReply);
+    this.reply.value += this.pendingReply.slice(0, n);
+    this.pendingReply = this.pendingReply.slice(n);
+    if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
+  };
+
+  private smooth(): boolean {
+    return typeof document !== "undefined" && document.documentElement.hasAttribute("data-smooth")
+      && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  private flushReply(): void {
+    if (this.replyFrame !== undefined) cancelAnimationFrame(this.replyFrame);
+    this.replyFrame = undefined;
+    if (this.reply && this.pendingReply) this.reply.value += this.pendingReply;
+    this.pendingReply = "";
+  }
+
   private streamReply(text: string): void {
     this.reply = signal(text);
-    this.add({ kind: "reply", text: this.reply });
+    this.replyStreaming = signal(true);
+    this.add({ kind: "reply", text: this.reply, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
+  }
+
+  /** The reply streaming now, if any, has ended: it is drawn whole. */
+  private endReply(): void {
+    this.flushReply();
+    if (this.replyStreaming) this.replyStreaming.value = false;
+    this.reply = undefined;
+    this.replyStreaming = undefined;
   }
 
   private ask(prompt: Prompt): void {
     if (this.waiting.has(prompt.toolCallId)) return;
     const waiting = signal(true);
     this.waiting.set(prompt.toolCallId, waiting);
-    const { toolCallId, name, description, arguments: args, previous, proposal } = prompt;
+    this.asking.value = true;
+    const { toolCallId, name, description, arguments: args, previous, proposal, worker } = prompt;
     // A `use_tool` call is asked about as the tool it calls (ticket 02): its arguments are already that tool's.
-    const asked = prompt.inner ?? name;
-    this.add({ kind: "prompt", prompt: { toolCallId, name: asked, description, arguments: args, previous, proposal }, waiting });
+    // A `file` call (milestone 7B) as the tool its op names, so a write or an edit shows its diff.
+    const asked = asOp(prompt.inner ?? name, args);
+    // A worker's prompt (milestone ten, ticket 03) keeps its label.
+    this.add({ kind: "prompt", prompt: { toolCallId, name: asked.name, description, arguments: asked.args, previous, proposal, ...(worker ? { worker } : {}) }, waiting });
+  }
+
+  /** A reached budget's question (milestone twelve, ticket 03): one waits at a time, held with the prompts for Enter. */
+  private askBudget(question: BudgetQuestion): void {
+    if (this.waiting.has(BUDGET_KEY)) return;
+    const waiting = signal(true);
+    this.waiting.set(BUDGET_KEY, waiting);
+    this.budgetWaiting.value = true;
+    this.asking.value = true;
+    this.add({ kind: "budget", question, waiting });
   }
 
   private offerChoices(failure: { reason: string; error?: string }): void {
@@ -218,37 +383,74 @@ export class LiveSession {
     batch(() => this.applyNow(event));
   }
 
+  /** Characters streamed for the response arriving now: the Working Line counts them until the core's figures come. */
+  private streamed(characters: number): void {
+    const progress = this.progress.value;
+    if (progress && this.busy.value) this.progress.value = { ...progress, streamed: progress.streamed + characters };
+  }
+
   private applyNow(event: LiveWireEvent): void {
-    if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.reply = undefined;
+    if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.endReply();
+    if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
+    if (event.type === "tool_call") this.streamed(JSON.stringify(event.arguments ?? {}).length);
     if (event.type === "permission_decided") {
       const waiting = this.waiting.get(event.toolCallId);
       if (waiting) waiting.value = false;
       this.waiting.delete(event.toolCallId);
+      this.asking.value = this.waiting.size > 0;
     }
     switch (event.type) {
+      case "desktop_progress":
+        this.run.value = event.progress;
+        this.busy.value = event.progress.status === "running";
+        break;
       case "stream_opened":
+        this.run.value = event.session.desktopRun;
+        this.awaitingSnapshot.value = false;
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
-        this.entries.value = event.exchange.map((item): LiveEntry => ({ kind: "exchange", item }));
+        this.asking.value = false;
+        this.budgetWaiting.value = false;
+        const items = event.exchange;
+        const held = event.session.budget?.session === this.id
+          ? items.findLastIndex(item => item.kind === "warning" && item.warning === "budget_reached") : -1;
+        this.entries.value = reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) this.ask(event.session.permission);
+        // So is a budget's question (milestone twelve, ticket 03).
+        if (event.session.budget) this.askBudget(event.session.budget);
         // A drafting failure still waiting for the developer's choice.
         if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
+        // A workflow gate pending as the page opened (milestone thirteen), a Handoff's carried one included.
+        this.gate.value = event.session.gate;
         // Dialogs asked before this page opened still wait for their answers.
         this.dialogs.value = event.session.dialogs ?? [];
         this.busy.value = event.session.busy;
         this.queue.value = event.session.queue ?? [];
         if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
+        // Workers running as the page opened (milestone ten), each still cancellable.
+        for (const worker of event.session.workers ?? []) this.setWorker({ ...worker, state: worker.cancelling ? "cancelling" : "running" });
+        this.loadVerdict(0);
         return;
       case "model_changed": {
         // ADR-0018: the header, the tab and the menu follow; the exchange says so, as the record does.
         const { provider, model, wire, thinking, thinkingLevels, contextWindows } = event;
         const contextLimit = event.contextLimit ?? null;
         this.facts.value = { ...this.facts.value, provider, model };
-        this.modelChoice.value = { provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows };
-        return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit } });
+        // The roles and pin are the session's settings, fixed at its start: kept. The role follows the reason.
+        const kept = this.modelChoice.value;
+        const reason = event.reason as { kind?: string; role?: string; objective?: ModelChoice["auto"] } | undefined;
+        const role = reason?.kind === "role" || reason?.kind === "fallback" ? reason.role : undefined;
+        this.modelChoice.value = {
+          provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows,
+          ...(role !== undefined ? { role } : {}),
+          ...(kept?.roles ? { roles: kept.roles } : {}),
+          ...(kept?.auto !== undefined ? { auto: reason?.kind === "auto" ? reason.objective ?? null : null } : {}),
+          ...(kept?.pin !== undefined ? { pin: kept.pin } : {}),
+        };
+        return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit, ...(event.reason ? { reason: event.reason } : {}) } });
       }
       case "thinking_start":
         this.thinking = { kind: "thinking", text: signal(""), ms: signal(undefined), since: Date.now() };
@@ -261,8 +463,15 @@ export class LiveSession {
         this.thinking = undefined;
         return;
       case "text_delta":
-        if (!this.reply) this.streamReply("");
-        this.reply!.value += event.text;
+        if (!this.reply) {
+          const n = this.smooth() ? revealLength(event.text) : event.text.length;
+          this.streamReply(event.text.slice(0, n));
+          this.pendingReply = event.text.slice(n);
+          if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
+        } else {
+          this.pendingReply += event.text;
+          this.replyFrame ??= requestAnimationFrame(this.drawReply);
+        }
         return;
       case "tool_call": {
         // A `use_tool` call's card shows the tool it calls (ticket 02).
@@ -271,10 +480,37 @@ export class LiveSession {
       }
       case "permission_asked":
         return this.ask(event);
+      // Milestone twelve, ticket 03: a budget reached, its question, the answer, and a turn stopped by it.
+      case "budget_asked":
+        return this.askBudget(event);
+      case "budget_decided": {
+        const waiting = this.waiting.get(BUDGET_KEY);
+        if (waiting) waiting.value = false;
+        this.waiting.delete(BUDGET_KEY);
+        this.budgetWaiting.value = false;
+        this.asking.value = this.waiting.size > 0;
+        return this.line("meta budget", cliLine(event));
+      }
+      case "budget_reached":
+        if (event.session === this.id && !event.blocked && !this.facts.peek().brief) return;
+        return this.line("meta budget", cliLine(event));
+      case "budget_stopped":
+        return this.line("meta budget", cliLine(event));
+      case "worker_started": {
+        const { toolCallId, job, workerId, provider, model, access, worktree } = event;
+        return this.setWorker({ toolCallId, job, workerId, provider, model, access, ...(worktree ? { worktree } : {}), state: "running" });
+      }
+      case "worker_ended": {
+        const known = this.workers.value.get(event.workerId);
+        if (known) this.setWorker({ ...known, state: event.outcome });
+        return;
+      }
       case "tool_output":
         this.outputs.value = new Map(this.outputs.value).set(event.toolCallId, event.text);
         return;
       case "tool_result":
+        // A write, an edit or a command may have changed files: a result checked before is stale now.
+        this.loadVerdict();
         if (this.outputs.value.has(event.toolCallId)) {
           const left = new Map(this.outputs.value);
           left.delete(event.toolCallId);
@@ -282,14 +518,19 @@ export class LiveSession {
         }
         return this.add({ kind: "exchange", item: { ...event, kind: "tool_result", ...(event.inner ? { name: event.inner } : {}) } });
       case "permission_decided":
-        // A read-only tool's decision (ticket 04) says nothing the card does not.
-        if (event.how === "read_only") return;
+        // A read-only tool's decision (ticket 04) says nothing the card does not; yolo's, nothing the head does not (live#10).
+        if (event.how === "read_only" || event.how === "yolo") return;
         // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.how === "yolo" ? "yolo" : event.by})`);
+        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.by})`);
       case "retry":
         return this.line("meta", cliLine(event));
+      case "usage_progress":
+        this.progress.value = { turn: event.turn, context: event.context, streamed: 0 };
+        return;
       case "turn_usage":
-        return this.line("meta usage", cliLine(event));
+        // The turn's own account wins over what was counted as it ran.
+        this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
+        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : event.usage.requests > 0 ? { cost: "unknown" as const } : {}) } });
       case "warning":
         return this.line("warning", cliLine(event));
       case "interrupted":
@@ -300,6 +541,8 @@ export class LiveSession {
         this.queue.value = event.items;
         return;
       case "message_delivered":
+        // The developer's follow-up starts a turn of its own and moves the view to it, as Send does; a steer joins the running turn.
+        if (!event.by && event.delivery !== "steer") this.sent.value++;
         // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
         return this.add({
           kind: "exchange",
@@ -310,12 +553,21 @@ export class LiveSession {
         return this.line("meta", cliLine(event));
       case "failure":
         return this.line("failure", cliLine(event));
+      case "head_moved":
+        // Ticket 04: told at the turn's start, as the record's quiet line.
+        return this.add({ kind: "exchange", item: { kind: "head_moved", text: event.text, from: event.from, to: event.to, commits: event.commits } });
       case "turn_started":
         // A turn started from another page, the command line or an extension is shown as running here too.
         this.busy.value = true;
+        this.turnStartedAt = Date.now();
+        this.progress.value = { turn: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: this.progress.value?.context, streamed: 0 };
         return;
       case "turn_ended":
-        this.busy.value = false;
+        this.stopping.value = false;
+        this.busy.value = this.run.value?.status === "running";
+        this.loadVerdict();
+        if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
+        this.turnStartedAt = undefined;
         // Messages a failed turn never took come back too.
         if (event.returned) this.giveBack(event.returned);
         return;
@@ -341,10 +593,15 @@ export class LiveSession {
           (error) => this.say(error),
         );
         return;
-      case "handoff_started":
-        // Auto-continue started the next session: follow it.
-        this.continuedIn.value = event.startedSessionId;
+      case "handoff_started": {
+        // Follow the event once. Revisiting this tab should show the original exchange.
+        this.continuedIn.value = { id: event.startedSessionId, auto: true };
+        const current = route.peek().route;
+        if (current.view === "live" && current.id === this.id) {
+          go({ view: "live", id: event.startedSessionId });
+        }
         return;
+      }
       case "auto_continue_stopped":
         // Beside the Handoff's panel, which waits for the developer.
         return this.line("warning", event.text);
@@ -361,10 +618,54 @@ export class LiveSession {
       case "notified":
         this.toast(event);
         return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
+      case "checks_started":
+        // Milestone nine: the checks run between turns; the session is busy meanwhile, as in a turn.
+        this.busy.value = true;
+        return this.line("meta checks", cliLine(event));
+      case "browser_action":
+        this.loadVerdict();
+        if (event.screenshot || event.console || event.refused) return this.add({kind:"exchange", item:{...event,kind:"browser_action",sessionId:this.id}});
+        return;
+      case "check_run": {
+        this.loadVerdict();
+        const { type: _type, cli: _cli, ...run } = event;
+        return this.add({
+          kind: "exchange",
+          item: {
+            kind: "check_run",
+            text: cliLine(event).replace(/^qm: /, ""),
+            name: run.name,
+            command: run.command,
+            passed: run.exitCode === 0 && !run.timedOut && !run.missing && run.skipped === undefined,
+            ...(run.baseline ? { baseline: true } : {}),
+            ...(run.tail ? { tail: run.tail } : {}),
+            ...(run.outputRef ? { outputRef: run.outputRef } : {}),
+          },
+        });
+      }
+      case "verdict_changed":
+        this.loadVerdict(0);
+        return;
+      case "checks_ended":
+        this.stopping.value = false;
+        this.busy.value = this.run.value?.status === "running";
+        this.loadVerdict(0);
+        return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
+      case "workflow_stage": {
+        // Milestone thirteen: a stage waiting at its gate asks the developer; any other move answers or passes it.
+        const { name, stage, index, status, checks, approval } = event;
+        if (approval === "pending") this.gate.value = { name, stage, index, ...(event.revision ? { revision: event.revision } : {}), ...(checks ? { checks } : {}) };
+        else if (status !== "claimed" && this.gate.peek()?.name === name) this.gate.value = undefined;
+        return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name, stage, status, ...(approval === "pending" ? { gate: "pending" } : {}) } });
+      }
+      case "workflow_gate":
+        this.gate.value = undefined;
+        return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name: event.name, stage: event.stage, decision: event.decision } });
       case "session_ended":
         this.dialogs.value = [];
+        this.gate.value = undefined;
         this.ended.value = event.reason;
-        return this.line("meta ended", `session ended (${event.reason})`);
+        return this.line("meta ended", `Session ${endStatus(event.reason)}`);
     }
   }
 
@@ -406,12 +707,61 @@ export class LiveSession {
    * command waits unless it may run meanwhile (`/end`). With no turn running,
    * `followUp` changes nothing: the message is sent.
    */
+  readonly submitting = signal(false);
+
+  async attachImage(files: FileList): Promise<void> {
+    if (this.readingImage.peek() || this.submitting.peek()) return;
+    const file = files[0];
+    if (!file) return;
+    if (files.length !== 1 || !CHAT_IMAGE_TYPES.some(type => type === file.type) || file.size > MAX_CHAT_IMAGE_BYTES) {
+      this.problem.value = "Attach one PNG or JPEG screenshot up to 5 MiB.";
+      return;
+    }
+    this.readingImage.value = true;
+    try {
+      const encoded = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const image = { type: "image", mimeType: file.type, data: encoded.slice(encoded.indexOf(",") + 1) };
+      if (!isChatImage(image)) throw new Error("This file is not a PNG or JPEG screenshot.");
+      this.draftImage.value = image;
+      this.problem.value = undefined;
+    } catch (error) {
+      this.say(error);
+    } finally {
+      this.readingImage.value = false;
+    }
+  }
+
   async submit(followUp = false): Promise<void> {
+    if (this.switching.peek()) { this.problem.value = "Message not sent. Send your draft after the model change finishes."; return; }
+    if (this.submitting.peek() || this.stopping.peek() || this.readingImage.peek()) return;
+    this.submitting.value = true;
+    try {
+      await this.submitOnce(followUp);
+    } finally {
+      this.submitting.value = false;
+    }
+  }
+
+  private async submitOnce(followUp: boolean): Promise<void> {
     const text = this.draft.value.trim();
+    if (this.draftImage.peek()) {
+      if (this.busy.peek()) {
+        this.problem.value = "Screenshots can't be queued. Send your draft when the current turn ends.";
+        return;
+      }
+      // With an attachment, the text is a caption, not a slash command.
+      return this.send();
+    }
     if (!text) return;
     const typed = commandIn(text);
     if (typed) {
       await this.loadCommands();
+      if (this.draft.peek().trim() !== text) return;
       const command = this.commands.value.find((c) => c.name === typed.name);
       if (!command) {
         const offered = this.commands.value.map((c) => `/${c.name}`).join(", ");
@@ -425,6 +775,19 @@ export class LiveSession {
     return this.send();
   }
 
+  // Detach a submitted draft before the first network wait. The next
+  // keystroke belongs to a new draft, even when its text happens to match.
+  private takeDraft(): string {
+    const original = this.draft.peek();
+    this.draft.value = "";
+    return original;
+  }
+
+  private returnDraft(original: string): void {
+    const next = this.draft.peek();
+    this.draft.value = next ? original + "\n\n" + next : original;
+  }
+
   /**
    * Queue the draft for the running turn (`POST /api/sessions/:id/queue`); its
    * chip comes with the stream's `queue_changed`. Refused because the turn
@@ -434,16 +797,17 @@ export class LiveSession {
     const text = this.draft.value.trim();
     if (!text) return;
     this.problem.value = undefined;
+    const original = this.takeDraft();
     try {
       await post(`${this.base}/queue`, { text, kind });
-      batch(() => {
-        this.remember(text);
-        this.draft.value = "";
-      });
+      this.remember(text);
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.
-      if (this.busy.value && messageOf(error).startsWith("no turn is running")) await this.turnOver();
-      if (!this.busy.value) return this.send();
+      if (messageOf(error).startsWith("no turn is running")) {
+        if (this.busy.value) await this.turnOver();
+        return this.send(original);
+      }
+      this.returnDraft(original);
       this.say(error);
     }
   }
@@ -483,25 +847,25 @@ export class LiveSession {
    * showing it if the core refuses.
    */
   async runCommand(command: SlashCommand, argument?: string): Promise<void> {
-    const text = this.draft.value.trim();
+    const original = this.takeDraft();
+    const text = original.trim();
     // A skill (ticket 06) is the developer's message: shown as typed before it goes, as Send shows one.
     const mine: LiveEntry | undefined = command.sendsMessage ? { kind: "exchange", item: { kind: "user", text } } : undefined;
     batch(() => {
       this.problem.value = undefined;
       if (command.startsTurn) this.busy.value = true;
       if (mine) {
-        this.reply = undefined;
+        this.endReply();
         this.add(mine);
+        this.sent.value++;
       }
     });
     try {
       await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
-      batch(() => {
-        this.remember(text);
-        this.draft.value = "";
-      });
+      this.remember(text);
     } catch (error) {
       batch(() => {
+        this.returnDraft(original);
         if (mine) this.remove((entry) => entry === mine);
         if (command.startsTurn) this.busy.value = false;
         this.say(error);
@@ -510,24 +874,26 @@ export class LiveSession {
   }
 
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
-  async send(): Promise<void> {
-    const text = this.draft.value.trim();
-    if (!text) return;
-    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text } };
+  private async send(original = this.takeDraft()): Promise<void> {
+    const text = original.trim();
+    const image = this.draftImage.peek();
+    if (!text && !image) return;
+    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text, image } };
     batch(() => {
+      this.draftImage.value = undefined;
       this.problem.value = undefined;
       this.busy.value = true;
-      this.reply = undefined;
+      this.endReply();
       this.add(mine);
+      this.sent.value++;
     });
     try {
-      await post(`${this.base}/messages`, { text });
-      batch(() => {
-        this.remember(text);
-        this.draft.value = "";
-      });
+      await post(`${this.base}/messages`, { text, image });
+      if (text) this.remember(text);
     } catch (error) {
       batch(() => {
+        this.returnDraft(original);
+        this.draftImage.value = image;
         this.remove((entry) => entry === mine);
         this.busy.value = false;
         this.say(error);
@@ -551,12 +917,62 @@ export class LiveSession {
     }
   }
 
+  /** Answer the budget's question: raise it by an amount, or stop. Returns why the core refused, if it did. */
+  async answerBudget(answer: { raise: number } | "stop"): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/budget`, answer === "stop" ? { answer: "stop" } : { answer: "raise", by: answer.raise });
+      return undefined;
+    } catch (error) {
+      // Answered meanwhile, from another page: nothing is left to answer.
+      if (messageOf(error).includes("no budget question")) return undefined;
+      this.say(error);
+      return messageOf(error);
+    }
+  }
+
+  private setWorker(worker: WorkerView): void {
+    this.workers.value = new Map(this.workers.value).set(worker.workerId, worker);
+  }
+
+  /**
+   * Cancel a running worker (milestone ten, ticket 05): it stops, keeps its worktree and record, and its report
+   * says it was cancelled. Shown as cancelling until `worker_ended` comes. Returns why the core refused, if it did.
+   */
+  async cancelWorker(workerId: string): Promise<string | undefined> {
+    const known = this.workers.value.get(workerId);
+    try {
+      await post(`${this.base}/workers/${encodeURIComponent(workerId)}/cancel`, {});
+      const now = this.workers.value.get(workerId);
+      if (now?.state === "running") this.setWorker({ ...now, state: "cancelling" });
+      return undefined;
+    } catch (error) {
+      // Ended meanwhile: nothing left to cancel.
+      if (known && known.state !== "running") return undefined;
+      this.say(error);
+      return messageOf(error);
+    }
+  }
+
   /** Answer an extension's dialog; undefined answers none (Cancel). Returns why the core refused, if it did. */
   async answerDialog(dialogId: string, answer: DialogAnswer): Promise<string | undefined> {
     try {
       await post(`${this.base}/dialogs/${encodeURIComponent(dialogId)}`, answer === undefined ? {} : { answer });
       return undefined;
     } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  /**
+   * Answer the workflow gate (milestone thirteen, ticket 04), the developer's own press: `POST
+   * /api/sessions/:id/workflow/gate`. Approved, the next stage's turn starts. Returns why the core refused, if it did.
+   */
+  async answerGate(stage: string, decision: "approve" | "reject"): Promise<string | undefined> {
+    try {
+      await post(`${this.base}/workflow/gate`, { stage, decision, revision: this.gate.peek()?.revision });
+      return undefined;
+    } catch (error) {
+      this.say(error);
       return messageOf(error);
     }
   }
@@ -577,21 +993,30 @@ export class LiveSession {
    * Switch the model, thinking level or context window from the next message on (ADR-0018). The
    * change arrives on the stream as `model_changed`; returns why the core refused, if it did.
    */
+  readonly switching = signal(false);
   async switchModel(change: ModelSwitch): Promise<string | undefined> {
+    if (this.switching.peek()) return "Already choosing a model.";
+    this.switching.value = true;
     try {
-      const answer = await post(`${this.base}/model`, change);
+      const answer = await post(`${this.base}/model`, "auto" in change ? { ...change, draft: this.draft.peek() } : change);
       if (answer.session?.modelChoice) this.modelChoice.value = answer.session.modelChoice;
       return undefined;
     } catch (error) {
       this.say(error);
       return messageOf(error);
+    } finally {
+      this.switching.value = false;
     }
   }
 
+  readonly stopping = signal(false);
   async interrupt(): Promise<void> {
+    if (this.stopping.peek()) return;
+    this.stopping.value = true;
     try {
       await post(`${this.base}/interrupt`, {});
     } catch (error) {
+      this.stopping.value = false;
       this.say(error);
     }
   }
@@ -601,6 +1026,18 @@ export class LiveSession {
     this.busy.value = true;
     try {
       await post(`${this.base}/handoff`, {});
+    } catch (error) {
+      this.busy.value = false;
+      this.say(error);
+    }
+  }
+
+  /** Run the project's checks (milestone nine), as /verify does; the results arrive on the stream. */
+  async verify(): Promise<void> {
+    this.problem.value = undefined;
+    this.busy.value = true;
+    try {
+      await post(`${this.base}/verify`, {});
     } catch (error) {
       this.busy.value = false;
       this.say(error);
@@ -641,7 +1078,7 @@ export const openSessions = signal<ReadonlyMap<string, LiveSession>>(new Map());
  */
 export async function openSession(id: string): Promise<LiveSession> {
   const open = openSessions.value.get(id);
-  if (open) return open;
+  if (open) return recoverDraft(open);
   const body = await api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
   // Opened by another caller while this one fetched.
   const raced = openSessions.value.get(id);
@@ -649,6 +1086,21 @@ export async function openSession(id: string): Promise<LiveSession> {
   const session = new LiveSession(id, body);
   openSessions.value = new Map(openSessions.value).set(id, session);
   if (session.session.status === "running") session.follow();
+  else session.loadVerdict(0);
+  return recoverDraft(session);
+}
+
+/** Only an automatic Handoff carries unsent text. Never overwrite a draft in the destination. */
+function recoverDraft(session: LiveSession): LiveSession {
+  if (session.running && !session.draft.peek()) {
+    for (const source of openSessions.peek().values()) {
+      const next = source.continuedIn.peek();
+      if (!next?.auto || next.id !== session.id || !source.draft.peek()) continue;
+      session.draft.value = source.draft.peek();
+      source.draft.value = "";
+      break;
+    }
+  }
   return session;
 }
 
@@ -691,7 +1143,10 @@ export async function continueSession(id: string): Promise<void> {
   const next = new Map<string, LiveSession>();
   for (const [key, session] of openSessions.value) next.set(key, key === id ? fresh : session);
   next.set(id, fresh);
-  old?.close();
+  if (old) {
+    fresh.draft.value = old.draft.peek();
+    old.close();
+  }
   openSessions.value = next;
   if (fresh.session.status === "running") fresh.follow();
   go({ view: "live", id });

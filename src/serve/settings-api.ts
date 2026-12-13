@@ -14,6 +14,8 @@ import {
   readConfig,
   SETTING_KEYS,
   SHELLS,
+  THINKING_LEVELS,
+  TOOL_INTERFACES,
   valueAt,
   writeSetting,
   type SettingKey,
@@ -54,11 +56,22 @@ function inputOf(key: SettingKey): Input {
   switch (key) {
     case "provider":
       return { kind: "choice", choices: [null, ...PROVIDERS] };
+    case "thinking":
+      return { kind: "choice", choices: [...THINKING_LEVELS] };
+    case "tools.interface":
+      return { kind: "choice", choices: [...TOOL_INTERFACES] };
+    case "retro.auto":
+      return { kind: "choice", choices: ["end", "off"] };
+    case "desktop.graphics":
+      return { kind: "choice", choices: ["smooth", "system"] };
+    case "contextPolicy":
+      return { kind: "choice", choices: ["full", "balanced", "maximum"] };
     case "permissionLevel":
       return { kind: "choice", choices: [...PERMISSION_LEVELS] };
     case "shell":
       return { kind: "choice", choices: [...SHELLS] };
     case "model":
+    case "models.pin":
       return { kind: "text" };
   }
   return typeof defaultOf(key) === "boolean" ? { kind: "choice", choices: [true, false] } : { kind: "json" };
@@ -91,6 +104,7 @@ function configView(cwd: string | undefined) {
   const project = loaded.files.project !== undefined && loaded.projectFiles.length > 0 ? readConfig(loaded.files.project) : undefined;
   return {
     cwd: cwd ?? null,
+    windowGraphics: process.env.QM_APP_PID ? process.env.QM_WINDOW_GRAPHICS : undefined,
     files: loaded.files,
     exists: { user: existsSync(loaded.files.user), ...(loaded.files.project !== undefined ? { project: loaded.projectFiles.length > 0 } : {}) },
     settings: SETTING_KEYS.map((key) => {
@@ -162,6 +176,8 @@ export function addSettingsRoutes(router: Router): void {
     const cwd = folderOf(body.cwd);
     if (layer === "project" && cwd === undefined) throw new ApiError(400, "a project value needs cwd, the project's folder");
     const clear = body.clear === true;
+    if (!clear && layer === "project" && key === "desktop.graphics") throw new ApiError(400, "Choose graphics in your user settings.");
+    if (!clear && layer === "project" && key === "models.auto") throw new ApiError(400, "Approve Auto in your user settings.");
     if (!clear && !Object.hasOwn(body, "value")) throw new ApiError(400, 'give a "value", or "clear": true');
     const file = layer === "user" ? loadSettings().files.user : loadSettings(cwd).files.project!;
     try {
@@ -176,7 +192,7 @@ export function addSettingsRoutes(router: Router): void {
   router.get("/api/prompts/preview", async ({ url }) => {
     const cwd = folderOf(url.searchParams.get("cwd"));
     if (cwd === undefined) throw new ApiError(400, "cwd is needed: the folder a new session would start in");
-    return json(await previewPrompts(cwd));
+    return json(await previewPrompts(cwd, undefined, true));
   });
 
   router.post("/api/prompts/copy", async ({ request }) => {

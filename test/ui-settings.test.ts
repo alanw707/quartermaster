@@ -1,3 +1,4 @@
+import { expectSettingsFit } from "./settings-viewport.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -120,12 +121,14 @@ test("values, prompts and rules from the project are marked as the project's", a
   await page.locator(".settings-sections").getByRole("button", { name: "Prompts" }).click();
   const read = page.locator('.tool-preview[data-tool="read"]');
   await read.locator(".source.project").waitFor();
+  await expectSettingsFit(page);
   expect(await read.locator("code").textContent()).toBe(join(box.work, ".quartermaster", "prompts", "tools", "read.md"));
   expect(await page.locator('#prompt-files tr[data-prompt="tools/read.md"]').getAttribute("class")).toBe("from-project");
   expect(await page.locator('.tool-preview[data-tool="write"] .source').textContent()).toBe("builtin");
 
   await page.locator(".settings-sections").getByRole("button", { name: "Permissions" }).click();
   await page.locator("#permission-rules").waitFor();
+  await expectSettingsFit(page);
   expect(await page.locator('#permission-rules tr[data-tool="edit"]').getAttribute("class")).toBe("from-project");
   expect(await page.locator('#permission-rules tr[data-tool="edit"] .source').textContent()).toBe("project");
   expect(await page.locator('#permission-rules tr[data-tool="write"] .source').textContent()).toBe("user");
@@ -156,7 +159,7 @@ test("the prompt preview matches the first request of a session then started in 
 
   expect(body.system.map((block: any) => block.text).join("")).toBe(shownPrompt!);
   const tools = shownTools.map((text) => JSON.parse(text));
-  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "find", "ls", "job", "tasks"]);
+  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "find", "ls", "job", "tasks", "delegate", "stage_done"]);
   expect(body.tools.map((t: any) => t.description)).toEqual(tools.map((t) => t.description));
   const start = box.records()[0]!.find((e) => e.type === "session_start") as any;
   expect(start.systemPrompt).toBe(shownPrompt!);
@@ -189,6 +192,7 @@ test("the network log lists a login's calls, newest first", async () => {
 
   const rows = page.locator("#network-log tbody tr");
   await rows.first().waitFor();
+  await expectSettingsFit(page);
   expect(await rows.count()).toBe(logged.length);
   // Newest first: the last call logged is the first row.
   const ids = await rows.evaluateAll((trs) => trs.map((tr) => Number(tr.getAttribute("data-id"))));
@@ -200,4 +204,41 @@ test("the network log lists a login's calls, newest first", async () => {
   // No secret the fake issued is on the page.
   const text = (await page.locator("#settings-network").textContent())!;
   for (const secret of [copilot.githubToken, copilot.deviceCode, ...copilot.copilotTokens]) expect(text).not.toContain(secret);
+}, 30_000);
+
+test("General fits narrow and wide panes, keeps edits through search and shows the next graphics mode", async () => {
+  write(projectConfig(), JSON.stringify({ tools: { ls: false }, desktop: { graphics: "system" } }));
+  await openSettings("General", { QM_APP_PID: String(process.pid), QM_WINDOW_GRAPHICS: "smooth" });
+  await row("tools.ls").locator(".source.project").waitFor();
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  const paths = await page.locator(".file-path").all();
+  expect(paths.length).toBeGreaterThanOrEqual(2);
+  for (const file of paths) {
+    const path = await file.locator("code").textContent();
+    expect(await file.getByRole("button", { name: "Copy path" }).getAttribute("aria-label")).toBe(`Copy path for ${path}`);
+  }
+  const graphics = row("desktop.graphics");
+  const select = graphics.getByLabel("Value for desktop.graphics");
+  expect(await select.inputValue()).toBe('"smooth"');
+  expect(await graphics.locator(".change-layer").count()).toBe(0);
+  expect(await row("models.auto").locator(".change-layer").count()).toBe(0);
+  await expectSettingsFit(page);
+  await page.setViewportSize({ width: 360, height: 820 });
+  const model = row("model").getByLabel("Value for model");
+  await model.fill("an unsaved draft");
+  await search.fill("something-not-here");
+  await page.getByText("No matching settings.", { exact: false }).waitFor();
+  await search.fill("smooth stream");
+  expect(await page.locator("#settings-table tr[data-key]:visible").count()).toBe(1);
+  await select.selectOption({ label: "System default" });
+  await graphics.getByRole("button", { name: "Set", exact: true }).press("Enter");
+  await graphics.getByText(/Close and reopen Quartermaster/).waitFor();
+  expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ desktop: { graphics: "system" } });
+  await graphics.getByRole("button", { name: "Clear yours" }).click();
+  await graphics.locator(".source.default").waitFor();
+  expect(await select.inputValue()).toBe('"smooth"');
+  expect(await graphics.getByText(/Close and reopen Quartermaster/).count()).toBe(0);
+  await search.press("Escape");
+  await model.waitFor();
+  expect(await model.inputValue()).toBe("an unsaved draft");
 }, 30_000);

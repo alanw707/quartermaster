@@ -95,6 +95,8 @@ test("with many sessions only they scroll: the update banner, Settings and the v
   const overflow = (selector: string) => page.locator(selector).evaluate((element: any) => element.scrollHeight - element.clientHeight);
   expect(await overflow("#sidebar .sidebar-sessions")).toBeGreaterThan(0);
   expect(await overflow("#sidebar")).toBeLessThanOrEqual(0);
+  // Offscreen timestamps must not give the document a second scrollbar.
+  expect(await overflow("html")).toBe(0);
   for (const locator of [banner(), page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }), page.locator("#app-version")]) {
     const box = (await locator.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(480);
@@ -185,4 +187,30 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   expect(existsSync(trashed(shown))).toBe(true);
   expect(await item(kept).count()).toBe(1);
   expect(await item(running).count()).toBe(1);
+}, 30_000);
+
+test("a session's row is titled by its first message, with its model and its start in local time; until then, by its model", async () => {
+  const past = await pastSession();
+  // A zone far from UTC, so a time shown in UTC would differ.
+  await page.close();
+  page = await browser.newPage({ timezoneId: "Pacific/Auckland" });
+  await open();
+  const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
+
+  await item(past).locator(".title", { hasText: "hi" }).waitFor();
+  expect(await item(past).locator(".item-model").textContent()).toContain("claude-sonnet-4-5");
+  expect(await item(past).locator(".status").textContent()).toBe("ended");
+  const started = ((await core!.json("/api/sessions")) as any).sessions.find((s: any) => s.id === past).started as string;
+  const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Pacific/Auckland", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(started));
+  expect(await item(past).locator(".when .stamp-full").textContent()).toBe(local);
+  // Nothing says UTC.
+  expect(await page.locator("#sidebar").innerHTML()).not.toContain("UTC");
+
+  // A new session is titled by its model until its first message, then by that message.
+  const id = await startByApi();
+  expect(await item(id).locator(".title").textContent()).toBe("claude-sonnet-4-5");
+  fake.script({ chunks: ["Done."] });
+  await post(`/api/sessions/${id}/messages`, { text: "tidy the readme\nand the changelog" });
+  await item(id).locator(".title", { hasText: "tidy the readme" }).waitFor();
+  expect(await item(id).locator(".title").textContent()).toBe("tidy the readme");
 }, 30_000);

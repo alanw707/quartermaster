@@ -1,12 +1,19 @@
 import type { Tokens, TurnUsage } from "./cost.ts";
+import { readReason, type SwitchReason } from "./model-roles.ts";
 import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
+import { isChatImage, type ChatImage } from "./chat-image.ts";
 import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import { isQueueKind, type QueueKind } from "./queue.ts";
 import type { DialogKind, NotifyLevel } from "./dialogs.ts";
 import { switchedText } from "./model-switch.ts";
+import { budgetAmount, type BudgetScope } from "./budgets.ts";
+import { headMovedText } from "./checkpoints/head.ts";
+import { checkRunWords, isCheckRun } from "./checks/events.ts";
+import { checksNoticeText, checksReportedWords, reportedOf } from "./checks/notice.ts";
+import { gateWords, stageWords, type GateFields, type StageFields } from "./workflows/state.ts";
 
 /**
  * A session's exchange (GLOSSARY) as the app shows it: what was said and done, in
@@ -22,6 +29,7 @@ export type ExchangeItem = { time: string } & (
   | {
       kind: "user";
       text: string;
+      image?: ChatImage;
       requestedBy?: "quartermaster";
       label?: string;
       delivery?: QueueKind | "nextTurn";
@@ -49,6 +57,7 @@ export type ExchangeItem = { time: string } & (
   | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[] }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
+  | ({ kind: "browser_action"; sessionId: string } & import("./browser/tool.ts").BrowserActionFields)
   | { kind: "warning"; warning?: string; turn?: number; text: string }
   | { kind: "turn_usage"; turn: number; tokens: Tokens; costText: string; context?: TurnUsage["context"] }
   | { kind: "session_end"; reason: string }
@@ -73,7 +82,36 @@ export type ExchangeItem = { time: string } & (
   /** A tool source's tools joined the lookup when a search listed them (`lookup_added`, ticket 08): an MCP server's, by name. */
   | { kind: "lookup_added"; source: string; tools: string[] }
   /** The session switched model, thinking level or context window (`model_changed`, ADR-0018), from the next request on; `text` says to what. */
-  | { kind: "model_changed"; text: string; provider: string; model: string; thinking?: string; contextLimit?: { tokens: number; source: string } }
+  | { kind: "model_changed"; text: string; provider: string; model: string; thinking?: string; contextLimit?: { tokens: number; source: string }; reason?: SwitchReason }
+  /**
+   * HEAD moved since the model was last told (`head_moved`, milestone eight ticket 04): `text` is the notice it was sent,
+   * which stands for the `user_message` that carried it (that message is not an item of its own).
+   */
+  | { kind: "head_moved"; text: string; from: string; to: string; commits: { sha: string; subject: string }[] }
+  /**
+   * A check's result (`check_run`, milestone nine): `text` in the command line's words, with the end of its output.
+   * The whole output is in the session's Output Store under `outputRef`.
+   */
+  /**
+   * The checks' results told to the model (`checks_reported`, milestone nine ticket 03): `text` is one quiet line,
+   * `notice` the notice it was sent, which stands for the `user_message` that carried it (not an item of its own).
+   */
+  | { kind: "checks_reported"; text: string; notice: string; verified: boolean }
+  /**
+   * A workflow's stage moved or a gate was answered (`workflow_stage`, `workflow_gate`; milestone thirteen): one quiet
+   * line. `gate: "pending"` while a stage waits for the developer's approval; `decision` for the developer's answer.
+   */
+  | { kind: "workflow"; text: string; name: string; stage: string; status?: string; gate?: "pending"; decision?: string }
+  | {
+      kind: "check_run";
+      text: string;
+      name: string;
+      command: string;
+      passed: boolean;
+      baseline?: true;
+      tail?: string;
+      outputRef?: string;
+    }
 );
 
 /**
@@ -99,6 +137,8 @@ export type HandoffMessage = { seq: number; from: string };
 export function handoffMessage(events: readonly SessionEvent[]): HandoffMessage | undefined {
   const from = events.find((event) => event.type === "started_from");
   if (!from) return undefined;
+  // A worker's brief (ADR-0023) is not a Handoff: it has no session it continues.
+  if (from.kind === "brief") return undefined;
   const message = events.find((event) => event.type === "user_message" && event.by === undefined && event.writtenBy === undefined);
   return message ? { seq: Number(message.seq), from: String(from.sessionId) } : undefined;
 }
@@ -106,7 +146,7 @@ export function handoffMessage(events: readonly SessionEvent[]): HandoffMessage 
 /** A user message's source and the label to show for it; the label is undefined for the developer's own words, which a client calls "you". */
 export function messageSource(event: SessionEvent, handoff: HandoffMessage | undefined): { source: MessageSource; label?: string } {
   if (isHandoffRequest(event)) return { source: "quartermaster", label: HANDOFF_REQUESTED };
-  if (event.by === "quartermaster") return { source: "quartermaster", label: "Quartermaster" };
+  if (event.by === "quartermaster") return { source: "quartermaster", label: event.notice === "workflow" ? workflowLabel(event) : "Quartermaster" };
   if (handoff !== undefined && event.seq === handoff.seq) return { source: "handoff", label: handoffLabel(handoff.from) };
   const label = userLabel(event);
   const by = str(event.by);
@@ -114,6 +154,12 @@ export function messageSource(event: SessionEvent, handoff: HandoffMessage | und
   if (by !== undefined) return { source: "extension", label: label! };
   if ((event.skill as { name?: unknown } | undefined)?.name !== undefined) return { source: "skill", label: label! };
   return label ? { source: "developer", label } : { source: "developer" };
+}
+
+/** A workflow stage's instructions (milestone thirteen), Quartermaster's: "Quartermaster (workflow feature, stage build)". */
+function workflowLabel(event: SessionEvent): string {
+  const workflow = event.workflow as { name?: unknown; stage?: unknown } | undefined;
+  return typeof workflow?.name === "string" ? `Quartermaster (workflow ${workflow.name}, stage ${String(workflow.stage)})` : "Quartermaster (workflow)";
 }
 
 /** The label of the marker at a continued session's break. */
@@ -151,18 +197,26 @@ export function userLabel(event: SessionEvent): string | undefined {
 
 export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
   const items: ExchangeItem[] = [];
+  // Keep the first preceding call for each ID, including calls without an inner name.
+  const innerById = new Map<string, string | undefined>();
   const handoff = handoffMessage(events);
   for (const event of events) {
     const time = event.time;
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
       case "user_message":
+        // The HEAD-moved notice shows as its `head_moved` line.
+        if (event.notice === "head_moved" && event.by === "quartermaster") break;
+        // So does the checks notice, as its `checks_reported` line.
+        if (event.notice === "checks" && event.by === "quartermaster") break;
         const { source, label } = messageSource(event, handoff);
+        const image = Array.isArray(message.content) ? message.content.find(isChatImage) : undefined;
         items.push({
           time,
           kind: "user",
           text: textOf(message.content),
           source,
+          ...(image ? { image } : {}),
           ...(isHandoffRequest(event) ? { requestedBy: "quartermaster" as const } : {}),
           ...(label !== undefined ? { label } : {}),
           ...(isQueueKind(event.delivery) || event.delivery === "nextTurn" ? { delivery: event.delivery } : {}),
@@ -188,7 +242,9 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         });
         break;
       }
-      case "tool_call":
+      case "tool_call": {
+        const id = String(event.toolCallId);
+        if (!innerById.has(id)) innerById.set(id, str(event.inner));
         items.push({
           time,
           kind: "tool_call",
@@ -199,6 +255,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
         });
         break;
+      }
       case "permission":
         items.push({
           time,
@@ -216,8 +273,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         break;
       case "tool_result": {
         // A `use_tool` result names the tool its call called, as the call's own item does.
-        const call = items.find((item) => item.kind === "tool_call" && item.toolCallId === String(message.toolCallId));
-        const inner = call?.kind === "tool_call" ? call.inner : undefined;
+        const inner = innerById.get(String(message.toolCallId));
         items.push({
           time,
           kind: "tool_result",
@@ -247,6 +303,11 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(typeof event.turn === "number" ? { turn: event.turn } : {}),
           text: String(event.text ?? ""),
         });
+        break;
+      // Milestone twelve, ticket 03: a budget reached and the developer's answer, as warnings are shown.
+      case "budget_reached":
+      case "budget_decided":
+        items.push({ time, kind: "warning", warning: event.type, text: budgetEventText(event) });
         break;
       case "turn_usage": {
         const usage = event as unknown as TurnUsage;
@@ -281,12 +342,52 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(str(event.thinking) !== undefined ? { thinking: str(event.thinking)! } : {}),
           ...(typeof (event.contextLimit as { tokens?: unknown } | undefined)?.tokens === "number" ? { contextLimit: event.contextLimit as { tokens: number; source: string } } : {}),
         };
-        items.push({ time, kind: "model_changed", text: switchedText(change), ...change });
+        // Why (milestone twelve): a role, a fallback after a rate limit; the developer's own pick says nothing more.
+        const reason = readReason(event.reason);
+        items.push({ time, kind: "model_changed", text: switchedText({ ...change, reason }), ...change, ...(reason ? { reason } : {}) });
         break;
       }
       case "session_resumed":
         items.push({ time, kind: "continued", label: event.recovered ? RECOVERED : CONTINUED });
         break;
+      case "head_moved": {
+        const moved = { from: String(event.from), to: String(event.to), commits: Array.isArray(event.commits) ? (event.commits as { sha: string; subject: string }[]) : [] };
+        items.push({ time, kind: "head_moved", text: headMovedText(moved), ...moved });
+        break;
+      }
+      case "checks_reported": {
+        const reported = reportedOf(event);
+        if (!reported) break;
+        items.push({ time, kind: "checks_reported", text: checksReportedWords(reported), notice: checksNoticeText(reported), verified: reported.verified });
+        break;
+      }
+      case "browser_action":
+        if (event.screenshot || event.console || event.refused) items.push({...(event as unknown as import("./browser/tool.ts").BrowserActionFields),time,kind:"browser_action",sessionId:String(events[0]?.sessionId ?? "")});
+        break;
+      case "check_run":
+        if (!isCheckRun(event)) break;
+        items.push({
+          time,
+          kind: "check_run",
+          text: checkRunWords(event),
+          name: event.name,
+          command: event.command,
+          passed: event.exitCode === 0 && !event.timedOut && !event.missing && event.skipped === undefined,
+          ...(event.baseline ? { baseline: true as const } : {}),
+          ...(event.tail ? { tail: event.tail } : {}),
+          ...(event.outputRef ? { outputRef: event.outputRef } : {}),
+        });
+        break;
+      case "workflow_stage": {
+        const fields = event as unknown as StageFields;
+        items.push({ time, kind: "workflow", text: stageWords(fields), name: String(fields.name), stage: String(fields.stage), status: String(fields.status), ...(fields.approval === "pending" ? { gate: "pending" as const } : {}) });
+        break;
+      }
+      case "workflow_gate": {
+        const fields = event as unknown as GateFields;
+        items.push({ time, kind: "workflow", text: gateWords(fields), name: String(fields.name), stage: String(fields.stage), decision: String(fields.decision) });
+        break;
+      }
       case "lookup_added":
         items.push({ time, kind: "lookup_added", source: String(event.source), tools: Array.isArray(event.tools) ? event.tools.map(String) : [] });
         break;
@@ -304,4 +405,21 @@ function thinkingOf(content: unknown): string | undefined {
     .map((part) => (typeof part.thinking === "string" ? part.thinking.trim() : ""))
     .filter((text) => text.length > 0)
     .join("\n\n");
+}
+
+/** A recorded `budget_reached` or `budget_decided` in words (milestone twelve, ticket 03). */
+function budgetEventText(event: SessionEvent): string {
+  const e = event as unknown as { type: string; scope: BudgetScope; unit: string; notional?: true; limit: number; spent?: number; decision?: string; by?: number };
+  const budget = { unit: String(e.unit), ...(e.notional ? { notional: true } : {}) };
+  const which = e.scope === "session" ? "the session's" : e.scope === "tree" ? "the Session Tree's" : e.scope === "month" ? "this month's" : "today's";
+  if (typeof event.blocked === "string") return "qm: Request stopped. " + event.blocked;
+  if (typeof event.next === "number" || typeof event.reserved === "number") {
+    const show = (n: unknown) => budgetAmount(Number(n), budget);
+    return "qm: " + which + " limit was " + show(e.limit) + ". " + show(e.spent) + " spent, " + show(event.reserved ?? 0) +
+      " reserved. The next request needed up to " + show(event.next ?? 1) + ".";
+  }
+  if (e.type === "budget_reached") return `qm: ${which} budget of ${budgetAmount(Number(e.limit), budget)} was reached (${budgetAmount(Number(e.spent), budget)} spent): requests paused.`;
+  return e.decision === "raise"
+    ? `qm: ${which} budget raised by ${budgetAmount(Number(e.by), budget)} to ${budgetAmount(Number(e.limit), budget)}.`
+    : `qm: stopped at ${which} budget.`;
 }

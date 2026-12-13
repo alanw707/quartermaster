@@ -1,6 +1,7 @@
 import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
 import type { SessionRecord } from "./record.ts";
-import type { Fetch } from "./request-routing.ts";
+import { BudgetRefused, type Fetch } from "./request-routing.ts";
+import type { LimitKind } from "./model-roles.ts";
 
 /**
  * Provider errors and retries, part of the provider gateway.
@@ -272,7 +273,7 @@ export function retryRequests(
           if (response.ok) return response;
           failure = await fromResponse(response, host);
         } catch (error) {
-          if (init?.signal?.aborted) throw error;
+          if (error instanceof BudgetRefused || init?.signal?.aborted) throw error;
           thrown = error;
           failure = fromError(error, host);
         }
@@ -322,7 +323,7 @@ export function retryRequests(
         if (response.ok) return response;
         failure = await fromResponse(response, host);
       } catch (error) {
-        if (init?.signal?.aborted) throw error;
+        if (error instanceof BudgetRefused || init?.signal?.aborted) throw error;
         thrown = error;
         failure = fromError(error, host);
       }
@@ -368,6 +369,46 @@ export function retryRequests(
       await sleep(next.waitMs, init?.signal);
     }
   };
+}
+
+// ------------------------------------------------------- rate limits, typed
+
+/**
+ * A request that still failed with a rate limit or an overload once every retry was spent (milestone
+ * twelve, ADR-0026): what the runner may take a fallback on, and nothing else. Read off the final
+ * failure by `AttemptLog.limit`.
+ */
+export class ProviderLimitError extends Error {
+  constructor(
+    readonly kind: LimitKind,
+    readonly status: number | null,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+/** A 429, or an error the provider types as a rate limit. */
+export class RateLimited extends ProviderLimitError {}
+/** Anthropic's 529, or a server error the provider calls overloaded. */
+export class Overloaded extends ProviderLimitError {}
+
+/** Whether a failure is a rate limit or an overload, and which; undefined for any other failure. */
+export function limitKind(failure: Pick<Failure, "status" | "errorType" | "errorCode" | "message">): LimitKind | undefined {
+  const text = `${failure.errorType ?? ""} ${failure.errorCode ?? ""} ${failure.message}`;
+  if (failure.status === 529) return "overloaded";
+  if (failure.status === 429) return "rate_limit";
+  if (failure.status === null) return undefined;
+  if (/rate_limit_error|rate_limit_exceeded/i.test(`${failure.errorType ?? ""} ${failure.errorCode ?? ""}`)) return "rate_limit";
+  if (failure.status >= 500 && /overloaded/i.test(text)) return "overloaded";
+  return undefined;
+}
+
+/** The typed error for a failure that is a rate limit or an overload; undefined otherwise. */
+export function limitError(failure: Failure): ProviderLimitError | undefined {
+  const kind = limitKind(failure);
+  if (kind === "rate_limit") return new RateLimited(kind, failure.status, failure.message);
+  if (kind === "overloaded") return new Overloaded(kind, failure.status, failure.message);
+  return undefined;
 }
 
 // ---------------------------------------------------------------- reporting
@@ -470,6 +511,21 @@ export class AttemptLog implements AttemptReporter {
       return;
     }
     this.finalFailure = { index, failure, attempts: attempt };
+  }
+
+  /**
+   * The last request of the step failed for good with a rate limit or an overload: the typed error,
+   * for a fallback (milestone twelve). Undefined for any other ending. Leaves the failure for `explain`.
+   */
+  limit(): ProviderLimitError | undefined {
+    const final = this.finalFailure;
+    if (!final || final.index !== this.currentRequest() || this.refusal) return undefined;
+    return limitError(final.failure);
+  }
+
+  /** A fallback answered the last failure: it no longer explains the turn. */
+  forget(): void {
+    this.finalFailure = undefined;
   }
 
   /**

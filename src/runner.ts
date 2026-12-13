@@ -1,30 +1,41 @@
+import { recoverRun } from "./studio.ts";
+import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
+import { checkAction, executeCheck } from "./checks/execute.ts";
 import { dirname } from "node:path";
-import { runAgentLoop, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool } from "@mariozechner/pi-agent-core";
-import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
+import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
+import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
+import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
+import { ceilingFor, budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
+import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
-import { withSummarisers } from "./context/summarisers.ts";
+import { SUMMARISER_NAMES, withSummarisers } from "./context/summarisers.ts";
 import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
-import type { Connection, ContextLimit } from "./gateway.ts";
+import { applySummary, chooseSummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
+import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
+import { routeModel } from "./auto-model.ts";
+import { type Objective, fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
-import { decide, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
+import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
+import { asOp, FILE } from "./tools/file-op.ts";
 import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
-import { AttemptLog } from "./retry.ts";
+import { AttemptLog, type ProviderLimitError } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
-import type { EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
+import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
+import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
@@ -34,6 +45,47 @@ import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNo
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
+import type { SessionWorktree } from "./workspace.ts";
+import { logicalTurns } from "./checkpoints/restore.ts";
+import { CheckpointStore } from "./checkpoints/store.ts";
+import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from "./checkpoints/git.ts";
+import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
+import type { FileChange } from "./checkpoints/change.ts";
+import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
+import { shellJournal, reviewInterruptedShell } from "./checkpoints/shell-journal.ts";
+import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
+import { reconcileCall } from "./checkpoints/recover.ts";
+import type { CheckConfig } from "./checks/config.ts";
+import { fileStateOf, type CheckRun } from "./checks/events.ts";
+import { verdict, type Verdict } from "./checks/verdict.ts";
+import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
+import { DELEGATE, delegateTool } from "./workers/delegate.ts";
+import { RunningWorkers } from "./workers/running.ts";
+import { CodeTools, isCodeTool, RENAME } from "./code/tools.ts";
+import { hasTypeScript, typescriptAdapter } from "./code/typescript.ts";
+import { READ_JOB_REFUSAL, type Access } from "./workers/jobs.ts";
+import { discoverWorkflows } from "./workflows/file.ts";
+import { STAGE_DONE, stageDoneTool } from "./workflows/tool.ts";
+import {
+  answerGate as gateEvents,
+  applyWorkflowEvent,
+  isActive,
+  pendingGate,
+  settleStage,
+  stageCheckNames,
+  stageFields,
+  stageMessage,
+  stageNotice,
+  type CarriedWorkflow,
+  type GateFields,
+  type PendingGate,
+  type RecordedStage,
+  type StageFields,
+  type WorkflowState,
+} from "./workflows/state.ts";
+import { SessionBrowser } from "./browser/session-browser.ts";
+import { BROWSER, browserTool, browserWanted, type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
+import { DEFAULT_ORIGINS } from "./browser/origins.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -42,6 +94,8 @@ export const CUT_OFF_REASON =
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
 
 export type SessionOptions = {
+  /** Latched by the parent across worker setup, baseline and generation. */
+  workerCancelled?: () => boolean;
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
   connection: Connection;
   cwd: string;
@@ -60,6 +114,8 @@ export type SessionOptions = {
    * this one included.
    */
   startedFrom?: StartedFrom;
+  /** A chief's: each worker its `delegate` starts, once its record holds its start (milestone ten, ticket 07). */
+  onWorker?: (worker: { sessionId: string; record: string }) => void;
   /**
    * The settings for this session's folder, when the client has loaded them
    * already (`qm run` does, for the default provider and model). Otherwise
@@ -96,10 +152,58 @@ export type SessionOptions = {
   startTurn?: (run: () => Promise<boolean>) => void;
   /** A new session's thinking level, chosen at start in place of the settings' (ADR-0018); recorded as its `settings.thinking`. */
   thinking?: ThinkingSetting;
+  /** The worktree made for a new session to work in (milestone eight, ticket 07): `cwd` is in it. Recorded in `session_start`. */
+  worktree?: SessionWorktree;
+  /**
+   * A Worker's (milestone ten, ticket 03): the folder whose "always allow" rules it uses, its chief's, so a
+   * writing worker in its own worktree keeps the chief's rules, and an "always" answer saves to the chief's file.
+   */
+  rulesFolder?: string;
+  /**
+   * A Worker's (ticket 03): every decision that asks the developer runs inside it, so a chief's workers put
+   * one prompt at a time to the chief's client, which has one place to answer.
+   */
+  promptGate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  /**
+   * The role a new session's model was chosen for (milestone twelve), recorded as `session_start.role`:
+   * a fallback listed for the role applies to it.
+   */
+  role?: string;
+  /** How a fallback reaches its model (ADR-0026); the gateway's `connect` unless a test gives another. */
+  connect?: (provider: ProviderName, model: string) => Promise<Connection>;
+  /**
+   * A Worker's (milestone twelve, ticket 03): its chief's budgets, shared, so the tree is judged and paused as one.
+   * Without it a session with any budget set starts its own, and asks the developer itself.
+   */
+  budget?: TreeBudget;
 };
 
-/** A session's `started_from`: the Handoff it starts from, and the auto-continue count it carries (ticket 06). */
-export type StartedFrom = { sessionId: string; text: string; autoContinueCount?: number };
+/** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
+export type StartedFrom = HandoffStart | BriefStart;
+
+/** The Handoff a session starts from, and the auto-continue count it carries (ticket 06). */
+/** `workflow`: the workflow state the Handoff carries (milestone thirteen, ticket 05), recorded in `started_from`. */
+export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number; workflow?: CarriedWorkflow; desktopRun?: import('./studio.ts').Progress };
+
+/**
+ * A Worker's start (milestone ten; ADR-0023): the chief's session, its `delegate` call and the job's
+ * place in it (1-based), the job's access, the first message (the brief framed by `WORKER.md`) and that
+ * prompt file's source and hash (ADR-0012). No `sessionId`: a worker is not in its chief's Handoff chain.
+ */
+export type BriefStart = {
+  kind: "brief";
+  chief: string;
+  toolCallId: string;
+  job: number;
+  access: Access;
+  text: string;
+  prompt: { name: string; source: string; hash: string };
+  /** The files the job names in scope, listed after the brief (ticket 04). */
+  files?: string[];
+  /** The job's limits (ticket 04): it stops at the next turn boundary past either. */
+  timeLimitMinutes?: number;
+  tokenLimit?: number;
+};
 
 /**
  * What auto-continue does with an automatic Handoff: `start` the new session
@@ -122,9 +226,25 @@ export class Session {
   private contextLimit: ContextLimit | undefined;
   /** How hard the model thinks (ADR-0017): the settings' level for a new session, the recorded one for a continued session. */
   private thinking: ThinkingSetting;
+  /** The role the model is in effect for (milestone twelve): undefined after the developer's own pick. */
+  private role: string | undefined;
+  /** Why a listed fallback was not taken in the running turn, said after its failure (ADR-0026). */
+  private fallbackNotes: string[] = [];
   private readonly tools: AgentTool<any>[];
   /** The project folder the tools work in. */
   private readonly cwd: string;
+  /** The git repository the folder is in, read once at start; undefined outside git (milestone eight). */
+  private readonly repo: GitRepo | undefined;
+  /** Where the session checkpoints the contents of the files it changes (ADR-0021). */
+  readonly checkpoints: CheckpointStore;
+  /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
+  private readonly seen: SeenFiles;
+  /** The scan around each shell command (ticket 02): in git only, undefined outside it. */
+  private readonly shellScan: ShellScan | undefined;
+  /** Each running call's tool and arguments, by call id, for the guard to read its result. */
+  private readonly runningCalls = new Map<string, SeenCall>();
+  /** The last HEAD the model was told of (ticket 04): the `workspace` event's at start, then each `head_moved`'s; null outside git. */
+  private lastHead: string | null = null;
   /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
   private readonly systemPrompt: string;
   /**
@@ -143,6 +263,8 @@ export class Session {
   readonly handoffPrompts: { handoff: PromptText; handoffRules: PromptText };
   /** The permission level, fixed for the session and in its `session_start`; a continued session keeps its recorded one. */
   readonly permissionLevel: PermissionLevel;
+  /** A worker's access, from its `started_from` (ADR-0023): `read` decides its calls at the read-only level. Undefined for any other session. */
+  readonly access: Access | undefined;
   private readonly toolOutputCap: number;
   /** The preview rules asked, in order, what the model sees of a new result (milestone seven); a continued session keeps its recorded ones. */
   private readonly previewRules: readonly string[];
@@ -150,8 +272,14 @@ export class Session {
   private readonly masking: Masking | null;
   /** The masks in force: tool call id to the line sent in its result's place. Each is in a recorded `context_masked`. */
   private readonly masks = new Map<string, string>();
+  /** History summaries (milestone 7B, ADR-0028), fixed for the session; null when off. */
+  private readonly summarising: Summarising | null;
+  /** The summary in force: the first messages sent as one, by a recorded `history_summarised`; null when none. */
+  private summary: Summary | null = null;
   /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
   private readonly jobs = new Jobs();
+  /** The code tools (milestone eleven; ADR-0025), when the session has them: their language server, stopped with the session. */
+  private readonly code: CodeTools | undefined;
   /** Every result's full text, outside the record (milestone seven); opened on the first result. */
   private outputStore?: OutputStore;
   private readonly meter: UsageMeter;
@@ -206,6 +334,46 @@ export class Session {
   /** What the file of the `write` call being run held before it, for its prompt (see tools/previous.ts). */
   private previous: { toolCallId: string; content: PreviousContent } | undefined;
   private endReason: EndReason | undefined;
+  /** The checks running now (milestone nine), stopped by `interrupt`; undefined when none run. */
+  private checking: AbortController | undefined;
+
+  private workerModelAllowed(target: string): boolean {
+    const allowed = this.settings.settings.workers.allowedModels;
+    return !this.access || !allowed || allowed.includes(target);
+  }
+
+  private assertWorkerModel(connection: Connection): void {
+    if (!this.workerModelAllowed(connection.provider + "/" + connection.model.id))
+      throw new SwitchRefused("Model outside workers.allowedModels.");
+  }
+  /** Whether the required checks still wait to run on the starting state (ticket 02): a new session's, until its first run. */
+  private baselineDue: boolean;
+  /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
+  private reportDue: boolean;
+  /** Why the running (or last) turn was asked to stop at its next boundary (`stopAfterStep`). */
+  private stopAsked: string | undefined;
+  /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
+  readonly workers = new RunningWorkers();
+  /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
+  private budget: TreeBudget | undefined;
+  /** One reservation counter shared by an explicit desktop run and all of its workers. */
+  desktopPermit?: () => boolean;
+  readonly previousRun?: import("./studio.ts").Progress;
+  private reservation: number | undefined;
+  private attemptSent = false;
+  private retryStopped = false;
+  /** Whether this session started the tree's budgets, and so asks the developer when one is reached. */
+  private ownsBudget = false;
+  /** Checks run so far, for each permission prompt's id. */
+  private checkCount = 0;
+  /** The workflow this session runs (milestone thirteen), as its record says; undefined when none was started or carried. */
+  private workflow: WorkflowState | undefined;
+  /** A stage has started whose instructions wait to be sent: the client runs `runWorkflowStage` (ticket 03). */
+  private stageDue = false;
+  private gateRevision = 0;
+  private gateState?: string;
+  /** What the model is told at its next turn about its stage (checks failed, gate rejected), oldest first. */
+  private readonly workflowNotices: string[] = [];
   /** Whether Ctrl+C stopped the last turn that ran. */
   private interruptedLast = false;
   /** The reply streamed so far and not yet recorded; see `replyInProgress`. */
@@ -245,6 +413,10 @@ export class Session {
     return { provider: this.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
   }
 
+  get acceptsChatImages(): boolean {
+    return this.model.input.includes("image");
+  }
+
   /** The session's Output Store, opened on first use. Its index, when rebuilt, reads the record so far. */
   private outputs(): OutputStore {
     this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId), { events: () => readRecord(this.record.path, () => {}) });
@@ -254,30 +426,93 @@ export class Session {
   /**
    * The messages a request is sent with (ADR-0020): the conversation, with each masked tool result as its
    * one-line reference. When the request would pass the masking threshold, the next batch is chosen and
-   * recorded here, before the request goes. Nothing else may change what is sent (ADR-0013).
+   * recorded here, before the request goes. With history summaries on (ADR-0028, an experiment), the older
+   * messages then go as one summary, decided and recorded the same way. Nothing else may change what is sent (ADR-0013).
    */
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
     // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
     const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
+    if ((this.masking || this.summarising) && limit) this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
     if (this.masking && limit) {
-      this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
-      const tokens = estimateRequest(applyMasks(messages, this.masks), this.fixedChars);
-      const items = maskItems(messages);
+      const tokens = estimateRequest(applySummary(applyMasks(messages, this.masks), this.summary), this.fixedChars!);
+      // Avoid scanning tool arguments until a batch can actually be applied.
+      // Preserve error evidence. Historical masks still rebuild from the original decisions.
+      const items = tokens > this.masking.contextShare * limit ? maskItems(messages, true) : [];
       const batch = chooseBatch(items, new Set(this.masks.keys()), { tokens, limit, masking: this.masking });
       if (batch) {
         this.record.append("context_masked", { toolCallIds: batch.toolCallIds, rule: "mask", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
-        for (const item of items) if (batch.toolCallIds.includes(item.id)) this.masks.set(item.id, item.mask!);
+        const ids = new Set(batch.toolCallIds);
+        for (const item of items) if (ids.has(item.id)) this.masks.set(item.id, item.mask!);
       }
     }
-    return applyMasks(messages, this.masks);
+    const masked = applyMasks(messages, this.masks);
+    // History summaries (ADR-0028): the older messages as one, by a decision recorded here, before the request.
+    if (this.summarising && limit) {
+      const tokens = estimateRequest(applySummary(masked, this.summary), this.fixedChars!);
+      const batch = chooseSummary(masked, this.summary, { tokens, limit, summarising: this.summarising });
+      if (batch) {
+        const range = summaryRange(readRecord(this.record.path, () => {}), batch.messages);
+        this.record.append("history_summarised", { range, text: batch.text, rule: "summarise", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
+        this.summary = { messages: batch.messages, text: batch.text };
+      }
+    }
+    return applySummary(masked, this.summary);
   }
   /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
   private fixedChars: number | undefined;
 
-  /**
-   * What the next request is sent with (ADR-0018): provider, model, wire, thinking level, the context limit
-   * the meter measures against (null when unknown), and what the model offers to switch to.
-   */
+  /** Auto is enabled by the developer for this live session only. A manual
+   * pick, role, fallback or restart returns to manual selection. */
+  private objective: Objective | undefined;
+  private modelRevision = 0;
+
+  keepModel(): void {
+    if (this.objective) this.switchModel(this.connection, this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {});
+  }
+
+  async chooseAutomatic(draft: string, requested?: Objective): Promise<void> {
+    const objective = requested ?? this.objective;
+    if (!objective) return;
+    if (this.current || this.ended) throw new SwitchRefused("Choose a model between turns.");
+    const settings = this.settings.settings;
+    if (settings.models.pin || this.access || !settings.models.auto?.length) {
+      throw new SwitchRefused("Auto requires an unpinned main session and models.auto in your user settings.");
+    }
+    const revision = this.modelRevision;
+    const turn = this.turns;
+    const current = specText({ provider: this.connection.provider, model: this.model.id });
+    const last = this.meter.turns.at(-1);
+    const warm = last?.model === this.model.id && last.provider === this.connection.provider;
+    this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+    const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
+    let pick;
+    try {
+      pick = routeModel(settings.models.auto, objective, {
+        current, context: Math.max(context, warm ? last.context.tokens : 0),
+        cached: warm && last.requests === 1 && !last.countedLocally ? last.tokens.cacheRead : 0,
+        draft: Math.ceil(draft.length / 3), cap: settings.contextCap,
+      });
+    } catch (error) {
+      throw new SwitchRefused(error instanceof Error ? error.message : String(error));
+    }
+    const { provider, model, required, ...evidence } = pick;
+    const same = current === specText(pick);
+    const connection = same ? this.connection : await (this.options.connect ?? gatewayConnect)(provider, model);
+    if (this.modelRevision !== revision || turn !== this.turns || this.current || this.ended) {
+      throw new SwitchRefused("The session changed while choosing a model. Try again.");
+    }
+    const limit = (same ? this.contextLimit?.tokens : undefined) ?? connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
+    if (connection.provider !== provider || connection.model.id !== model || !limit || required > cappedLimit(limit, settings.contextCap)) {
+      throw new SwitchRefused("The selected model or context window is unavailable. Choose a model manually.");
+    }
+    const reason: SwitchReason = { kind: "auto", objective, ...evidence };
+    if (same && !requested) {
+      this.record.append("model_routed", { provider, model, reason, required });
+    } else {
+      this.switchModel(connection, same && this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {}, reason);
+    }
+  }
+
   get modelChoice(): ModelChoice {
     return {
       provider: this.connection.provider,
@@ -287,6 +522,11 @@ export class Session {
       contextLimit: this.contextLimit ?? (this.meter.contextLimit ? { tokens: this.meter.contextLimit, source: "price table" } : null),
       thinkingLevels: this.connection.thinkingLevels,
       contextWindows: this.connection.contextWindows,
+      // Milestone twelve: the role in effect, and every role the settings map (through the pin), for the model menu.
+      ...(this.role !== undefined ? { role: this.role } : {}),
+      roles: roleList(this.settings.settings.models).map(({ role, provider, model }) => ({ role, provider, model })),
+      pin: this.settings.settings.models.pin,
+      ...(this.settings.settings.models.auto?.length && !this.settings.settings.models.pin && !this.access ? { auto: this.objective ?? null } : {}),
     };
   }
 
@@ -298,9 +538,14 @@ export class Session {
    * system prompt and conversation stay as they are (ADR-0006). Refused while a turn runs
    * (`TurnRunningError`) and once the session has ended.
    */
-  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number } = {}): ModelChoice {
+  switchModel(
+    connection: Connection,
+    choice: { thinking?: ThinkingSetting; contextTokens?: number } = {},
+    reason: SwitchReason = { kind: "developer" },
+  ): ModelChoice {
     if (this.ended) throw new Error("the session has ended");
     if (this.current) throw new TurnRunningError("a turn is running; switch the model once it has ended");
+    this.assertWorkerModel(connection);
     const levels = connection.thinkingLevels;
     if (choice.thinking !== undefined && !levels.includes(choice.thinking)) {
       throw new SwitchRefused(`${connection.model.id} takes thinking ${levels.join(", ")}, not ${choice.thinking}`);
@@ -313,7 +558,16 @@ export class Session {
         throw new SwitchRefused(`${connection.model.id} has no context window of ${choice.contextTokens} tokens${offered ? ` (it has ${offered})` : ""}`);
       }
     }
-    const thinking = choice.thinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
+    this.applySwitch(connection, contextLimit, choice.thinking, reason);
+    return this.modelChoice;
+  }
+
+  /**
+   * Record `model_changed` with its reason and send the next request to `connection`: `switchModel`'s between turns,
+   * a fallback's within one (ADR-0026). Throws only when the new model's price table cannot be read; nothing is recorded then.
+   */
+  private applySwitch(connection: Connection, contextLimit: ContextLimit | undefined, chosenThinking: ThinkingSetting | undefined, reason: SwitchReason): void {
+    const thinking = chosenThinking ?? (connection.model.reasoning ? (clampThinkingLevel(connection.model, this.thinking) as ThinkingSetting) : "off");
     // The new price table first: one that cannot be read changes nothing.
     this.meter.switchTo({ provider: connection.provider, model: connection.model.id, ...(contextLimit ? { contextLimit: contextLimit.tokens } : {}) });
     const fields = {
@@ -322,6 +576,7 @@ export class Session {
       wire: connection.model.api,
       thinking,
       ...(contextLimit ? { contextLimit } : {}),
+      reason,
     };
     // Recorded before any request goes to the new model (ADR-0003).
     this.record.append("model_changed", fields);
@@ -329,26 +584,82 @@ export class Session {
     this.model = connection.model;
     this.thinking = thinking;
     this.contextLimit = contextLimit;
+    this.modelRevision++;
+    this.objective = reason.kind === "auto" ? reason.objective : undefined;
+    this.role = reason.kind === "role" ? reason.role : reason.kind === "fallback" ? reason.role : undefined;
     this.responses = this.watchConnection(connection);
     this.warnings.modelChanged();
     this.emit({ type: "model_changed", ...fields, thinkingLevels: connection.thinkingLevels, contextWindows: connection.contextWindows });
-    return this.modelChoice;
+  }
+
+  private sessionBrowser: SessionBrowser | undefined;
+
+  /**
+   * The session's own browser (milestone fourteen, ticket 01; ADR-0029): made on first use, and
+   * Edge itself starts only when something browses. Closed, its profile folder deleted, in `end`.
+   */
+  get browser(): SessionBrowser {
+    this.sessionBrowser ??= new SessionBrowser({
+      sessionId: this.record.sessionId,
+      headless: this.settings.settings.browser.headless,
+      origins: this.browserOrigins,
+      // A link, script or redirect that would leave the approved origins (ticket 02), stopped and recorded.
+      onRefused: (url) => this.recordBrowserAction({ action: "navigation", url, refused: "origin" }),
+      onCrash: (message) => this.recordBrowserAction({ action: "navigation", error: message }),
+    });
+    return this.sessionBrowser;
+  }
+
+  /** The origins the browser may open: the config's `browser.origins`, or localhost's when it names none. */
+  get browserOrigins(): readonly string[] {
+    return this.settings.settings.browser.origins ?? DEFAULT_ORIGINS;
+  }
+
+  /** A `browser_action` (ticket 02): recorded, and told to the client. */
+  private recordBrowserAction(fields: BrowserActionFields): void {
+    if (this.endReason) return;
+    this.record.append("browser_action", { ...fields });
+    this.emit({ type: "browser_action", ...fields });
+  }
+
+  /** What the `browser` tool uses of this session. */
+  private browserHost(): BrowserHost {
+    return {
+      browser: () => this.browser,
+      origins: this.browserOrigins,
+      outputCap: this.toolOutputCap,
+      screenshotsDir: () => outputsDir(this.record.sessionId),
+      record: (fields) => this.recordBrowserAction(fields),
+      evidenceTarget: (target) => {
+        const { checks, acceptance } = this.settings.settings;
+        const name = target.trim();
+        if (checks.list.some(check => check.name === name)) return {kind: "check", name};
+        const n = Number(name);
+        const text = acceptance[n - 1];
+        if (/^[1-9]\d*$/.test(name) && text) return {kind: "criterion", number: n, text};
+        return "Choose a configured check name or acceptance criterion number.";
+      },
+    };
   }
 
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
     const earlier = options.continuing;
+    this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
     // First: a config file that cannot be used stops the session before anything is made.
     this.settings = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
     this.projectFiles = [...this.settings.projectFiles];
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
-    this.projectFiles.push(...loadRules(recorded?.cwd ?? options.cwd).projectFiles);
-    this.rules = ruleBook(recorded?.cwd ?? options.cwd);
+    // A worker uses its chief's rules, wherever it works (ticket 03).
+    const rulesFolder = options.rulesFolder ?? recorded?.cwd ?? options.cwd;
+    this.projectFiles.push(...loadRules(rulesFolder).projectFiles);
+    this.rules = ruleBook(rulesFolder);
     this.connection = connection;
     this.model = connection.model;
     this.contextLimit = connection.contextLimit;
     this.thinking = recorded ? recorded.thinking : (options.thinking ?? this.settings.settings.thinking);
+    this.role = earlier ? modelInEffect(earlier).role : options.role;
     this.cwd = recorded?.cwd ?? options.cwd;
     this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
     const { settings } = this.settings;
@@ -366,9 +677,15 @@ export class Session {
     }
     this.shell = shell;
     this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
-    // A new session adds the summarisers the settings name (milestone 7B); a continued one keeps the rules it recorded.
-    this.previewRules = recorded?.previewRules ?? withSummarisers(DEFAULT_PREVIEW_RULES, settings.summarisers);
-    this.masking = recorded ? recorded.masking : resolveMasking(settings.masking, settings.handoff.contextShare);
+    // Continuations always keep the recorded choices. Explicit knobs override
+    // Maximum defaults. Full is the literal capped baseline, including on replay.
+    const full = settings.contextPolicy === "full";
+    const maximum = settings.contextPolicy === "maximum";
+    const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
+    const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
+    this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(DEFAULT_PREVIEW_RULES, summaries));
+    this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
+    this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
@@ -394,10 +711,73 @@ export class Session {
     // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
     // is offered it and keeps it only if its record has it, as for the memory tools.
     const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
-    const available = undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots },
-      { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch },
+    // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
+    // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
+    const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;
+    // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
+    this.repo = gitRepo(this.cwd);
+    this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
+    this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
+    // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
+    this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
+      shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
+    const available = scanShellTools(
+      undescribedTools(
+        { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
+        { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
+      ),
+      this.shellScan,
     );
+    // A worker (ADR-0023): started from a brief, or continued from a record that was. A read-only job's
+    // calls are decided at the read-only level (`checkPermission`).
+    const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
+    this.access = brief?.access;
+    this.assertWorkerModel(connection);
+    // `delegate` (milestone ten): a chief's resident tool, last in the tool set, after the lookup's two. Never
+    // a worker's: one level. A continued session has it only when its recorded tool set does (ADR-0006).
+    const delegateOn = !brief && (recorded ? recorded.tools.some((definition) => definition.name === DELEGATE) : settings.workers.enabled);
+    const delegate = delegateOn
+      ? [
+          delegateTool(() => ({
+            sessionId: this.record.sessionId,
+            cwd: this.cwd,
+            settings: this.settings,
+            permissionLevel: this.permissionLevel,
+            model: { provider: this.connection.provider, model: this.model.id },
+            newSession: (workerOptions) => {
+              const worker = new Session(workerOptions);
+              worker.desktopPermit = this.desktopPermit;
+              // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
+              options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
+              return worker;
+            },
+            emit: (event) => this.emit(event),
+            ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
+            workers: this.workers,
+            ...(this.budget ? { budget: this.budget } : {}),
+          }), settings.models.roles),
+        ]
+      : [];
+    // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
+    // start, unless `code.enabled` is off (ticket 05: the evaluation's "without"). A continued session has exactly what
+    // it recorded (ADR-0006), its folder's TypeScript or the setting changed or not.
+    const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : settings.code.enabled && hasTypeScript(this.cwd);
+    this.code = codeOn
+      ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
+      : undefined;
+    const code = this.code?.tools() ?? [];
+    // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one;
+    // a continued one's when its recorded tool set has it (ADR-0006). Never a worker's.
+    const stageOn =
+      !brief &&
+      (recorded
+        ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
+        : !!options.onWorker || discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
+    const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
+    // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
+    // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
+    const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
+    const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
     const memoryStart = recorded ? undefined : this.memory.start();
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -452,7 +832,11 @@ export class Session {
         const tool =
           available.find((t) => t.name === definition.name) ??
           extensionTools.find((t) => t.name === definition.name) ??
-          lookup?.tools.find((t) => t.name === definition.name);
+          lookup?.tools.find((t) => t.name === definition.name) ??
+          browser.find((t) => t.name === definition.name) ??
+          code.find((t) => t.name === definition.name) ??
+          delegate.find((t) => t.name === definition.name) ??
+          stageTools.find((t) => t.name === definition.name);
         if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
         return { ...tool, description: definition.description, parameters: definition.parameters };
       });
@@ -466,10 +850,11 @@ export class Session {
       this.prompts = sessionPrompts({
         cwd: this.cwd,
         shell: shell.label,
-        tools: [...available.map((tool) => tool.name), ...lookupNames],
+        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
         catalogue: catalogueText(sourced(split.hidden), lateNames),
         skills: found,
         memory: memoryStart!.text,
+        shortDescriptions: toolInterface === "short",
       });
       this.handoffPrompts = this.prompts;
       this.systemPrompt = this.prompts.systemPrompt;
@@ -477,8 +862,9 @@ export class Session {
       const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
       this.lookup =
         lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
-      // Sent in full: the built-ins, the extension tools `tools.core` names, then the lookup's two.
-      this.tools = [...sent, ...(this.lookup?.tools ?? [])];
+      // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
+      const describe = (name: string) => descriptions[name]!;
+      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
     }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
@@ -495,15 +881,17 @@ export class Session {
     });
     this.warnings = new TurnWarnings(this.settings.settings.warnings, this.settings.settings.contextCap);
     this.handoffSettings = this.settings.settings.handoff;
-    this.autoContinueCount = options.startedFrom?.autoContinueCount ?? 0;
+    this.autoContinueCount = (options.startedFrom?.kind === undefined ? options.startedFrom?.autoContinueCount : undefined) ?? 0;
     if (earlier && recorded) {
       // Reopened, never rewritten (ADR-0003): the conversation, the turns and
       // the requests so far are read back from the record, and it is appended to.
       this.record = new SessionRecord(recorded.sessionId, (earlier.at(-1)?.seq ?? -1) + 1);
       this.messages.push(...recorded.messages);
       for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
+      this.summary = summaryInForce(earlier);
       this.meter.carryOn(recorded.turns);
-      this.turns = recorded.turns.length;
+      const completed = logicalTurns();
+      for (const event of earlier) this.turns = completed(event);
       this.autoContinueCount = recorded.autoContinueCount;
       this.proposalCount = earlier.filter((event) => event.type === "improvement_proposal").length;
       // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
@@ -512,7 +900,8 @@ export class Session {
       const unanswered = options.recovering ? this.answerCutOffCalls(earlier) : 0;
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
-      this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
+      this.record.append("session_resumed", { checks: this.settings.settings.checks, extensions: options.extensions.sources, ...recovered });
+      this.recordWorkspace(earlier);
       markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
@@ -525,13 +914,17 @@ export class Session {
         // The wire format Pi speaks for this model, e.g. "anthropic-messages" or "openai-completions".
         wire: connection.model.api,
         ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
+        // The role its model was chosen for (milestone twelve), when one was.
+        ...(options.role !== undefined ? { role: options.role } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
         ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
         toolOutputCap: this.toolOutputCap,
+        contextPolicy: settings.contextPolicy,
         previewRules: this.previewRules,
         ...(this.masking ? { masking: this.masking } : {}),
+        ...(this.summarising ? { summarise: this.summarising } : {}),
         permissionLevel: this.permissionLevel,
         shell: this.shell.recorded,
         projectFiles: this.projectFiles,
@@ -549,10 +942,19 @@ export class Session {
         memory: memoryStart!.recorded,
         // Which code ran (ADR-0013): each extension's name, file, layer and hash.
         extensions: options.extensions.sources,
+        // The worktree made for it, with the commit it started from, so its leftovers can be told at its end (ticket 07).
+        ...(options.worktree ? { worktree: options.worktree } : {}),
       });
     }
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
+    // A new session runs its required checks on the starting state before its first turn (ticket 02);
+    // a continued one has its own starting state in its record already.
+    const checks = this.settings.settings.checks;
+    // Not a read-only job's worker (ADR-0023): it changes nothing, so it runs no checks and is never asked.
+    this.baselineDue = !earlier && this.access !== "read" && checks.baseline && checks.list.some((check) => check.required);
+    // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
+    this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
@@ -566,10 +968,36 @@ export class Session {
       send: (by, text, sendOptions) => this.sendMessage(by, text, sendOptions),
       propose: (by, drafts) => this.propose(by, drafts),
     });
-    if (options.startedFrom && !earlier) {
-      const { sessionId, text, autoContinueCount } = options.startedFrom;
-      this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}) });
+    const from = options.startedFrom;
+    if (from && !earlier) {
+      // A worker's: its chief, call, job, access, first message and the prompt file that framed it (ADR-0023).
+      if (from.kind === "brief") this.record.append("started_from", { ...from });
+      else {
+        const { sessionId, text, autoContinueCount, workflow } = from;
+        // The workflow the Handoff carries (ticket 05): this session goes on with its stage, a pending gate still pending.
+        this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}), ...(workflow ? { workflow } : {}) });
+      }
     }
+    if (!earlier && this.previousRun) this.record.append("desktop_run", { progress: this.previousRun });
+    // The workflow its record says (milestone thirteen): a continued session's, or the one `started_from` carries.
+    for (const event of earlier ?? []) {
+      this.workflow = applyWorkflowEvent(this.workflow, event);
+      if (event.type === "started_from") this.stageDue = !!(event.workflow as CarriedWorkflow | undefined)?.instructionsPending;
+      if (event.type === "workflow_stage") {
+        this.stageDue = event.status === "started" && !event.reopened;
+        if (event.approval === "pending") {
+          this.gateRevision++;
+          if (typeof event.fileState === "string") this.gateState = event.fileState;
+        }
+      }
+      if (event.type === "user_message" && event.notice === "workflow" && event.workflow) this.stageDue = false;
+    }
+    if (!earlier && from?.kind === undefined && from?.workflow) {
+      this.workflow = applyWorkflowEvent(undefined, { type: "started_from", workflow: from.workflow });
+      this.stageDue = !!from.workflow.instructionsPending;
+    }
+    // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
+    if (!earlier) this.recordWorkspace();
     // The last request before the break, so the first one after it is judged against it for the cache warning;
     // unless the model changed after it, when the cache starts over anyway (ADR-0018).
     const last = earlier ? lastRequest(earlier) : undefined;
@@ -587,10 +1015,165 @@ export class Session {
         },
         this.attempts,
         (scan) => this.meter.noteResponse(scan),
+        () => this.beforeAttempt(),
       );
     this.responses = this.watchConnection(connection);
+    this.joinBudget(earlier);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
+  }
+
+  /**
+   * Join the tree's budgets (milestone twelve, ticket 03): a worker its chief's, any other session its own when
+   * a budget is set. The budgets read the session's turns (a continued session's earlier ones too) and the
+   * running turn's figures so far, so a long turn is counted before it ends.
+   */
+  private joinBudget(earlier: readonly SessionEvent[] | undefined): void {
+    this.budget = this.options.budget ?? TreeBudget.for(this.record.sessionId, this.settings.settings.budgets);
+    if (!this.budget) return;
+    const own = (earlier ?? []).filter(budgetEvent);
+    this.record.watch((event) => {
+      if (event.type === "request") {
+        this.attemptSent = true;
+        this.budget?.dispatched(this.record.sessionId);
+      }
+      if (budgetEvent(event)) own.push(event);
+      if (event.type === "request_failed" && (event.sent === false || [400, 401, 403, 404, 413, 429].includes(Number(event.status)))) {
+        this.finishReservation(true);
+      }
+    });
+    this.budget.join(this.record.sessionId, () => {
+      const running = this.meter.provisional();
+      return running ? [...own, { seq: -1, time: new Date().toISOString(), type: "turn_usage", ...running } as SessionEvent] : own;
+    });
+    if (!this.options.budget) {
+      this.ownsBudget = true;
+      this.budget.asker = (state, sessionId, signal) => this.askBudget(state, sessionId, signal);
+    }
+  }
+
+  /**
+   * Before every request (milestone twelve, ticket 03): true to send it. A reached budget is recorded as
+   * `budget_reached` and waits on the developer's answer, which the tree's chief asks for.
+   */
+  private async budgetAllows(signal?: AbortSignal): Promise<boolean> {
+    if (!this.budget) return true;
+    // A smaller display window does not constrain the provider. Ignore
+    // guessed fallback limits. Where no output cap is guaranteed, reserve
+    // the entire window for output independently of the input allowance.
+    const window = Math.max(0, ...this.connection.contextWindows.map(option => option.tokens));
+    const output = this.connection.provider === "anthropic" ? this.model.maxTokens : Math.max(window, this.model.maxTokens);
+    const maximum = ceilingFor(window, output, this.meter.appliedPrice);
+    return this.budget.check(
+      this.record.sessionId,
+      (state) => {
+        const reached = reachedFields(state, this.record.sessionId);
+        this.record.append("budget_reached", reached);
+        this.emit({ type: "budget_reached", text: budgetWords(state), ...reached });
+      },
+      signal, maximum, () => {
+        this.reservation = this.record.append("budget_reserved", { provider: this.connection.provider, model: this.model.id, maximum }).seq;
+      },
+    );
+  }
+
+  /** Retain the ceiling on ambiguous failures and local estimates. A confirmed
+   * rejection releases it. A metered reply replaces it with cumulative usage
+   * so other processes see the turn even while its tools are running. */
+  private finishReservation(release: boolean): void {
+    const reservation = this.reservation;
+    if (reservation === undefined) return;
+    this.reservation = undefined;
+    const usage = this.meter.provisional();
+    this.record.append("budget_settled", { reservation, release, ...(usage ? { usage } : {}) });
+  }
+
+  /** The stream already reserved its first attempt. HTTP retries, including
+   * those after credential renewal, must independently pass the same gate. */
+  private async beforeAttempt(): Promise<boolean> {
+    if (this.options.workerCancelled?.()) return false;
+    if (!this.budget) return this.desktopPermit?.() ?? true;
+    if (this.retryStopped || this.current?.signal.aborted) return false;
+    if (!this.attemptSent) return this.desktopPermit?.() ?? true;
+    this.finishReservation(false);
+    if (!await this.budgetAllows(this.current?.signal)) {
+      this.retryStopped = true;
+      return false;
+    }
+    return this.desktopPermit?.() ?? true;
+  }
+
+  /**
+   * The chief's question about a reached budget (any session of its tree may have reached it): asked as a
+   * permission prompt is, through `readAnswer`; no answer (no client, input ended, an interrupt) stops.
+   * The decision is recorded in this record as `budget_decided`, where the tree's raises are read from.
+   */
+  private async askBudget(state: ScopeState, sessionId: string, signal?: AbortSignal): Promise<BudgetDecision> {
+    const reached = reachedFields(state, sessionId);
+    this.emit({ type: "budget_asked", text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
+    const read = this.options.readAnswer;
+    const answer = read ? await read(signal) : undefined;
+    // A hard ceiling can be raised only by entering an explicit amount.
+    const parsed = parseBudgetAnswer(answer === "" && !state.budget.hard ? String(suggestedRaise(state)) : answer);
+    const decision: BudgetDecision = parsed.decision === "raise" && (!Number.isFinite(state.limit + parsed.by) ||
+      ((state.budget.unit === "requests" || state.budget.unit === "tokens") && !Number.isSafeInteger(parsed.by)))
+      ? { decision: "stop" } : parsed;
+    const decided = {
+      scope: state.scope,
+      session: sessionId,
+      unit: state.budget.unit,
+      notional: state.budget.notional ?? false,
+      decision: decision.decision,
+      ...(decision.decision === "raise" ? { by: decision.by } : {}),
+      limit: state.limit + (decision.decision === "raise" ? decision.by : 0),
+    };
+    this.record.append("budget_decided", decided);
+    this.emit({ type: "budget_decided", ...decided });
+    return decision;
+  }
+
+  /**
+   * The folder as the session finds it (milestone eight), right after `session_start` or `session_resumed`:
+   * in git, HEAD, the branch and every dirty file, whose contents are stored first. Not a message: it changes
+   * nothing sent (ADR-0013).
+   */
+  private recordWorkspace(earlier?: readonly SessionEvent[]): void {
+    const state = workspaceState(this.cwd, this.repo, this.checkpoints);
+    this.record.append("workspace", state);
+    // A continued session goes on from the HEAD its model was last told of, so a move while it was ended is told at its next turn.
+    this.lastHead = (earlier ? lastSeenHead(earlier) : null) ?? state.git?.head ?? null;
+  }
+
+  /**
+   * HEAD moved (ticket 04): at a turn's start in a git repository, when HEAD is not the last one the model
+   * was told of, `head_moved` is recorded and the notice to send first, `by: "quartermaster"`, returned.
+   */
+  private headMoved(): { moved: HeadMoved; text: string; prompt: { text: string; fields: Record<string, unknown> } } | undefined {
+    if (!this.repo) return undefined;
+    const now = headOf(this.cwd);
+    if (now === null || now === this.lastHead) return undefined;
+    const from = this.lastHead;
+    this.lastHead = now;
+    // A first commit in a repository that had none: nothing the model was told of has moved.
+    if (from === null) return undefined;
+    const moved: HeadMoved = { from, to: now, commits: commitsBetween(this.cwd, from, now) };
+    this.record.append("head_moved", moved);
+    const text = headMovedText(moved);
+    return { moved, text, prompt: { text, fields: { by: "quartermaster", notice: "head_moved" } } };
+  }
+
+  /**
+   * The checks' results the model has not been told (ticket 03): at a turn's start, when checks ran since the
+   * last report and `checks.tellModel` is on, `checks_reported` is recorded with the verdict as it stands, and
+   * the notice to send, `by: "quartermaster"`, `notice: "checks"`, returned.
+   */
+  private checksReport(): { reported: ReportedVerdict; text: string; prompt: { text: string; fields: Record<string, unknown> } } | undefined {
+    if (!this.reportDue) return undefined;
+    this.reportDue = false;
+    const reported = reportedVerdict(this.verdict());
+    this.record.append("checks_reported", { verdict: reported });
+    const text = checksNoticeText(reported);
+    return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
   }
 
   private emit(event: RunnerEvent): void {
@@ -600,7 +1183,7 @@ export class Session {
   /** The loop's `beforeToolCall`: decide (asking if the level and rules say so), record the decision, block a denied call. */
   private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
     // A call reached after Ctrl+C does not run, and nobody is asked about it.
-    if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
+    if (signal?.aborted || this.options.workerCancelled?.()) return { block: true, reason: INTERRUPTED_REASON };
     // A `use_tool` call is decided as the call it makes, by the inner tool's own name (ADR-0014). One whose
     // tool is not behind the lookup, or whose arguments do not match its schema, throws here: the loop
     // answers it as a tool error, and it is never asked about, as a top-level call with bad arguments is not.
@@ -629,17 +1212,66 @@ export class Session {
     this.phase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
       this.emit({ type: "permission_prefix_asked", toolCallId, name, ...via, proposal, ...(problem ? { problem } : {}) });
-    const decision = await decide(
-      { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly: this.readOnlyTools },
-      asked,
-      askedArgs,
-    );
+    // A read-only job's worker (ADR-0023) is never asked and never writes: `write` and `edit` are refused, and
+    // anything else runs only when it changes nothing or an "always allow" rule allows it, whatever the level.
+    const readJob = this.access === "read";
+    // A rename (milestone eleven, ticket 04) is worked out before it is decided: the prompt shows its diff per file, and
+    // the call applies exactly those edits. One that cannot be worked out changes nothing, so it is decided as read-only.
+    let description: string | undefined;
+    let readOnly = this.readOnlyTools;
+    if (asked === RENAME && this.code && !readJob) {
+      const plan = await this.code.planRename(toolCallId, askedArgs);
+      if ("error" in plan) readOnly = new Set([...readOnly, RENAME]);
+      else description = plan.description;
+    }
+    const decision =
+      readJob && (asOp(asked, askedArgs).name === "write" || asOp(asked, askedArgs).name === "edit" || asked === RENAME)
+        ? undefined
+        : readJob
+          ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
+          : await this.decideGated(
+              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, ...(description ? { description } : {}) },
+              asked,
+              askedArgs,
+            );
+    if (readJob && (!decision || decision.by === "end_of_input")) {
+      this.phase = { during: "tool", toolCallId };
+      const refused: AccessBlock = { decision: "denied", by: "access", how: "access", reason: READ_JOB_REFUSAL };
+      this.record.append("permission", { toolCallId, name, ...via, ...refused });
+      this.emit({ type: "permission_decided", toolCallId, name, ...via, ...refused });
+      return { block: true, reason: READ_JOB_REFUSAL };
+    }
+    if (!decision) throw new Error("unreachable: a call was neither decided nor refused");
     this.phase = { during: "tool", toolCallId };
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...via, ...decision });
     this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
-    if (decision.by === "interrupt") return { block: true, reason: INTERRUPTED_REASON };
+    if (decision.by === "interrupt" || signal?.aborted || this.options.workerCancelled?.()) return { block: true, reason: INTERRUPTED_REASON };
     return decision.decision === "denied" ? { block: true, reason: deniedReason(asked) } : undefined;
+  }
+
+  /**
+   * `decide`, with a worker's prompt gate (ticket 03) around a decision that asks: one the level, a rule or a
+   * read-only tool settles is made at once, so a worker never waits on another's prompt for a call nobody asks about.
+   */
+  private async decideGated(check: Parameters<typeof decide>[0], toolName: string, args: unknown) {
+    const gate = this.options.promptGate;
+    if (!gate) return decide(check, toolName, args);
+    return decideWithoutAsking(check, toolName, args) ?? (await gate(() => decide(check, toolName, args)));
+  }
+
+  /**
+   * Stop the running turn at its next boundary (milestone ten, ticket 04): once the reply being made and its tool
+   * calls have their results, no further request is sent, as after Ctrl+C, but nothing is cut off. A worker's
+   * limits use it; `reason` is kept for `stoppedAt`. Nothing when no turn runs.
+   */
+  stopAfterStep(reason: string): void {
+    if (this.current && this.stopAsked === undefined) this.stopAsked = reason;
+  }
+
+  /** Why the last turn was stopped at a boundary (`stopAfterStep`), if it was. */
+  get stoppedAt(): string | undefined {
+    return this.stopAsked;
   }
 
   /**
@@ -649,7 +1281,13 @@ export class Session {
    */
   interrupt(): InterruptOutcome {
     const controller = this.current;
-    if (!controller) return "idle";
+    if (!controller) {
+      // Checks run between turns: stopped, each recorded as interrupted; no turn to record an `interrupt` in.
+      if (!this.checking) return "idle";
+      if (this.checking.signal.aborted) return "already";
+      this.checking.abort();
+      return "interrupted";
+    }
     if (controller.signal.aborted) return "already";
     this.record.append("interrupt", { turn: this.turns, ...this.phase });
     controller.abort();
@@ -662,7 +1300,7 @@ export class Session {
    * skill the developer ran as a command. Either goes into the record's
    * `user_message` for `text` only, never to the provider.
    */
-  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote): Promise<boolean> {
+  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote, image?: ChatImage): Promise<boolean> {
     // A message the developer typed counts automatic Handoffs afresh. Not a drafting
     // message, nor a started session's first message, which is the Handoff itself.
     const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
@@ -683,6 +1321,8 @@ export class Session {
       }
     }
     if (typedByDeveloper) this.autoContinueCount = 0;
+    // A budget's stop lasts until the developer's next message to the tree's chief (milestone twelve, ticket 03).
+    if (typedByDeveloper && this.ownsBudget) this.budget?.reset();
     // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
     const recall = typedByDeveloper ? this.recall(note?.typed ?? text) : undefined;
     // In order: messages extensions sent for this turn (not for a drafting turn, which is Quartermaster's),
@@ -691,7 +1331,7 @@ export class Session {
       [
         ...(marker ? [] : this.takeWaiting()),
         ...(recall ? [{ text: recall.text, fields: { by: "memory", memories: recall.memories } }] : []),
-        { text: sent, fields },
+        { text: sent, fields, image },
       ],
       marker,
     );
@@ -709,10 +1349,26 @@ export class Session {
    * its fields when the loop emits it. Returns false when the provider
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
-  private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+  private async run(prompts: { text: string; fields: Record<string, unknown>; image?: ChatImage }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+    // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
+    if (this.options.workerCancelled?.()) return false;
+    if (this.baselineDue) await this.runChecks({ baselineOnly: true });
+    if (this.options.workerCancelled?.()) return false;
+    // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
+    const head = marker ? undefined : this.headMoved();
+    // Check results not yet told (ticket 03): recorded now, and sent after any HEAD notice, before the rest.
+    const report = marker ? undefined : this.checksReport();
+    if (report) prompts = [report.prompt, ...prompts];
+    // What the model is told about its workflow stage (milestone thirteen), before the rest: checks that failed, a gate rejected.
+    if (!marker && this.workflowNotices.length > 0) prompts = [...this.workflowNotices.splice(0).map((text) => ({ text, fields: { by: "quartermaster", notice: "workflow" } })), ...prompts];
+    if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
-    const messages: AgentMessage[] = prompts.map(({ text }) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }));
+    const messages: AgentMessage[] = prompts.map(({ text, image }) => ({
+      role: "user",
+      content: [...(text || !image ? [{ type: "text" as const, text }] : []), ...(image ? [image] : [])],
+      timestamp: Date.now(),
+    }));
     // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
     const userMessageFields: (Record<string, unknown> | undefined)[] = prompts.map(({ fields }) => fields);
     const context: AgentContext = { systemPrompt: this.systemPrompt, messages: this.messages, tools: this.tools };
@@ -723,15 +1379,38 @@ export class Session {
     this.turns++;
     // Before anything else of the turn: every page watching the session learns a turn runs, whoever started it.
     this.emit({ type: "turn_started", turn: this.turns });
+    if (head) this.emit({ type: "head_moved", ...head.moved, text: head.text });
+    if (report) this.emit({ type: "checks_reported", verdict: report.reported, text: report.text });
     const controller = new AbortController();
     this.current = controller;
+    this.stopAsked = undefined;
     this.phase = { during: "reply" };
     // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
     if (!marker) this.queue.openForTurn();
 
     // How long the reply being streamed thought: kept beside its `assistant_message`, never sent (ADR-0017).
     let thinkingSince: number | undefined;
-    let thinkingMs = 0;
+    let thinkingMs: number | undefined;
+    // Whether the turn recorded a `file_changed`: then the checks run after it (ticket 03).
+    let changedFiles = false;
+    // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
+    // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
+    // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
+    this.retryStopped = false;
+    let budgetStopped = false;
+    const stream: StreamFn = async (model, streamContext, streamOptions) => {
+      this.attemptSent = false;
+      if (this.retryStopped || !(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
+        budgetStopped = true;
+        return notSentForBudget(model);
+      }
+      this.assertWorkerModel(this.connection);
+      if (controller.signal.aborted || this.options.workerCancelled?.()) {
+        this.finishReservation(true);
+        return notSentForBudget(model);
+      }
+      return this.connection.stream(model, streamContext, streamOptions);
+    };
     const emit = (event: AgentEvent) => {
       if (event.type === "message_update") {
         const piece = event.assistantMessageEvent;
@@ -746,7 +1425,7 @@ export class Session {
         } else if (piece.type === "thinking_end" && thinkingSince !== undefined) {
           const ms = Date.now() - thinkingSince;
           thinkingSince = undefined;
-          thinkingMs += ms;
+          thinkingMs = (thinkingMs ?? 0) + ms;
           this.emit({ type: "thinking_end", ms });
         }
       }
@@ -757,9 +1436,10 @@ export class Session {
         const named = event.toolName === USE_TOOL ? (event.args as { name?: unknown; arguments?: unknown } | undefined) : undefined;
         const via = typeof named?.name === "string" ? { inner: named.name } : {};
         if (via.inner) this.innerNames.set(event.toolCallId, via.inner);
-        const content = via.inner
-          ? previousContent(this.cwd, via.inner, named!.arguments, this.toolOutputCap)
-          : previousContent(this.cwd, event.toolName, event.args, this.toolOutputCap);
+        this.runningCalls.set(event.toolCallId, callOf(event.toolName, via.inner, event.args));
+        // A `file` call (milestone 7B) as the tool its op names: a write's file as it was, as for `write`.
+        const acting = via.inner ? asOp(via.inner, named!.arguments) : asOp(event.toolName, event.args);
+        const content = previousContent(this.cwd, acting.name, acting.args, this.toolOutputCap);
         this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
         const previous = content === undefined ? {} : { previous: content };
         this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
@@ -779,6 +1459,11 @@ export class Session {
       if (event.type !== "message_end") return;
       const message = event.message as Message;
       this.meter.observe(message);
+      // The Working Line's figures, after each response (milestone six): sent, never recorded.
+      if (message.role === "assistant") {
+        const progress = this.meter.progress();
+        if (progress) this.emit({ type: "usage_progress", ...progress });
+      }
       const delivery = this.delivering.get(event.message);
       if (message.role === "user" && delivery) {
         // A queued message the loop has taken: recorded now, as it goes to the model, never when queued (ticket 05),
@@ -798,14 +1483,33 @@ export class Session {
           this.emit({ type: "message_delivered", text: textOf(message.content), delivery: "nextTurn", by: fields.by });
         }
       } else if (message.role === "assistant") {
-        this.record.append("assistant_message", { message, ...(thinkingMs > 0 ? { thinkingMs } : {}) });
-        thinkingMs = 0;
+        this.record.append("assistant_message", { message, ...(thinkingMs !== undefined ? { thinkingMs } : {}) });
+        if (this.reservation !== undefined) {
+          const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
+          this.finishReservation(!this.attemptSent || measured);
+        }
+        thinkingMs = undefined;
         this.streaming = "";
         if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
       } else if (message.role === "toolResult") {
         // Recorded before the loop sends it back to the model in the next request; with the extensions that changed it.
         const changedBy = this.changedResults.get(message.toolCallId);
         this.changedResults.delete(message.toolCallId);
+        // The files the call changed, recorded right before its result (milestone eight): `write`'s or `edit`'s
+        // `change`, a shell command's `changes` (ticket 02), or those of a shell command that failed.
+        const { change, changes } = (message.details ?? {}) as { change?: FileChange; changes?: FileChange[] };
+        const failed = this.shellScan?.takeFailed(message.toolCallId) ?? [];
+        const changedNow = [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed];
+        for (const one of changedNow) {
+          this.record.append("file_changed", { toolCallId: message.toolCallId, logicalTurn: this.turns, ...one });
+          changedFiles = true;
+        }
+        // The language server is told of the session's own changes, or its next answer may miss them (ADR-0025).
+        this.code?.filesChanged(changedNow);
+        // A shell change is not `seen`: the model has not read the new content, so the guard refuses an edit until it does.
+        // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
+        this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
+        this.runningCalls.delete(message.toolCallId);
         this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
         const inner = this.innerNames.get(message.toolCallId);
         this.innerNames.delete(message.toolCallId);
@@ -822,12 +1526,14 @@ export class Session {
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
-    const newMessages = await this.responses.within(() => runAgentLoop(messages, context, {
+    this.fallbackNotes = [];
+    // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
+    const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
       model: this.model,
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
       ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
       convertToLlm: (messages) => messages as Message[],
-      // Old tool outputs go as references, by decisions recorded before the request (ADR-0020).
+      // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
       transformContext: async (sent) => this.maskOld(sent),
       // Hidden retries would send requests the record never sees (ADR-0003).
       maxRetries: 0,
@@ -846,7 +1552,8 @@ export class Session {
         return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
-      shouldStopAfterTurn: () => controller.signal.aborted,
+      // And a worker's limit, at the boundary it was reached by (ticket 04).
+      shouldStopAfterTurn: () => controller.signal.aborted || this.stopAsked !== undefined,
       // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
       // tool calls, none skipped; follow-ups once the loop would stop, with any steer that came too late.
       getSteeringMessages: async () => (controller.signal.aborted ? [] : this.deliver(this.queue.take(["steer"]))),
@@ -857,7 +1564,27 @@ export class Session {
         if (taken.length === 0) this.queue.close();
         return taken;
       },
-    }, emit, controller.signal, this.connection.stream));
+    });
+    let newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
+    // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
+    // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
+    // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
+    const autoTurn = this.objective !== undefined;
+    const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
+    for (;;) {
+      const last = newMessages.at(-1) as Message | undefined;
+      if (this.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
+      const limit = this.attempts.limit();
+      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn, prompts.some(({ image }) => image !== undefined)))) break;
+      ok = true;
+      this.attempts.startStep();
+      // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
+      const sent = [...this.messages, ...newMessages];
+      while ((sent.at(-1) as Message | undefined)?.role === "assistant") sent.pop();
+      const resumed: AgentContext = { systemPrompt: this.systemPrompt, messages: sent, tools: this.tools };
+      const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, stream));
+      newMessages = [...newMessages, ...more];
+    }
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
@@ -872,7 +1599,7 @@ export class Session {
     // Every response of the turn has been read for what it said about usage.
     await this.responses.settled();
     const usage = this.meter.endTurn();
-    this.record.append("turn_usage", usage);
+    this.record.append("turn_usage", { ...usage, logicalTurn: this.turns });
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
     // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
@@ -889,13 +1616,101 @@ export class Session {
     }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
+    } else if (this.retryStopped) {
+      this.emit({ type: "budget_stopped", text: "the turn stopped at the budget before retrying." });
+    } else if (budgetStopped) {
+      // Not a failure: the developer chose to stop at a budget; nothing was sent.
+      this.emit({ type: "budget_stopped", text: "the turn stopped at the budget: no request was sent." });
     } else if (!ok) {
       const last = newMessages.at(-1) as Message | undefined;
-      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}` });
+      const notes = this.fallbackNotes.map((note) => ` ${note}.`).join("");
+      this.emit({ type: "failure", text: `qm: ${this.attempts.explain(last?.role === "assistant" ? last : undefined)}${notes}` });
     }
+    // Auto-verify (ticket 03): a turn that changed files is followed by the checks, still within the turn, so
+    // nothing else starts meanwhile; Ctrl+C stops them. Not after Ctrl+C stopped the turn itself.
+    if (changedFiles && this.pendingGate) this.refreshGate();
+    if (changedFiles && !interrupted && this.checks.length > 0) await this.runChecks({ afterTurn: true });
+    // A stage the model claimed done (milestone thirteen): its checks judged now, still within the turn.
+    if (!interrupted && !marker && this.workflow?.status === "claimed") await this.settleClaim();
     const returned = !interrupted && left.length > 0 ? { returned: left } : {};
     this.emit({ type: "turn_ended", turn: this.turns, ok, interrupted, ...returned });
     return ok;
+  }
+
+  /**
+   * Take the first fallback the settings list for the model in effect (or its role) on `limit` (ADR-0026): never to a
+   * provider that is not logged in, nor to one already tried this turn. The part of the turn answered so far is
+   * recorded as its own `turn_usage`, at the old model's prices, then `model_changed { reason: fallback }`.
+   * False when none could be taken; why each listed one was not is said after the turn's failure.
+   */
+  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[], autoTurn: boolean, needsImages: boolean): Promise<boolean> {
+    const from = { provider: this.connection.provider, model: this.model.id };
+    if (autoTurn && this.settings.sources["models.fallbacks"] === "project") {
+      this.fallbackNotes.push("Auto requires user-approved fallbacks");
+      return false;
+    }
+    for (const to of fallbacksFor(from, this.role, limit.kind, this.settings.settings.models, tried)) {
+      const target = specText(to);
+      if (!this.workerModelAllowed(target)) {
+        this.fallbackNotes.push(`The fallback ${target} is outside workers.allowedModels`);
+        continue;
+      }
+      if (autoTurn && !this.settings.settings.models.auto?.some(entry => entry.model === target)) {
+        this.fallbackNotes.push("The fallback is outside your Auto list");
+        continue;
+      }
+      tried.push(target);
+      if (!loggedIn(to.provider)) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${to.provider} is not logged in`);
+        continue;
+      }
+      let connection: Connection;
+      try {
+        connection = await (this.options.connect ?? gatewayConnect)(to.provider, to.model);
+      } catch (error) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      if (needsImages && !connection.model.input.includes("image")) {
+        this.fallbackNotes.push(`The fallback ${target} does not support image attachments`);
+        continue;
+      }
+      const limitTokens = connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
+      if (limitTokens !== undefined || autoTurn) {
+        this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+        const needed = estimateRequest(applySummary(applyMasks(history, this.masks), this.summary), this.fixedChars);
+        if (!limitTokens || needed >= cappedLimit(limitTokens, this.settings.settings.contextCap)) {
+          this.fallbackNotes.push("The fallback " + target + " has insufficient or unknown context capacity");
+          continue;
+        }
+      }
+      await this.responses.settled();
+      // Each part of the turn keeps its own provider and model (ADR-0018): what the old model answered is its own usage.
+      const progress = this.meter.progress();
+      const t = progress?.turn;
+      if (t && t.input + t.output + t.cacheRead + t.cacheWrite > 0) {
+        const usage = this.meter.endTurn();
+        this.record.append("turn_usage", { ...usage, logicalTurn: this.turns, partialTurn: true });
+        this.emit({ type: "turn_usage", usage, total: this.meter.total() });
+        this.meter.startTurn(history);
+      }
+      const reason: SwitchReason = {
+        kind: "fallback",
+        from: specText(from),
+        to: target,
+        ...(to.role !== undefined ? { role: to.role } : {}),
+        error: { kind: limit.kind, status: limit.status, message: limit.message },
+      };
+      try {
+        this.applySwitch(connection, connection.contextLimit, undefined, reason);
+      } catch (error) {
+        this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      this.attempts.forget();
+      return true;
+    }
+    return false;
   }
 
   /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */
@@ -1049,6 +1864,221 @@ export class Session {
     return this.turn(skillPrompt(skill, args), undefined, skillNote(skill, typed));
   }
 
+  // ------------------------------------------------------------ workflows (milestone thirteen)
+
+  /** The workflow this session runs, as its record says; undefined when none was started or carried. */
+  get workflowNow(): WorkflowState | undefined {
+    return this.workflow;
+  }
+
+  /** The gate waiting for the developer's answer (ticket 04), if any. */
+  get pendingGate(): PendingGate | undefined {
+    const gate = pendingGate(this.workflow);
+    return gate && this.gateRevision ? { ...gate, revision: this.gateRevision } : gate;
+  }
+
+  /** A stage has started and its instructions wait to be sent: the client runs `runWorkflowStage` next, as it runs a due Handoff. */
+  get workflowStageDue(): boolean {
+    return this.stageDue && isActive(this.workflow) && this.workflow.status === "started" && !this.ended;
+  }
+
+  /**
+   * `/workflow <name> [request]` (ticket 03): read `.quartermaster/workflows/<name>.md`, record it as
+   * `workflow_started` (its skills' bodies included) and its first stage's start, then run a turn sending
+   * that stage's instructions, written by Quartermaster. Refused (`WorkflowError`) while a workflow runs,
+   * for a file that is missing or not valid, a skill it names that is not found, or a session started
+   * without `stage_done`; `TurnRunningError` while a turn runs.
+   */
+  startWorkflow(name: string, request = "", typed = `/workflow ${name}${request.trim() ? ` ${request.trim()}` : ""}`, prepared?: import("./workflows/file.ts").Workflow): Promise<boolean> {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; start the workflow once they have ended");
+    if (isActive(this.workflow)) {
+      const { definition, stage } = this.workflow;
+      throw new WorkflowError(`the workflow "${definition.name}" is running (stage "${definition.stages[stage]!.name}"); stop it first with /workflow stop`);
+    }
+    if (!this.tools.some((tool) => tool.name === STAGE_DONE)) {
+      throw new WorkflowError("this session started without the stage_done tool (its folder had no workflows then): start a new session to run a workflow");
+    }
+    const found = discoverWorkflows(this.cwd);
+    const workflow = prepared ?? found.workflows.find((each) => each.name === name);
+    if (!workflow) {
+      const skipped = found.notices.find((notice) => notice.includes(`${name}.md`));
+      const offered = found.workflows.map((each) => each.name).join(", ");
+      throw new WorkflowError(skipped?.replace(/^warning: /, "") ?? `no workflow "${name}" in .quartermaster/workflows${offered ? `: there are ${offered}` : ""}`);
+    }
+    // A skill a stage names is read now, and its body recorded: the rest of the run goes by it (ADR-0012).
+    const skills = workflow.stages.some((stage) => stage.skill) ? discoverSkills(this.cwd, this.settings.settings.skills.off).skills : [];
+    const stages: RecordedStage[] = workflow.stages.map((stage) => {
+      if (!stage.skill) return stage;
+      const skill = skills.find((each) => each.name === stage.skill);
+      if (!skill) throw new WorkflowError(`the workflow "${name}"'s stage "${stage.name}" names the skill "${stage.skill}", which is not found`);
+      return { ...stage, skillBody: skill.body, skillSource: skill.path, skillHash: skill.hash };
+    });
+    const definition = { ...workflow, stages };
+    this.recordWorkflow("workflow_started", { name, definition });
+    this.recordStage(stageFields(definition, 0, "started"));
+    if (prepared) {
+      this.stageDue = true;
+      return Promise.resolve(true);
+    }
+    return this.sendStage(request, typed);
+  }
+
+  get canDelegate(): boolean {
+    return this.tools.some((tool) => tool.name === DELEGATE);
+  }
+
+  /** Developer assignments share the resident delegate's permission, concurrency and budget rules.
+   * Keep them separate from model tool results, which must have a matching assistant call. */
+  async assignWorkers(jobs: import("./studio.ts").Assignment[], signal: AbortSignal) {
+    const delegate = this.tools.find((tool) => tool.name === DELEGATE);
+    if (!delegate) throw new Error("Workers are unavailable in this session.");
+    const toolCallId = "manual-" + crypto.randomUUID();
+    this.record.append("desktop_assignment", { toolCallId, jobs });
+    const result = await delegate.execute(toolCallId, { jobs }, signal);
+    this.record.append("desktop_workers", { message: { ...result, toolCallId, toolName: DELEGATE } });
+    const workers = (result.details as { workers: { ok: boolean; stopped?: string; cancelled?: boolean }[] }).workers;
+    return {
+      toolCallId,
+      ok: workers.every((w) => w.ok && !w.stopped && !w.cancelled),
+      report: result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+    };
+  }
+
+  /** A continuation requested by the desktop, never a simulated developer message. */
+  desktopTurn(text: string): Promise<boolean> {
+    this.stageDue = false;
+    return this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow" } }]);
+  }
+
+  /** Run the turn that sends the started stage's instructions (`workflowStageDue`). */
+  runWorkflowStage(): Promise<boolean> {
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; the stage starts once they have ended");
+    if (!this.workflowStageDue) throw new WorkflowError("no workflow stage waits to start");
+    return this.sendStage();
+  }
+
+  /** The stage's instructions as a turn, recorded `by: "quartermaster"`, `notice: "workflow"`. */
+  private sendStage(request = "", typed?: string): Promise<boolean> {
+    const state = this.workflow!;
+    this.stageDue = false;
+    const text = stageMessage(state.definition, state.stage, request);
+    const workflow = { name: state.definition.name, stage: state.definition.stages[state.stage]!.name };
+    return this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow", workflow, ...(typed ? { typed } : {}) } }]);
+  }
+
+  /** `/workflow stop`: the developer ends the running workflow where it stands, recorded as its stage `stopped`. */
+  stopWorkflow(): void {
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; stop the workflow once they have ended");
+    if (!isActive(this.workflow)) throw new WorkflowError("no workflow is running");
+    this.recordStage(stageFields(this.workflow.definition, this.workflow.stage, "stopped"));
+  }
+
+  /**
+   * The developer's answer at a gate (ticket 04), and the only way past one: called by `qm run`'s gate
+   * question and `qm serve`'s gate route, never by a tool, a skill or an extension. Recorded as
+   * `workflow_gate { decision, by: "developer", via }`; approved, the stage is done and the next one is due
+   * (`workflowStageDue`); rejected, the stage is open again and the model is told at its next turn.
+   * `stage` must name the stage waiting, so an answer meant for another is refused (`WorkflowError`).
+   */
+  answerGate(stage: string, decision: GateFields["decision"], via: GateFields["via"], revision?: number): void {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; answer the gate once they have ended");
+    const gate = pendingGate(this.workflow);
+    if (!gate) throw new WorkflowError("no gate waits for an answer");
+    if (gate.stage !== stage) throw new WorkflowError(`the gate waiting is stage "${gate.stage}"'s, not "${stage}"'s`);
+    if (revision !== undefined && revision !== this.gateRevision) throw new WorkflowError("This approval belongs to an earlier claim.");
+    if (decision === "approved" && !this.refreshGate()) throw new WorkflowError("The stage checks no longer pass. Claim the stage again after fixing them.");
+    const fields: GateFields = { name: gate.name, stage: gate.stage, index: gate.index, decision, by: "developer", via };
+    this.record.append("workflow_gate", fields);
+    this.emit({ type: "workflow_gate", ...fields });
+    const next = gateEvents(this.workflow!, decision);
+    for (const each of next) this.recordStage(each);
+    this.stageDue = decision === "approved" && next.some((each) => each.status === "started");
+  }
+
+  /** `stage_done`'s claim (ticket 03): recorded, or refused with what the model is told. */
+  private claimStage(summary: string): string {
+    const state = this.workflow;
+    if (!isActive(state)) throw new Error("No workflow is running: there is no stage to call done.");
+    const stage = state.definition.stages[state.stage]!;
+    if (this.workflowStageDue) throw new Error("Wait for the stage instructions before calling stage_done.");
+    if (state.status === "awaiting_approval") {
+      throw new Error(`Stage "${stage.name}" waits at its gate for the developer's approval. Only the developer can approve it: nothing you call or write passes it. End your turn and wait for them.`);
+    }
+    if (state.status === "claimed") return `Stage "${stage.name}" is already claimed done; its checks run when this turn ends.`;
+    this.recordStage(stageFields(state.definition, state.stage, "claimed", summary.trim() ? { summary: summary.trim() } : {}));
+    const names = stageCheckNames(stage, this.checks.map((check) => check.name));
+    const checks = names.length > 0 ? ` Quartermaster runs its checks (${names.join(", ")}) when this turn ends.` : "";
+    const gate = stage.gate ? " Then the developer is asked to approve it." : "";
+    return `Stage "${stage.name}" claimed done.${checks}${gate} End your turn now.`;
+  }
+
+  /**
+   * A claimed stage judged (ticket 03), at the end of the turn that claimed it: its checks not run on the
+   * files as they are now are run (as `/verify` runs them, each asked about as a shell call); then it waits at
+   * its gate, is done (the next stage due), or goes back to work, the model told at its next turn.
+   */
+  private async settleClaim(): Promise<void> {
+    const state = this.workflow!;
+    const configured = this.checks.map((check) => check.name);
+    const names = stageCheckNames(state.definition.stages[state.stage]!, configured);
+    // Run on the files as they are at the claim: a check already run since (auto-verify, after this turn) is not run again.
+    // The others run even when the verdict thinks them fresh, as a change outside git may be unseen.
+    const events = readRecord(this.record.path, () => {});
+    const claimedAt = events.findLast((event) => event.type === "workflow_stage" && event.status === "claimed")?.seq ?? -1;
+    const ranSince = new Set(events.filter((event) => event.type === "check_run" && event.seq > claimedAt).map((event) => String(event.name)));
+    const due = names.filter((name) => configured.includes(name) && !ranSince.has(name));
+    if (due.length > 0) await this.runChecks({ names: due, afterTurn: true });
+    const found = this.verdict();
+    const results = names.map((name) => ({ name, outcome: found.checks.find((check) => check.name === name)?.outcome ?? "unknown" }));
+    const next = settleStage(state, results);
+    for (const each of next) this.recordStage(each);
+    this.stageDue = next.some((each) => each.status === "started");
+  }
+
+  /** Re-evaluate the claim on the current files. Removing a required check
+   * cannot turn a pending approval into permission to skip that check. */
+  private refreshGate(found?: Verdict): boolean {
+    const gate = this.pendingGate;
+    if (!gate) return true;
+    const state = this.workflow!;
+    const names = new Set([
+      ...stageCheckNames(state.definition.stages[state.stage]!, this.checks.map(check => check.name)),
+      ...(gate.checks ?? []).map(check => check.name),
+    ]);
+    const current = found ?? this.verdict();
+    const changed = this.gateState !== undefined && this.gateState !== current.fileState;
+    const results = [...names].map(name => ({ name, outcome: current.checks.find(check => check.name === name)?.outcome ?? "unknown" }));
+    if (changed) results.push({ name: "Files since the claim", outcome: "stale" });
+    const [next] = settleStage(state, results);
+    if (next?.status !== "checks_failed") return true;
+    this.recordStage(next);
+    return false;
+  }
+
+  /** Restore and worker acceptance may invalidate a claim without running checks. */
+  revalidatePendingGate(): void {
+    if (this.pendingGate) this.refreshGate();
+  }
+
+  /** A `workflow_stage` recorded, applied and told; one the model must hear of is told at its next turn. */
+  private recordStage(fields: StageFields): void {
+    if (fields.approval === "pending") {
+      this.gateState = this.verdict().fileState;
+      fields = { ...fields, revision: ++this.gateRevision, fileState: this.gateState };
+    }
+    this.recordWorkflow("workflow_stage", fields);
+    this.emit({ type: "workflow_stage", ...fields });
+    const notice = stageNotice(fields);
+    if (notice) this.workflowNotices.push(notice);
+  }
+
+  private recordWorkflow(type: "workflow_started" | "workflow_stage", fields: Record<string, unknown>): void {
+    const event = this.record.append(type, fields);
+    this.workflow = applyWorkflowEvent(this.workflow, event);
+  }
+
   /**
    * Whether the automatic Handoff is on in the settings but can never fire,
    * because the model's context limit is unknown. A client says so once at
@@ -1116,6 +2146,11 @@ export class Session {
     const calls = reply.content.filter((part) => part.type === "toolCall" && !answered.has(part.id));
     for (const call of calls) {
       if (call.type !== "toolCall") continue;
+      // A `write` or `edit` cut off may have changed its file: reconciled as found, before its result (ticket 09).
+      const change = reconcileCall(earlier, call.id, { cwd: this.cwd, store: this.checkpoints, seen: this.seen, ...(this.repo ? { repo: this.repo } : {}) });
+      if (change) this.record.append("file_changed", { toolCallId: call.id, ...change });
+      const review = reviewInterruptedShell(earlier, call.id, this.turns + 1, this.cwd, this.checkpoints, this.shellScan);
+      if (review) this.record.append("shell_review", review);
       const message: Message = { role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: CUT_OFF_REASON }], isError: true, timestamp: Date.now() };
       this.record.append("tool_result", { message, recovered: true });
       this.messages.push(message);
@@ -1138,7 +2173,122 @@ export class Session {
     this.meter.startTurn(this.messages.slice(0, at));
     for (const message of this.messages.slice(at)) this.meter.observe(message as Message);
     this.turns++;
-    this.record.append("turn_usage", { ...this.meter.endTurn(), recovered: true });
+    this.record.append("turn_usage", { ...this.meter.endTurn(), logicalTurn: this.turns, recovered: true });
+  }
+
+  /** The checks this session runs: the settings' (milestone nine), read at its start. */
+  get checks(): readonly CheckConfig[] {
+    return this.settings.settings.checks.list;
+  }
+
+  /** The verdict on the record as it stands (ticket 02), judged on this session's checks and known failures. */
+  verdict(): Verdict {
+    const { list, knownFailures } = this.settings.settings.checks;
+    return verdict(readRecord(this.record.path, () => {}), { checks: list, knownFailures, head: this.repo ? headOf(this.cwd) : null });
+  }
+
+  /**
+   * Run the checks (milestone nine, ADR-0022), between turns: `/verify`, the Verify button, and the baseline.
+   * While the baseline is due, the required checks run first as the baseline (`baseline: true`), then the
+   * others as usual. Each is decided as a shell call of its command would be (a check the rules would ask
+   * about asks), run in the session's shell and folder, and recorded as `check_run` with the file state it
+   * ran on. Interrupt stops them. Refused while a turn runs (`TurnRunningError`) and once the session has
+   * ended. Returns the verdict after them. `baselineOnly`: the baseline alone, as before the first turn.
+   * `afterTurn`: auto-verify, at the end of a turn that changed files (ticket 03). Unless `baselineOnly`, the
+   * results are told to the model at the next turn when `checks.tellModel` is on (`checksReport`).
+   */
+  async runChecks({ baselineOnly = false, afterTurn = false, names }: { baselineOnly?: boolean; afterTurn?: boolean; names?: readonly string[] } = {}): Promise<Verdict> {
+    if (this.ended) throw new Error("the session has ended");
+    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
+    // `names`: a workflow stage's checks alone (milestone thirteen).
+    const all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
+    const baseline = this.baselineDue ? all.filter((check) => check.required) : [];
+    this.baselineDue = false;
+    const rest = baselineOnly ? [] : all.filter((check) => !baseline.includes(check));
+    const plan = [...baseline.map((check) => ({ check, baseline: true })), ...rest.map((check) => ({ check, baseline: false }))];
+    const controller = new AbortController();
+    this.checking = controller;
+    this.emit({ type: "checks_started", names: plan.map(({ check }) => check.name), baseline: baseline.length > 0, ...(afterTurn ? { afterTurn: true as const } : {}) });
+    try {
+      // An explicit baseline setting has precedence. Agreement to spend the
+      // time never grants permission for an individual command or browser call.
+      const required = all.filter(check => check.required);
+      const estimate = baseline.length && this.settings.sources["checks.baseline"] === "default"
+        ? slowBaseline(this.cwd, baseline) : undefined;
+      let skip = false;
+      if (estimate && !controller.signal.aborted) {
+        const toolCallId = "baseline-" + this.record.sessionId;
+        const name = "baseline";
+        const description = "Required checks took " + Math.ceil(estimate / 1000) + " seconds last time. Run a starting baseline? Skipping it limits comparison with existing failures.";
+        const decision = await decide({
+          level: "ask", signal: controller.signal, readAnswer: this.options.readAnswer,
+          ask: () => this.emit({ type: "permission_asked", name, toolCallId, description, arguments: {} }),
+        }, name, {});
+        this.emit({ type: "permission_decided", name, toolCallId, ...decision });
+        this.record.append("baseline_decided", { estimate, decision: decision.decision });
+        skip = decision.decision !== "allowed";
+      }
+      let duration = 0;
+      let measured = 0;
+      for (const item of plan) {
+        if (item.baseline && skip && baselineOnly) continue;
+        const time = await this.runOneCheck(item.check, item.baseline && !skip, controller.signal);
+        if (item.check.required && time !== undefined) {
+          duration += time;
+          measured++;
+        }
+      }
+      if (!names && measured === required.length) rememberBaseline(this.cwd, required, duration);
+    } finally {
+      this.checking = undefined;
+    }
+    // Told to the model at the next turn (ticket 03): any run but the baseline alone, when `checks.tellModel` is on.
+    if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
+    const found = this.verdict();
+    this.refreshGate(found);
+    this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });
+    return found;
+  }
+
+  /** One check: decided, run unless denied or stopped, and recorded. */
+  private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<number | undefined> {
+    const started = Date.now();
+    const toolCallId = `check-${++this.checkCount}-${this.record.sessionId}`;
+    const { tool, args } = checkAction(check);
+    let permission: CheckRun["permission"];
+    if (signal.aborted) {
+      permission = { decision: "denied", by: "interrupt", how: "asked" };
+    } else {
+      const proposal = check.visual ? undefined : proposePrefix(check.command);
+      const decision = await this.decideGated(
+        {
+          level: this.permissionLevel,
+          ask: (description) =>
+            this.emit({ type: "permission_asked", toolCallId, name: tool, arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
+          askPrefix: (proposal, problem) => this.emit({ type: "permission_prefix_asked", toolCallId, name: tool, proposal, ...(problem ? { problem } : {}) }),
+          readAnswer: this.options.readAnswer,
+          rules: this.rules,
+          signal,
+          readOnly: this.readOnlyTools,
+        },
+        tool,
+        args,
+      );
+      this.emit({ type: "permission_decided", toolCallId, name: tool, ...decision });
+      permission = decision;
+    }
+    const head = this.repo ? headOf(this.cwd) : null;
+    // The state it runs on, read as it starts: nothing else changes files between turns but the developer.
+    const fileState = fileStateOf(readRecord(this.record.path, () => {}), head);
+    const dir = outputsDir(this.record.sessionId);
+    this.outputStore ??= new FileOutputStore(dir);
+    const fields = await executeCheck(check, this.cwd, {
+      started, shell: this.shell, store: this.outputStore, dir, origins: this.browserOrigins,
+      signal, head, fileState, baseline, permission,
+    });
+    this.record.append("check_run", fields);
+    this.emit({ type: "check_run", ...fields });
+    return fields.skipped || fields.missing ? undefined : fields.durationMs;
   }
 
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
@@ -1147,16 +2297,22 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
-    // Commands still running as jobs end with the session.
+    // Commands still running as jobs end with the session, and so does the language server (ADR-0025).
     this.jobs.stopAll();
+    void this.code?.stop();
+    // What a job wrote since the last scan, found once its jobs are stopped: recorded with no tool call.
+    for (const change of this.shellScan?.finish() ?? []) this.record.append("file_changed", { ...change });
     // Results stored after the session ended are kept as files only, not indexed.
     this.outputStore?.close();
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
+    this.budget?.leave(this.record.sessionId);
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
+    // The session's browser, if it was used, closes and its profile folder goes. Not waited for, as above.
+    void this.sessionBrowser?.close();
   }
 
   /**
@@ -1177,6 +2333,8 @@ export class Session {
 type Recorded = {
   /** The masking it was started with; null for off, and for a record from before masking. */
   masking: Masking | null;
+  /** The history summarising it was started with (ADR-0028); null for off, and for a record from before it. */
+  summarising: Summarising | null;
   sessionId: string;
   cwd: string;
   systemPrompt: string;
@@ -1222,6 +2380,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   return {
     lookup,
     masking: recordedMasking(start),
+    summarising: recordedSummarising(start),
     sessionId: start.sessionId,
     cwd: start.cwd,
     systemPrompt: start.systemPrompt,
@@ -1252,6 +2411,13 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   };
 }
 
+/** A worker's start as its record holds it (ADR-0023); undefined for a session not started from a brief. */
+function recordedBrief(events: readonly SessionEvent[]): { access: Access } | undefined {
+  const from = events.find((event) => event.type === "started_from");
+  if (from?.kind !== "brief") return undefined;
+  return { access: from.access === "write" ? "write" : "read" };
+}
+
 /** The last request a record holds, rebuilt and verified from it; undefined when there is none or it does not verify. */
 function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
   const request = events.findLast((event) => event.type === "request");
@@ -1262,6 +2428,44 @@ function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
 }
 
 /** A record to continue that lacks what its requests need, or names a tool this version does not have. Nothing has been written. */
+/** A reached budget as `budget_reached` and the question record and tell it (milestone twelve, ticket 03). */
+function reachedFields(state: ScopeState, session: string): BudgetReached {
+  return {
+    scope: state.scope,
+    session,
+    unit: state.budget.unit,
+    ...(state.budget.notional ? { notional: true as const } : {}),
+    limit: state.limit,
+    spent: state.spent,
+    unknown: state.unknown,
+    apart: state.apart,
+    ...(state.budget.hard ? { hard: true as const } : {}),
+    ...(state.blocked ? { blocked: state.blocked } : {}),
+    ...(state.next !== undefined ? { next: state.next } : {}),
+    ...(state.reserved !== undefined ? { reserved: state.reserved } : {}),
+  };
+}
+
+/** The reply to a request a budget's stop kept from being sent: no content, aborted, so the loop ends the turn and nothing is counted. */
+function notSentForBudget(model: Model<Api>) {
+  const stream = createAssistantMessageEventStream();
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const message: AssistantMessage = {
+    role: "assistant",
+    content: [],
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: { ...zero, totalTokens: 0, cost: { ...zero, total: 0 } },
+    stopReason: "aborted",
+    errorMessage: "stopped at the budget",
+    timestamp: Date.now(),
+  };
+  stream.push({ type: "error", reason: "aborted", error: message });
+  stream.end(message);
+  return stream;
+}
+
 export class UnusableRecord extends Error {}
 
 /** A model switch asked for while a turn runs (ADR-0018): it waits for the turn to end. */
@@ -1279,4 +2483,14 @@ export type ModelChoice = {
   contextLimit: ContextLimit | null;
   thinkingLevels: string[];
   contextWindows: ContextLimit[];
+  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
+  role?: string;
+  /** Every role the settings map, resolved through the pin when there is one (ADR-0026). */
+  roles: { role: string; provider: string; model: string }[];
+  /** The pinned model, "provider/model", or null. */
+  pin: string | null;
+  auto?: Objective | null;
 };
+
+/** A workflow command that cannot be done (milestone thirteen): no such workflow, one already running, no gate waiting. Nothing was recorded. */
+export class WorkflowError extends Error {}

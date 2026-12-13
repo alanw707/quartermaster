@@ -1,0 +1,22 @@
+{
+  "repo": "../../token-efficiency/tasks/repo",
+  "revision": "586b9973a98d1c58e929c78c152931e7738025eb",
+  "prompt": "Fix truncate in src/text.ts so limits 0, 1 and 2 return that many dots for longer strings. Preserve short inputs and larger limits. Run typecheck and tests.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun -e 'import {truncate as t} from \"./src/text\"; for(const n of [0,1,2,3,4]) if(t(\"hello\",n)!==\"h...\".slice(4-n)) throw Error(String(n)); if(t(\"x\",2)!==\"x\") throw Error(\"short\")'"
+    }
+  ],
+  "timeoutMinutes": 20
+}

@@ -5,13 +5,17 @@
  * a list in a config file (`extensions.off`, `skills.off`, `mcp.off`,
  * `tools.core`) through the core, exactly as editing the file would; which
  * file is chosen once per tab. Memory edits go through the core, which
- * refreshes the index; a delete moves the file to `memory/.deleted/`.
+ * refreshes the index; a delete moves the file to `memory/.deleted/`. Each
+ * memory shows its provenance in columns (milestone thirteen): the sessions it
+ * came from, approved, verified, the sessions it reached, and its flags (may
+ * be stale, in conflict), with Approve, Verify and Retire.
  * Nothing is kept here: each tab reads afresh whenever it is shown.
  */
 import { useState } from "preact/hooks";
 import { post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { ErrorLine, FilePath, Source, useFresh } from "./settings.tsx";
+import { SessionLink } from "../components/common.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 
@@ -104,7 +108,7 @@ export function Extensions({ cwd }: { cwd: string }) {
               </div>
               {e.error && <ErrorLine message={e.error} />}
               {e.tools.length > 0 && (
-                <table class="settings-tools">
+                <table class="settings-data settings-tools">
                   <thead>
                     <tr>
                       <th>Tool</th>
@@ -120,9 +124,9 @@ export function Extensions({ cwd }: { cwd: string }) {
                           <code>{t.name}</code>
                           <div class="muted">{t.description}</div>
                         </td>
-                        <td class="sent">{t.core ? "in full (core)" : `behind the lookup (${t.source})`}</td>
-                        <td>{t.readOnly ? "no" : "yes"}</td>
-                        <td>
+                        <td data-caption="Sent" class="sent">{t.core ? "in full (core)" : `behind the lookup (${t.source})`}</td>
+                        <td data-caption="Asks first">{t.readOnly ? "no" : "yes"}</td>
+                        <td data-caption="Send in full">
                           <Switch on={t.core} label={`Send ${t.name} in full`} onChange={(on) => write("tools.core", t.name, on)} />
                         </td>
                       </tr>
@@ -173,7 +177,7 @@ export function Skills({ cwd }: { cwd: string }) {
       {v.skills.length === 0 ? (
         <p role="status">No skills.</p>
       ) : (
-        <table id="skills-table">
+        <table id="skills-table" class="settings-data">
           <thead>
             <tr>
               <th>On</th>
@@ -196,10 +200,10 @@ export function Skills({ cwd }: { cwd: string }) {
                   <div class="muted">{s.description}</div>
                   <FilePath path={s.path} />
                 </td>
-                <td>
+                <td data-caption="Source">
                   <Source layer={s.layer} />
                 </td>
-                <td>{s.commandOnly ? "command only" : "command, and listed for the model"}</td>
+                <td data-caption="Use">{s.commandOnly ? "command only" : "command, and listed for the model"}</td>
               </tr>
             ))}
           </tbody>
@@ -272,7 +276,7 @@ export function Mcp({ cwd }: { cwd: string }) {
               {refreshing === "*" ? "Refreshing…" : "Refresh all"}
             </button>
           </p>
-          <table id="mcp-table">
+          <table id="mcp-table" class="settings-data">
             <thead>
               <tr>
                 <th>On</th>
@@ -296,10 +300,10 @@ export function Mcp({ cwd }: { cwd: string }) {
                         <code>{s.transport.kind === "stdio" ? s.transport.command : s.transport.url}</code>
                       </div>
                     </td>
-                    <td>
+                    <td data-caption="Source">
                       <Source layer={s.layer} />
                     </td>
-                    <td class="catalogue">
+                    <td data-caption="Catalogue" class="catalogue">
                       {s.catalogue ? (
                         <>
                           {s.catalogue.tools} {s.catalogue.tools === 1 ? "tool" : "tools"}, built <time dateTime={s.catalogue.builtAt}>{age(s.catalogue.builtAt)}</time>
@@ -415,12 +419,69 @@ export function Memory({ cwd }: { cwd: string }) {
   );
 }
 
+/** Why a memory may be stale, in words. */
+function staleText(reason: any): string {
+  if (reason.kind === "age") return `last verified ${reason.since}, ${reason.days} days ago`;
+  return reason.now === null ? `${reason.file} is gone` : `${reason.file} changed since it was verified`;
+}
+
+/** A conflict on a memory, in words. */
+function conflictText(conflict: any): string {
+  const what = conflict.from ? `${conflict.from} disagrees with it` : conflict.with ? `disagrees with ${conflict.with}` : "contradicted by a session";
+  return `${what}: ${conflict.why}`;
+}
+
+/** The provenance columns of a memory: where it came from, approved, verified, used, and its flags. */
+function MemoryProvenance({ memory: m }: { memory: any }) {
+  const flags = m.flags ?? { unapproved: !m.approved, stale: [], conflicts: [] };
+  const sessions = [...new Set<string>((m.uses ?? []).map((use: any) => use.sessionId))];
+  return (
+    <dl class="memory-provenance">
+      <div data-col="source">
+        <dt>From</dt>
+        <dd>{m.source.length === 0 ? <span class="muted">by hand</span> : m.source.map((id: string, i: number) => <>{i > 0 && ", "}<SessionLink id={id} /></>)}</dd>
+      </div>
+      <div data-col="approved">
+        <dt>Approved</dt>
+        <dd>{m.approved ?? <span class="memory-flag unapproved">unapproved</span>}</dd>
+      </div>
+      <div data-col="verified">
+        <dt>Verified</dt>
+        <dd>{m.verified ?? <span class="muted">never</span>}</dd>
+      </div>
+      <div data-col="used">
+        <dt>Reached</dt>
+        <dd>{sessions.length === 0 ? <span class="muted">no session</span> : `${sessions.length} session${sessions.length === 1 ? "" : "s"}`}</dd>
+      </div>
+      <div data-col="flags">
+        <dt>Flags</dt>
+        <dd>
+          {m.retired && <span class="memory-flag retired">retired</span>}
+          {flags.stale.length > 0 && (
+            <span class="memory-flag stale" title={flags.stale.map(staleText).join("; ")}>
+              may be stale
+            </span>
+          )}
+          {flags.conflicts.length > 0 && (
+            <span class="memory-flag conflict" title={flags.conflicts.map(conflictText).join("; ")}>
+              in conflict
+            </span>
+          )}
+          {!m.retired && flags.stale.length === 0 && flags.conflicts.length === 0 && <span class="muted">none</span>}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boolean; onOpen: () => void; call: (path: string, body: Record<string, unknown>) => Promise<any> }) {
   const [editing, setEditing] = useState<"edit" | "supersede">();
   const gone = m.supersededBy ? `superseded by ${m.supersededBy}` : undefined;
+  const flags = m.flags ?? { unapproved: !m.approved, stale: [], conflicts: [] };
+  const uses: any[] = m.uses ?? [];
   const target = { layer: m.layer, id: m.id };
   return (
-    <li class={`memory-item${m.layer === "project" ? " from-project" : ""}${gone ? " off" : ""}`} data-memory={m.id}>
+    <li class={`memory-item${m.layer === "project" ? " from-project" : ""}${gone || m.retired ? " off" : ""}`} data-memory={m.id}>
       <div class="memory-head">
         <button type="button" class="memory-open" aria-expanded={open ? "true" : "false"} onClick={onOpen}>
           {m.description}
@@ -430,6 +491,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
         {gone && <span class="muted"> ({gone})</span>}
         {m.expires && <span class="muted"> (until {m.expires})</span>}
       </div>
+      <MemoryProvenance memory={m} />
       {open && (
         <div class="memory-body">
           <p class="facts">
@@ -438,6 +500,39 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
             {m.created && ` · created ${m.created}`}
           </p>
           <FilePath path={m.path} />
+          {flags.stale.length > 0 && (
+            <p class="memory-why stale" role="note">
+              May be stale: {flags.stale.map(staleText).join("; ")}. Verify it if it still holds; edit, supersede or retire it if not.
+            </p>
+          )}
+          {flags.conflicts.map((conflict: any) => (
+            <p class="memory-why conflict" role="note">
+              In conflict: {conflictText(conflict)}
+              {conflict.session && (
+                <>
+                  {" "}
+                  (found in <SessionLink id={conflict.session} />)
+                </>
+              )}
+              . Verify it if it holds; edit, supersede or retire it if not.
+            </p>
+          ))}
+          {m.files.length > 0 && (
+            <p class="facts memory-files">
+              About: {m.files.map((file: any, i: number) => <>{i > 0 && ", "}<code>{file.path}</code></>)}
+            </p>
+          )}
+          {uses.length > 0 && (
+            <p class="facts memory-uses">
+              Reached:{" "}
+              {uses.map((use: any, i: number) => (
+                <>
+                  {i > 0 && ", "}
+                  <SessionLink id={use.sessionId} /> ({use.how === "get" ? "read" : "recalled"} {String(use.time).slice(0, 10)})
+                </>
+              ))}
+            </p>
+          )}
           {editing ? (
             <MemoryForm memory={m} mode={editing} onCancel={() => setEditing(undefined)} onSave={(changes) => call(`/api/memory/${editing}`, { ...target, changes }).then(() => setEditing(undefined))} />
           ) : (
@@ -450,6 +545,27 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
                 <button type="button" onClick={() => call("/api/memory/edit", { ...target, changes: { pinned: !m.pinned } })}>
                   {m.pinned ? "Unpin" : "Pin"}
                 </button>{" "}
+                {!m.approved && (
+                  <>
+                    <button type="button" onClick={() => call("/api/memory/approve", target)}>
+                      Approve
+                    </button>{" "}
+                  </>
+                )}
+                {!gone && !m.retired && (
+                  <>
+                    <button type="button" onClick={() => call("/api/memory/verify", target)}>
+                      Verify
+                    </button>{" "}
+                  </>
+                )}
+                {!gone && (
+                  <>
+                    <button type="button" onClick={() => call("/api/memory/retire", { ...target, retired: !m.retired })}>
+                      {m.retired ? "Bring back" : "Retire"}
+                    </button>{" "}
+                  </>
+                )}
                 {!gone && (
                   <>
                     <button type="button" onClick={() => setEditing("supersede")}>
@@ -474,13 +590,14 @@ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode: 
   const [type, setType] = useState(m.type);
   const [tags, setTags] = useState(m.tags.join(", "));
   const [body, setBody] = useState(m.body);
+  const [files, setFiles] = useState(m.files.map((file: any) => file.path).join(", "));
   return (
     <form
       class="memory-form"
       aria-label={mode === "edit" ? `Edit ${m.id}` : `Supersede ${m.id}`}
       onSubmit={(event) => {
         event.preventDefault();
-        void onSave({ description, type, tags: tags.split(",").map((t: string) => t.trim()).filter(Boolean), body }).catch(() => {});
+        void onSave({ description, type, tags: tags.split(",").map((t: string) => t.trim()).filter(Boolean), body, files: files.split(",").map((f: string) => f.trim()).filter(Boolean) }).catch(() => {});
       }}
     >
       {mode === "supersede" && <p class="facts">A new memory replaces this one; this file stays, marked superseded, and leaves search and recall.</p>}
@@ -499,6 +616,10 @@ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode: 
       <p class="field">
         <label for={`tags-${m.id}`}>Tags</label>
         <input id={`tags-${m.id}`} size={40} value={tags} onInput={(event) => setTags(event.currentTarget.value)} />
+      </p>
+      <p class="field">
+        <label for={`files-${m.id}`}>Files it is about</label>
+        <input id={`files-${m.id}`} size={60} value={files} onInput={(event) => setFiles(event.currentTarget.value)} />
       </p>
       <p class="field">
         <label for={`body-${m.id}`}>Text</label>

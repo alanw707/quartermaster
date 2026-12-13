@@ -1,4 +1,5 @@
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import { asOp } from "./tools/file-op.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
 
 /**
@@ -50,9 +51,10 @@ export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: st
  * Tools that change nothing: they are always allowed, and recorded as `read_only`. `tool_search` only
  * reads the lookup's catalogue; `use_tool` is decided as the tool it calls (runner.ts `checkPermission`).
  */
-const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job", "result_search"]);
-/** Tools the "allow-edits" level lets through. */
-const EDITS = new Set(["write", "edit"]);
+// `delegate` too: it only starts workers, whose own calls are each decided (ADR-0023).
+const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job", "result_search", "delegate", "stage_done"]);
+/** Tools the "allow-edits" level lets through. `rename` (milestone eleven) is a write across files, decided as an edit. */
+const EDITS = new Set(["write", "edit", "rename"]);
 
 /**
  * The "always allow" rules a check consults and adds to (`ruleBook` in
@@ -83,6 +85,8 @@ export type PermissionCheck = {
   signal?: AbortSignal;
   /** Tools besides the built-in read-only ones that run without asking: extension tools registered `readOnly`. */
   readOnly?: ReadonlySet<string>;
+  /** What the prompt shows, in place of `describeCall`: a rename's diff per file, worked out before it is asked about (milestone eleven). */
+  description?: string;
 };
 
 /**
@@ -107,15 +111,17 @@ const use = ({ rule, source, file }: SourcedRule): RuleUse => ({ ...rule, source
  *
  * In order: a read-only tool; the yolo level; the allow-edits level for an
  * edit or write; an "always allow" rule; otherwise the developer is asked.
+ *
+ * A `file` call (milestone 7B, ticket 05) is decided exactly as the tool its op names, with that tool's
+ * arguments: a read needs no permission; a write or an edit is asked about, let through by allow-edits,
+ * and matched against and saved as a `write` or `edit` rule.
  */
-export async function decide(check: PermissionCheck, toolName: string, args: unknown): Promise<PermissionDecision> {
-  if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
-  if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
-  if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
-  const matched = check.rules?.match(toolName, args);
-  if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
+export async function decide(check: PermissionCheck, calledName: string, calledArgs: unknown): Promise<PermissionDecision> {
+  const { name: toolName, args } = asOp(calledName, calledArgs);
+  const unasked = decideWithoutAsking(check, toolName, args);
+  if (unasked) return unasked;
 
-  check.ask(describeCall(toolName, args));
+  check.ask(check.description ?? describeCall(toolName, args));
   const read = async () => {
     const answer = await check.readAnswer?.(check.signal);
     if (check.signal?.aborted) return { denied: { decision: "denied", by: "interrupt", how: "asked" } as PermissionDecision };
@@ -153,6 +159,20 @@ export async function decide(check: PermissionCheck, toolName: string, args: unk
   }
 }
 
+/**
+ * The decision `decide` makes without asking anyone (a read-only tool, the level, a rule), or undefined when
+ * it would ask. A Worker's calls (milestone ten, ticket 03) queue for their chief's one prompt only when they ask.
+ */
+export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
+  const { name: toolName, args } = asOp(calledName, calledArgs);
+  if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
+  if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
+  if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
+  const matched = check.rules?.match(toolName, args);
+  if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
+  return undefined;
+}
+
 /** The result text the model gets for a denied call. */
 export function deniedReason(toolName: string): string {
   return `The ${toolName} call was denied by user. It did not run and nothing was changed. Do not repeat it unchanged; try another way or ask the user what they want.`;
@@ -172,7 +192,8 @@ function longRun(timeout: unknown): string {
 }
 
 /** What the developer is shown before answering: the whole of what will be written or run. */
-export function describeCall(toolName: string, args: unknown): string {
+export function describeCall(calledName: string, calledArgs: unknown): string {
+  const { name: toolName, args } = asOp(calledName, calledArgs);
   const a = (args ?? {}) as Record<string, unknown>;
   if (toolName === "write") {
     return `Permission needed to write ${a.path} (${String(a.content).length} characters):\n${indent(String(a.content))}`;

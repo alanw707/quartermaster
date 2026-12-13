@@ -1,6 +1,7 @@
 import { Type } from "@mariozechner/pi-ai";
 import { readFileSync } from "node:fs";
 import { resolveForRead, type ToolContext, type UndescribedTool } from "./context.ts";
+import { sha256 } from "../checkpoints/store.ts";
 
 const parameters = Type.Object({
   path: Type.String({ description: "Path of the file, relative to the session's folder." }),
@@ -40,8 +41,10 @@ export function readTool(context: ToolContext): UndescribedTool<typeof parameter
         throw new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`);
       }
       // A read with no range returns the file as it is; what the model sees of a large one is the preview rules' choice.
-      if (offset === undefined && limit === undefined) return { content: [{ type: "text", text }], details: {} };
-      return { content: [{ type: "text", text: linesOf(text, offset, limit) }], details: {} };
+      // `fileSha256`: the whole file as the session saw it, ranged read or not, for the stale-file guard (milestone eight).
+      const details = { fileSha256: sha256(text) };
+      if (offset === undefined && limit === undefined) return { content: [{ type: "text", text }], details };
+      return { content: [{ type: "text", text: linesOf(text, offset, limit) }], details };
     },
   };
 }

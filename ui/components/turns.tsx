@@ -10,7 +10,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { thoughtLine } from "../format.ts";
+import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
+import { useOpen } from "./tool-card.tsx";
 
 /**
  * What an entry is to its turn:
@@ -21,9 +23,41 @@ import { Markdown } from "./markdown.tsx";
  * - `apart`: between turns, never grouped: the session's end, a continuation.
  * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line.
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
+ * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
+ * `silent`: renders nothing (a result shown in its card, a read-only permission decision); it does not end an Explored run.
+ * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; node: ComponentChildren };
+
+/** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
+export const grouped = (rows: readonly Row[]): Row[] =>
+  groupExploration(rows, (run) => {
+    const calls = run.filter((row) => row.toolName !== undefined);
+    const pending = run.findLast((row) => row.pending !== undefined);
+    return { key: run[0]!.key, role: "work", tool: true, time: run[0]!.time, ...(pending ? { pending: pending.pending, time: pending.time } : {}), node: <Explored key={run[0]!.key} rows={run} calls={calls} /> };
+  });
+
+/** "Explored: a.ts, b.ts, /pattern/ in src", running or how many calls; opened, each call's card. */
+function Explored({ rows, calls }: { rows: Row[]; calls: Row[] }) {
+  const [open, onToggle] = useOpen();
+  const subjects = calls.map((row) => row.subject ?? row.toolName!);
+  const running = rows.some((row) => row.pending !== undefined);
+  return (
+    <div class="item tool card explored" data-tool="explored">
+      <details open={open} onToggle={onToggle}>
+        <summary>
+          <span class="tool-name">Explored</span>
+          <code class="subject" title={subjects.join("\n")}>
+            {exploredLine(subjects)}
+          </code>
+          <span class="status">{running ? "running" : `${calls.length} calls`}</span>
+        </summary>
+        {open && <div class="explored-calls">{rows.map((row) => row.node)}</div>}
+      </details>
+    </div>
+  );
+}
 
 type Turn = { rows: Row[]; apart?: boolean };
 
@@ -51,22 +85,41 @@ export function elapsed(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+/**
+ * What goes under a finished turn's final reply, given the turn's rows: the "Not verified" mark
+ * (milestone nine, ticket 05) for a turn that changed files and is not verified. Nothing by default.
+ */
+export type TurnMark = (rows: readonly Row[]) => ComponentChildren;
+
 /** The log: finished turns folded, the last one open while `running`. */
-export function Turns({ rows, running }: { rows: readonly Row[]; running: boolean }) {
+export function Turns({ rows, running, mark }: { rows: readonly Row[]; running: boolean; mark?: TurnMark }) {
   const turns = groupTurns(rows);
+  // Keep the two latest turns ready for immediate inspection. Older summaries
+  // and replies still participate in layout, so scrolling needs no height estimates.
+  let recent = turns.length;
+  let count = 0;
+  while (recent > 0 && count < 2) {
+    recent--;
+    if (!turns[recent]!.apart) count++;
+  }
   return (
     <>
       {turns.map((turn, n) => {
         if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
         const last = n === turns.length - 1;
         const finished = !last || !running || turn.rows.some((row) => row.ends);
-        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
+        return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} />;
       })}
     </>
   );
 }
 
-function FinishedTurn({ rows }: { rows: Row[] }) {
+function TurnView({ rows, finished, mark, recent }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean }) {
+  // Keep mounted after first expansion so nested cards and selections survive a fold.
+  const [mounted, setMounted] = useState(recent);
+  // Keep the section and keyed reply mounted when work folds. Replacing the
+  // entire running turn discards selections and resets wide code blocks.
+  if (!finished) return <section class="turn running">{grouped(rows).map((row) => row.node)}</section>;
   const finalReply = rows.findLast((row) => row.role === "reply");
   const shown = (row: Row) => row.role === "developer" || row.role === "keep" || row === finalReply;
   const folded = rows.filter((row) => !shown(row));
@@ -79,29 +132,20 @@ function FinishedTurn({ rows }: { rows: Row[] }) {
     <section class="turn">
       {rows.filter((row) => row.role === "developer").map((row) => row.node)}
       {folded.length > 0 && (
-        <details class="worked">
+        <details class="worked" onToggle={mounted ? undefined : event => {
+          if (event.currentTarget.open) setMounted(true);
+        }}>
           <summary>
             {took}
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
-          <div class="worked-items">{folded.map((row) => row.node)}</div>
+          {mounted && <div class="worked-items">{grouped(folded).map((row) => row.node)}</div>}
         </details>
       )}
       {rows.filter((row) => row.role === "keep").map((row) => row.node)}
       {finalReply?.node}
-    </section>
-  );
-}
-
-function RunningTurn({ rows }: { rows: Row[] }) {
-  const start = rows.find((row) => row.time !== undefined)?.time;
-  // What the turn waits on right now: the last entry still pending, timed from when it came.
-  const pending = rows.findLast((row) => row.pending !== undefined);
-  return (
-    <section class="turn running">
-      {rows.map((row) => row.node)}
-      {start !== undefined && <Ticker since={start} label="Working" doing={pending?.pending} doingSince={pending?.time} />}
+      {mark?.(rows)}
     </section>
   );
 }
@@ -127,7 +171,7 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
     return (
       <div class="item thinking">
         <Ticker since={since} label="Thinking" />
-        {text && <Markdown text={text} />}
+        {text && <Markdown text={text} streaming />}
       </div>
     );
   }
@@ -137,7 +181,7 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
   return (
     <details class="item thinking">
       <summary>
-        {label}
+        <span class="thought-label">{label}</span>
         {about && <span class="about" title={about}>{` · ${about}`}</span>}
       </summary>
       <Markdown text={text} />

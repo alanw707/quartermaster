@@ -10,6 +10,7 @@ import { approxTokens, count, percent, tokens, took } from "../format.ts";
 import { fail, go } from "../state/route.ts";
 import { Link, useLoad } from "../components/common.tsx";
 import { callLine } from "../components/tool-card.tsx";
+import { fillPercent } from "../state/bars.ts";
 
 export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
 
@@ -40,12 +41,16 @@ function didWhat(r: any): { line: string; all: string[] } {
   return { line: r.stop === null ? "No reply" : (ended[r.stop] ?? r.stop), all };
 }
 
-/** A thin bar: `share` of the context limit, warm past four fifths. */
-function Meter({ share }: { share: number }) {
-  const width = Math.min(100, Math.max(0, share * 100));
+/**
+ * A thin bar of what a request sent against the largest request of the session, so the
+ * requests can be told apart (critique inspector#3); never thinner than a visible tick. Its
+ * share of the context limit is on hover, and warms it past four fifths.
+ */
+function Meter({ sent, peak, limit }: { sent: number; peak: number; limit: number | null }) {
+  const share = limit ? sent / limit : null;
   return (
-    <span class={`meter${share > 0.8 ? " full" : ""}`} title={`${percent(share)} of the context limit`}>
-      <span style={`width:${width}%`} />
+    <span class={`meter${share !== null && share > 0.8 ? " full" : ""}`} title={share === null ? `${count(sent)} tokens sent` : `${percent(share)} of the ${tokens(limit!)} context limit`}>
+      <span style={`width:${fillPercent(sent, peak, 6)}%`} />
     </span>
   );
 }
@@ -57,25 +62,32 @@ const NOT_REPORTED = (
   </td>
 );
 
-/** One request's row: what its reply did, and its tokens as the provider reported them. */
-function RequestRow({ r, scale, open }: { r: any; scale: number | null; open: () => void }) {
+/**
+ * One request's row: what its reply did, and its tokens as the provider reported them. The whole
+ * row opens the request (critique inspector#4); what the model did is its link, for the keyboard.
+ */
+function RequestRow({ r, peak, limit, open }: { r: any; peak: number; limit: number | null; open: () => void }) {
   const did = didWhat(r);
   const t = r.tokens;
   // A response without a cached-token count leaves any cached reads inside the input figure.
   const cache = t && t.cacheReported !== false;
   return (
-    <tr class={r.failed ? "failed" : undefined}>
-      <td class="num">
-        <Link action={open}>{String(r.index)}</Link>
-      </td>
+    <tr
+      class={`opens${r.failed ? " failed" : ""}`}
+      onClick={(event) => {
+        // The link opens it itself; a click elsewhere in the row does the same.
+        if (!(event.target as Element).closest("a")) open();
+      }}
+    >
+      <td class="num">{String(r.index)}</td>
       <td class="did" title={did.all.join("\n") || undefined}>
-        {did.line}
+        <Link action={open}>{did.line}</Link>
         {r.retry && <span class="tag">retry</span>}
       </td>
       {t ? (
         <td class="num" title={`${count(t.sent)} tokens sent`}>
           {tokens(t.sent)}
-          {scale ? <Meter share={t.sent / scale} /> : null}
+          {peak > 0 ? <Meter sent={t.sent} peak={peak} limit={limit} /> : null}
         </td>
       ) : (
         NOT_REPORTED
@@ -150,23 +162,23 @@ function Pager({ pages, page, total, go: turnTo }: { pages: any[][]; page: numbe
  * Only the page's last turn starts open, so a long session is a short list of
  * turns. Each request links to the inspector: its view, or `open(n)` where
  * given (the drawer). Below them, the session's tool results by cost.
+ * Without `heading` (the drawer, whose Inspector tab names it) no "Requests" heading.
+ * What each column counts is on its heading's hover, not in a paragraph before it (inspector#5).
  */
-export function RequestsSection({ id, list, open }: { id: string; list: RequestList; open?: (n: number) => void }) {
+export function RequestsSection({ id, list, open, heading = true }: { id: string; list: RequestList; open?: (n: number) => void; heading?: boolean }) {
   const { requests, turns } = list;
   const pages: any[][] = [];
   for (let i = 0; i < requests.length; i += REQUESTS_PER_PAGE) pages.push(requests.slice(i, i + REQUESTS_PER_PAGE));
   const [page, setPage] = useState(Math.max(0, pages.length - 1));
   const shown = pages[Math.min(page, pages.length - 1)] ?? [];
   const limit = list.limit?.tokens ?? null;
-  const scale = limit ?? Math.max(0, ...requests.map((r) => r.tokens?.sent ?? 0));
+  const peak = Math.max(0, ...requests.map((r) => r.tokens?.sent ?? 0));
   const numbers = [...new Set(shown.map((r) => r.turn as number))];
   const show = (n: number) => (open ? open(n) : go({ view: "inspector", id, n }));
   return (
     <>
-      <h3>Requests</h3>
-      <p class="key muted">
-        {`In tokens, as the provider reported them. sent: the whole context sent${limit ? `, the bar against the ${tokens(limit)} limit` : ""}; uncached: input neither read from nor written to the cache; cache read and cache write: as the provider reported them; out: what the model wrote. A response that reported no usage is marked not reported.`}
-      </p>
+      {heading && <h3>Requests</h3>}
+      <p class="key muted">In tokens, as the provider reported them; a response that reported none says not reported. Pick a request to take it apart.</p>
       <Pager pages={pages} page={page} total={requests.length} go={setPage} />
       <div id="requests">
         {numbers.map((turn, i) => {
@@ -189,19 +201,21 @@ export function RequestsSection({ id, list, open }: { id: string; list: RequestL
               <table class="requests">
                 <thead>
                   <tr>
-                    <th class="num">#</th>
-                    <th>what the model did</th>
-                    <th class="num">sent</th>
-                    <th class="num">uncached</th>
-                    <th class="num">cache read</th>
-                    <th class="num">cache write</th>
-                    <th class="num">out</th>
-                    <th class="num">took</th>
+                    <th class="num" title="The request's number in the session">#</th>
+                    <th title="What the model's reply did: the tools it called, or how it ended">what the model did</th>
+                    <th class="num" title={`The whole context sent; the bar compares it with the largest request of the session${limit ? `, its share of the ${tokens(limit)} limit on hover` : ""}`}>
+                      sent
+                    </th>
+                    <th class="num" title="Input neither read from nor written to the cache">uncached</th>
+                    <th class="num" title="Input read from the cache, as the provider reported it">cache read</th>
+                    <th class="num" title="Input written to the cache, as the provider reported it">cache write</th>
+                    <th class="num" title="What the model wrote">out</th>
+                    <th class="num" title="How long the request took">took</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => (
-                    <RequestRow r={r} scale={scale > 0 ? scale : null} open={() => show(r.index)} />
+                    <RequestRow r={r} peak={peak} limit={limit} open={() => show(r.index)} />
                   ))}
                 </tbody>
               </table>
@@ -222,13 +236,28 @@ export function RequestsSection({ id, list, open }: { id: string; list: RequestL
 function ToolResultsSection({ id }: { id: string }) {
   const costs = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/tool-results`));
   const [opened, setOpened] = useState<string>();
+  const [sort, setSort] = useState<"estimatedTokens" | "sent" | "characters" | "repeats">("estimatedTokens");
   if (!costs || costs.tools.length === 0) return null;
+  const ranked = costs.tools.map((tool: any) => ({
+    ...tool,
+    repeats: tool.calls.filter((call: any) => call.repeatOf).length,
+  })).sort((a: any, b: any) => b[sort] - a[sort]);
+  const repeats = ranked.reduce((sum: number, t: any) => sum + t.repeats, 0);
   return (
-    <>
+    <section class="tool-costs">
       <h3>Tool results</h3>
       <p class="key muted">
-        {`Every request resends the tool results before it. first sent: the characters each result went with; times sent: the requests that carried it; ≈ tokens: what those requests spent on it, counted locally. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
+        {`First sent counts characters. Times sent counts requests carrying each result, including masked copies. Token counts are local estimates. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
       </p>
+      <label class="key">Rank tools by{" "}
+        <select value={sort} onChange={event => setSort(event.currentTarget.value as typeof sort)}>
+          <option value="estimatedTokens">Estimated tokens</option>
+          <option value="characters">First send size</option>
+          <option value="sent">Times sent</option>
+          <option value="repeats">Repeated reads and searches</option>
+        </select>
+      </label>
+      {repeats > 0 && <p class="key muted">{count(repeats)} repeated {repeats === 1 ? "call returned" : "calls returned"} identical content with the same arguments. Each call ran again.</p>}
       <table id="tool-results">
         <thead>
           <tr>
@@ -240,7 +269,7 @@ function ToolResultsSection({ id }: { id: string }) {
           </tr>
         </thead>
         <tbody>
-          {costs.tools.flatMap((t: any) => {
+          {ranked.flatMap((t: any) => {
             const isOpen = opened === t.tool;
             const row = (
               <tr class={`tool${isOpen ? " current" : ""}`}>
@@ -260,6 +289,7 @@ function ToolResultsSection({ id }: { id: string }) {
                 <tr class="call">
                   <td class="subject" title={c.subject || undefined}>
                     {c.subject || c.toolCallId}
+                    {c.repeatOf && <small class="muted" title={`Matches call ${c.repeatOf}`}> · repeated</small>}
                   </td>
                   <td />
                   <td class="num" title={`${count(c.characters)} characters`}>{count(c.characters)}</td>
@@ -273,7 +303,7 @@ function ToolResultsSection({ id }: { id: string }) {
           })}
         </tbody>
       </table>
-    </>
+    </section>
   );
 }
 

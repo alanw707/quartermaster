@@ -81,7 +81,7 @@ test("the first request's system prompt lists the skills the model may use, in o
   const system = systemOf(fake.requests[0]!);
   expect(system).toContain(
     [
-      "Skills (when a task matches a skill's description, read its SKILL.md with the read tool and follow it):",
+      "Skills (read and follow the matching SKILL.md):",
       `- review: Review a change for bugs (${paths.review})`,
       `- deploy: Deploy: the steps, in order (${paths.deploy})`,
       `- end: Clashes with the built-in /end (${paths.end})`,
@@ -203,7 +203,7 @@ test("the composer offers every skill as a command with its argument hint, built
   const { id } = (await created.json()) as any;
 
   const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "retro", "review", "deploy", "commit", "explain"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "verify", "workflow", "retro", "review", "deploy", "commit", "explain"]);
   expect(commands.find((c: any) => c.name === "review")).toEqual({
     name: "review",
     description: "Review a change for bugs",

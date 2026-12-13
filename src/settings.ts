@@ -2,12 +2,17 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
+import { DEFAULT_HISTORY_SETTINGS, type HistorySettings } from "./context/summary.ts";
 import { SUMMARISER_NAMES } from "./context/summarisers.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
 import { DEFAULT_WARNINGS, type WarningSettings } from "./warnings.ts";
+import { autoProblem, DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem, type ModelsSettings } from "./model-roles.ts";
+import { budgetProblem, type Budget, type BudgetSettings } from "./budgets.ts";
+import { originListProblem } from "./browser/origins.ts";
+import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
 
 /**
  * The settings, layered (spec: Config). Three layers, the later winning, key
@@ -32,8 +37,13 @@ export const SHELLS: readonly ShellName[] = ["powershell", "bash"];
 /** The built-in tools a setting can turn off. */
 export const TOOL_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+/** The tool interfaces `tools.interface` chooses between (milestone 7B, ticket 05). */
+export const TOOL_INTERFACES = ["default", "short", "file"] as const;
+export type ToolInterface = (typeof TOOL_INTERFACES)[number];
 
 export type Settings = {
+  /** User preference for the next desktop launch. */
+  desktop: { graphics: "smooth" | "system" };
   /** The provider `qm run` uses when `--provider` is left out; null for none. */
   provider: ProviderName | null;
   /** The model `qm run` uses when `--model` is left out; null for none. */
@@ -53,8 +63,11 @@ export type Settings = {
    * `lookup`: built-in tools put behind the lookup. Each list replaces the one before it whole.
    * `result_search`: send the `result_search` tool (milestone 7B); off by default. Not one of `TOOL_NAMES`,
    * so the default tool set is unchanged until the tool earns its place on measured evidence.
+   * `interface`: the tool interface a new session gets (milestone 7B, ticket 05): `default`, today's tools; `short`,
+   * the same tools with shortened descriptions; `file`, one `file` tool in place of read, write and edit. A continued
+   * session keeps the definitions it recorded (ADR-0006).
    */
-  tools: Record<ToolName, boolean> & { result_search: boolean; core: string[]; lookup: string[] };
+  tools: Record<ToolName, boolean> & { result_search: boolean; interface: ToolInterface; core: string[]; lookup: string[] };
   /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
   search: { gitignore: boolean };
   warnings: WarningSettings;
@@ -63,6 +76,7 @@ export type Settings = {
    * against: `handoff.contextShare`, `warnings.contextShare` and `masking.contextShare`. 1 for the whole limit.
    */
   contextCap: number;
+  contextPolicy: "full" | "balanced" | "maximum";
   handoff: HandoffSettings;
   /**
    * Masking old tool outputs (ADR-0020). `on`: new sessions mask. `contextShare`: the share of the context
@@ -70,6 +84,12 @@ export type Settings = {
    * off). `keep`: the newest tool results never masked.
    */
   masking: MaskingSettings;
+  /**
+   * History summaries, an experiment (milestone 7B, ADR-0028). `summarise`: new sessions send the older
+   * messages as one summary past `contextShare` (null: as `masking.contextShare`'s null). `keep`: the
+   * newest messages never summarised. Off by default.
+   */
+  history: HistorySettings;
   /**
    * Summarisers (milestone 7B): preview rules that show the model a command's evidence instead of its
    * log, by name (`bun-test`, `tsc`, `git-status`, `install`, `collapse`). New sessions ask them in the
@@ -92,6 +112,38 @@ export type Settings = {
    * Proposal as it is recorded.
    */
   retro: RetroSettings;
+  /**
+   * The project's checks (milestone nine, ADR-0022; checks/config.ts). `list` is merged by name across the
+   * layers, a project's check replacing a user's of the same name; a config file may give the list as `checks` itself.
+   */
+  checks: CheckSettings;
+  /** Acceptance criteria in words: what "done" means in this project, beside the checks. Replaced whole. */
+  acceptance: string[];
+  /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
+  workers: { enabled: boolean; maxPerRun: number | null; allowedModels: string[] | null };
+  /**
+   * The code tools (milestone eleven, ADR-0025). `enabled`: a new session in a folder that holds TypeScript gets
+   * `definition`, `references`, `diagnostics` and `rename`; off, it has text search alone (the evaluation's "without").
+   */
+  code: { enabled: boolean };
+  /**
+   * Model routing (milestone twelve, ADR-0026; model-roles.ts). `roles`: role name to "provider/model", replaced whole.
+   * `pin`: one "provider/model" for every role and default, or null. `fallbacks`: `{ from, to, on? }` rules taken
+   * only on a rate limit or an overload, replaced whole.
+   */
+  models: ModelsSettings;
+  /**
+   * Budgets (milestone twelve, ticket 03; budgets.ts): per session, per Session Tree and per day, each
+   * `{ amount, unit, notional? }` or null for none. Reaching one pauses new requests across the whole tree.
+   */
+  budgets: BudgetSettings;
+  /**
+   * The session's browser (milestone fourteen, ADR-0029). `origins`: the origins it may open, such as
+   * `"http://localhost:*"`; null for none set, and then a new session has no `browser` tool unless a check
+   * is `kind: "visual"` (it then may open the default origins, localhost and 127.0.0.1 on any port).
+   * `headless`: no window (default); false shows Edge.
+   */
+  browser: { origins: string[] | null; headless: boolean };
 };
 
 /** The thinking levels, as Pi names them, and `off`. */
@@ -102,18 +154,21 @@ export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v 
 export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
+  desktop: { graphics: "smooth" },
   provider: null,
   model: null,
   thinking: "medium",
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
-  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, core: ["tasks"], lookup: [] },
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, interface: "default", core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   contextCap: DEFAULT_CONTEXT_CAP,
+  contextPolicy: "balanced",
   handoff: DEFAULT_HANDOFF_SETTINGS,
   masking: DEFAULT_MASKING_SETTINGS,
+  history: DEFAULT_HISTORY_SETTINGS,
   summarisers: [],
   memory: { recall: true, recallCount: 3 },
   // The built-in example extension is off until a config's list leaves it out.
@@ -122,6 +177,13 @@ export const DEFAULT_SETTINGS: Settings = {
   skills: { off: [] },
   mcp: { off: [] },
   retro: { auto: "end", minTurns: 5, autoApply: false },
+  checks: DEFAULT_CHECK_SETTINGS,
+  acceptance: [],
+  workers: { enabled: true, maxPerRun: null, allowedModels: null },
+  code: { enabled: true },
+  models: DEFAULT_MODELS,
+  budgets: { session: null, tree: null, day: null, month: null },
+  browser: { origins: null, headless: true },
 };
 
 export type SettingSource = "default" | "user" | "project";
@@ -145,6 +207,7 @@ const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
 const SCHEMA = {
+  desktop: { graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system" },
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
   thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
@@ -153,6 +216,7 @@ const SCHEMA = {
   tools: {
     ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
     result_search: boolean,
+    interface: (v) => (typeof v === "string" && (TOOL_INTERFACES as readonly string[]).includes(v) ? undefined : `is not a tool interface (${TOOL_INTERFACES.join(", ")})`),
     core: names("tool names", '["memory_search"]'),
     lookup: names("built-in tool names", '["ls"]'),
   },
@@ -168,6 +232,7 @@ const SCHEMA = {
     },
     contextShare: share("none"),
   },
+  contextPolicy: (v) => v === "full" || v === "balanced" || v === "maximum" ? undefined : "must be full, balanced or maximum",
   contextCap: (v) => (typeof v === "number" && v > 0 && v <= 1 ? undefined : "is not a share above 0 and at most 1, such as 0.9 for 90%"),
   handoff: {
     contextShare: share("off"),
@@ -176,6 +241,11 @@ const SCHEMA = {
   },
   masking: {
     on: boolean,
+    contextShare: share("a share worked out from handoff.contextShare"),
+    keep: positiveInteger,
+  },
+  history: {
+    summarise: boolean,
     contextShare: share("a share worked out from handoff.contextShare"),
     keep: positiveInteger,
   },
@@ -203,6 +273,37 @@ const SCHEMA = {
     auto: (v) => (v === "end" || v === "off" ? undefined : 'is not "end" or "off"'),
     minTurns: positiveInteger,
     autoApply: boolean,
+  },
+  checks: {
+    list: checkListProblem,
+    baseline: boolean,
+    tellModel: boolean,
+    knownFailures: names("check names", '["e2e"]'),
+  },
+  acceptance: names("criteria in words", '["The new endpoint is documented"]'),
+  workers: {
+    enabled: boolean,
+    maxPerRun: v => v === null ? undefined : positiveInteger(v),
+    allowedModels: v => v === null ? undefined : names("worker models", '["codex/gpt-6-luna"]')(v),
+  },
+  code: {
+    enabled: boolean,
+  },
+  models: {
+    auto: autoProblem,
+    roles: rolesProblem,
+    pin: pinProblem,
+    fallbacks: fallbacksProblem,
+  },
+  budgets: {
+    session: budgetProblem,
+    tree: budgetProblem,
+    day: budgetProblem,
+    month: budgetProblem,
+  },
+  browser: {
+    origins: (v) => (v === null ? undefined : originListProblem(v)),
+    headless: boolean,
   },
 } satisfies Schema;
 
@@ -315,6 +416,12 @@ export function loadSettings(cwd?: string): LoadedSettings {
   for (const { source, file } of layers) {
     const config = readConfig(file);
     if (!config) continue;
+    // `checks` given as the list itself stands for `checks.list`.
+    if (Array.isArray(config.checks)) {
+      const wrong = checkListProblem(config.checks);
+      if (wrong) throw new ConfigError(file, `has a "checks" that ${wrong}`);
+      config.checks = { list: config.checks };
+    }
     if (source === "project") projectFiles.push(projectFileName("config.json"));
     const strangers: string[] = [];
     const apply = (values: Json, schema: Schema, target: Json, prefix: string) => {
@@ -325,9 +432,35 @@ export function loadSettings(cwd?: string): LoadedSettings {
           unknown.push({ key: path, value, source, file });
           strangers.push(path);
         } else if (typeof node === "function") {
+          if (source === "project" && path === "desktop.graphics") {
+            notices.push("Ignored project desktop.graphics. Choose graphics in your user settings.");
+            continue;
+          }
+          if (source === "project" && path === "models.auto") {
+            notices.push("Ignored project models.auto. Approve automatic routing in your user settings.");
+            continue;
+          }
           const wrong = node(value);
           if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
-          target[key] = value;
+          if (source === "project" && path === "models.pin" && settings.models.pin && settings.models.auto?.length) {
+            notices.push("Kept your pinned model. Only user settings can unpin a model for Auto.");
+            continue;
+          }
+          // A project cannot turn off or widen a user-level hard limit.
+          if (source === "project" && prefix === "budgets.") {
+            const userLimit = target[key] as Budget | null;
+            const proposed = value as Budget | null;
+            if (userLimit?.hard && (!proposed?.hard || proposed.unit !== userLimit.unit ||
+              !!proposed.notional !== !!userLimit.notional || proposed.amount > userLimit.amount)) {
+              notices.push("Kept your hard limit for " + path + ". The project setting would weaken or replace it.");
+              continue;
+            }
+          }
+          // The checks merge by name (checks/config.ts); every other value replaces the one before it.
+          target[key] =
+            path === "checks.list"
+              ? mergeChecks(target[key] as CheckConfig[], (value as Record<string, unknown>[]).map(filledCheck))
+              : value;
           sources[path as SettingKey] = source;
         } else {
           if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ConfigError(file, `has a "${path}" that is not an object`);

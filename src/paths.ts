@@ -30,3 +30,8 @@ export function sessionsDir(): string {
 export function sessionsTrashDir(): string {
   return join(qmHome(), "trash", "sessions");
 }
+
+/** The checkpoint store (milestone eight, ADR-0021): `<home>/checkpoints/<project id>/blobs/`. */
+export function checkpointsDir(): string {
+  return join(qmHome(), "checkpoints");
+}

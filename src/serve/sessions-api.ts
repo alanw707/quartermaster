@@ -1,4 +1,5 @@
 import { chainReport } from "../chain.ts";
+import { treeReport } from "../workers/tree-cost.ts";
 import { CannotDelete, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
@@ -6,6 +7,7 @@ import { findRecord, ReprintError } from "../reprint.ts";
 import { costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
 
 /**
  * Past sessions:
@@ -14,6 +16,7 @@ import { ApiError, json, type Router } from "./router.ts";
  *   GET /api/sessions/:id         one session and its exchange
  *   GET /api/sessions/:id/cost    its per-turn cost table, as `qm cost`
  *   GET /api/sessions/:id/chain   its Session Chain costed, as `qm cost --chain`
+ *   GET /api/sessions/:id/tree    its Session Tree (its chief and every worker) costed, as `qm cost --tree`
  *   DELETE /api/sessions/:id      move its record to the trash, as `qm sessions delete` (delete.ts): 200 { id, trashedTo };
  *                                 404 no such session; 409 running, here or in another process ({ error, reason })
  *
@@ -53,7 +56,13 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
 
-  router.delete("/api/sessions/:id", ({ params }) => {
+  router.get("/api/sessions/:id/tree", async ({ params }) => {
+    const record = await openRecord(params.id!, live);
+    const tree = treeReport(record.session.id);
+    return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
+  });
+
+  router.delete("/api/sessions/:id",({ params }) => {
     let deleted;
     try {
       deleted = deleteSession(params.id!, { isRunning: (id) => live?.get(id) !== undefined });
@@ -71,9 +80,12 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  * What the session's header shows from its `session_start`: the permission
  * level (yolo said so, story 22) and the project files that applied
  * (story 13), and the extensions it loaded (milestone five, ticket 01).
- * `permissionLevel` is null for a record without one.
+ * `permissionLevel` is null for a record without one. `worktree`: the worktree
+ * made for the session to work in, with its branch (milestone eight, ticket 07). `shellUntracked`: the
+ * folder is not in a git repository (its last `workspace` event has no `git`), so shell changes are not
+ * tracked (ticket 02); absent in git, and for a record written before milestone eight.
  */
-export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[] };
+export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
 export type SessionDetail = { session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
@@ -81,6 +93,8 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");
   const level = start?.permissionLevel;
   const files = start?.projectFiles;
+  const worktree = recordedWorktree(events);
+  const workspace = events.findLast((e) => e.type === "workspace");
   return {
     permissionLevel: typeof level === "string" ? level : null,
     projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],
@@ -89,6 +103,8 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
           .filter((e): e is { name: string; layer: string } => typeof (e as any)?.name === "string" && typeof (e as any)?.layer === "string")
           .map(({ name, layer }) => ({ name, layer }))
       : [],
+    ...(worktree ? { worktree } : {}),
+    ...(workspace && workspace.git === undefined ? { shellUntracked: true as const } : {}),
   };
 }
 
@@ -101,7 +117,10 @@ export type ServedListEntry = SessionListEntry & { live?: LiveStatus };
 
 export function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): ServedListEntry {
   const running = live?.get(entry.id);
-  return running ? { ...entry, status: "running", statusText: "running", live: liveStatus(running) } : entry;
+  if (running) return { ...entry, status: "running", statusText: "running", live: liveStatus(running) };
+  // A worker of a chief this core runs, while its `delegate` call runs (milestone ten, ticket 07).
+  if (live?.workerRunning(entry.id)) return { ...entry, status: "running", statusText: "running", live: { status: "running", busy: true } };
+  return entry;
 }
 
 /** A session's record, with its summary as every per-session view reports it. */

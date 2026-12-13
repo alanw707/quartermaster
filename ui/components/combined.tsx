@@ -1,0 +1,398 @@
+/**
+ * The drawer's Workers tab: the Combined view of a `delegate` call (milestone ten, ticket 06; ADR-0023).
+ * Every worker with its diff (its worktree against the commit it started from), its verdict and its cost;
+ * the files two workers changed in the same lines are marked as conflicts. Nothing reaches the chief's
+ * folder until the developer accepts: Accept previews the patch first, file by file (applied, a conflict
+ * left as it is, or skipped), and once confirmed the chief's checks run on the combined state, their verdict
+ * shown here. Discard asks first, then removes the worker's worktree and branch.
+ */
+import { useEffect, useRef, useState } from "preact/hooks";
+import { api, post } from "../api.ts";
+import { messageOf } from "../format.ts";
+import { acceptedWords, reviewSummary } from "../state/worker-review.ts";
+import { hunkRows } from "../state/changes.ts";
+import {
+  combinedCall,
+  combinedTold,
+  countFiles,
+  STATE_WORDS,
+  type AcceptFile,
+  type AcceptPlanView,
+  type CombinedView,
+  type CombinedWorker,
+  type DelegateCall,
+  type WorkerConflict,
+} from "../state/combined.ts";
+import { continueSession, openSessions } from "../state/sessions.ts";
+import { verificationLine, type VerdictView } from "../state/verification.ts";
+import { diffCounts, LineDiff } from "./diff.tsx";
+
+const path = (id: string, rest: string) => `/api/sessions/${encodeURIComponent(id)}/${rest}`;
+
+export function CombinedPanel({ id }: { id: string }) {
+  const [calls, setCalls] = useState<DelegateCall[]>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    (api(path(id, "combined")) as Promise<{ calls: DelegateCall[] }>).then(
+      (loaded) => current && setCalls(loaded.calls),
+      (error) => current && setProblem(messageOf(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [id]);
+  if (problem)
+    return (
+      <p class="error" role="alert">
+        {problem}
+      </p>
+    );
+  if (!calls) return null;
+  if (calls.length === 0) return <p class="muted">No workers in this session yet. When its delegate call returns, its workers' changes are here to accept or discard.</p>;
+  const picked = combinedCall.value?.chief === id && calls.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : calls.at(-1)!.toolCallId;
+  return (
+    <div class="combined">
+      {calls.length > 1 && (
+        <div class="combined-calls" role="group" aria-label="Delegate calls">
+          {calls.map((call, n) => (
+            <button type="button" class={call.toolCallId === picked ? "current" : undefined} aria-pressed={call.toolCallId === picked} onClick={() => (combinedCall.value = { chief: id, toolCallId: call.toolCallId })}>
+              {`Call ${n + 1} (${call.workers} ${call.workers === 1 ? "worker" : "workers"})`}
+            </button>
+          ))}
+        </div>
+      )}
+      <CombinedCall key={picked} id={id} callId={picked} />
+    </div>
+  );
+}
+
+/** The chief's verdict on its files now: its live session's, kept up to date by its stream, else the record's. */
+function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
+  const session = openSessions.value.get(id);
+  const live = session?.running ? session.verdict.value : undefined;
+  const [continuing, setContinuing] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const [loaded, setLoaded] = useState<VerdictView>();
+  useEffect(() => {
+    if (live) return;
+    let current = true;
+    (api(path(id, "verdict")) as Promise<VerdictView>).then((view) => current && setLoaded(view), () => {});
+    return () => {
+      current = false;
+    };
+  }, [id, loads, live === undefined]);
+  const view = live ?? loaded;
+  if (!view) return null;
+  const line = verificationLine(view);
+  return (
+    <p class={`combined-chief-verdict ${line?.state ?? "none"}`}>
+      {`The chief's files: ${line ? line.words : "no checks are configured"}`}
+      {line && !session?.running && session?.endReason !== "handoff" && (
+        <button type="button" disabled={continuing} onClick={async () => {
+          setContinuing(true);
+          setProblem(undefined);
+          try {
+            await continueSession(id);
+            await openSessions.peek().get(id)!.verify();
+          } catch (error) {
+            setProblem(messageOf(error));
+          } finally {
+            setContinuing(false);
+          }
+        }}>{continuing ? "Opening…" : "Continue and verify"}</button>
+      )}
+      {problem && <span role="alert" class="error">{problem}</span>}
+    </p>
+  );
+}
+
+function CombinedCall({ id, callId }: { id: string; callId: string }) {
+  const [view, setView] = useState<CombinedView>();
+  const [loads, setLoads] = useState(0);
+  const [problem, setProblem] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [preview, setPreview] = useState<AcceptPlanView>();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (problem) alert.current?.focus();
+  }, [problem]);
+  const toldKey = `${id} ${callId}`;
+  const told = combinedTold.value.get(toldKey);
+  const setTold = (words: string | undefined) => {
+    const next = new Map(combinedTold.value);
+    if (words === undefined) next.delete(toldKey);
+    else next.set(toldKey, words);
+    combinedTold.value = next;
+  };
+  useEffect(() => {
+    let current = true;
+    (api(path(id, `combined/${encodeURIComponent(callId)}`)) as Promise<CombinedView>).then(
+      (loaded) => current && setView(loaded),
+      (error) => current && setProblem(messageOf(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [id, callId, loads]);
+  const reload = () => setLoads((n) => n + 1);
+  const reviewFailed = (error: unknown) => {
+    setPreview(undefined);
+    setProblem(messageOf(error));
+    reload();
+  };
+  const accept = async (worker: CombinedWorker) => {
+    setProblem(undefined);
+    setTold(undefined);
+    setPending(true);
+    try {
+      setPreview((await post(path(id, `combined/${encodeURIComponent(callId)}/accept/plan`), { workerId: worker.workerId })) as AcceptPlanView);
+    } catch (error) {
+      reviewFailed(error);
+    } finally {
+      setPending(false);
+    }
+  };
+  const discard = async (worker: CombinedWorker) => {
+    setProblem(undefined);
+    setTold(undefined);
+    setPending(true);
+    try {
+      const done = (await post(path(id, `combined/${encodeURIComponent(callId)}/discard`), { workerId: worker.workerId, revision: worker.revision })) as { branchRemoved: boolean };
+      setTold(`Discarded job ${worker.job}. Removed the worktree and ${done.branchRemoved ? "deleted" : "kept"} branch ${worker.worktree?.branch}.`);
+      reload();
+    } catch (error) {
+      reviewFailed(error);
+    } finally {
+      setPending(false);
+    }
+  };
+  if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
+  if (view.pending) return <p class="muted">The workers are still running. Their changes show here once the delegate call returns.</p>;
+  if (preview)
+    return (
+      <AcceptPreview
+        id={id}
+        callId={callId}
+        plan={preview}
+        failed={reviewFailed}
+        cancel={() => setPreview(undefined)}
+        done={(words) => {
+          setPreview(undefined);
+          setTold(words);
+          reload();
+        }}
+      />
+    );
+  return (
+    <>
+      <p class="combined-summary" role="status">{reviewSummary(view)}</p>
+      <ChiefVerdict id={id} loads={loads} />
+      {told && (
+        <p class="combined-told" role="status">
+          {told}
+        </p>
+      )}
+      {problem && (
+        <p ref={alert} tabIndex={-1} class="error" role="alert">
+          {problem}
+        </p>
+      )}
+      {view.unstarted?.map((job) => (
+        <p class="error combined-note" role="alert" key={job.job}>
+          <strong>{`Job ${job.job} did not start. `}</strong>
+          {job.problem}
+          {job.worktree && <> Check the remaining worktree at <code>{job.worktree}</code>.</>}
+        </p>
+      ))}
+      {!view.workers.length && !view.unstarted?.length && <p class="muted">No worker reports. Check the delegate result for details.</p>}
+      {view.conflicts.length > 0 && <Conflicts conflicts={view.conflicts} workers={view.workers} />}
+      {view.workers.map((worker) => (
+        <WorkerSection key={worker.workerId + (worker.revision ?? "")} pending={pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
+      ))}
+    </>
+  );
+}
+
+const jobOf = (workers: readonly CombinedWorker[], id: string) => `Job ${workers.find((w) => w.workerId === id)?.job ?? "?"}`;
+
+function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; workers: CombinedWorker[] }) {
+  return (
+    <section class="combined-conflicts" aria-label="Conflicts between workers">
+      <h3>Conflicts between workers</h3>
+      <ul>
+        {conflicts.map((conflict) => (
+          <li data-path={conflict.path}>
+            <code>{conflict.path}</code>
+            {`: ${jobOf(workers, conflict.workers[0])} and ${jobOf(workers, conflict.workers[1])} ${conflict.reason}`}
+            {conflict.lines && ` (${conflict.lines.map(({ a, b }) => range(a) === range(b) ? `${a[0] === a[1] ? "line" : "lines"} ${range(a)}` : `lines ${range(a)} and ${range(b)}`).join("; ")})`}
+          </li>
+        ))}
+      </ul>
+      <p class="muted">Choose which change to accept first. The next preview will skip any file that still conflicts.</p>
+    </section>
+  );
+}
+
+const range = ([from, to]: [number, number]) => (from === to ? String(from) : `${from}–${to}`);
+
+function WorkerSection({ worker, accept, discard, pending }: { pending: boolean; worker: CombinedWorker; accept: () => void; discard: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const discardButton = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (asking) keepButton.current?.focus();
+    else if (wasAsking.current) discardButton.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
+  const line = worker.verdict && verificationLine(worker.verdict);
+  const open = worker.worktree?.exists === true && !!worker.revision;
+  return (
+    <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={`Job ${worker.job}`}>
+      <div class="combined-worker-head">
+        <h3>{`Job ${worker.job}`}</h3>
+        <code class="model">{`${worker.provider}/${worker.model}`}</code>
+        <span class="muted state">{STATE_WORDS[worker.state]}</span>
+        <span class="muted cost">{worker.cost}</span>
+      </div>
+      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only: no changes." : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
+      {worker.worktree && (
+        <p class="muted combined-where">
+          {`Branch ${worker.worktree.branch} in `}
+          <code>{worker.worktree.path}</code>
+        </p>
+      )}
+      {worker.accepted && <p class="combined-accepted">{acceptedWords(worker.accepted)}</p>}
+      {worker.note && <p class="muted combined-note">{worker.note}</p>}
+      {open && worker.files.length === 0 && !worker.note && <p class="muted">No changes.</p>}
+      {worker.files.map((file) => (
+        <div class={`changes-file combined-file${file.conflict ? " conflict" : ""}`} data-path={file.path}>
+          <div class="changes-file-head">
+            <code>{file.path}</code>
+            <span class="muted">{file.before === null && !file.binary ? "created" : file.after === null && !file.binary ? "deleted" : "changed"}</span>
+            {!file.binary && <span class="muted counts">{diffCounts(file.before ?? "", file.after ?? "")}</span>}
+            {file.conflict && <span class="warn">Conflicts with another worker</span>}
+          </div>
+          {file.binary ? <p class="muted">A binary file, or over 10 MB: not shown.</p> : <LineDiff before={file.before ?? ""} after={file.after ?? ""} numbered />}
+        </div>
+      ))}
+      {open && (
+        <div class="combined-actions">
+          {worker.files.length > 0 && (
+            <button type="button" class="accept-worker" disabled={pending || asking} onClick={accept}>
+              Accept
+            </button>
+          )}
+          {!asking && (
+            <button type="button" ref={discardButton} class="discard-worker" disabled={pending} onClick={() => setAsking(true)}>
+              Discard
+            </button>
+          )}
+        </div>
+      )}
+      {open && asking && (
+        <div class="discard-confirm" role="alertdialog" onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            setAsking(false);
+          }
+        }} aria-label={`Discard job ${worker.job}?`}>
+          <p>{`Discard job ${worker.job}? This removes branch ${worker.worktree!.branch} and its worktree, including ignored files. This cannot be undone.`}</p>
+          <button
+            type="button"
+            class="danger"
+            disabled={pending}
+            onClick={() => {
+              setAsking(false);
+              discard();
+            }}
+          >
+            Yes, discard
+          </button>
+          <button ref={keepButton} type="button" onClick={() => setAsking(false)}>
+            No
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** What an accept will do to a file, in a few words. */
+function plannedWords(file: AcceptFile): string {
+  if (file.result === "applied") return file.content === null ? "Will be deleted" : file.now === null ? "Will be created" : "Will be patched";
+  if (file.result === "conflict") return "Conflict: the chief's file has changed in the same lines. Left as it is.";
+  return `Skipped: ${file.reason}.`;
+}
+
+function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (error: unknown) => void; id: string; callId: string; plan: AcceptPlanView; cancel: () => void; done: (words: string) => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+    heading.current?.scrollIntoView({ block: "start" });
+  }, [plan.planToken]);
+  const [writing, setWriting] = useState(false);
+  const busy = openSessions.value.get(id)?.busy.value ?? false;
+  const applying = plan.files.filter((file) => file.result === "applied").length;
+  const confirm = async () => {
+    setWriting(true);
+    try {
+      const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
+      const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. To verify the combined files, run qm verify " + id + "." : "";
+      done(`Job ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
+    } catch (error) {
+      failed(error);
+    }
+  };
+  return (
+    <section class="accept-preview" aria-label="Accept preview">
+      <h3 ref={heading} tabIndex={-1}>{`Accept job ${plan.job}`}</h3>
+      <p class="muted">Nothing is written until you confirm. Files in conflict are left as they are.</p>
+      {plan.files.map((file) => (
+        <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
+          <div class="changes-file-head">
+            <code>{file.path}</code>
+            <span class={file.result === "applied" ? "muted" : "warn"}>{plannedWords(file)}</span>
+          </div>
+          {file.result === "applied" && <LineDiff before={file.now ?? ""} after={file.content ?? ""} numbered />}
+          {file.result === "conflict" &&
+            file.conflicts.map((hunk) => (
+              <div class="conflict-hunk">
+                <p class="muted">What the worker did</p>
+                <table class="diff">
+                  <tbody>
+                    {hunkRows(hunk.changeDid).map((row) =>
+                      row.kind === "head" ? (
+                        <tr class="fold">
+                          <td colSpan={2}>{row.text}</td>
+                        </tr>
+                      ) : (
+                        <tr class={row.kind}>
+                          <td class="mark">{row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "}</td>
+                          <td class="code">{row.text}</td>
+                        </tr>
+                      ),
+                    )}
+                  </tbody>
+                </table>
+                <p class="muted">The chief's file there now</p>
+                <pre class="file-now">{hunk.fileNow === "" ? "(no file)" : hunk.fileNow}</pre>
+              </div>
+            ))}
+        </div>
+      ))}
+      {applying === 0 && <p class="muted">Nothing here can be applied.</p>}
+      <div class="restore-actions">
+        {applying > 0 && (
+          <button type="button" class="primary" disabled={writing || busy} title={busy ? "Available when the turn ends" : undefined} onClick={() => void confirm()}>
+            {`Accept ${applying} ${applying === 1 ? "file" : "files"}`}
+          </button>
+        )}
+        <button type="button" disabled={writing} onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </section>
+  );
+}

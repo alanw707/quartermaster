@@ -1,0 +1,13 @@
+{
+  "description": "Edits: the same change made in several places across three files.",
+  "repo": "../repo",
+  "revision": "586b9973a98d1c58e929c78c152931e7738025eb",
+  "prompt": "src/invoice.ts, src/receipt.ts and src/report.ts each format money by hand (\"$\" + (cents / 100).toFixed(2)), which puts a negative amount's sign after the dollar sign. Make every one of them use formatMoney from src/money.ts instead, so that a refund of 3200 cents reads -$32.00. No file but money.ts should call toFixed. When you are done, `bun run typecheck` and `bun test` should pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" },
+    { "name": "task", "command": "bun test ./checks/money.check.ts", "format": "bun" }
+  ],
+  "timeoutMinutes": 20
+}

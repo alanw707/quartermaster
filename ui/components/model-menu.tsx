@@ -1,21 +1,19 @@
-/**
- * The composer's model controls (ADR-0018), three side by side: the model
- * button and its menu of every model of every provider logged in to, grouped
- * by provider, the current one checked; the thinking level as a segmented
- * control (for a model that can reason); the context window, likewise (when
- * the model offers more than one). A choice applies from the next message; a
- * new model's thinking level and window are the server's to fit. The menu is
- * worked by keyboard alone: ↑/↓ (and Home/End) move, Enter or Space picks,
- * Escape or a click outside closes; the segmented controls are radio groups,
- * so the arrow keys move along them. While a turn runs nothing switches: the
- * button waits, and the two controls step aside.
- */
+/** Composer controls apply to the next message. The model menu and native
+ * thinking selector support keyboard input. Context windows use radio buttons. */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { catalogue, levelName, loadCatalogue, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
 import type { LiveSession, ModelChoice, ModelSwitch } from "../state/sessions.ts";
 
 const ITEMS = '[role="menuitemradio"]:not([aria-disabled="true"])';
+
+function Chevron() {
+  return (
+    <svg class="caret" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none">
+      <path d="M3.5 5.75 8 10.25l4.5-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+}
 
 export function ModelMenu({ session }: { session: LiveSession }) {
   const choice = session.modelChoice.value;
@@ -40,7 +38,10 @@ export function ModelMenu({ session }: { session: LiveSession }) {
   useLayoutEffect(() => {
     if (!open || !menu.current) return;
     const items = [...menu.current.querySelectorAll<HTMLElement>(ITEMS)];
-    (items.find((item) => item.dataset.current === "true") ?? items[0])?.focus();
+    const current = items.find(item => item.dataset.current === "true");
+    // While loading or empty, the menu itself must still receive Escape and Tab.
+    const target = choice?.auto === null ? items[0] : current ?? items[0];
+    (target ?? menu.current).focus();
   }, [open, catalogue.value]);
 
   // A turn starting closes it: nothing can be switched until it ends.
@@ -93,12 +94,15 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         aria-expanded={open}
         aria-controls="model-menu"
         disabled={busy}
-        title={busy ? "The model can be switched when the turn ends" : "Switch the model from the next message"}
+        aria-disabled={busy || session.switching.value}
+        title={`${modelName(choice.provider, choice.model)}. ${busy ? "The model can be switched when the turn ends" : "Switch the model from the next message"}`}
         onClick={() => {
+          if (session.switching.value) return;
           if (!open) void loadCatalogue();
           setOpen(!open);
         }}
         onKeyDown={(event) => {
+          if (session.switching.value) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             void loadCatalogue();
@@ -106,10 +110,23 @@ export function ModelMenu({ session }: { session: LiveSession }) {
           }
         }}
       >
-        {modelName(choice.provider, choice.model)} <span class="caret" aria-hidden="true">⌄</span>
+        {/* The id, as the head and the tab name it: the listed name came only once the menu had loaded, so the label changed under the developer (critique live#11). */}
+        <span class="model-label">{session.switching.value ? "Choosing…" : (choice.auto ? "Auto · " : "") + choice.model}</span>
+        <Chevron />
       </button>
       {open && (
-        <div id="model-menu" ref={menu} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
+        <div id="model-menu" ref={menu} tabIndex={-1} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
+          {choice.auto !== undefined && <div role="group" aria-label="Auto" class="model-group">
+            <div class="model-group-name" aria-hidden="true">Auto · before each message</div>
+            {choice.auto === null && <Item id="manual" checked label="Manual" detail="Keep this model" onPick={() => close()} />}
+            {(["economy", "balanced", "quality"] as const).map(mode =>
+              <Item key={mode} id={"auto:" + mode} checked={choice.auto === mode}
+                label={{ economy: "Economy", balanced: "Balanced", quality: "Maximum quality" }[mode]}
+                detail={{ economy: "Cost per success", balanced: "Cost and time", quality: "Pass rate" }[mode]}
+                onPick={() => pick({ auto: mode })} />)}
+            {choice.auto && <Item id="manual" checked={false} label="Keep this model" detail="Turn off Auto"
+              onPick={() => pick({ provider: choice.provider, model: choice.model })} />}
+          </div>}
           <Models choice={choice} pick={pick} />
         </div>
       )}
@@ -120,12 +137,14 @@ export function ModelMenu({ session }: { session: LiveSession }) {
 type RowProps = { choice: ModelChoice; pick: (change: ModelSwitch) => void };
 
 /** One radio item of the menu. */
-function Item({ checked, label, detail, onPick }: { checked: boolean; label: string; detail?: string; onPick: () => void }) {
+function Item({ checked, label, id, detail, onPick }: { checked: boolean; label: string; id: string; detail?: string; onPick: () => void }) {
   return (
     <div
       role="menuitemradio"
       aria-checked={checked}
       data-current={checked ? "true" : undefined}
+      data-model={id}
+      title={id}
       tabIndex={-1}
       class="model-item"
       onClick={onPick}
@@ -145,13 +164,43 @@ function Item({ checked, label, detail, onPick }: { checked: boolean; label: str
   );
 }
 
-/** Every model of every provider logged in to, grouped by provider. */
+/**
+ * The roles the session's settings map (milestone twelve, ADR-0026), first: each names its model, through the
+ * pin when there is one. Picking one switches to its model, recorded as chosen for the role.
+ */
+function Roles({ choice, pick }: RowProps) {
+  const roles = choice.roles ?? [];
+  if (roles.length === 0) return null;
+  return (
+    <div role="group" aria-label="Roles" class="model-group model-roles">
+      <div class="model-group-name" aria-hidden="true">
+        Roles{choice.pin ? ` (pinned to ${choice.pin})` : ""}
+      </div>
+      {roles.map(({ role, provider, model }) => {
+        const current = choice.auto === undefined && choice.role === role && choice.provider === provider && choice.model === model;
+        return (
+          <Item
+            checked={current}
+            label={role}
+            id={`role:${role}`}
+            detail={`${provider}/${model}`}
+            onPick={() => (current ? undefined : pick({ role }))}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** Every model of every provider logged in to, grouped by provider, after the roles. */
 function Models({ choice, pick }: RowProps) {
   const providers = catalogue.value;
   if (!providers) return <p class="model-note">Listing the models…</p>;
   if (providers.length === 0) return <p class="model-note">No provider is logged in.</p>;
   return (
     <>
+      <Roles choice={choice} pick={pick} />
+      {/* One item is checked: the role in effect when the menu lists it, else the model itself. */}
       {providers.map((group) => (
         <div role="group" aria-label={PROVIDER_LABEL[group.provider] ?? group.provider} class="model-group">
           <div class="model-group-name" aria-hidden="true">
@@ -159,12 +208,14 @@ function Models({ choice, pick }: RowProps) {
           </div>
           {group.problem && <p class="model-note">{group.problem}</p>}
           {group.models.map((model) => {
-            const current = group.provider === choice.provider && model.id === choice.model;
+            const onRole = (choice.roles ?? []).some((each) => each.role === choice.role);
+            const current = choice.auto === undefined && !onRole && group.provider === choice.provider && model.id === choice.model;
             const top = model.contextWindows.at(-1);
             return (
               <Item
                 checked={current}
                 label={model.name}
+                id={model.id}
                 detail={top ? shortTokens(top.tokens) : undefined}
                 // Thinking and context are the server's to fit to the new model: the level as near as it allows, its default window.
                 onPick={() => (current ? undefined : pick({ provider: group.provider, model: model.id }))}
@@ -182,13 +233,32 @@ export function ThinkingControl({ session }: { session: LiveSession }) {
   const choice = session.modelChoice.value;
   if (!choice || choice.thinkingLevels.length < 2 || session.busy.value) return null;
   return (
-    <Segments
-      label="Thinking level"
-      name={`thinking-${session.id}`}
-      options={choice.thinkingLevels.map((level) => ({ value: level, text: levelName(level) }))}
-      value={choice.thinking}
-      onPick={(level) => void session.switchModel({ provider: choice.provider, model: choice.model, thinking: level, ...keptWindow(choice) })}
-    />
+    <span class="thinking-control" title={`Thinking level · ${levelName(choice.thinking)}`}>
+      <select
+        aria-label="Thinking level"
+        value={choice.thinking}
+        // Native disabled drops keyboard focus on every arrow key. Keep the
+        // select in tab order while the core acknowledges the previous choice.
+        aria-disabled={session.switching.value}
+        onPointerDown={event => {
+          if (session.switching.peek()) event.preventDefault();
+        }}
+        onKeyDown={event => {
+          if (session.switching.peek() && event.key !== "Tab" && event.key !== "Escape") event.preventDefault();
+        }}
+        onChange={event => {
+          if (session.switching.peek()) {
+            event.currentTarget.value = choice.thinking;
+            return;
+          }
+          const thinking = event.currentTarget.value;
+          if (thinking !== choice.thinking) void session.switchModel({ provider: choice.provider, model: choice.model, thinking, ...keptWindow(choice) });
+        }}
+      >
+        {choice.thinkingLevels.map(level => <option key={level} value={level}>{levelName(level)}</option>)}
+      </select>
+      <Chevron />
+    </span>
   );
 }
 

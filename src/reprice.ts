@@ -1,4 +1,5 @@
 import { addCosts, costOf, formatCost, formatCostParts, loadPriceTable, priceFor, respondedTo, sessionTotal, type Cost, type PriceTable, type Tokens, type TurnUsage } from "./cost.ts";
+import { unknownCostText, withUnknown } from "./cost-words.ts";
 import type { SessionEvent } from "./record.ts";
 
 /**
@@ -88,7 +89,7 @@ export function reprice(
       costText: cost ? formatCost(cost, ...marks) : "none (no response)",
       own: {
         cost: ownCost,
-        costText: !responded ? "none (no response)" : ownCost ? formatCost(ownCost, ...marks) : `price unknown for ${turn.model} (${turn.provider})`,
+        costText: !responded ? "none (no response)" : ownCost ? formatCost(ownCost, ...marks) : unknownCostText(turn.provider, turn.model),
       },
       context: turn.context.tokens,
       // A turn with no response carries the context of the one before; only priced turns are judged.
@@ -130,7 +131,7 @@ export function reprice(
       own: {
         cost: own.cost,
         // A session that switched provider (ADR-0018) has its own costs side by side.
-        costText: own.cost ? formatCost(own.cost, ...marks) : (formatCostParts(own) ?? (own.responded === 0 ? "no usage" : `price unknown (${provider})`)),
+        costText: own.cost ? formatCost(own.cost, ...marks) : (formatCostParts(own) ?? (own.responded === 0 ? "no usage" : (withUnknown(undefined, own.unknownTurns) ?? unknownCostText(provider)))),
       },
     },
     overLimit,

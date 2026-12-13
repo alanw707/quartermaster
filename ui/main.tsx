@@ -30,4 +30,21 @@ if (takeToken()) {
   go({ view: "sessions" });
   // The sidebar's list, kept live for as long as the page is open.
   followSessionList();
+  window.addEventListener("keydown", event => {
+    // Focus can move from Send to Allow, or from one decision to the next,
+    // before keyup. One physical press must never answer a second question.
+    if (event.repeat && !event.isComposing && (event.key === "Enter" || event.key === "Escape")) {
+      // Keep native text editing, including Shift+Enter in the composer.
+      if (event.key === "Enter" && event.target instanceof HTMLTextAreaElement &&
+          (!event.target.closest("#composer") || event.shiftKey || event.altKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.altKey || event.shiftKey) return;
+    if (event.key !== "F5" && !(event.ctrlKey && event.key.toLowerCase() === "r")) return;
+    event.preventDefault();
+    if (!event.repeat) followSessionList();
+  }, true);
+  window.addEventListener("qm-refresh", followSessionList);
 } else go({ view: "error", message: "This page needs the address qm serve printed, with its token." });

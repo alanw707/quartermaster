@@ -1,6 +1,8 @@
 import { countTokensLocally, messageCharacters, type Tokens } from "./cost.ts";
 import { masksInForce } from "./context/masking.ts";
+import { isMessageEvent } from "./context/summary.ts";
 import type { SessionEvent } from "./record.ts";
+import { opOf } from "./tools/file-op.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
 import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
@@ -177,13 +179,18 @@ const HEAD_CHARACTERS = 160;
  */
 export function turnHeads(events: SessionEvent[]): TurnHead[] {
   const heads: TurnHead[] = [];
+  const seen = new Set<number>();
   let turn = 1;
   for (const event of events) {
     if (event.type === "turn_usage") {
       turn = Number(event.turn) + 1;
       continue;
     }
-    if (event.type !== "user_message" || event.by !== undefined || heads.some((h) => h.turn === turn)) continue;
+    if (event.type !== "user_message" || seen.has(turn)) continue;
+    const workflow = event.workflow as { name?: unknown; stage?: unknown } | undefined;
+    const stage = typeof workflow?.name === "string" && typeof workflow.stage === "string" ? "Workflow " + workflow.name + " · " + workflow.stage : undefined;
+    if (event.by !== undefined && !stage) continue;
+    seen.add(turn);
     const content = (event.message as { content?: unknown } | undefined)?.content;
     const text =
       typeof content === "string"
@@ -191,7 +198,7 @@ export function turnHeads(events: SessionEvent[]): TurnHead[] {
         : Array.isArray(content)
           ? content.map((block: any) => (block?.type === "text" && typeof block.text === "string" ? block.text : "")).join(" ")
           : "";
-    const line = text.replace(/\s+/g, " ").trim();
+    const line = stage ?? text.replace(/\s+/g, " ").trim();
     heads.push({ turn, message: line === "" ? null : line.length > HEAD_CHARACTERS ? `${line.slice(0, HEAD_CHARACTERS)}…` : line });
   }
   return heads;
@@ -205,6 +212,7 @@ export function turnHeads(events: SessionEvent[]): TurnHead[] {
  * costs input tokens in every request that follows.
  */
 export type ToolResultCost = {
+  repeatOf?: string;
   toolCallId: string;
   /** The tool that made it; a call through the lookup (`use_tool`) is named by the tool it used. */
   tool: string;
@@ -242,11 +250,36 @@ function subjectOf(args: unknown): string {
  * by tool. A request carries a result when it was recorded after it; from the
  * first request after a masking batch that names it (the requests
  * `masksInForce(events, request.seq)` gives its mask for), it carries the mask
- * line instead. Pure: a function of the record alone.
+ * line instead. From the first request after a history summary that covers it
+ * (ADR-0028), no request carries it. Pure: a function of the record alone.
  */
 export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
   const requests = requestEvents(events).map((e) => e.seq);
-  const requestsAfter = (seq: number) => requests.filter((s) => s > seq).length;
+  // The requests after `seq` and before `until`: those that carried a result recorded at `seq`.
+  // Events are ordered. Two lower bounds avoid allocating a filtered
+  // copy of the request list for every tool result.
+  const before = (seq: number) => {
+    let lo = 0, hi = requests.length;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (requests[mid]! < seq) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const requestsAfter = (seq: number, until = Infinity) =>
+    Math.max(0, (until === Infinity ? requests.length : before(until)) - before(seq + 1));
+  // Each result's message, by its event's seq, to the first history summary that covers it.
+  const summarisedAt = new Map<number, number>();
+  const messageSeqs: number[] = [];
+  let covered = 0;
+  for (const event of events) {
+    if (isMessageEvent(event)) messageSeqs.push(event.seq);
+    if (event.type === "history_summarised") {
+      const n = Number((event.range as { messages?: unknown } | undefined)?.messages ?? 0);
+      while (covered < Math.min(n, messageSeqs.length)) summarisedAt.set(messageSeqs[covered++]!, event.seq);
+    }
+  }
   // Each masked result's line, and the batch that first named it: the same masks
   // `masksInForce` gives request by request, found in one pass over the record.
   const lines = masksInForce(events);
@@ -259,6 +292,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     }
   }
 
+  const originals = new Map<string, string>();
   const costs: ToolResultCost[] = [];
   for (const event of events) {
     if (event.type !== "tool_result") continue;
@@ -266,16 +300,30 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     const id = String(message.toolCallId);
     const call = calls.get(id);
     const via = typeof call?.inner === "string";
-    const tool = via ? String(call!.inner) : String(call?.name ?? message.toolName ?? "?");
+    const name = via ? String(call!.inner) : String(call?.name ?? message.toolName ?? "?");
     const args = via ? (call!.arguments as { arguments?: unknown } | undefined)?.arguments : call?.arguments;
+    // A `file` call (milestone 7B) by its op, so reads and changes are told apart: "file read", "file edit".
+    const op = opOf(name, args);
+    const tool = op ? `${name} ${op}` : name;
     const text = messageCharacters(message);
-    const sent = requestsAfter(event.seq);
+    const until = summarisedAt.get(event.seq) ?? Infinity;
+    const sent = requestsAfter(event.seq, until);
     const line = lines.get(id);
     const from = maskedAt.get(id);
-    const masked = line !== undefined && from !== undefined ? requestsAfter(Math.max(from, event.seq)) : 0;
+    const masked = line !== undefined && from !== undefined ? requestsAfter(Math.max(from, event.seq), until) : 0;
     const whole = sent - masked;
+    // Match the complete arguments and stored bytes, never the truncated
+    // subject. This is historical evidence only. No read is skipped.
+    const digest = (event.message as { details?: { shown?: { sha256?: unknown } }; isError?: boolean })?.details?.shown?.sha256;
+    let repeatOf: string | undefined;
+    if (["read", "file read", "grep", "find", "ls"].includes(tool) && args && typeof digest === "string" && !(event.message as { isError?: boolean }).isError) {
+      const fingerprint = JSON.stringify([tool, args, digest]);
+      repeatOf = originals.get(fingerprint);
+      if (!repeatOf) originals.set(fingerprint, id);
+    }
     costs.push({
       toolCallId: id,
+      ...(repeatOf ? { repeatOf } : {}),
       tool,
       subject: subjectOf(args),
       characters: whole === 0 && masked > 0 ? line!.length : text,
@@ -286,7 +334,11 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
   }
 
   const byTool = new Map<string, ToolResultCost[]>();
-  for (const cost of costs) byTool.set(cost.tool, [...(byTool.get(cost.tool) ?? []), cost]);
+  for (const cost of costs) {
+    const group = byTool.get(cost.tool);
+    if (group) group.push(cost);
+    else byTool.set(cost.tool, [cost]);
+  }
   const sum = (list: ToolResultCost[], key: "characters" | "sent" | "estimatedTokens") => list.reduce((total, c) => total + c[key], 0);
   const tools = [...byTool].map(([tool, list]) => ({
     tool,
@@ -490,8 +542,8 @@ export type CachedPrefix =
 export type CacheMissCause = {
   /** The request compared with. */
   against: number;
-  /** What changed first: "model", "tools", "system", "message", a recorded masking batch ("masked", ADR-0020), or "nothing". */
-  what: "model" | "tools" | "system" | "message" | "masked" | "nothing";
+  /** What changed first: "model", "tools", "system", "message", a recorded masking batch ("masked", ADR-0020), a recorded history summary ("summarised", ADR-0028), or "nothing". */
+  what: "model" | "tools" | "system" | "message" | "masked" | "summarised" | "nothing";
   /** For a changed message that is still sent: its part in this request. */
   part?: number;
   /** Milliseconds from that request's answer to this request, when the record has both times. */
@@ -770,6 +822,13 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
         if (cause.what === "message" && masked > 0) {
           const from = cause.part !== undefined ? `, from part ${cause.part} on` : "";
           cause = { ...cause, what: "masked", text: `What changed first against request ${earlier.index}: a masking batch sent ${masked} old tool output${masked === 1 ? "" : "s"} as references${from}. The cache holds only what comes before it, and later requests reuse the shorter prefix.` };
+        }
+        // Likewise a history summary (ADR-0028): it replaces the conversation from its first message, so it changes the first message.
+        const summarised = events.filter((e) => e.type === "history_summarised" && e.seq > earlier.event.seq && e.seq < place.event.seq).at(-1);
+        if ((cause.what === "message" || cause.what === "masked") && summarised) {
+          const n = Number((summarised.range as { messages?: unknown } | undefined)?.messages ?? 0);
+          const from = cause.part !== undefined ? `, from part ${cause.part} on` : "";
+          cause = { ...cause, what: "summarised", text: `What changed first against request ${earlier.index}: a history summary sent the conversation's first ${n.toLocaleString("en-US")} messages as one${from}. The cache holds only what comes before it, and later requests reuse the shorter prefix.` };
         }
       }
     }

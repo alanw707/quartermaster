@@ -77,6 +77,17 @@ Every folder is trusted: a project's `.quartermaster/` files always apply, with 
 
 In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
 
+## Workflows, goals and workers in the desktop app
+
+Choose **Workflows** in the sidebar or **Run** beside the paperclip in a live session. Pick the destination session at the bottom. **Use message draft** copies the text and leaves your draft in place. Starting a run can consume provider quota.
+
+- **Workflows** is for repeatable work. Pick Feature, Bugfix, Review, Polish, Optimize, Release or Pursue, open a project workflow, or create your own. Drag stages or use the arrows. For each stage, set its instructions, model, skill, checks, workers, retries and approval. A model switch carries forward until another switch. **Save as template** stores a local copy, including the request and worker briefs, under `desktop-templates` in the Quartermaster folder. In the desktop composer, try `/workflow bugfix Reproduce the missing preview`. A project workflow with the same name takes priority.
+- **Set goal** is for a result that may take several attempts. Give one measurable success criterion per line. Each round works on the goal, runs configured checks and asks the session model to review evidence. The model can be wrong. Use project checks for objective confirmation. Choose a maximum number of rounds, requests and minutes. Requests include retries and workers. Existing spending budgets apply. Pauses and approval waits do not use the run timer.
+- **Delegate** sends up to four briefs to workers in parallel. Read-only is the default. A writing worker starts from Git HEAD in a separate worktree. Use **Reports → Review worker changes** to preview and accept or discard patches. In a workflow or goal, review write results before resuming.
+- Open **Progress** or click the run status to pause, resume or stop. Stopping leaves existing edits in place. Resuming a reopened session requires an explicit action. Retry after a failed worker group reruns the group. At a request or time limit, stop the run before starting another.
+
+The **Verified** indicator opens evidence for configured project checks. The circular arrow runs those checks again. This indicator is separate from the model's assessment of a goal.
+
 ## Skills
 
 A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.
@@ -115,6 +126,19 @@ In a long session, old tool outputs can be sent as one-line references to their 
 - `keep`: the newest tool results that are never masked.
 - `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
 
+### History summaries (an experiment)
+
+For measuring only, a session can send its older messages as one summary instead of the messages themselves (ADR-0028). Quartermaster writes the summary from the record, not a model: your messages, the replies trimmed, and each tool call as one line naming where its full output is stored. It is off by default, and the default stays Handoffs (ADR-0002):
+
+```json
+{ "history": { "summarise": true, "contextShare": null, "keep": 20 } }
+```
+
+- `contextShare`: the share of the context limit past which the older messages are summarised. `null` follows `masking.contextShare`'s rule (three quarters of `handoff.contextShare`, 0.6 with handoffs off).
+- `keep`: the newest messages that are never summarised. The summary always ends before a reply, so no tool call is parted from its result.
+- Each summary is recorded (`history_summarised`) before the request that first sends it; a continued session keeps it, and every request still rebuilds from the record.
+- `qm replay <session> --summarise 0.3 [--keep 20]` shows what summaries would have saved on a recorded session. `evals/token-efficiency/history` compares the four strategies on fixed tasks.
+
 ### Summarisers
 
 A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:
@@ -142,6 +166,116 @@ Every tool output's full text is kept in the session's outputs folder, `<home>/s
 ```
 
 `result_search { sha256, pattern?, lines? }` takes the output's sha256, 8 or more characters of it, or the path a notice or a "not resent" line gave. It reaches only the session's own outputs and needs no permission. A session started with it keeps it when continued; one started without it does not get it.
+
+## Check work before accepting it
+
+Open **Details → Changes** to preview a turn or a single file. Restore leaves a conflicting file untouched by default. If some changes still match, inspect the proposed diff and select **Restore matching changes only** to undo those portions. **Open in editor** opens an existing conflicted file in Notepad on Windows or in the editor set by `QM_OPEN_COMMAND`. Preview again after saving. When the file has changed, Restore and worker acceptance require a unique match for the surrounding lines. Repeated blocks can cause a conflict even if one copy still looks unchanged.
+
+For the same choice in a terminal, run `qm restore <session-id> --turn 1 --file src/main.ts --partial`. The command prints the diff before confirmation and exits with code 2 when conflicts remain.
+
+After a shell interruption in Git, continue the session and inspect **Changes** or `qm changes <session-id>`. Differences since the command started may include later edits by someone else. They appear separately for manual review and are excluded from Restore. Quartermaster cannot reconstruct an incomplete checkpoint or compare across a branch or commit change. Check Git directly in those cases.
+
+In **Workers**, review each diff and verdict before accepting changes. A running chief checks the combined result. For an ended chief, choose **Continue and verify**. A worker's last check covers its own files only.
+
+Put fast, repeatable checks in `.quartermaster/config.json`. Quartermaster runs the starting checks to distinguish an existing failure from a regression. If an earlier baseline for the same folder and checks took at least two minutes, it asks before repeating it. Normal command permissions still apply. Use **Checks** or `qm verify <session-id>` to run checks again. A stale result needs another run.
+
+**What Verified covers.** The result applies to the recorded checks, Git HEAD and the last recorded contents of files the session changed. An applied Restore updates that state. Continuing with a different command, parser, timeout or visual check requires fresh evidence. Edits made outside Quartermaster can escape this record. Run the checks again after an external edit, especially before approving a workflow stage. If a required stage check fails while approval is pending, fix the issue and ask the model to claim the stage again.
+
+```json
+{
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" }
+  ]
+}
+```
+
+### Visual checks
+
+Start your local app first. For a page with a Save button, a minimal visual check looks like this.
+
+```json
+{
+  "browser": { "origins": ["http://127.0.0.1:3000"] },
+  "checks": [{
+    "name": "Save",
+    "kind": "visual",
+    "url": "http://127.0.0.1:3000/",
+    "viewport": { "width": 1024, "height": 768 },
+    "steps": [{ "action": "click", "selector": "button" }],
+    "expectText": "Saved"
+  }]
+}
+```
+
+To compare pixels, add `"baseline": "saved.png"` to the check and put the reviewed PNG in `.quartermaster/visual/`. Use a fixed viewport and stable content. The default allows zero changed pixels. A `threshold` of `0.001` allows 0.1%. Open **Checks** for the screenshots and console messages.
+
+Configuring origins or a visual check enables the browser tool in new sessions. With visual checks alone, the default origins are HTTP localhost and 127.0.0.1 on any port. Prefer an explicit origin. Edge runs with a separate profile. Page text and console output can reach your selected model, and screenshots are kept locally with the session. Use test accounts and sample data.
+
+### Attach a screenshot in chat
+
+Use **Attach screenshot**, paste an image into the message box, or drop it onto the composer. You can send one PNG or JPEG up to 5 MiB, with or without text. Send it once the current turn ends; attachments aren't added to the steer or follow-up queue.
+
+The current model must accept images. Screenshot messages use that model even in Auto mode. Screenshots are sent to the provider and kept in the local session record and captured requests, so redact anything sensitive before sending.
+
+### Desktop graphics and settings
+
+Open **Settings → General** and search for a setting by name. A search keeps unsaved values in the other rows until you leave the section. The source beside each value tells you whether the project overrides your file.
+
+**Smooth streaming** is the Windows default. It asks the app's WebView2 window to use the GPU renderer without Skia Graphite. On the tested machine this reduced the first-reply typing stall while keeping GPU rasterisation and compositing. If you see text or scrolling problems, find **desktop.graphics**, choose **System default**, press **Set**, then close and reopen the app. Finish running work and save drafts before closing. You can also launch `quartermaster.exe --system-graphics` for one run.
+
+Only your user file can set `"desktop": { "graphics": "system" }` or `"smooth"`. A launch with existing WebView2 GPU or disabled-feature switches leaves them in control. The browser tool and ordinary browser tabs keep their own rendering settings.
+
+### Choosing a model automatically
+
+Manual selection is the default. To try Auto, put approved models and matching evaluation IDs in your **user** `config.json`. Replace the sample IDs with completed runs from your own `evals/runs` folder. Project settings cannot approve these models.
+
+```json
+{
+  "models": {
+    "auto": [
+      { "model": "codex/gpt-6-luna", "run": "20261212-180023-4464ee" },
+      { "model": "codex/gpt-5.6-luna", "run": "20261212-180750-aebdf2" }
+    ]
+  }
+}
+```
+
+Start an unpinned main session. Open the model menu or type `/auto economy`, `/auto balanced` or `/auto quality` in the CLI. Economy minimises estimated cost per verified task, including failed attempts. Balanced weighs that estimate and time per verified task equally after normalisation. Maximum quality prefers the highest verified fraction, then the lower cost. Select **Keep this model**, choose a model manually or type `/auto off` to stop routing.
+
+Quartermaster checks each new ordinary message against your local runs. Use the same tasks, revisions, trial counts, harness commit and evaluation overrides. Candidate models need a login, verified work, comparable prices and sufficient context. Ranking allows for possible cache reuse on the current model and assumes a cold switch. The decision names the run and shows the estimate. Subscription prices are notional. A small sample cannot predict quality for a new task.
+
+Auto applies to this live session only. It does not reroute workers, queued steering or internal tasks. During Auto, a rate-limit fallback also needs an explicit user-level fallback rule and a destination on the approved list. Recheck the model after a fallback or Handoff.
+
+### Context and spending controls
+
+Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Model-generated history summaries require their own setting. Continued sessions keep their recorded policy.
+
+The following example limits the number of workers in one delegation, the models they may use and the size of the request budget.
+
+```json
+{
+  "contextPolicy": "balanced",
+  "workers": {
+    "maxPerRun": 2,
+    "allowedModels": ["codex/gpt-6-luna", "codex/gpt-5.6-luna"]
+  },
+  "budgets": {
+    "tree": { "amount": 50, "unit": "requests" },
+    "month": { "amount": 100000, "unit": "tokens" }
+  }
+}
+```
+
+Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. Request counts include retries. Ordinary token and money limits pause when measured usage reaches the limit. Requests already in flight can exceed those limits.
+
+To reserve capacity before sending, use a setting such as `"tree": { "amount": 10, "unit": "USD", "hard": true }`. Set `notional` to `true` for a subscription price table. A hard limit uses the largest known input window at the most expensive input or cache rate, plus the output ceiling. For a provider without a reliable output cap, Quartermaster allows at least another full window for output. This can pause even a short request. An unknown limit, missing price or mismatched unit stops the request. The prompt separates recorded usage, outstanding reservations and the next request's maximum. Enter stops at a hard limit. Type a positive amount to raise it.
+
+Workers share reservations. Processes using the same Quartermaster home and calendar policy coordinate through a local lock. Pending reservations survive restart. A metered reply or confirmed rejection releases a hold. Interrupted or unmetered attempts can retain their maximum for the budget period. A project can tighten a user hard limit. It cannot remove it, change units or raise it.
+
+The limits apply to Quartermaster's local accounting. Prices depend on the configured table, and estimates do not show remaining subscription quota. Other clients, fees, changes in provider rates and usage outside this home are outside the calculation.
+
+In the desktop app, F5 and Ctrl+R refresh the session list while preserving the open tabs and drafts. Closing the app discards unsent drafts. When using `qm serve` in a browser, keep the original address private. A fresh page needs the token in that address.
 
 ## The core for the desktop app: `qm serve`
 

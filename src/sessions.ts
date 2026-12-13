@@ -1,5 +1,8 @@
+import { priceCoverage, type PriceCoverage } from "./coverage.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { textOf } from "./message-text.ts";
+import { unknownCostText, unknownTurnsWords, withUnknown, type UnknownTurns } from "./cost-words.ts";
 import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
@@ -40,7 +43,38 @@ export type SessionSummary = {
   handoff: boolean;
   /** How many times the session was continued after it ended (`session_resumed`, ticket 06); absent when never. */
   continued?: number;
+  /** The session's title: the first line of the developer's first message (`titleOf`); absent before one is sent. */
+  title?: string;
+  /** A Worker's link to its Chief, from its `started_from { kind: "brief" }` (ADR-0023): the Session Tree's edge. Absent for any other session. */
+  brief?: WorkerLink;
 };
+
+/** Where a Worker came from: its chief's session, the `delegate` call and the job's place in it (1-based). */
+export type WorkerLink = { chief: string; toolCallId: string; job: number };
+
+/** The longest title kept; the app cuts it shorter to fit its row. */
+const TITLE_LENGTH = 80;
+
+/**
+ * A session's title: the first non-blank line of the developer's first
+ * message, as typed (before a skill expanded it), cut to `TITLE_LENGTH`.
+ * Markdown headings are passed over for the first line of text (a Handoff
+ * starts with "## Goal"), unless the message is nothing but headings.
+ * Messages an extension, a recall note or Quartermaster put there are passed
+ * over. Undefined when the developer has sent nothing yet.
+ */
+export function titleOf(events: readonly SessionEvent[]): string | undefined {
+  for (const event of events) {
+    if (event.type !== "user_message" || event.by !== undefined || event.writtenBy !== undefined) continue;
+    const text = typeof event.typed === "string" ? event.typed : textOf((event.message as { content?: unknown } | undefined)?.content);
+    const lines = text.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+    const heading = /^#{1,6}\s+/;
+    const line = lines.find((l) => !heading.test(l)) ?? lines[0]?.replace(heading, "");
+    if (line === undefined) continue;
+    return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : line;
+  }
+  return undefined;
+}
 
 /** Read a record, skipping lines that are not valid JSON instead of failing on them. */
 function readRecordTolerant(path: string): { events: SessionEvent[]; unreadableLines: number } {
@@ -65,7 +99,9 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
   const continued = timesContinued(events);
   const turns = events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[];
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-  const from = text(events.find((e) => e.type === "started_from")?.sessionId);
+  const startedFrom = events.find((e) => e.type === "started_from");
+  const from = text(startedFrom?.sessionId);
+  const brief = workerLink(startedFrom);
   // The model the session runs on now, or ended on: the last switch's (ADR-0018).
   const inEffect = modelInEffect(events);
   return {
@@ -82,8 +118,35 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     ...(from ? { from } : {}),
     handoff: events.some((e) => e.type === "handoff"),
     ...(continued > 0 ? { continued } : {}),
+    ...withTitle((brief ? briefTitle(startedFrom?.text) : undefined) ?? titleOf(events)),
+    ...(brief ? { brief } : {}),
   };
 }
+
+/**
+ * A worker's title: the first line of its brief, the text under `WORKER.md`'s "## Brief" heading,
+ * so workers are told apart by their jobs rather than by the framing every one of them starts with.
+ * Undefined when the framing has no such heading (a project's own `WORKER.md`): `titleOf` then.
+ */
+export function briefTitle(framed: unknown): string | undefined {
+  if (typeof framed !== "string") return undefined;
+  const at = framed.search(/^## Brief[ \t]*$/m);
+  if (at < 0) return undefined;
+  const brief = framed.slice(at).replace(/^## Brief[ \t]*\r?\n/, "");
+  return titleOf([{ type: "user_message", typed: brief } as unknown as SessionEvent]);
+}
+
+/** A worker's link to its chief, from a `started_from` that is a brief; undefined for a Handoff's or none. */
+export function workerLink(startedFrom: SessionEvent | undefined): WorkerLink | undefined {
+  if (startedFrom?.kind !== "brief" || typeof startedFrom.chief !== "string") return undefined;
+  return {
+    chief: startedFrom.chief,
+    toolCallId: typeof startedFrom.toolCallId === "string" ? startedFrom.toolCallId : "",
+    job: typeof startedFrom.job === "number" ? startedFrom.job : 0,
+  };
+}
+
+const withTitle = (title: string | undefined) => (title !== undefined ? { title } : {});
 
 /** A session's summary from its record file, read tolerantly (as the session list reads it). */
 export function summariseFile(path: string): SessionSummary {
@@ -118,6 +181,8 @@ export type SessionListEntry = {
   costs?: Cost[];
   /** As in `SessionTotal`: providers whose price is unknown, present only with `costs`. */
   unpriced?: string[];
+  /** As in `SessionTotal`: turns at unknown prices per provider, present when there are any. */
+  unknownTurns?: UnknownTurns;
   /** The cost as `qm sessions` prints it, or why there is none. */
   costText: string;
   countedLocally: boolean;
@@ -126,6 +191,10 @@ export type SessionListEntry = {
   from?: string;
   /** How many times the session was continued after it ended (ticket 06); absent when never. */
   continued?: number;
+  /** The first line of the developer's first message (`titleOf`); absent before one is sent. */
+  title?: string;
+  /** A Worker's chief, `delegate` call and job (`SessionSummary.brief`); absent for any other session. */
+  brief?: WorkerLink;
   /**
    * True when the session drafted a Handoff that no session was started from.
    * Only in the session list, which scans every record; absent elsewhere.
@@ -152,7 +221,7 @@ export type SessionList = {
   sessions: SessionListEntry[];
   totals: CostTotal[];
   /** Sessions with usage but no price, per provider; in no total. */
-  unpriced: { provider: string; sessions: number; text: string }[];
+  unpriced: { provider: string; sessions: number; turns: number; text: string }[];
 };
 
 export type CostRow = {
@@ -169,9 +238,10 @@ export type CostRow = {
 };
 
 export type CostReport = {
+  coverage: PriceCoverage;
   session: SessionListEntry;
   turns: CostRow[];
-  total: { tokens: Tokens; cost: Cost | null; costs?: Cost[]; unpriced?: string[]; costText: string };
+  total: { tokens: Tokens; cost: Cost | null; costs?: Cost[]; unpriced?: string[]; unknownTurns?: UnknownTurns; costText: string };
   /** Notes about the record's state, as `qm cost` prints them on stderr. */
   notes: string[];
 };
@@ -193,18 +263,19 @@ function costCell(
   if (cost) return formatCost(cost, countedLocally, cacheUnreported);
   if (turns === 0) return "no turns";
   if (responded === 0) return noResponse;
-  return `price unknown (${provider ?? "unknown provider"}${countedLocally ? ", counted locally" : ""})`;
+  return unknownCostText(provider, undefined, countedLocally);
 }
 
 /** A session total's cost cell: one cost, or its costs side by side when they do not add into one (ADR-0018). */
 function totalCell(s: SessionSummary): string {
-  return formatCostParts(s.total) ?? costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported);
+  return formatCostParts(s.total) ?? (s.total.cost ? undefined : withUnknown(undefined, s.total.unknownTurns)) ?? costCell(s.total.cost, s.total.countedLocally, s.provider, s.total.turns, s.total.responded, s.total.cacheUnreported);
 }
 
 /** The total's `costs` and `unpriced`, when it has them, to spread into an entry. */
 const costParts = (total: SessionTotal) => ({
   ...(total.costs ? { costs: total.costs } : {}),
   ...(total.unpriced ? { unpriced: total.unpriced } : {}),
+  ...(total.unknownTurns ? { unknownTurns: total.unknownTurns } : {}),
 });
 
 export function listEntry(s: SessionSummary): SessionListEntry {
@@ -227,6 +298,8 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     cacheUnreported: s.total.cacheUnreported,
     ...(s.from ? { from: s.from } : {}),
     ...(s.continued ? { continued: s.continued } : {}),
+    ...withTitle(s.title),
+    ...(s.brief ? { brief: s.brief } : {}),
   };
 }
 
@@ -296,15 +369,21 @@ export function sessionList(): SessionList {
  */
 export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionList, "totals" | "unpriced"> {
   const groups = new Map<string, Omit<CostTotal, "text" | "provider" | "unit" | "notional">>();
-  const unpriced = new Map<string, number>();
-  const countUnpriced = (provider: string) => unpriced.set(provider, (unpriced.get(provider) ?? 0) + 1);
+  const unpriced = new Map<string, { sessions: number; turns: number }>();
+  const countUnpriced = (provider: string, turns: number) => {
+    const known = unpriced.get(provider) ?? { sessions: 0, turns: 0 };
+    unpriced.set(provider, { sessions: known.sessions + 1, turns: known.turns + turns });
+  };
   for (const s of sessions) {
     const parts = s.total.cost ? [s.total.cost] : (s.total.costs ?? []);
     if (parts.length === 0) {
-      if (s.total.responded > 0) countUnpriced(s.provider ?? "?");
+      if (s.total.responded > 0) {
+        const unknown = s.total.unknownTurns ?? { [s.provider ?? "?"]: s.total.responded };
+        for (const [provider, turns] of Object.entries(unknown)) countUnpriced(provider, turns);
+      }
       continue;
     }
-    for (const provider of s.total.unpriced ?? []) countUnpriced(provider);
+    for (const provider of s.total.unpriced ?? []) countUnpriced(provider, s.total.unknownTurns?.[provider] ?? 1);
     for (const cost of parts) {
       const key = `${cost.provider}\u0000${cost.unit}\u0000${cost.notional ? "notional" : "real"}`;
       const group = groups.get(key);
@@ -327,7 +406,12 @@ export function costTotals(sessions: readonly SessionSummary[]): Pick<SessionLis
       ...g,
       text: `total: ${formatCost(g.cost, g.countedLocally, g.cacheUnreported)} over ${plural(g.sessions)}`,
     })),
-    unpriced: [...unpriced].map(([provider, n]) => ({ provider, sessions: n, text: `price unknown (${provider}) for ${plural(n)}, not in any total` })),
+    // Ticket 04: what the totals above leave out, said with them.
+    unpriced: [...unpriced].map(([provider, n]) => ({
+      provider,
+      ...n,
+      text: `+ ${unknownTurnsWords(n.turns)} (${provider}) over ${plural(n.sessions)}, in no total above`,
+    })),
   };
 }
 
@@ -339,7 +423,10 @@ export function costRow(turn: TurnUsage): CostRow {
     turn: turn.turn,
     tokens: turn.tokens,
     cost,
-    costText: costCell(cost, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, cacheUnreported, "none (no response)"),
+    costText:
+      respondedTo(turn) && !cost
+        ? unknownCostText(turn.provider, turn.model, turn.countedLocally)
+        : costCell(cost, turn.countedLocally, turn.provider, 1, respondedTo(turn) ? 1 : 0, cacheUnreported, "none (no response)"),
     countedLocally: turn.countedLocally,
     cacheUnreported,
     ...(respondedTo(turn) && !turn.cost ? { priceUnknown: { provider: turn.provider, model: turn.model } } : {}),
@@ -356,6 +443,7 @@ export function costReport(s: SessionSummary): CostReport {
   }
   return {
     session: listEntry(s),
+    coverage: priceCoverage(s.turns),
     turns,
     total: {
       tokens: s.total.tokens,

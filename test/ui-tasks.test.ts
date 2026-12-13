@@ -87,7 +87,10 @@ test("each tasks call's card says how far along the list is and what is being wo
   await composer().press("Enter");
   await page.locator("#live").getByText("Renaming").waitFor();
   expect(await cards().nth(0).locator(".subject").textContent()).toBe("1 of 3 done · Rename it");
+  await page.keyboard.press("Control+o");
+  await cards().nth(0).locator("details > :not(summary)").first().waitFor();
   expect(await itemsOf(0)).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
+  await page.keyboard.press("Control+o");
   // Never asked: no permission prompt came up for the call.
   expect(await page.locator(".prompt").count()).toBe(0);
   // Nothing is pinned above the composer.
@@ -100,11 +103,11 @@ test("each tasks call's card says how far along the list is and what is being wo
   await page.locator("#live details.worked > summary").last().click();
   expect(await cards().count()).toBe(2);
   expect(await cards().nth(1).locator(".subject").textContent()).toBe("3 of 3 done");
-  expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
-  // One line each: the list is a click away.
-  expect(await cards().nth(1).locator(".task").first().isVisible()).toBe(false);
+  // One line each: the list is a click away, and not in the page until then (milestone six).
+  expect(await cards().nth(1).locator(".task").count()).toBe(0);
   await cards().nth(1).locator("summary").first().click();
-  expect(await cards().nth(1).locator(".task").first().isVisible()).toBe(true);
+  await cards().nth(1).locator(".task").first().waitFor();
+  expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
 
   // A page opened afresh reads the cards back from the record.
   await page.close();
@@ -113,5 +116,7 @@ test("each tasks call's card says how far along the list is and what is being wo
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await composer().waitFor();
   await cards().nth(1).waitFor({ state: "attached" });
+  await page.keyboard.press("Control+o");
+  await cards().nth(1).locator(".task").first().waitFor({ state: "attached" });
   expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
 });

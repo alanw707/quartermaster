@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { NO_MEMORY_NOTICE, previewPrompts } from "../src/prompt-preview.ts";
 import { sandbox } from "./harness.ts";
 
@@ -26,8 +26,23 @@ import { sandbox } from "./harness.ts";
  *
  * Characters, not tokens: they are exact and need no tokenizer. When this
  * fails, raise the budget on purpose, here, or trim a description or schema.
+ * Raised to 3,650 in milestone eight: write and edit ask the model to read a
+ * file first (the stale-file guard, 37 characters), so it reads first instead
+ * of learning it from a refused call. With shell's head and tail (milestone
+ * seven, 3,850) the two together measure about 3,851: 3,900. With milestone
+ * seven's read ranges and `job` (4,450 alone), the definitions measure 4,469: 4,500.
+ *
+ * Raised in milestone ten for `delegate`, the chief's resident tool, sent
+ * last (ADR-0023): 759 characters (a 337-character description, its jobs'
+ * schema and three short parameter descriptions), about 190 tokens a request.
+ * With `job` and `delegate` both, the set measures 5,228: 5,300.
+ *
+ * Raised again in milestone ten (tickets 03 and 04) for writing jobs and their limits: `access` "write",
+ * `files`, `timeLimitMinutes` and `tokenLimit`, and two sentences of description saying a write job works
+ * in its own worktree and reports its diff and checks: 453 characters, about 113 tokens a request. The set
+ * measures 5,681: 5,750.
  */
-const BUDGET = 4_450;
+const BUDGET = 5_750;
 
 const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
 let root: string | undefined;
@@ -48,7 +63,7 @@ test("the default Resident Tools' definitions stay within their budget", async (
   process.env.QM_AGENTS_HOME = box.agents;
 
   const preview = await previewPrompts(box.work);
-  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks"]);
+  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
   // Without memory the memory tools are left out, and the preview says so (ADR-0016).
   expect(preview.notices).toContain(NO_MEMORY_NOTICE);
   const size = JSON.stringify(preview.tools).length;
@@ -56,3 +71,61 @@ test("the default Resident Tools' definitions stay within their budget", async (
     throw new Error(`The default Resident Tools' definitions are ${size} characters, over the budget of ${BUDGET}: raise the budget on purpose, or trim.`);
   }
 });
+
+/**
+ * A TypeScript folder (milestone eleven; ADR-0025) adds the four code tools right before `delegate`:
+ * definition, references, diagnostics and rename, short descriptions (183 to 202 characters) and
+ * positions given as line and column or a symbol's name: 2,109 characters, about 527 tokens a request,
+ * paid only where the folder holds TypeScript. The set measures 7,790: 7,850. The default set's budget
+ * above is unchanged: the default folder holds no TypeScript.
+ */
+const TYPESCRIPT_BUDGET = 7_850;
+
+test("in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget", async () => {
+  const box = sandbox();
+  root = dirname(box.work);
+  process.env.QM_HOME = box.home;
+  process.env.QM_AGENTS_HOME = box.agents;
+  writeFileSync(join(box.work, "tsconfig.json"), "{}\n");
+
+  const preview = await previewPrompts(box.work);
+  expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "definition", "references", "diagnostics", "rename", "delegate"]);
+  const size = JSON.stringify(preview.tools).length;
+  if (size > TYPESCRIPT_BUDGET) {
+    throw new Error(`In a TypeScript folder the Resident Tools' definitions are ${size} characters, over the budget of ${TYPESCRIPT_BUDGET}: raise the budget on purpose, or trim.`);
+  }
+});
+
+/**
+ * The tool-interface comparison's arms (milestone 7B, ticket 05; `tools.interface`), measured as the default set
+ * is, for the report. Today's tools are the `default` arm, held to the budget above. `short` describes the same
+ * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
+ * read, write and edit. Measured when written, in a folder without memory or TypeScript:
+ *
+ *   default  5,611 characters (read, write and edit 1,283)
+ *   short    4,960 (read, write and edit 1,179): 651 fewer, about 163 tokens a request
+ *   file     5,406 (file 1,078): 205 fewer, about 51 tokens a request
+ *
+ * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
+ */
+const ARMS = {
+  default: { size: 5_611, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  short: { size: 4_960, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+  file: { size: 5_406, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "delegate"] },
+} as const;
+
+for (const [arm, { size, names }] of Object.entries(ARMS)) {
+  test(`the ${arm} tool interface's definitions measure ${size.toLocaleString("en-US")} characters`, async () => {
+    const box = sandbox();
+    root = dirname(box.work);
+    process.env.QM_HOME = box.home;
+    process.env.QM_AGENTS_HOME = box.agents;
+    mkdirSync(box.home, { recursive: true });
+    writeFileSync(join(box.home, "config.json"), JSON.stringify({ tools: { interface: arm } }));
+
+    const preview = await previewPrompts(box.work);
+    expect(preview.tools.map((tool) => tool.name)).toEqual([...names]);
+    expect(JSON.stringify(preview.tools).length).toBe(size);
+    expect(size).toBeLessThanOrEqual(BUDGET);
+  });
+}

@@ -29,7 +29,7 @@ export function unmarkRunning(sessionId: string): void {
 }
 
 /** Whether a process with that id exists, whichever program it is. */
-function alive(pid: number): boolean {
+export function processIsAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -96,7 +96,7 @@ export function runningIn(sessionId: string, ask: (pid: number) => number | unde
     return undefined;
   }
   const pid = mark?.pid;
-  if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0 && alive(pid))) return undefined;
+  if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0 && processIsAlive(pid))) return undefined;
   if (typeof mark?.startedAt !== "number") return pid;
   const startedAt = startOf(pid, mark.startedAt, ask);
   return startedAt !== undefined && Math.abs(startedAt - mark.startedAt) > SAME_START_MS ? undefined : pid;

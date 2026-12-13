@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,6 +179,8 @@ const doc = (id: string, fields: Partial<IndexedDoc> = {}): IndexedDoc => ({
   pinned: false,
   tags: [],
   body: "",
+  source: [],
+  files: [],
   strength: 0,
   ...fields,
 });
@@ -218,4 +221,34 @@ test("a continued session has seen what its record shows: pinned at start, recal
   expect(memory.recall("windows shell paths")).toBeUndefined();
   expect(memory.recall("the fake provider in tests")).toBeUndefined();
   expect(memory.recall("how do I run the tests with bun")?.memories.map((m) => m.id)).toEqual(["prefers-bun-for-scripts-and-tests-3f1a2b"]);
+});
+
+test("upgrading the memory index preserves Handoffs, usage counts and existing decisions before refresh", () => {
+  const id = "windows-paths-in-shell-commands-7c9d01";
+  const time = new Date().toISOString();
+  const sessionId = "20261202-000000-aaaaaa";
+  record(sessionId, work, [...get("call", id, time, false), { time, type: "handoff", text: "Preserve the quokka." }]);
+  index.refresh(work);
+  const previous = index.listed(work);
+  expect(previous.find((doc) => doc.id === id)?.strength).toBe(1);
+  index.close();
+  const old = new Database(join(home, "index.db"));
+  try {
+    old.run("ALTER TABLE docs DROP COLUMN ctime");
+    old.run("PRAGMA user_version = 2");
+  } finally {
+    old.close();
+  }
+  index = new MemoryIndex(home);
+  expect(index.listed(work)).toEqual(previous);
+  expect(index.get("handoff-" + sessionId, work)).toMatchObject({ doc: { body: "Preserve the quokka." } });
+  record("20261202-000000-bbbbbb", work, get("next", id, time, false));
+  const session = new SessionMemory({ cwd: work, home, recall: true, recallCount: 2 });
+  expect(index.uses().get(id)).toHaveLength(2);
+  record("20261202-000000-cccccc", work, get("later", id, time, false));
+  expect(session.search("windows shell paths")[0]?.id).toBe(id);
+  expect(session.get(id)).toMatchObject({ doc: { strength: 2 } });
+  expect(index.uses().get(id)).toHaveLength(2);
+  index.refresh(work);
+  expect(index.uses().get(id)).toHaveLength(3);
 });

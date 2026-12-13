@@ -14,6 +14,7 @@
  * - **Across a Handoff.** At `session_start` of a session started from a
  *   Handoff, it reads the earlier session's record for its last `tasks` call
  *   and, when tasks were open, sends them (`TASKS-HANDOFF.md`) for the first turn.
+ *   A workflow the Handoff carries (milestone thirteen) leads the list, one task per stage.
  *
  * Every text the model reads is a prompt file, read through `qm.prompt` while
  * the factory runs, so the session records where each came from.
@@ -21,6 +22,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionApi } from "../../src/extensions.ts";
+import { workflowTasks, type CarriedWorkflow } from "../../src/workflows/state.ts";
 
 /** The tool's name; also what the app looks for to pin the list. */
 export const TASKS_TOOL = "tasks";
@@ -129,7 +131,10 @@ export default function tasks(qm: ExtensionApi): void {
     const startedFrom = events.find((e) => e.type === "started_from");
     if (typeof startedFrom?.sessionId !== "string") return;
     const earlier = lastList(readRecord(join(qm.paths.home, "sessions", `${startedFrom.sessionId}.jsonl`))) ?? [];
-    const open = earlier.filter(isOpen);
+    // A workflow the Handoff carries (milestone thirteen, ticket 05) leads the list: its stages, the gate pending said.
+    const workflow = startedFrom.workflow as CarriedWorkflow | undefined;
+    const stages = workflow?.definition?.stages ? workflowTasks(workflow) : [];
+    const open = [...stages, ...earlier.filter(isOpen).filter((item) => !stages.some((stage) => stage.content === item.content))];
     if (open.length === 0) return;
     // The new session starts from them: the reminder works for them until the model sets its own list.
     list = open;

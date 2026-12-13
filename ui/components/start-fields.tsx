@@ -11,7 +11,7 @@ import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { Field } from "./common.tsx";
 
-export function StartFields({ form }: { form: StartForm }) {
+export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
   return (
     <>
       <Field label="Provider">
@@ -30,15 +30,18 @@ export function StartFields({ form }: { form: StartForm }) {
         </select>
       </Field>
       <Field label="Model">
+        {/* Until a provider is chosen there is nothing to list: disabled, saying so, not an empty box. */}
         <select
           name="model"
           required
+          disabled={!form.provider.value}
           value={form.model.value}
           onChange={(event) => {
             form.touched.model = true;
             form.model.value = event.currentTarget.value;
           }}
         >
+          {!form.provider.value && <option value="">choose a provider first</option>}
           {form.models.value.map((m) => (
             <option value={m.id}>{m.label}</option>
           ))}
@@ -58,6 +61,7 @@ export function StartFields({ form }: { form: StartForm }) {
         />
       </Field>
       <FolderChoices form={form} />
+      {workIn && <WorkInChoice form={form} />}
       <Field label="Permissions">
         <select
           name="permissionLevel"
@@ -67,9 +71,9 @@ export function StartFields({ form }: { form: StartForm }) {
             form.permissionLevel.value = event.currentTarget.value;
           }}
         >
-          <option value="ask">ask: before every write, edit and command</option>
-          <option value="allow-edits">allow-edits: writes and edits go ahead, commands still ask</option>
-          <option value="yolo">yolo: every write, edit and command runs without asking</option>
+          <option value="ask">Ask before every write, edit and command (ask)</option>
+          <option value="allow-edits">Writes and edits go ahead, commands still ask (allow-edits)</option>
+          <option value="yolo">Every write, edit and command runs without asking (yolo)</option>
         </select>
       </Field>
     </>
@@ -157,6 +161,34 @@ function ContextChoice({ form }: { form: StartForm }) {
       value={picked === undefined ? undefined : String(picked)}
       hint="How much of the session the model holds before it needs a Handoff."
       onPick={(tokens) => (form.wantedWindow.value = Number(tokens))}
+    />
+  );
+}
+
+/**
+ * Work in: this folder / a new worktree (milestone eight, ticket 07), for a git folder only.
+ * The default is the core's: a new worktree when another running session in the checkout has
+ * already changed files. Under the row, why the default is what it is.
+ */
+function WorkInChoice({ form }: { form: StartForm }) {
+  const offer = form.workInOffer.value;
+  if (!offer?.git) return null;
+  const branch = offer.git.branch ? `on ${offer.git.branch}` : "with a detached HEAD";
+  const where = form.workIn.value === "worktree" ? `A new branch from HEAD, in a folder of its own under Quartermaster's worktrees.` : `The checkout itself, ${branch}.`;
+  return (
+    <ChoiceRow
+      label="Work in"
+      name="workIn"
+      options={[
+        { value: "folder", label: "this folder" },
+        { value: "worktree", label: "a new worktree" },
+      ]}
+      value={form.workIn.value}
+      hint={`${where} ${offer.reason}`}
+      onPick={(value) => {
+        form.touched.workIn = true;
+        form.workIn.value = value as "folder" | "worktree";
+      }}
     />
   );
 }

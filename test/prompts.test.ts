@@ -22,9 +22,6 @@ const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
 
 /** The system prompt every session sent before prompt files. */
 const OLD_SYSTEM_PROMPT = "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
-/** The planning paragraph the built-in SYSTEM.md gained in milestone five (ticket 07). */
-const PLANNING =
-  "Plan before you act: for work of more than one step, break it into tasks with the task list (the tasks tool) before you touch anything. Keep the list current as you go, and mark each task done as soon as it is.";
 /**
  * Hashes taken before the texts moved to `prompts/`, from the first request of
  * a session saying "hello" to claude-sonnet-4-5: the whole body, and its tool definitions.
@@ -112,14 +109,14 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [OLD_SYSTEM_PROMPT, PLANNING, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
+  const expected = [OLD_SYSTEM_PROMPT, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
   // and ls after them, so the provider's cache marker, then
   // on shell, is now on the last tool (the task list's, ticket 07): put it back.
   const tools = request!.json.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
   const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
   oldTools[3].cache_control = { type: "ephemeral" };
   // The shell tool has since gained a timeout, in its parameters and its description, and head and tail (milestone seven): taken out, it is the old one.
@@ -133,6 +130,11 @@ test("with no prompt files, the first request is as before apart from the enviro
   expect(oldTools[3].description).toContain("its timeout (120 seconds unless the call gives another)");
   delete oldTools[3].input_schema.properties.timeout;
   oldTools[3].description = "Run a command in PowerShell in the session's folder and return its output and exit code.";
+  // write and edit now ask the model to read a file first (the stale-file guard, milestone eight): taken out, they are the old ones.
+  expect(oldTools[1].description).toEndWith(" Read a file before replacing it.");
+  expect(oldTools[2].description).toEndWith(" Read the file first.");
+  oldTools[1].description = "Create a file in the session's folder, or replace its whole content.";
+  oldTools[2].description = "Replace one piece of text in an existing file in the session's folder.";
   expect(sha256(JSON.stringify(oldTools))).toBe(OLD_TOOLS_HASH);
   // And the whole request, with the old system prompt and those four tools, hashes as the old one did.
   const body = request!.json;
@@ -180,7 +182,7 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
   expect(descriptionOf(request!, "read")).toBe("User read description.");
   // A project file wins over the user's, its {{shell}} filled; its Windows line ending is not sent.
   expect(descriptionOf(request!, "shell")).toBe("Project shell description, in PowerShell.");
-  expect(descriptionOf(request!, "write")).toBe("Create a file in the session's folder, or replace its whole content.");
+  expect(descriptionOf(request!, "write")).toStartWith("Create a file in the session's folder, or replace its whole content.");
 
   const events = box.records()[0]!;
   expect(start(events).prompts).toEqual({
@@ -199,6 +201,8 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
     "tools/tasks.md": "builtin",
     "TASKS-REMINDER.md": "builtin",
     "TASKS-HANDOFF.md": "builtin",
+    // The chief's `delegate` (milestone ten).
+    "tools/delegate.md": "builtin",
   });
   // Project files always apply, and are listed and shown.
   expect(start(events).projectFiles).toEqual([".quartermaster/prompts/HANDOFF.md", ".quartermaster/prompts/tools/shell.md"]);

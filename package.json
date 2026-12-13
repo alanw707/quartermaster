@@ -1,6 +1,6 @@
 {
   "name": "quartermaster",
-  "version": "0.4.8",
+  "version": "0.4.11",
   "private": true,
   "type": "module",
   "bin": {
@@ -25,16 +25,19 @@
     "diff": "9.0.0",
     "highlight.js": "11.12.0",
     "markdown-it": "15.0.3",
+    "playwright-core": "1.65.2",
+    "pngjs": "7",
     "preact": "11.3.0"
   },
   "devDependencies": {
     "@opentelemetry/api": "1.9.0",
     "@tauri-apps/cli": "^2",
     "@types/bun": "^1.4.5",
-    "playwright-core": "^1.65.2",
+    "@types/pngjs": "^6.0.5",
     "typescript": "^7.0.2"
   },
   "patchedDependencies": {
+    "playwright-core@1.65.2": "patches/playwright-core@1.65.2.patch",
     "@mariozechner/pi-ai@0.73.1": "patches/@mariozechner%2Fpi-ai@0.73.1.patch"
   }
 }

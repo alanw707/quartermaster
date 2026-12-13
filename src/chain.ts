@@ -1,3 +1,4 @@
+import { priceCoverage, type PriceCoverage } from "./coverage.ts";
 import { findRecord } from "./reprint.ts";
 import {
   costReport,
@@ -92,6 +93,7 @@ export function chainOf(summaries: readonly SessionSummary[], id: string): Sessi
 
 /** A session's chain, costed: every session's turns, and totals per provider and unit. */
 export type ChainReport = {
+  coverage: PriceCoverage;
   /** The session asked about. */
   id: string;
   /** Where it stands in the chain, from 1. */
@@ -121,6 +123,7 @@ export function chainReport(session: string): ChainReport {
     previous: chain.sessions[at - 1]?.id ?? null,
     next: chain.sessions[at + 1]?.id ?? null,
     sessions: chain.sessions.map(costReport),
+    coverage: priceCoverage(chain.sessions.flatMap((session) => session.turns)),
     ...costTotals(chain.sessions),
     notices: chain.notices,
   };

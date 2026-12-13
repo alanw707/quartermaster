@@ -178,3 +178,23 @@ test("the API lists every request with uncached input, cache reads and writes as
   expect(costs.tools[0]).toMatchObject({ tool: "read", sent: 2 });
   expect((await core.api(`/api/sessions/no-such-session/tool-results`)).status).toBe(404);
 }, 60_000);
+
+test("the profiler distinguishes identical reads from changed files and different slices", async () => {
+  fake.script(
+    { chunks: [], toolUse: read("first", "notes.txt") },
+    { chunks: [], toolUse: read("same", "notes.txt") },
+    { chunks: ["Done."] },
+  );
+  await session("read twice\n");
+  const events = box.records()[0]!;
+  const calls = () => toolResultCosts(events).tools[0]!.calls;
+  expect(calls()[1]!.repeatOf).toBe("first");
+  const last = events.findLast(e => e.type === "tool_result")!.message as any;
+  const digest = last.details.shown.sha256;
+  last.details.shown.sha256 = "changed";
+  expect(calls()[1]!.repeatOf).toBeUndefined();
+  last.details.shown.sha256 = digest;
+  const call = events.findLast(e => e.type === "tool_call")!;
+  call.arguments = { path: "notes.txt", offset: 1 };
+  expect(calls()[1]!.repeatOf).toBeUndefined();
+});

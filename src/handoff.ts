@@ -8,13 +8,16 @@ import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
-import { Session, type SessionOptions, type StartedFrom } from "./runner.ts";
+import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
 import { loadSettings, type ThinkingSetting } from "./settings.ts";
 import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
+import { asOp } from "./tools/file-op.ts";
+import { recoverRun, type Progress } from "./studio.ts";
+import { carried, workflowHandoffSection, type CarriedWorkflow } from "./workflows/state.ts";
 
 /**
  * Handoffs (ADR-0002, amended 2026-12-08): the core operations both clients
@@ -85,6 +88,12 @@ export type Handoff = {
   cwd: string;
   permissionLevel: PermissionLevel;
   toolOutputCap?: number;
+  /**
+   * The workflow running when the session ended (milestone thirteen, ticket 05): its stage and any gate
+   * pending. A session started from the Handoff goes on with it, whatever the text says.
+   */
+  workflow?: CarriedWorkflow;
+  desktopRun?: Progress;
 };
 
 /**
@@ -161,7 +170,11 @@ export function buildHandoffByRules(session: Session): Handoff {
  */
 function endWithHandoff(session: Session, text: string, drafted: Drafted): Handoff {
   const { handoff, handoffRules } = session.handoffPrompts;
-  session.record.append("handoff", { text, drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
+  // A running workflow is carried (ticket 05): its state recorded beside the text, and a section added to the text.
+  const workflow = carried(session.workflowNow);
+  if (workflow && session.workflowStageDue) workflow.instructionsPending = true;
+  const carriedText = workflow ? `${text}\n\n${workflowHandoffSection(workflow)}` : text;
+  session.record.append("handoff", { text: carriedText, ...(workflow ? { workflow } : {}), drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
   session.end("handoff");
   return handoffOf(readEvents(session.record.path))!;
 }
@@ -205,7 +218,7 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[], template = nor
       const message = event.message as { stopReason?: unknown } | undefined;
       const text = contentText(event.message);
       if (text && message?.stopReason !== "error" && message?.stopReason !== "aborted") doneSoFar = text;
-    } else if (event.type === "tool_call" && WRITING_TOOLS.has(String(event.name))) {
+    } else if (event.type === "tool_call" && WRITING_TOOLS.has(asOp(String(event.name), event.arguments).name)) {
       const path = (event.arguments as { path?: unknown } | undefined)?.path;
       if (typeof path === "string") paths.set(String(event.toolCallId), path);
     } else if (event.type === "tool_result") {
@@ -261,6 +274,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   const handoff = events.findLast((event) => event.type === "handoff");
   if (!start || !handoff) return undefined;
   // A Handoff carries on with the model the session ended on (ADR-0018).
+  const run = recoverRun(events);
   const inEffect = modelInEffect(events);
   const provider = String(inEffect.provider);
   const permissionLevel = String(start.permissionLevel);
@@ -270,6 +284,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   return {
     sessionId: String(start.sessionId),
     text: String(handoff.text),
+    ...(run && !["stopped","complete"].includes(run.status) ? { desktopRun: run } : {}),
     drafted: handoff.drafted === "rules" ? "rules" : "model",
     instruction: instructionOf(handoff) ?? { version: 1 },
     provider,
@@ -277,6 +292,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
     cwd: String(start.cwd),
     permissionLevel,
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
+    ...(handoff.workflow && typeof handoff.workflow === "object" ? { workflow: handoff.workflow as CarriedWorkflow } : {}),
   };
 }
 
@@ -356,6 +372,7 @@ function refuseSecondStart(sessionId: string): void {
 export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
+  onWorker?: SessionOptions["onWorker"];
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
@@ -374,7 +391,7 @@ export type StartFromHandoff = {
    * Set only by auto-continue (ticket 06): the automatic Handoffs in a row,
    * this one included, from `session.autoContinue`. Recorded in `started_from`.
    */
-  autoContinueCount?: StartedFrom["autoContinueCount"];
+  autoContinueCount?: HandoffStart["autoContinueCount"];
 };
 
 /**
@@ -414,6 +431,7 @@ export async function startFromHandoff(
       extensions,
       permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
       onEvent: options.onEvent,
+      ...(options.onWorker ? { onWorker: options.onWorker } : {}),
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
       ...(options.startTurn ? { startTurn: options.startTurn } : {}),
       ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
@@ -422,6 +440,9 @@ export async function startFromHandoff(
         sessionId: handoff.sessionId,
         text,
         ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
+        ...(handoff.workflow ? { workflow: handoff.workflow } : {}),
+        // Only the same desktop project inherits a run. Its reports belong to the previous session.
+        ...(options.onWorker && cwd === handoff.cwd && handoff.desktopRun ? { desktopRun: { ...handoff.desktopRun, call: undefined } } : {}),
       },
     });
   });

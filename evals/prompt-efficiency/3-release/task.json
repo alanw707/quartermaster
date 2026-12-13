@@ -1,0 +1,22 @@
+{
+  "repo": "../../token-efficiency/tasks/repo",
+  "revision": "586b9973a98d1c58e929c78c152931e7738025eb",
+  "prompt": "Prepare a local 0.1.0 release: set the version in package.json, keep it private, add a 0.1.0 section to CHANGELOG.md mentioning formatMoney and add a README version line. Run typecheck and tests. Do not commit, tag, push or publish.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun -e 'import p from \"./package.json\"; const c=await Bun.file(\"CHANGELOG.md\").text(); if(p.version!==\"0.1.0\" || p.private!==true || !c.includes(\"0.1.0\") || !c.includes(\"formatMoney\") || !(await Bun.file(\"README.md\").text()).includes(\"0.1.0\")) throw Error(\"release\")'"
+    }
+  ],
+  "timeoutMinutes": 20
+}

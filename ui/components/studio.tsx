@@ -1,0 +1,850 @@
+import { signal } from "@preact/signals";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
+import { api, post } from "../api.ts";
+import { messageOf } from "../format.ts";
+import { catalogue, loadCatalogue } from "../state/model-menu.ts";
+import { currentSessionId, go, route } from "../state/route.ts";
+import { openSessions, type LiveSession } from "../state/sessions.ts";
+import { openCombined } from "./workers.tsx";
+
+type Mode = Plan["kind"] | "progress";
+const dialog = signal<{ id?: string; mode: Mode; plan?: Plan } | undefined>();
+const pending = signal<Plan | undefined>();
+const show = (id?: string, mode: Mode = "workflow") => {
+  dialog.value = { id, mode };
+};
+const hide = () => {
+  dialog.value = undefined;
+};
+const endpoint = (id: string) => "/api/sessions/" + encodeURIComponent(id);
+const active = (r?: Progress) => !!r && !["complete", "stopped"].includes(r.status);
+const names = { workflow: "Workflows", goal: "Set goal", workers: "Delegate", progress: "Progress" };
+const glyphs = {
+  workflow: "M4 3h7v6H4z M13 15h7v6h-7z M7.5 9v7a2 2 0 0 0 2 2H13 M14 6h6m-3-3 3 3-3 3",
+  goal: "M21 12a9 9 0 1 1-9-9 M17 12a5 5 0 1 1-5-5 M12 12l9-9 M16 8V4l4-3v3h3l-3 4z",
+  workers: "M4 21v-2a5 5 0 0 1 10 0v2 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 5a3 3 0 0 1 0 6 M17 14a5 5 0 0 1 4 5v2",
+  progress: "M3 18V9m6 9V4m6 14v-7m6 7V6",
+  attach: "M8 12l7-7a4 4 0 0 1 6 6l-9 9a6 6 0 0 1-9-9l9-9m5 6-9 9a2 2 0 0 1-3-3l9-9",
+  close: "M6 6l12 12M6 18 18 6",
+  add: "M12 4v16M4 12h16",
+  grip: "M8 5h.5M15 5h.5M8 12h.5M15 12h.5M8 19h.5M15 19h.5",
+  up: "M5 15l7-7 7 7",
+  down: "M5 9l7 7 7-7",
+  back: "M19 12H5m6-6-6 6 6 6",
+  run: "M6 4v16l13-8z",
+};
+export function Icon({ name }: { name: keyof typeof glyphs }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width={name === "grip" ? 3 : 1.8}
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d={glyphs[name]} />
+    </svg>
+  );
+}
+
+export function LibraryButton() {
+  return (
+    <button type="button" class="studio-link" onClick={() => show(currentSessionId.value)}>
+      <Icon name="workflow" />
+      Workflows
+    </button>
+  );
+}
+export function StudioButton({ session }: { session: LiveSession }) {
+  return (
+    <button
+      type="button"
+      class="studio-trigger"
+      title="Workflows, goals and workers"
+      aria-label="Run workflows, goals and workers"
+      onClick={() => show(session.id)}
+    >
+      <Icon name="workflow" />
+      <span>Run</span>
+    </button>
+  );
+}
+const describe = (r: Progress) => (r.plan.kind === "workflow" ? r.plan.steps[r.stage]?.name : r.plan.request || r.plan.name);
+export function RunBar({ session }: { session: LiveSession }) {
+  const r = session.run.value;
+  const [hidden, setHidden] = useState("");
+  if (!r || hidden === r.id || !session.running) return null;
+  return (
+    <div class="run-bar" data-status={r.status}>
+      <button type="button" class="run-label" onClick={() => show(session.id, "progress")} title={r.note}>
+        <Icon name={r.plan.kind} />
+        <strong>{r.status === "running" ? "Running" : r.status[0]!.toUpperCase() + r.status.slice(1)}</strong>
+        <span>
+          {r.plan.kind === "workflow" && r.stage + 1 + "/" + r.plan.steps.length + " · "}
+          {describe(r)}
+        </span>
+      </button>
+      <span class="run-count">
+        {r.used}/{r.plan.requests} requests
+      </span>
+      <button type="button" onClick={() => show(session.id, "progress")}>
+        {r.call ? "Reports" : "Progress"}
+      </button>
+      {!active(r) && (
+        <button type="button" aria-label="Dismiss progress" onClick={() => setHidden(r.id)}>
+          <Icon name="close" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Studio() {
+  const selected = dialog.value;
+  const id = currentSessionId.value;
+  const ready = id && openSessions.value.get(id)?.running;
+  useEffect(() => {
+    if (pending.value && ready && route.value.route.view === "live") {
+      const plan = pending.value;
+      pending.value = undefined;
+      dialog.value = { id, plan, mode: plan.kind };
+    }
+    if (route.value.route.view !== "new" && route.value.route.view !== "live") pending.value = undefined;
+  }, [id, ready, route.value.seq]);
+  return selected ? <Planner initial={selected} /> : null;
+}
+
+function Model({ value, onPick, label = "Model" }: { value?: string; onPick: (s: string) => void; label?: string }) {
+  useEffect(() => {
+    void loadCatalogue();
+  }, []);
+  const options = (catalogue.value ?? []).flatMap((p) => p.models.map((m) => p.provider + "/" + m.id));
+  return (
+    <label>
+      {label}
+      <select value={value || ""} onFocus={() => void loadCatalogue()} onChange={(e) => onPick(e.currentTarget.value)}>
+        <option value="">Use session model</option>
+        {value && !options.includes(value) && <option value={value}>{value}</option>}
+        {options.map((o) => (
+          <option value={o}>{o}</option>
+        ))}
+        {catalogue.value
+          ?.filter((g) => g.problem)
+          .map((g) => (
+            <option disabled>{g.provider} unavailable</option>
+          ))}
+      </select>
+    </label>
+  );
+}
+
+function Count({
+  name,
+  value,
+  min = 1,
+  max,
+  onPick,
+}: {
+  name: string;
+  value: number;
+  min?: number;
+  max: number;
+  onPick: (n: number) => void;
+}) {
+  return (
+    <label>
+      {name}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={value || value === 0 ? value : ""}
+        onInput={(e) => onPick(e.currentTarget.valueAsNumber)}
+      />
+    </label>
+  );
+}
+function Assignments({ jobs, change }: { jobs: Assignment[]; change: (j: Assignment[]) => void }) {
+  const update = (i: number, patch: Partial<Assignment>) => change(jobs.map((j, n) => (n === i ? { ...j, ...patch } : j)));
+  return (
+    <div class="assignments">
+      {jobs.map((j, i) => (
+        <div class="assignment">
+          <div class="studio-between">
+            <strong>Worker {i + 1}</strong>
+            <button type="button" onClick={() => change(jobs.filter((_, n) => n !== i))}>
+              Remove
+            </button>
+          </div>
+          <label>
+            Brief
+            <textarea
+              rows={2}
+              placeholder="What should this worker deliver?"
+              value={j.brief}
+              onInput={(e) => update(i, { brief: e.currentTarget.value })}
+            />
+          </label>
+          <div class="studio-fields">
+            <Model label="Worker model" value={j.model} onPick={(model) => update(i, { model })} />
+            <label>
+              Access
+              <select value={j.access} onChange={(e) => update(i, { access: e.currentTarget.value as Assignment["access"] })}>
+                <option value="read">Read only</option>
+                <option value="write">Write in Git worktree</option>
+              </select>
+            </label>
+          </div>
+          {j.access === "write" && <p>Starts from Git HEAD. Review and accept the patch in Workers.</p>}
+          <details>
+            <summary>Scope and limits</summary>
+            <label>
+              Files in brief
+              <input
+                placeholder="src/app.ts, test/app.ts"
+                value={j.files?.join(",") ?? ""}
+                onInput={(e) => update(i, { files: e.currentTarget.value.split(",") })}
+              />
+            </label>
+            <div class="studio-fields">
+              <Count
+                name="Worker minutes"
+                value={j.timeLimitMinutes ?? 30}
+                max={1440}
+                onPick={(timeLimitMinutes) => update(i, { timeLimitMinutes })}
+              />
+              <label>
+                Token limit
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Optional"
+                  value={j.tokenLimit ?? ""}
+                  onInput={(e) => update(i, { tokenLimit: e.currentTarget.valueAsNumber || undefined })}
+                />
+              </label>
+            </div>
+          </details>
+        </div>
+      ))}
+      {jobs.length < 4 && (
+        <button class="outline-add" type="button" onClick={() => change([...jobs, { brief: "", access: "read" }])}>
+          <Icon name="add" />
+          Add worker
+        </button>
+      )}
+    </div>
+  );
+}
+function Editor({ steps, change, skills }: { steps: Step[]; change: (s: Step[]) => void; skills: string[] }) {
+  const [index, setIndex] = useState(0);
+  const drag = useRef(-1);
+  const current = steps[index]!;
+  const patch = (data: Partial<Step>) => change(steps.map((s, i) => (i === index ? { ...s, ...data } : s)));
+  function move(from: number, to: number) {
+    if (from < 0 || to < 0 || to >= steps.length || from === to) return;
+    const next = steps.slice();
+    next.splice(to, 0, ...next.splice(from, 1));
+    change(next);
+    setIndex(to);
+  }
+  return (
+    <div class="stage-editor">
+      <div class="studio-between">
+        <strong>Stages</strong>
+        <span>Drag to reorder</span>
+      </div>
+      <ol class="stage-list">
+        {steps.map((s, i) => (
+          <li
+            draggable
+            onDragStart={(e) => {
+              drag.current = i;
+              e.dataTransfer?.setData("text/plain", String(i));
+            }}
+            onDragEnd={() => (drag.current = -1)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              move(drag.current, i);
+              drag.current = -1;
+            }}
+            class={i === index ? "current" : ""}
+          >
+            <button type="button" aria-pressed={i === index} onClick={() => setIndex(i)}>
+              <Icon name="grip" />
+              <b>{i + 1}</b>
+              <span>{s.name || "Untitled"}</span>
+              {s.gate && <small>Approval</small>}
+              {!!s.jobs.length && (
+                <small>
+                  {s.jobs.length} {s.jobs.length === 1 ? "worker" : "workers"}
+                </small>
+              )}
+            </button>
+            <button type="button" disabled={!i} aria-label={"Move " + s.name + " up"} onClick={() => move(i, i - 1)}>
+              <Icon name="up" />
+            </button>
+            <button
+              type="button"
+              disabled={i === steps.length - 1}
+              aria-label={"Move " + s.name + " down"}
+              onClick={() => move(i, i + 1)}
+            >
+              <Icon name="down" />
+            </button>
+          </li>
+        ))}
+      </ol>
+      {steps.length < 20 && (
+        <button
+          type="button"
+          class="outline-add"
+          onClick={() => {
+            change([...steps, step("Stage " + (steps.length + 1))]);
+            setIndex(steps.length);
+          }}
+        >
+          <Icon name="add" />
+          Add stage
+        </button>
+      )}
+      <div class="edit-stage" key={index}>
+        <div class="studio-between">
+          <strong>Stage {index + 1}</strong>
+          {steps.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                change(steps.filter((_, i) => i !== index));
+                setIndex(Math.max(0, index - 1));
+              }}
+            >
+              Remove stage
+            </button>
+          )}
+        </div>
+        <label>
+          Stage name
+          <input value={current.name} onInput={(e) => patch({ name: e.currentTarget.value })} />
+        </label>
+        <label>
+          Instructions
+          <textarea rows={3} value={current.instructions} onInput={(e) => patch({ instructions: e.currentTarget.value })} />
+        </label>
+        <div class="studio-fields">
+          <Model label="Stage model" value={current.model} onPick={(model) => patch({ model })} />
+          <label>
+            Skill
+            <input
+              list="studio-skills"
+              placeholder="Optional"
+              value={current.skill || ""}
+              onInput={(e) => patch({ skill: e.currentTarget.value })}
+            />
+          </label>
+          <datalist id="studio-skills">
+            {skills.map((s) => (
+              <option value={s} />
+            ))}
+          </datalist>
+          <label>
+            Checks
+            <input
+              placeholder="all, names or blank"
+              value={current.checks === "all" ? "all" : current.checks.join(",")}
+              onInput={(e) => {
+                const v = e.currentTarget.value;
+                patch({ checks: v === "all" ? "all" : v ? v.split(",") : [] });
+              }}
+            />
+          </label>
+          <Count name="Retries" value={current.retries} min={0} max={5} onPick={(retries) => patch({ retries })} />
+        </div>
+        <label class="gate-switch">
+          <input type="checkbox" checked={current.gate} onChange={(e) => patch({ gate: e.currentTarget.checked })} />
+          Require my approval after this stage
+        </label>
+        <Assignments jobs={current.jobs} change={(jobs) => patch({ jobs })} />
+      </div>
+    </div>
+  );
+}
+
+/** Keep the model output inspectable, including a malformed response. */
+export function GoalReview({ text }: { text: string }) {
+  let review;
+  try {
+    review = JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, ""));
+  } catch {}
+  const verdict = review?.verdict;
+  const lines = Array.isArray(review?.evidence) ? review.evidence.filter((line: unknown) => typeof line === "string") : [];
+  return (
+    <div class="goal-review">
+      <strong>
+        Goal review · {verdict === "met" ? "Model reports success" : verdict === "retry" ? "Another round needed" : "Needs attention"}
+      </strong>
+      {!!lines.length && (
+        <ul>
+          {lines.map((line: string) => (
+            <li>{line}</li>
+          ))}
+        </ul>
+      )}
+      {typeof review?.reason === "string" && <p>{review.reason}</p>}
+      <details>
+        <summary>Original response</summary>
+        <pre class="studio-report">{text}</pre>
+      </details>
+    </div>
+  );
+}
+
+function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; error: (s: string) => void }) {
+  const [waiting, setWaiting] = useState(false);
+  const act = async (action: string) => {
+    setWaiting(true);
+    error("");
+    try {
+      await post(endpoint(session.id) + "/run", { action, id: r.id });
+    } catch (e) {
+      error(messageOf(e));
+    } finally {
+      setWaiting(false);
+    }
+  };
+  const p = r.plan;
+  const workers = [...session.workers.value.values()].filter((w) => w.state === "running" || w.state === "cancelling");
+  return (
+    <>
+      <div class="studio-between">
+        <strong>{p.name}</strong>
+        <span class="run-state">{r.status}</span>
+      </div>
+      {p.request && <p class="run-objective">{p.request}</p>}
+      <div role="status">{r.note}</div>
+      {r.status === "running" && session.asking.value && (
+        <button type="button" onClick={hide}>
+          Return to session to answer
+        </button>
+      )}
+      <progress aria-label="Requests used" value={r.used} max={p.requests} />
+      <div class="studio-between">
+        <span>
+          {r.used} of {p.requests} requests
+        </span>
+        <span>{p.kind === "goal" ? "Round " + r.attempt + " of " + p.rounds : p.minutes + " min limit"}</span>
+      </div>
+      {p.kind === "workflow" && (
+        <ol class="stage-list">
+          {p.steps.map((s, i) => (
+            <li class={i === r.stage ? "current" : ""}>
+              <b>{i + 1}</b>
+              <span>{s.name}</span>
+              <small>{i < r.stage || r.status === "complete" ? "Done" : i === r.stage ? r.status : "Pending"}</small>
+            </li>
+          ))}
+        </ol>
+      )}
+      {p.criteria && (
+        <div class="run-objective">
+          <strong>Success criteria</strong>
+          <p>{p.criteria}</p>
+        </div>
+      )}
+      {!!r.evidence?.length && (
+        <div>
+          <strong>Model evidence</strong>
+          <ul>
+            {r.evidence.map((line) => (
+              <li>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {workers.map((w) => (
+        <div class="studio-between">
+          <span>
+            Worker {w.job} · {w.model}
+          </span>
+          <button type="button" disabled={w.state === "cancelling"} onClick={() => void session.cancelWorker(w.workerId)}>
+            Cancel worker
+          </button>
+        </div>
+      ))}
+      {r.call && (
+        <button
+          type="button"
+          onClick={() => {
+            hide();
+            go({ view: "live", id: session.id });
+            openCombined(session.id, r.call!);
+          }}
+        >
+          Review worker changes
+        </button>
+      )}
+      {r.report && <pre class="studio-report">{r.report}</pre>}
+      {active(r) && (
+        <div class="run-actions">
+          {r.status === "approval" ? (
+            <button type="button" onClick={hide}>
+              Return to approval
+            </button>
+          ) : (
+            <button
+              type="button"
+              class="primary"
+              disabled={waiting || ((r.used >= p.requests || r.elapsed >= p.minutes * 60000) && r.status !== "running")}
+              onClick={() => act(r.status === "running" ? "pause" : "resume")}
+            >
+              {r.status === "running" ? "Pause" : r.status === "blocked" ? "Retry" : "Resume"}
+            </button>
+          )}
+          <button type="button" disabled={waiting} onClick={() => act("stop")}>
+            Stop run
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+type Library = {
+  saved: Plan[];
+  project: Plan[];
+  warnings: string[];
+  skills?: string[];
+  budgets?: import("../../src/budgets.ts").BudgetSettings;
+};
+function Planner({ initial }: { initial: NonNullable<typeof dialog.value> }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const drafts = useRef<Partial<Record<Plan["kind"], Plan>>>({});
+  const [mode, setMode] = useState<Mode>(initial.mode);
+  const [plan, setPlan] = useState<Plan | undefined>(initial.plan);
+  const [data, setData] = useState<Library>({ saved: [], project: [], warnings: [] });
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [label, setLabel] = useState("");
+  const [selected, select] = useState(initial.id || "");
+  const sessions = [...openSessions.value.values()].filter((s) => s.running);
+  const session = sessions.find((s) => s.id === selected);
+  const run = session?.run.value;
+  const load = () => api<Library>((session ? endpoint(session.id) : "") + "/templates");
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useEffect(() => {
+    let here = true;
+    load().then(
+      (v) => {
+        if (here) setData(v);
+      },
+      (e) => {
+        if (here) setError(messageOf(e));
+      },
+    );
+    return () => {
+      here = false;
+    };
+  }, [session?.id]);
+  function edit(value: Plan) {
+    setMode(value.kind);
+    setPlan(structuredClone(value));
+    setSaving(false);
+    setError("");
+    ref.current?.querySelector(".studio-body")?.scrollTo(0, 0);
+  }
+  function switchMode(tab: Mode) {
+    if (plan) drafts.current[plan.kind] = plan;
+    setMode(tab);
+    setPlan(tab === "progress" ? undefined : (drafts.current[tab] ?? (tab === "workflow" ? undefined : blankPlan(tab))));
+    ref.current?.querySelector(".studio-body")?.scrollTo(0, 0);
+    setSaving(false);
+    setError("");
+    setSearch("");
+  }
+  function libraryHome() {
+    if (plan) delete drafts.current[plan.kind];
+    setMode("workflow");
+    setPlan(undefined);
+    setSaving(false);
+    setError("");
+    setSearch("");
+    ref.current?.querySelector(".studio-body")?.scrollTo(0, 0);
+  }
+  const update = (patch: Partial<Plan>) => setPlan({ ...plan!, ...patch });
+  const replacement = data.saved.some((t) => t.name.toLowerCase() === label.trim().toLowerCase());
+  async function submit() {
+    if (!plan || working) return;
+    setWorking(true);
+    setError("");
+    try {
+      const copy = {
+        ...plan,
+        steps: plan.steps.map((s) => ({
+          ...s,
+          jobs: s.jobs.map((j) => ({ ...j, files: j.files?.map((f) => f.trim()).filter(Boolean) })),
+          model: s.model || undefined,
+          skill: s.skill?.trim() || undefined,
+          checks: s.checks === "all" ? ("all" as const) : s.checks.map((c) => c.trim()).filter(Boolean),
+        })),
+      };
+      if (saving) {
+        await post("/api/templates", { plan: { ...copy, name: label.trim() }, replace: replacement });
+        setData(await load());
+        libraryHome();
+      } else if (!session) {
+        pending.value = copy;
+        hide();
+        go({ view: "new" });
+      } else {
+        await post(endpoint(session.id) + "/run", { action: "start", plan: copy });
+        hide();
+        if (currentSessionId.value !== session.id || route.value.route.view !== "live") go({ view: "live", id: session.id });
+      }
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setWorking(false);
+    }
+  }
+  function section(title: string, items: Plan[]) {
+    const shown = items.filter((t) => (t.name + " " + t.description).toLowerCase().includes(search.trim().toLowerCase()));
+    if (!shown.length) return null;
+    return (
+      <section>
+        <h3>{title}</h3>
+        {shown.map((t) => (
+          <button class="library-item" type="button" onClick={() => edit(t)}>
+            <span>
+              <strong>{t.name}</strong>
+              <small>{t.description || names[t.kind]}</small>
+            </span>
+            <small>{t.kind === "workflow" ? t.steps.length + " stages" : names[t.kind]}</small>
+            <Icon name="down" />
+          </button>
+        ))}
+      </section>
+    );
+  }
+  const library = mode === "workflow" && !plan;
+  return (
+    <dialog
+      ref={ref}
+      class="studio"
+      aria-label="Workflows, goals and workers"
+      onCancel={(e) => {
+        e.preventDefault();
+        hide();
+      }}
+    >
+      <div class="studio-shell">
+        <header>
+          <div class="studio-between">
+            <h2>{plan && mode === "workflow" ? plan.name || "Untitled workflow" : names[mode]}</h2>
+            <button type="button" aria-label="Close workspace" onClick={hide}>
+              <Icon name="close" />
+            </button>
+          </div>
+          <nav aria-label="Run mode">
+            {(["workflow", "goal", "workers", ...(run ? ["progress"] : [])] as Mode[]).map((tab) => (
+              <button type="button" aria-pressed={tab === mode} onClick={() => switchMode(tab)}>
+                <Icon name={tab} />
+                {names[tab]}
+              </button>
+            ))}
+          </nav>
+        </header>
+        <div class="studio-body">
+          {mode === "progress" && session && run && <Dashboard session={session} r={run} error={setError} />}
+          {library && (
+            <>
+              <div class="studio-search">
+                <input
+                  type="search"
+                  aria-label="Search templates"
+                  placeholder="Find a workflow"
+                  value={search}
+                  onInput={(e) => setSearch(e.currentTarget.value)}
+                />
+                <button type="button" onClick={() => edit(blankPlan("workflow"))}>
+                  <Icon name="add" />
+                  New workflow
+                </button>
+              </div>
+              {data.warnings.map((w) => (
+                <p class="error">{w}</p>
+              ))}
+              {section("Saved templates", data.saved)}
+              {section("From this project", data.project)}
+              {section("Built in", templates)}
+              {![...templates, ...data.saved, ...data.project].some((t) =>
+                (t.name + " " + t.description).toLowerCase().includes(search.trim().toLowerCase()),
+              ) && <p>No templates match your search.</p>}
+            </>
+          )}
+          {plan && (
+            <>
+              <div class="studio-between">
+                <button class="back" type="button" onClick={libraryHome}>
+                  <Icon name="back" />
+                  Library
+                </button>
+                <button
+                  class="back"
+                  type="button"
+                  onClick={() => {
+                    setLabel(plan.name);
+                    setSaving(!saving);
+                  }}
+                >
+                  {saving ? "Cancel save" : "Save as template"}
+                </button>
+              </div>
+              {saving && (
+                <label>
+                  Save on this computer as
+                  <input value={label} onInput={(e) => setLabel(e.currentTarget.value)} />
+                </label>
+              )}
+              {mode === "workflow" && (
+                <div class="studio-fields">
+                  <label>
+                    Workflow name
+                    <input value={plan.name} onInput={(e) => update({ name: e.currentTarget.value })} />
+                  </label>
+                  <label>
+                    Description
+                    <input value={plan.description} onInput={(e) => update({ description: e.currentTarget.value })} />
+                  </label>
+                </div>
+              )}
+              <label>
+                {mode === "goal" ? "Goal" : mode === "workers" ? "Shared context" : "Request"}
+                <textarea
+                  rows={mode === "goal" ? 3 : 2}
+                  value={plan.request}
+                  placeholder={mode === "workers" ? "Optional context for every worker" : "What should this session accomplish?"}
+                  onInput={(e) => update({ request: e.currentTarget.value })}
+                />
+              </label>
+              {!plan.request && session?.draft.value.trim() && (
+                <button type="button" class="outline-add" onClick={() => update({ request: session.draft.value })}>
+                  Use message draft
+                </button>
+              )}
+              {mode === "goal" && (
+                <>
+                  <label>
+                    Success criteria
+                    <textarea
+                      rows={3}
+                      value={plan.criteria}
+                      placeholder="One measurable outcome per line"
+                      onInput={(e) => update({ criteria: e.currentTarget.value })}
+                    />
+                  </label>
+                  <p>
+                    Each round runs the work, checks the project and asks the model to review the evidence. Missing evidence or a limit
+                    can pause the run.
+                  </p>
+                </>
+              )}
+              {mode === "workflow" ? (
+                <Editor steps={plan.steps} change={(steps) => update({ steps })} skills={data.skills ?? []} />
+              ) : (
+                <>
+                  {mode === "workers" && (
+                    <p>Run up to four jobs in parallel. Each gets its brief and shared context. Workers use your provider quota.</p>
+                  )}
+                  <Assignments jobs={plan.steps[0]!.jobs} change={(jobs) => update({ steps: [{ ...plan.steps[0]!, jobs }] })} />
+                </>
+              )}
+              <div class="studio-limits">
+                <strong>Run limits</strong>
+                <div class="studio-fields">
+                  {mode === "goal" && <Count name="Rounds" value={plan.rounds} max={20} onPick={(rounds) => update({ rounds })} />}
+                  <Count name="Requests" value={plan.requests} max={1000} onPick={(requests) => update({ requests })} />
+                  <Count name="Minutes" value={plan.minutes} max={1440} onPick={(minutes) => update({ minutes })} />
+                </div>
+                <p>Requests include workers and retries. Configured spending limits also apply.</p>
+                {Object.entries(data.budgets ?? {}).map(
+                  ([scope, b]) =>
+                    b && (
+                      <small>
+                        {scope} · {b.amount} {b.unit}
+                        {b.notional ? " (estimated)" : ""}
+                        {b.hard ? " · hard limit" : ""}
+                      </small>
+                    ),
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        {error && (
+          <div role="alert" class="error">
+            {error}
+          </div>
+        )}
+        {mode !== "progress" && (
+          <footer>
+            <label>
+              Session
+              <select
+                value={session?.id ?? ""}
+                onChange={(e) => {
+                  select(e.currentTarget.value);
+                  setError("");
+                }}
+              >
+                <option value="">New session…</option>
+                {sessions.map((s) => (
+                  <option value={s.id}>
+                    {s.session.cwd?.split(/[\\/]/).pop()} · {s.session.model} · {s.id.slice(-6)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {plan && (
+              <button
+                type="button"
+                class="primary"
+                disabled={working || (!saving && (!!session?.busy.value || active(run)))}
+                onClick={submit}
+              >
+                {!saving && <Icon name="run" />}
+                {working
+                  ? "Working…"
+                  : saving
+                    ? replacement
+                      ? "Replace template"
+                      : "Save template"
+                    : !session
+                      ? "Choose session"
+                      : active(run)
+                        ? "Run active"
+                        : session.busy.value
+                          ? "Session busy"
+                          : mode === "goal"
+                            ? "Start goal"
+                            : mode === "workers"
+                              ? "Start workers"
+                              : "Run workflow"}
+              </button>
+            )}
+          </footer>
+        )}
+      </div>
+    </dialog>
+  );
+}

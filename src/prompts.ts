@@ -26,6 +26,38 @@ import builtinUseTool from "../prompts/tools/use_tool.md" with { type: "text" };
 import builtinTasks from "../prompts/tools/tasks.md" with { type: "text" };
 import builtinTasksReminder from "../prompts/TASKS-REMINDER.md" with { type: "text" };
 import builtinTasksHandoff from "../prompts/TASKS-HANDOFF.md" with { type: "text" };
+// Delegating (milestone ten): the chief's tool, and the framing of a worker's brief.
+import builtinDelegate from "../prompts/tools/delegate.md" with { type: "text" };
+import builtinWorker from "../prompts/WORKER.md" with { type: "text" };
+// Code intelligence (milestone eleven): resident where the folder holds TypeScript (ADR-0025).
+import builtinDefinition from "../prompts/tools/definition.md" with { type: "text" };
+import builtinReferences from "../prompts/tools/references.md" with { type: "text" };
+import builtinDiagnostics from "../prompts/tools/diagnostics.md" with { type: "text" };
+import builtinRename from "../prompts/tools/rename.md" with { type: "text" };
+// The tool-interface comparison (milestone 7B, ticket 05): the `file` tool, and the shortened descriptions (`tools.interface`).
+import builtinFile from "../prompts/tools/file.md" with { type: "text" };
+import shortRead from "../prompts/tools/short/read.md" with { type: "text" };
+import shortWrite from "../prompts/tools/short/write.md" with { type: "text" };
+import shortEdit from "../prompts/tools/short/edit.md" with { type: "text" };
+import shortShell from "../prompts/tools/short/shell.md" with { type: "text" };
+import shortGrep from "../prompts/tools/short/grep.md" with { type: "text" };
+import shortFind from "../prompts/tools/short/find.md" with { type: "text" };
+import shortLs from "../prompts/tools/short/ls.md" with { type: "text" };
+import shortJob from "../prompts/tools/short/job.md" with { type: "text" };
+import shortResultSearch from "../prompts/tools/short/result_search.md" with { type: "text" };
+import shortMemorySearch from "../prompts/tools/short/memory_search.md" with { type: "text" };
+import shortMemoryGet from "../prompts/tools/short/memory_get.md" with { type: "text" };
+import shortToolSearch from "../prompts/tools/short/tool_search.md" with { type: "text" };
+import shortUseTool from "../prompts/tools/short/use_tool.md" with { type: "text" };
+import shortDelegate from "../prompts/tools/short/delegate.md" with { type: "text" };
+import shortDefinition from "../prompts/tools/short/definition.md" with { type: "text" };
+import shortReferences from "../prompts/tools/short/references.md" with { type: "text" };
+import shortDiagnostics from "../prompts/tools/short/diagnostics.md" with { type: "text" };
+import shortRename from "../prompts/tools/short/rename.md" with { type: "text" };
+// Workflows (milestone thirteen): how the model says a stage is done.
+import builtinStageDone from "../prompts/tools/stage_done.md" with { type: "text" };
+// The session's browser (milestone fourteen, ADR-0029).
+import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
 
 /**
  * Prompt files (ADR-0012): every text the model reads comes from a file.
@@ -66,6 +98,35 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/tasks.md": builtinTasks,
   "TASKS-REMINDER.md": builtinTasksReminder,
   "TASKS-HANDOFF.md": builtinTasksHandoff,
+  "tools/delegate.md": builtinDelegate,
+  // Resolved when a `delegate` call starts its workers; each worker's `started_from` records its source and hash.
+  "WORKER.md": builtinWorker,
+  "tools/definition.md": builtinDefinition,
+  "tools/references.md": builtinReferences,
+  "tools/diagnostics.md": builtinDiagnostics,
+  "tools/rename.md": builtinRename,
+  "tools/file.md": builtinFile,
+  // `tools.interface: "short"`: a new session's built-in tools described by these instead (`toolPromptName`).
+  "tools/short/read.md": shortRead,
+  "tools/short/write.md": shortWrite,
+  "tools/short/edit.md": shortEdit,
+  "tools/short/shell.md": shortShell,
+  "tools/short/grep.md": shortGrep,
+  "tools/short/find.md": shortFind,
+  "tools/short/ls.md": shortLs,
+  "tools/short/job.md": shortJob,
+  "tools/short/result_search.md": shortResultSearch,
+  "tools/short/memory_search.md": shortMemorySearch,
+  "tools/short/memory_get.md": shortMemoryGet,
+  "tools/short/tool_search.md": shortToolSearch,
+  "tools/short/use_tool.md": shortUseTool,
+  "tools/short/delegate.md": shortDelegate,
+  "tools/short/definition.md": shortDefinition,
+  "tools/short/references.md": shortReferences,
+  "tools/short/diagnostics.md": shortDiagnostics,
+  "tools/short/rename.md": shortRename,
+  "tools/stage_done.md": builtinStageDone,
+  "tools/browser.md": builtinBrowser,
 };
 
 /** The source recorded for a built-in text. */
@@ -85,8 +146,12 @@ export type PromptText = {
   layer: PromptLayer;
 };
 
-/** The name of a tool's description file. */
-export const toolPromptName = (tool: string) => `tools/${tool}.md`;
+/**
+ * The name of a tool's description file: `tools/<name>.md`, or with `short` (`tools.interface: "short"`,
+ * milestone 7B) `tools/short/<name>.md` where there is a built-in one; a tool without one keeps its own.
+ */
+export const toolPromptName = (tool: string, short = false) =>
+  short && BUILTIN_PROMPTS[`tools/short/${tool}.md`] !== undefined ? `tools/short/${tool}.md` : `tools/${tool}.md`;
 
 export function userPromptsDir(): string {
   return join(qmHome(), "prompts");
@@ -358,6 +423,8 @@ export type SessionPromptOptions = {
   now?: Date;
   /** What `{{memory}}` stands for (memory/session.ts); empty when left out. */
   memory?: string;
+  /** The shortened descriptions, `tools/short/<name>.md`, where there are (`tools.interface: "short"`, milestone 7B). */
+  shortDescriptions?: boolean;
 };
 
 /**
@@ -370,7 +437,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const system = resolvePrompt("SYSTEM.md", cwd);
   const handoff = resolvePrompt("HANDOFF.md", cwd);
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
-  const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool), cwd)]));
+  const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd)]));
   const appendSystem = appendSystemFiles(cwd);
   const instructions = findInstructionFiles(cwd);
   const environment = environmentOf(cwd, options.shell, options.now);

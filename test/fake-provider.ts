@@ -16,8 +16,16 @@ export type Script = {
   chunks: string[];
   /** Hold the last chunk until `release()` is called. */
   holdLast?: boolean;
-  /** Token counts to report. `null` sends a response that carries no usage figures. */
-  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | null;
+  /** Wait this long before each text piece after the first: a reply that streams at a steady rate (the performance test). */
+  chunkDelayMs?: number;
+  /** Benchmark hook after each text piece enters the response stream. */
+  onChunkSent?: () => void;
+  /**
+   * Token counts to report. `null` sends a response that carries no usage figures. `"measured"`: input tokens
+   * as a quarter of the request's bytes and 20 output tokens, so that a request made smaller costs less (the
+   * token-efficiency suite's runs).
+   */
+  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | "measured" | null;
   /**
    * Chat completions and responses only: report usage without
    * `prompt_tokens_details` / `input_tokens_details`, so the response says
@@ -44,6 +52,12 @@ export type Script = {
    * model's context window. See `contextOverflow` for each shape.
    */
   overflow?: boolean;
+  /**
+   * Answer only a request whose body contains this text: for requests that arrive at the same time from
+   * several sessions (a chief's workers), so each gets its own reply whatever the order. A request takes the
+   * first queued script whose `match` it contains, else the first with no `match`.
+   */
+  match?: string;
 };
 
 /** A script that fails instead of replying. */
@@ -115,7 +129,10 @@ export function scriptedProvider(): ScriptedProvider {
 
     const errorBody = (type: string, message: string) =>
       chat || responses ? { error: { message, type, code: null } } : { type: "error", error: { type, message } };
-    const script = queue.shift();
+    const text = new TextDecoder().decode(bytes);
+    let at = queue.findIndex((queued) => queued.match !== undefined && text.includes(queued.match));
+    if (at < 0) at = queue.findIndex((queued) => queued.match === undefined);
+    const script = at < 0 ? undefined : queue.splice(at, 1)[0];
     if (!script) return Response.json(errorBody("invalid_request_error", "fake provider: no scripted response left"), { status: 400 });
 
     if (script.status) {
@@ -144,14 +161,16 @@ export function scriptedProvider(): ScriptedProvider {
     if (script.drop) return new Response(new ReadableStream({ start: (controller) => controller.error(new Error("fake provider: dropped")) }));
 
     sentLast = false;
-    const usage = script.usage === null ? undefined : script.usage ?? { input: 10, output: 5 };
+    const usage = script.usage === null ? undefined : script.usage === "measured" ? { input: Math.ceil(bytes.length / 4), output: 20 } : script.usage ?? { input: 10, output: 5 };
     const encoder = new TextEncoder();
     const n = requests.length;
     /** Send each scripted text piece, holding the last one if asked. */
     const chunks = async (onChunk: (text: string) => void) => {
       for (const [i, chunk] of script.chunks.entries()) {
         if (script.holdLast && i === script.chunks.length - 1) await held;
+        if (script.chunkDelayMs && i > 0) await Bun.sleep(script.chunkDelayMs);
         onChunk(chunk);
+        script.onChunkSent?.();
       }
       sentLast = true;
     };

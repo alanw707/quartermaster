@@ -1,0 +1,1 @@
+Where the symbol at a position is declared, from the TypeScript language server. Give path with line and column, or with symbol (its first occurrence; line narrows it). Returns `path:line:column: text`.

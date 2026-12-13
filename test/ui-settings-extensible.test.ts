@@ -1,3 +1,4 @@
+import { expectSettingsFit } from "./settings-viewport.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -82,6 +83,7 @@ test("Extensions: each with its source, tools and commands; the switches, worked
 
   const tally = page.locator('#settings-extensions [data-extension="tally"]');
   await tally.waitFor();
+  await expectSettingsFit(page);
   expect(await tally.locator(".source").first().textContent()).toBe("user");
   expect(await page.locator('#settings-extensions [data-extension="greet"]').getAttribute("class")).toContain("from-project");
   expect(await page.locator('#settings-extensions [data-extension="example"] .source').first().textContent()).toBe("builtin");
@@ -113,6 +115,7 @@ test("Skills: each with its source and use; the switch writes skills.off", async
 
   const row = page.locator('#skills-table tr[data-skill="review"]');
   await row.waitFor();
+  await expectSettingsFit(page);
   expect(await row.getAttribute("class")).toBe("from-project");
   expect(await row.locator(".source").textContent()).toBe("project");
   expect(await row.textContent()).toContain("Review a change for bugs");
@@ -132,6 +135,7 @@ test("MCP: servers with their source and catalogue; Refresh builds a catalogue, 
 
   const fx = page.locator('#mcp-table tr[data-server="fx"]');
   await fx.waitFor();
+  await expectSettingsFit(page);
   expect(await fx.locator(".catalogue").textContent()).toBe("none yet");
   expect(await page.locator('#mcp-table tr[data-server="nowhere"]').getAttribute("class")).toBe("from-project");
 
@@ -157,6 +161,7 @@ test("Memory: listed by layer, searched, opened, edited, pinned, superseded and 
   const id = "prefers-bun-for-scripts-and-tests-3f1a2b";
   const item = page.locator(`#settings-memory [data-memory="${id}"]`);
   await item.waitFor();
+  await expectSettingsFit(page);
   expect(await page.locator("#settings-memory h3").allTextContents()).toEqual(["The project's", "Yours"]);
   expect(await item.locator(".source").allTextContents()).toEqual(["user", "user"]);
   await page.locator("#settings-memory .notice", { hasText: "opinion-with-a-bad-type-999999.md" }).waitFor();

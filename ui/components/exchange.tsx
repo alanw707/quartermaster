@@ -1,9 +1,13 @@
+import { chatImageSrc } from "../../src/chat-image.ts";
+import { endStatus } from "../state/session-words.ts";
+import { BrowserEvidence } from "./evidence.tsx";
 /** One item of a session's exchange, as the record holds it. */
 import { count, shownCall } from "../format.ts";
 import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
-import { FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
-import { Thinking, Turns, type Role, type Row } from "./turns.tsx";
+import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
+import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
+import { usageCost, usageWords } from "../state/working-line.ts";
 
 /**
  * The results to show inside their call's card, by tool call id: every
@@ -20,9 +24,9 @@ export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
 }
 
 /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
-export function ExchangeList({ items }: { items: readonly any[] }) {
+export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
   const results = resultsInCards(items);
-  return <Turns running={false} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
+  return <Turns running={false} mark={mark} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
 }
 
 /** What a recorded item is to its turn (turns.tsx). */
@@ -37,8 +41,15 @@ export function itemRole(item: any): Role {
     case "dialog":
     case "interrupt":
       return "keep";
-    // A model switch (ADR-0018) is made between turns, and shows there.
+    // A model switch (ADR-0018) is made between turns, and shows there; a fallback (ADR-0026) within one, and stays in sight.
     case "model_changed":
+      return item.reason?.kind === "fallback" ? "keep" : "apart";
+    case "head_moved":
+    // Milestone nine: checks run between turns, and show there; so does telling the model their results.
+    case "check_run":
+    case "checks_reported":
+    // Milestone thirteen: a workflow's stages and gates move between turns.
+    case "workflow":
     case "session_end":
     case "continued":
       return "apart";
@@ -50,7 +61,30 @@ export function itemRole(item: any): Role {
 /** A recorded item as a row of its turn: timed by the record. */
 export function itemRow(item: any, key: string | number, node: preact.ComponentChildren): Row {
   const time = typeof item?.time === "string" ? Date.parse(item.time) : undefined;
-  return { key, role: itemRole(item), node, ...(item?.kind === "turn_usage" ? { ends: true } : {}), ...(item?.kind === "tool_call" ? { tool: true } : {}), ...(item?.kind === "thinking" ? { thought: true } : {}), ...(time !== undefined && !Number.isNaN(time) ? { time } : {}) };
+  return {
+    key,
+    role: itemRole(item),
+    node,
+    ...(item?.kind === "turn_usage" ? { ends: true } : {}),
+    ...(item?.kind === "tool_call" ? { ...callRow(item), callId: String(item.toolCallId) } : {}),
+    ...(item?.kind === "thinking" ? { thought: true } : {}),
+    // Shown in its card, or saying nothing its card does not: it renders nothing (milestone six's Explored runs pass over it).
+    ...(item?.kind === "tool_result" && !item.changedBy ? { silent: true } : {}),
+    ...(item?.kind === "permission" && quietDecision(item.how) ? { silent: true } : {}),
+    ...(time !== undefined && !Number.isNaN(time) ? { time } : {}),
+  };
+}
+
+/**
+ * A permission decision that says nothing worth a row: a read-only tool's (ticket 04), and yolo's,
+ * which the session's head says once, loudly, for every call (critique live#10).
+ */
+export const quietDecision = (how: string | undefined) => how === "read_only" || how === "yolo";
+
+/** A tool call's row facts: the tool it shows and what it worked on. */
+export function callRow(call: { name: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
+  const { name, args } = shownCall(call);
+  return { tool: true, toolName: name, subject: callSubject(name, args) };
 }
 
 /** How a queued message the loop took is named (milestone five, ticket 05). */
@@ -67,7 +101,8 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
           <Who text={item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")} />
           {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
-          <pre>{item.text}</pre>
+          {item.text && <pre>{item.text}</pre>}
+          {item.image && <img class="chat-screenshot" src={chatImageSrc(item.image)} alt="Attached screenshot" loading="lazy" />}
         </div>
       );
     case "thinking":
@@ -81,16 +116,15 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} />;
+      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} callId={item.toolCallId} />;
     case "permission":
-      // A read-only tool's decision (ticket 04) says nothing its card does not.
-      if (item.how === "read_only") return null;
+      if (quietDecision(item.how)) return null;
       return (
         <div class={`item meta${item.how === "extension" ? " blocked" : ""}`}>
           {/* Blocked by an extension's `tool_call` handler (ticket 03), with the reason the model was given. */}
           {item.how === "extension"
             ? `${item.inner ?? item.name}: blocked by the extension ${item.by}: ${item.reason ?? "no reason given"}`
-            : `${item.inner ?? item.name}: ${item.decision} (by ${item.how === "yolo" ? "yolo" : item.by})`}
+            : `${item.inner ?? item.name}: ${item.decision} (by ${item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}
@@ -111,16 +145,17 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     case "turn_usage": {
       const t = item.tokens;
       return (
-        <div class="item meta">
-          {`turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`}
-        </div>
+        <UsageRow
+          words={usageWords(t, usageCost(item.costText))}
+          full={`turn ${item.turn}: ${count(t.input)} input, ${count(t.output)} output, ${count(t.cacheRead)} cached-read, ${count(t.cacheWrite)} cache-write; ${item.costText}`}
+        />
       );
     }
     case "dialog":
       // An extension's dialog or notification (milestone five, ticket 04).
       return <DialogLine item={item} />;
     case "session_end":
-      return <div class="item meta">{`session ended (${item.reason})`}</div>;
+      return <div class="item meta">{`Session ${endStatus(item.reason)}`}</div>;
     case "continued":
       // Ticket 06: the session was continued after the end above it.
       return (
@@ -131,12 +166,54 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
     case "lookup_added":
       // Ticket 08's record event, labelled (ticket 11): a source's tools joined the lookup when a search listed them.
       return <div class="item meta lookup-added">{`${item.source}'s tools joined the lookup: ${item.tools.join(", ")}`}</div>;
+    case "head_moved":
+      // Milestone eight, ticket 04: a quiet line, the notice the model was sent before the developer's message.
+      return <div class="item meta head-moved">{item.text}</div>;
+    case "checks_reported":
+      // Milestone nine, ticket 03: a quiet line, the notice the model was sent folded under it.
+      return (
+        <details class="item meta checks-reported">
+          <summary>{item.text}</summary>
+          <pre>{item.notice}</pre>
+        </details>
+      );
     case "model_changed":
       // ADR-0018: the model, thinking level or context window changed from the next request on.
-      return <div class="item meta model-changed">{item.text}</div>;
+      // Milestone twelve: a fallback after a rate limit or overload is marked, still a quiet line.
+      return <div class={`item meta model-changed${item.reason?.kind === "fallback" ? " fallback" : ""}`}>{item.text}</div>;
+    case "browser_action":
+      return <BrowserEvidence id={item.sessionId} action={item} />;
+    case "check_run":
+      // Milestone nine: a check's result, its output's end folded under it.
+      return (
+        <details class={`item meta check-run${item.passed ? " passed" : " failed"}`} data-check={item.name}>
+          <summary>{item.text}</summary>
+          <pre>{`> ${item.command}${item.tail ? `\n${item.tail}` : ""}`}</pre>
+        </details>
+      );
+    case "workflow":
+      // Milestone thirteen: a stage moved, or the developer answered a gate; a quiet line.
+      return (
+        <div class={`item meta workflow${item.gate === "pending" ? " gate-pending" : ""}${item.decision ? ` gate-${item.decision}` : ""}`} data-workflow={item.name} data-stage={item.stage}>
+          {item.text}
+        </div>
+      );
     default:
       return <div class="item meta">{JSON.stringify(item)}</div>;
   }
+}
+
+/**
+ * A turn's usage among its work (critique live#10): one quiet line, "18.4k tokens · $0.062",
+ * that opens to the full account the record or the core gave.
+ */
+export function UsageRow({ words, full }: { words: string; full: string }) {
+  return (
+    <details class="item meta usage">
+      <summary>{words}</summary>
+      <pre>{full}</pre>
+    </details>
+  );
 }
 
 /**

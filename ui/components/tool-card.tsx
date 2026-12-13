@@ -12,9 +12,15 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
+import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
+import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
+import { changesNothing, noChangeWords } from "../state/no-change.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
+import { currentSessionId } from "../state/route.ts";
+import { DelegateWorkers } from "./workers.tsx";
 
 /** What a `write`'s file held before it, as the core carries it (src/tools/previous.ts). */
 export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
@@ -29,19 +35,41 @@ const argsOf = (args: unknown): Args => (typeof args === "object" && args !== nu
 
 /** Lines of a shell's output shown in its opened card before the full output. */
 const OUTPUT_LINES = 20;
-/** Lines of a running command's latest output shown under its card's line. */
-const LIVE_LINES = 3;
 
-/** A shell result's text, split into its exit code and the output after it (src/tools/shell.ts writes "Exit code: N" first). */
-export function shellOutput(text: string): { exitCode?: number; output: string } {
-  const match = /^Exit code: (-?\d+)\n\n?/.exec(text);
-  if (!match) return { output: text };
-  return { exitCode: Number(match[1]), output: text.slice(match[0].length) };
+export { shellOutput };
+
+/** Ctrl+O in a session view: every card shown or hidden; the view opens with them hidden. The browser's Open File is prevented. */
+export function useDetailsKey(): void {
+  useEffect(() => {
+    resetDetails();
+    const onKey = (event: KeyboardEvent) => {
+      if (!isDetailsKey(event)) return;
+      event.preventDefault();
+      toggleDetails();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+/**
+ * Whether a card (or an Explored row) is open: closed at first, unless Ctrl+O has every
+ * card shown; each Ctrl+O sets it again, and a click changes this one only (milestone six).
+ */
+export function useOpen(): [boolean, (event: Event) => void] {
+  const { shown, seq } = details.value;
+  // A passive mount effect can run after the first toggle and close a new
+  // card again. Keep the reader's choice until a newer global command.
+  const [choice, setChoice] = useState<{ seq: number; open: boolean }>();
+  const open = choice?.seq === seq ? choice.open : shown;
+  return [open, (event) => setChoice({ seq, open: (event.currentTarget as HTMLDetailsElement).open })];
 }
 
 /** The diff a write or an edit makes, for its card and its permission prompt. */
 export function ChangeDiff({ name, args, previous }: { name: string; args: unknown; previous?: PreviousContent }) {
   const a = argsOf(args);
+  // Nothing would change: said in words, not as a diff of unchanged lines.
+  if (changesNothing(name, a, previous)) return <p class="note no-change">{noChangeWords(name)}</p>;
   if (name === "edit") return <LineDiff before={str(a.oldText) ?? ""} after={str(a.newText) ?? ""} />;
   const content = str(a.content) ?? "";
   if (previous === null) return <LineDiff before="" after={content} numbered />;
@@ -61,6 +89,7 @@ export function ChangeDiff({ name, args, previous }: { name: string; args: unkno
 
 /** "+3 -1" for a write or an edit, when there is something to count against. */
 function changeCounts(name: string, args: Args, previous?: PreviousContent): string | undefined {
+  if (changesNothing(name, args, previous)) return "no change";
   if (name === "edit") return diffCounts(str(args.oldText) ?? "", str(args.newText) ?? "");
   if (previous === null) return diffCounts("", str(args.content) ?? "");
   if (previous && "text" in previous) return diffCounts(previous.text, str(args.content) ?? "");
@@ -91,6 +120,8 @@ function verb(name: string, previous: PreviousContent | undefined, done: boolean
       return pick("Listed", "Listing");
     case "tasks":
       return "Plan";
+    case "delegate":
+      return pick("Delegated", "Delegating");
     default:
       return name;
   }
@@ -122,6 +153,12 @@ function subject(name: string, args: Args): string | undefined {
       const current = tasks?.find((task) => task.status === "in_progress");
       return tasks ? `${progress(tasks)}${current ? ` · ${current.content}` : ""}` : undefined;
     }
+    case "delegate": {
+      // How many jobs, and the first brief's first line (milestone ten); each report is in the full output.
+      const jobs = Array.isArray(args.jobs) ? (args.jobs as { brief?: unknown }[]) : [];
+      const first = typeof jobs[0]?.brief === "string" ? jobs[0].brief.trim().split("\n")[0] : undefined;
+      return jobs.length === 0 ? undefined : `${jobs.length} job${jobs.length === 1 ? "" : "s"}${first ? `: ${first}` : ""}`;
+    }
     default: {
       // A tool Quartermaster does not know: its first short text argument says most.
       const first = Object.values(args).find((value): value is string => typeof value === "string" && value.trim() !== "");
@@ -129,6 +166,9 @@ function subject(name: string, args: Args): string | undefined {
     }
   }
 }
+
+/** What a call worked on, as its card's line says it (the Explored row lists these). */
+export const callSubject = (name: string, args: unknown) => subject(name, argsOf(args));
 
 /**
  * A finished call in a few words, as its card's line reads: "Read notes.txt",
@@ -183,6 +223,7 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
 function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean): string | undefined {
   if (!result) return running ? "running" : "not run yet";
   if (result.isError) return "error";
+  if (foundNothing(name, args, result)) return "no matches";
   if (name === "shell") {
     const { exitCode } = shellOutput(result.text);
     return exitCode === undefined ? undefined : `exit ${exitCode}`;
@@ -190,7 +231,6 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (name === "write" || name === "edit") return changeCounts(name, args, previous);
   // The heading already says how far along the list is.
   if (name === "tasks") return undefined;
-  if (name === "grep" && result.text.startsWith("No matches")) return "no matches";
   const lines = result.text.split("\n").filter((line) => line !== "").length;
   return `${count(lines)} line${lines === 1 ? "" : "s"}`;
 }
@@ -207,26 +247,66 @@ export function FullOutput({ result }: { result: ToolResult }) {
 
 /** A running command's latest lines, in a box that does not grow; or why there are none yet. */
 function LiveTail({ command, live }: { command: string; live?: string }) {
-  const lines = (live ?? "").split(/\r?\n/);
-  if (lines.at(-1) === "") lines.pop();
-  if (lines.length > 0) return <pre class="output live">{lines.slice(-LIVE_LINES).join("\n")}</pre>;
+  const output = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  const text = live?.replace(/\r?\n$/, "");
+  useLayoutEffect(() => {
+    const box = output.current;
+    if (box && follow.current) box.scrollTop = box.scrollHeight;
+  }, [text]);
+  useLayoutEffect(() => {
+    const box = output.current;
+    if (!box) return;
+    const resize = new ResizeObserver(() => {
+      if (follow.current) box.scrollTop = box.scrollHeight;
+    });
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, [Boolean(text)]);
+  if (text) return (
+    <pre class="output live" ref={output} tabIndex={0} role="region" aria-label="Recent command output"
+      onScroll={({ currentTarget: box }) => {
+        follow.current = box.scrollHeight - box.clientHeight - box.scrollTop <= 2;
+      }}>{text}</pre>
+  );
   return <p class="live-note">{redirectsOutput(command) ? "Its output goes to a file, so nothing shows until it ends." : "Nothing printed yet."}</p>;
 }
 
-/** `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately. */
-export function ToolCard({ name, args, previous, result, running = false, live }: { name: string; args: unknown; previous?: PreviousContent; result?: ToolResult; running?: boolean; live?: string }) {
+/**
+ * `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately.
+ * `callId`: the call's id, by which a `delegate` card finds its workers (milestone ten, ticket 07).
+ */
+export function ToolCard({
+  name,
+  args,
+  previous,
+  result,
+  running = false,
+  live,
+  callId,
+}: {
+  name: string;
+  args: unknown;
+  previous?: PreviousContent;
+  result?: ToolResult;
+  running?: boolean;
+  live?: string;
+  callId?: string;
+}) {
   const a = argsOf(args);
   const about = subject(name, a);
   const command = name === "shell" ? str(a.command) : undefined;
   const more = command !== undefined ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running);
-  const failed = result?.isError || (name === "shell" && result && (shellOutput(result.text).exitCode ?? 0) !== 0);
+  const failed = failedCall(name, a, result);
+  const dim = foundNothing(name, a, result);
+  const [open, onToggle] = useOpen();
   // A command with no result that is running, or has printed something, shows its latest lines.
   const tail = name === "shell" && !result && (running || live !== undefined);
   return (
-    <div class={`item tool card${failed ? " failed" : ""}`} data-tool={name}>
-      {/* Closed: one line, until a click opens it. */}
-      <details>
+    <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name} data-running={running && !result ? "true" : undefined}>
+      {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
+      <details open={open} onToggle={onToggle}>
         <summary>
           <span class="tool-name">{verb(name, previous, Boolean(result))}</span>
           {about !== undefined && (
@@ -237,10 +317,11 @@ export function ToolCard({ name, args, previous, result, running = false, live }
           {more > 0 && <span class="more">{`+${more} more`}</span>}
           {state && <span class="status">{state}</span>}
         </summary>
-        <Body name={name} args={a} previous={previous} result={result} />
-        {result && <FullOutput result={result} />}
+        {open && <Body name={name} args={a} previous={previous} result={result} />}
+        {open && result && <FullOutput result={result} />}
       </details>
       {tail && <LiveTail command={str(a.command) ?? ""} live={live} />}
+      {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
   );
 }

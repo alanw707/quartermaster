@@ -5,6 +5,7 @@ import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
 import { addHandoffRoutes } from "./handoff-api.ts";
 import { addLiveRoutes } from "./live-api.ts";
+import { addWorkspaceRoutes } from "./workspace-api.ts";
 import { addNetworkRoutes } from "./network-api.ts";
 import { LiveSessions } from "./live-sessions.ts";
 import { Logins } from "./logins.ts";
@@ -15,9 +16,13 @@ import { addSessionEventRoutes } from "./session-events-api.ts";
 import { addSettingsRoutes } from "./settings-api.ts";
 import { addExtensibleRoutes } from "./extensible-api.ts";
 import { addProposalRoutes } from "./proposals-api.ts";
+import { addChangesRoutes } from "./changes-api.ts";
+import { addCheckRoutes } from "./checks-api.ts";
+import { addCombinedRoutes } from "./combined-api.ts";
 import { addStartRoutes } from "./start-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
 import { addSuggestionRoutes } from "./suggestions-api.ts";
+import { addEvalRoutes } from "./eval-api.ts";
 import { addUpdateRoutes, Updates } from "./update-api.ts";
 import { json, Router } from "./router.ts";
 
@@ -39,10 +44,13 @@ import { json, Router } from "./router.ts";
 
 /** The page, bundled when the core is built (see bundle-ui.ts). */
 const PAGE = bundleUi();
+const html = process.env.QM_APP_PID && process.env.QM_WINDOW_GRAPHICS === "smooth"
+  ? PAGE.html.replace("<html ", "<html data-smooth ")
+  : PAGE.html;
 
 const STATIC: Record<string, { body: string; type: string }> = {
-  "/": { body: PAGE.html, type: "text/html; charset=utf-8" },
-  "/index.html": { body: PAGE.html, type: "text/html; charset=utf-8" },
+  "/": { body: html, type: "text/html; charset=utf-8" },
+  "/index.html": { body: html, type: "text/html; charset=utf-8" },
   "/app.js": { body: PAGE.js, type: "text/javascript; charset=utf-8" },
   "/style.css": { body: PAGE.css, type: "text/css; charset=utf-8" },
   // The parts of the page loaded on demand, such as the highlighter's languages (ticket 09).
@@ -84,6 +92,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addStartRoutes(router);
   addInspectorRoutes(router);
   addLiveRoutes(router, live);
+  addWorkspaceRoutes(router, live);
   addHandoffRoutes(router, live);
   addComposerRoutes(router, live);
   addQueueRoutes(router, live);
@@ -91,11 +100,15 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addRepriceRoutes(router, live);
   addContextRoutes(router, live);
   addSuggestionRoutes(router);
+  addEvalRoutes(router);
   addNetworkRoutes(router);
   addSettingsRoutes(router);
   addUpdateRoutes(router, updates);
   addExtensibleRoutes(router);
   addProposalRoutes(router);
+  addChangesRoutes(router, live);
+  addCheckRoutes(router, live);
+  addCombinedRoutes(router, live);
   return router;
 }
 

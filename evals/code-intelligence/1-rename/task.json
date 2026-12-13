@@ -1,0 +1,24 @@
+{
+  "description": "A widely used function renamed across files, where another function of the same name must be left alone.",
+  "repo": "../repo",
+  "revision": "548db0dfdc01f4809bc0efb58bef3fdbced95c63",
+  "prompt": "Rename the function formatPrice exported by src/money.ts to formatMoney, everywhere it is used. src/report.ts has a function of its own called formatPrice, which is a different function: leave it as it is. When you are done, `bun run typecheck` and `bun test` should pass.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "bun run typecheck"
+    },
+    {
+      "name": "tests",
+      "command": "bun test",
+      "format": "bun"
+    },
+    {
+      "name": "task",
+      "command": "bun test ./checks/rename.check.ts",
+      "format": "bun"
+    }
+  ],
+  "timeoutMinutes": 20
+}

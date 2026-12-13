@@ -252,6 +252,30 @@ export function suggest(sessions: readonly SessionFacts[], settings: RuleSetting
 
 export const NOTHING_TO_SUGGEST = "Nothing to suggest: no rule found anything in these sessions.";
 
+/**
+ * What each rule looks for, in words, with the thresholds in effect, so that
+ * "nothing to suggest" says what was checked. A rule the settings turn off
+ * says so.
+ */
+export function rulesChecked(settings: RuleSettings): { rule: RuleId; checks: string }[] {
+  const t = THRESHOLDS;
+  return [
+    { rule: "repeated_cache_misses", checks: `${t.cacheMissTurns} or more turns after the first that read nothing from the prompt cache` },
+    { rule: "tool_results_fill_context", checks: `tool results over ${percent(t.toolResultShare)} of the last turn's context` },
+    {
+      rule: "context_near_limit",
+      checks:
+        settings.contextShare === null
+          ? "a turn's context over the context warning share (off: warnings.contextShare is not set)"
+          : `a turn's context over ${percent(settings.contextShare)} of the model's limit (warnings.contextShare)`,
+    },
+    {
+      rule: "cheaper_model",
+      checks: `a model of the same provider that would have cost under ${percent(t.cheaperModelRatio)} as much, saving at least ${"$"}${t.cheaperModelMinSaving.toFixed(2)} a session`,
+    },
+  ];
+}
+
 // --------------------------------------------------------------------- facts
 
 /** Price tables by provider, each loaded once; null for a provider whose table cannot be read. */

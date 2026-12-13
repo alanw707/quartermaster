@@ -1,0 +1,126 @@
+/** Desktop plans are data. Only an explicit Start action runs one. */
+export type Assignment = {
+  brief: string;
+  model?: string;
+  access: "read" | "write";
+  files?: string[];
+  timeLimitMinutes?: number;
+  tokenLimit?: number;
+};
+export type Step = {
+  name: string;
+  instructions: string;
+  checks: "all" | string[];
+  gate: boolean;
+  model?: string;
+  skill?: string;
+  retries: number;
+  jobs: Assignment[];
+};
+export type Plan = {
+  kind: "goal" | "workflow" | "workers";
+  name: string;
+  description: string;
+  request: string;
+  criteria: string;
+  minutes: number;
+  requests: number;
+  rounds: number;
+  steps: Step[];
+};
+export type Progress = {
+  id: string;
+  plan: Plan;
+  status: "running" | "paused" | "blocked" | "approval" | "complete" | "stopped";
+  stage: number;
+  attempt: number;
+  used: number;
+  elapsed: number;
+  note: string;
+  assigned?: number;
+  report?: string;
+  call?: string;
+  evidence?: string[];
+  review?: boolean;
+};
+/** Recover the last reservation too, even if the app exited during a request. */
+export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {
+  const snapshot = events.findLast((event) => event.type === "desktop_run");
+  const state = snapshot?.progress as Progress | undefined;
+  if (!state || state.status !== "running") return state;
+  const reservation = events.findLast((event) => event.type === "desktop_request" && event.id === state.id);
+  return {
+    ...state,
+    used: Math.max(state.used, Number(reservation?.used) || 0),
+    elapsed: Math.max(state.elapsed, Number(reservation?.elapsed) || 0),
+  };
+}
+
+export const step = (name = "", instructions = "", checks: Step["checks"] = [], gate = false): Step => ({
+  name,
+  instructions,
+  checks,
+  gate,
+  retries: 1,
+  jobs: [],
+});
+export const blankPlan = (kind: Plan["kind"]): Plan => ({
+  kind,
+  name: kind === "goal" ? "Goal" : kind === "workers" ? "Workers" : "New workflow",
+  description: "",
+  request: "",
+  criteria: "",
+  minutes: 30,
+  requests: 40,
+  rounds: 3,
+  steps: [{ ...step(kind === "workflow" ? "First stage" : "Work"), jobs: kind === "workers" ? [{ brief: "", access: "read" }] : [] }],
+});
+function workflow(name: string, description: string, ...steps: Step[]): Plan {
+  return { ...blankPlan("workflow"), name, description, steps };
+}
+export const templates: Plan[] = [
+  workflow(
+    "Feature",
+    "Plan a change, build it and review the result.",
+    step("Plan", "Inspect the code. Define the scope, acceptance criteria and verification plan. Make no edits yet.", [], true),
+    step("Build", "Implement the approved scope and add regression tests. Preserve unrelated work.", "all"),
+    step("Review", "Compare the final diff against the acceptance criteria. Report remaining risks.", "all", true),
+  ),
+  workflow(
+    "Bugfix",
+    "Reproduce a bug and prevent it from returning.",
+    step("Reproduce", "Find a minimal reproduction. Capture the exact failing observation before changing production code."),
+    step("Repair", "Fix the cause, add a regression test and rerun the original reproduction.", "all"),
+  ),
+  workflow(
+    "Review",
+    "Inspect correctness, security and maintainability.",
+    step("Inspect", "Review the requested changes without editing files. Trace key paths and reproduce suspected failures safely."),
+    step("Prioritize", "Check each finding against the code. Report severity, location, impact and a focused fix. Do not edit."),
+  ),
+  workflow(
+    "Polish",
+    "Refine layout, accessibility and interaction details.",
+    step("Inspect", "Walk the requested user journey at narrow and wide sizes. Record keyboard, focus, spacing and contrast issues."),
+    step("Refine", "Fix reproducible issues and check the same journey again. Include before and after evidence.", "all"),
+  ),
+  workflow(
+    "Optimize",
+    "Measure a baseline, improve it and compare.",
+    step("Baseline", "Choose a representative workload. Record a baseline, variability and correctness criteria."),
+    step("Optimize", "Profile and improve the dominant cost. Repeat the same workload and retain only measured improvements.", "all"),
+  ),
+  workflow(
+    "Release",
+    "Check readiness and prepare a local package.",
+    step("Readiness", "Review the diff, version, tests and outstanding risks. Do not publish, tag or push.", "all", true),
+    step("Package", "Build and smoke-test local artifacts. Report paths and limitations. Do not publish, tag or push.", "all", true),
+  ),
+  workflow(
+    "Pursue",
+    "Break a goal into tasks and verify each outcome.",
+    step("Define", "Identify measurable acceptance criteria, constraints and blockers. Maintain the task list."),
+    step("Deliver", "Work through the tasks and run focused checks. Reproduce and repair failures within scope.", "all"),
+    step("Audit", "Verify every criterion against the actual result. Report evidence and unresolved items.", "all"),
+  ),
+];

@@ -1,0 +1,1 @@
+Hand 1 to 4 separable jobs to workers, run at once; returns their reports. A worker sees nothing of this conversation: each brief stands alone (objective, criteria, files, limits). A read job changes nothing; a write job works in its own worktree and reaches your folder only if the developer accepts it.

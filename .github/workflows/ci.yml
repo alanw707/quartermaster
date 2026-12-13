@@ -10,6 +10,10 @@ on:
 jobs:
   test:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -21,4 +25,9 @@ jobs:
 
       - run: bun run typecheck
 
-      - run: bun test --timeout 30000
+      # Git and Bun can disagree about RUNNER~1 vs runneradmin in the default temp path.
+      - run: bun test --timeout 30000 --shard=${{ matrix.shard }}/4
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}

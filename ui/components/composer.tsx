@@ -7,12 +7,14 @@
  * Enter queues what is written as a steer, Ctrl+Enter as a follow-up
  * (milestone five, ticket 05): each waits as a chip above the composer, to
  * edit (click) or remove (×) until the loop takes it. With no turn running,
- * Ctrl+Enter sends as Enter does. Its footer's model button switches the
+ * Ctrl+Enter sends as Enter does. While a permission prompt waits, Enter
+ * and Ctrl+Enter take the focus to it instead (milestone six). Its footer's model button switches the
  * model, thinking level or context window from the next message (ADR-0018).
  *
  * What survives switching tabs is on the session (`draft`, `history`,
  * `historyAt`); an open menu does not, as Esc would close it.
  */
+import { CHAT_IMAGE_TYPES, chatImageSrc } from "../../src/chat-image.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
@@ -20,7 +22,8 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
-import { ContextMeter } from "./context-meter.tsx";
+import { StudioButton, Icon } from "./studio.tsx";
+import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
 
@@ -33,7 +36,12 @@ const onLastLine = (text: string, caret: number) => !text.slice(caret).includes(
 
 export function Composer({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
+  const asking = session.asking.value;
   const draft = session.draft.value;
+  const image = session.draftImage.value;
+  const attaching = session.readingImage.value || session.submitting.value;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const stoppedAt = useRef(-Infinity);
   const area = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState<Menu | undefined>(undefined);
   /** Each lookup's number: an answer to an older one is dropped. */
@@ -68,7 +76,7 @@ export function Composer({ session }: { session: LiveSession }) {
   /** Look again at what the caret completes, and open, refill or close the menu. */
   const complete = async (text: string, caret: number) => {
     const completing = completingAt(text, caret);
-    if (!completing) return close();
+    if (!completing || (completing.kind === "command" && session.draftImage.peek())) return close();
     const mine = ++asked.current;
     lookup.current?.abort();
     let choices: Choice[];
@@ -148,13 +156,30 @@ export function Composer({ session }: { session: LiveSession }) {
           // Picking what is already written (`/end` typed whole) sends it instead.
           if (pick(menu.choices[menu.selected]!)) return;
           close();
-          void session.submit();
+          if (session.asking.peek()) focusWaitingPrompt();
+          else void session.submit();
           return;
         case "Escape":
           event.preventDefault();
           close();
           return;
       }
+    }
+    // A held Escape that dismissed completions must not also interrupt the turn.
+    // Dialogs handle Escape themselves, even before focus reaches the dialog.
+    if (event.key === "Escape" && plain && !event.repeat && !event.defaultPrevented &&
+        session.busy.peek() && !session.dialogs.peek().length) {
+      event.preventDefault();
+      close();
+      void session.interrupt();
+      return;
+    }
+    // A permission prompt waiting: Enter is for it, not a steer. The draft stays.
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek()) {
+      event.preventDefault();
+      close();
+      focusWaitingPrompt();
+      return;
     }
     if (event.key === "Enter" && plain) {
       event.preventDefault();
@@ -207,7 +232,23 @@ export function Composer({ session }: { session: LiveSession }) {
         </ul>
       )}
       {/* One box: what is written, then what it goes with and the buttons that send it. */}
-      <div class="composer-box">
+      <div class="composer-box"
+        onDragOver={(event) => {
+          if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          const files = event.dataTransfer?.files;
+          if (!files?.length) return;
+          event.preventDefault();
+          close();
+          void session.attachImage(files);
+        }}
+      >
+        {image && <div class="draft-screenshot">
+          <img src={chatImageSrc(image)} alt="Screenshot preview" />
+          <button type="button" disabled={attaching} onClick={() => { session.draftImage.value = undefined; }}>Remove screenshot</button>
+          {busy && <span class="meta">Send after the current turn</span>}
+        </div>}
         <Field label="Message">
           <textarea
             ref={area}
@@ -215,15 +256,22 @@ export function Composer({ session }: { session: LiveSession }) {
             rows={2}
             cols={80}
             value={draft}
-            placeholder={busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer this turn · Ctrl+Enter follows up after it" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
-            aria-controls="completions"
+            aria-controls={menu ? "completions" : undefined}
             aria-activedescendant={menu ? option(menu.selected) : undefined}
             onInput={(event) => {
               const target = event.currentTarget;
               session.draft.value = target.value;
               void complete(target.value, target.selectionStart);
+            }}
+            onPaste={(event) => {
+              const files = event.clipboardData?.files;
+              if (!files?.length) return;
+              event.preventDefault();
+              close();
+              void session.attachImage(files);
             }}
             onKeyDown={onKeyDown}
             onBlur={close}
@@ -232,15 +280,18 @@ export function Composer({ session }: { session: LiveSession }) {
         {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
         <div class="composer-row">
           {/* The model, thinking level and context window the next message goes with (ADR-0018), and how full the context is. */}
-          <span class="controls">
+          <span class="controls" aria-busy={session.switching.value}>
             <ModelMenu session={session} />
             <ThinkingControl session={session} />
             <ContextControl session={session} />
           </span>
-          <ContextMeter session={session} />
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">
-            {busy ? (
+            {asking ? (
+              <>
+                <kbd>Enter</kbd> goes to the permission request
+              </>
+            ) : busy ? (
               <>
                 <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> follows up after it
               </>
@@ -251,15 +302,32 @@ export function Composer({ session }: { session: LiveSession }) {
             )}
           </span>
           <span class="buttons">
-            <button type="button" disabled={!busy} onClick={() => void session.interrupt()}>
-              Interrupt
-            </button>
+            <StudioButton session={session}/>
+            <input ref={fileInput} type="file" hidden accept={CHAT_IMAGE_TYPES.join(",")} onChange={(event) => {
+              const input = event.currentTarget;
+              if (input.files) void session.attachImage(input.files);
+              input.value = "";
+            }} />
+            <button type="button" disabled={attaching} aria-label="Attach screenshot" title="Attach a PNG or JPEG screenshot (up to 5 MiB)" onClick={() => {
+              close();
+              fileInput.current?.click();
+            }}><Icon name="attach"/></button>
+            {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
             {busy && (
-              <button type="button" onClick={() => void session.submit(true)}>
+              <button class="stop-turn" type="button" aria-label={session.stopping.value ? "Interrupting" : "Interrupt"} title="Stop response (Esc in Message)" aria-keyshortcuts="Escape" disabled={session.stopping.value} onClick={() => { stoppedAt.current = performance.now(); void session.interrupt(); }}>
+                <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="2" width="12" height="12" rx="2" fill="currentColor" /></svg>
+                {session.stopping.value && "Stopping…"}
+              </button>
+            )}
+            {busy && !image && (
+              <button type="button" disabled={session.submitting.value} onClick={() => void session.submit(true)}>
                 Follow up
               </button>
             )}
-            <button type="submit">{busy ? "Steer" : "Send"}</button>
+            <button type="submit" disabled={session.switching.value || attaching || (busy && !!image)} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : undefined} onClick={event => {
+              // A second pointer click at Stop must not send a draft as the controls move.
+              if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
+            }}>{busy && !image ? "Steer" : "Send"}</button>
           </span>
         </div>
       </div>
@@ -293,7 +361,7 @@ function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessag
     <li class={`chip ${item.kind}`}>
       <span class="kind">{kind}</span>{" "}
       {editing === undefined ? (
-        <button type="button" class="chip-text" title="Edit" onClick={() => setEditing(item.text)}>
+        <button type="button" class="chip-text" title={item.text} onClick={() => setEditing(item.text)}>
           {item.text}
         </button>
       ) : (

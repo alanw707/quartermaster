@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path";
 import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { titleOf } from "../src/sessions.ts";
 
 /**
  * Past sessions through `qm serve`: the list, one session's exchange and
@@ -71,6 +72,8 @@ test("the session list has each session's start, provider, model, folder, turns 
     model: "claude-sonnet-4-5",
     cwd: box.work,
     turns: 2,
+    // Titled by the first line of its first message.
+    title: "alpha",
     status: "ended",
     endReason: "user_exit",
     // 0.008655 + 0.0078
@@ -80,7 +83,7 @@ test("the session list has each session's start, provider, model, folder, turns 
   expect(priced.cost.amount).toBeCloseTo(0.016455, 9);
   expect(rowOf(printed, first)).toContain(priced.costText);
 
-  expect(unpriced).toMatchObject({ id: second, model: "claude-not-in-the-table", turns: 1, cost: null, costText: "price unknown (anthropic)" });
+  expect(unpriced).toMatchObject({ id: second, model: "claude-not-in-the-table", turns: 1, cost: null, costText: "unknown (1 turn at an unknown price, anthropic)" });
   expect(rowOf(printed, second)).toContain(unpriced.costText);
 
   // Totals are kept apart by provider, unit and notional, with the text qm sessions prints.
@@ -88,7 +91,7 @@ test("the session list has each session's start, provider, model, folder, turns 
   expect(list.totals[0]).toMatchObject({ provider: "anthropic", unit: "USD", notional: false, sessions: 1 });
   expect(list.totals[0].cost.amount).toBeCloseTo(0.016455, 9);
   expect(printed).toContain(list.totals[0].text);
-  expect(list.unpriced).toEqual([{ provider: "anthropic", sessions: 1, text: "price unknown (anthropic) for 1 session, not in any total" }]);
+  expect(list.unpriced).toEqual([{ provider: "anthropic", sessions: 1, turns: 1, text: "+ 1 turn at an unknown price (anthropic) over 1 session, in no total above" }]);
   expect(printed).toContain(list.unpriced[0].text);
 }, 30_000);
 
@@ -239,4 +242,21 @@ test("an unknown session is 404, and a session id cannot name a file outside the
   expect((await core.api("/api/sessions/20000101-000000-nosuch")).status).toBe(404);
   expect((await core.api("/api/sessions/..%2Fsecret")).status).toBe(404);
   expect((await core.api("/api/sessions/..%5Csecret/cost")).status).toBe(404);
+});
+
+test("a session's title is the first non-blank line of the developer's first message, as typed, cut short", () => {
+  const user = (fields: Record<string, unknown>) => ({ type: "user_message", seq: 1, time: "", ...fields }) as any;
+  const message = (content: unknown) => ({ role: "user", content });
+  expect(titleOf([])).toBeUndefined();
+  // An extension's message and a recall note are passed over.
+  expect(titleOf([user({ by: "memory", message: message("recall") }), user({ by: "ext", message: message("x") }), user({ message: message("\n  fix the build  \nthen test") })])).toBe("fix the build");
+  // Content as parts; a skill's expansion gives way to what was typed.
+  expect(titleOf([user({ message: message([{ type: "text", text: "look at" }, { type: "text", text: " this" }]) })])).toBe("look at this");
+  expect(titleOf([user({ typed: "/review", message: message("A long expanded skill prompt") })])).toBe("/review");
+  // A Handoff's headings give way to its first line of text.
+  expect(titleOf([user({ message: message("## Goal\n\nRename it.\n\n## Next\nTest.") })])).toBe("Rename it.");
+  expect(titleOf([user({ message: message("# Only a heading") })])).toBe("Only a heading");
+  const long = titleOf([user({ message: message("word ".repeat(40)) })])!;
+  expect(long.length).toBeLessThanOrEqual(80);
+  expect(long.endsWith("…")).toBe(true);
 });

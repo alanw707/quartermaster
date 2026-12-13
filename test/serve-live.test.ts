@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { screenshot } from "./chat-image-fixture.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
@@ -103,7 +104,7 @@ test("a session started from the app streams its reply as text deltas, then the 
   // The stream opens with the session as it stands, then carries the runner's events.
   expect(events.events[0]).toMatchObject({ type: "stream_opened", session: { id, provider: "anthropic", model: "claude-sonnet-4-5", busy: false } });
   expect(events.events.filter((e) => e.type === "text_delta").map((e) => e.text)).toEqual(["Hello ", "there."]);
-  expect(events.events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["stream_opened", "turn_started", "turn_usage", "turn_ended"]);
+  expect(events.events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["stream_opened", "turn_started", "usage_progress", "turn_usage", "turn_ended"]);
   const usage = events.events.find((e) => e.type === "turn_usage");
   expect(usage.usage).toMatchObject({ turn: 1, tokens: { input: 1000, output: 200 }, cost: { provider: "anthropic", unit: "USD" } });
   expect(usage.usage.context).toMatchObject({ limit: 200_000 });
@@ -189,7 +190,7 @@ test("a turn that costs more than the threshold is warned about, as an event aft
   await events.until(turnEnded(1));
 
   const types = events.events.map((e) => e.type).filter((t) => t !== "text_delta");
-  expect(types).toEqual(["stream_opened", "turn_started", "turn_usage", "warning", "turn_ended"]);
+  expect(types).toEqual(["stream_opened", "turn_started", "usage_progress", "turn_usage", "warning", "turn_ended"]);
   const warning = events.events.find((e) => e.type === "warning").warning;
   expect(warning).toMatchObject({ kind: "turn_cost", turn: 1, threshold: 0.01 });
   expect(warning.text).toBe("warning: turn 1 cost $0.015000 (anthropic, USD), over the per-turn threshold of $0.01");
@@ -633,4 +634,39 @@ test("the token is never written to a session record", async () => {
   const written = readFileSync(record, "utf8");
   expect(written).toContain("session_end");
   expect(written).not.toContain(core!.token);
+}, 30_000);
+
+test("a screenshot-only message reaches the provider, the session record and the exchange", async () => {
+  fake.script({ chunks: ["I see it."] });
+  await startCore();
+  const { id } = await start();
+  const events = await stream(id);
+  const data = screenshot.toString("base64");
+  const image = { type: "image", mimeType: "image/png", data };
+  const url = `/api/sessions/${id}/messages`;
+  expect((await post(url, { image: { ...image, mimeType: "image/jpeg" } })).status).toBe(400);
+  expect((await post(url, { image: { ...image, data: "not base64" } })).status).toBe(400);
+  expect((await post(url, { image: { ...image, data: data + "A".repeat(7_000_000) } })).status).toBe(400);
+  expect(fake.requests).toHaveLength(0);
+  expect((await post(url, { image })).status).toBe(202);
+  await events.until(turnEnded(1));
+  expect(fake.requests[0]!.json.messages.at(-1).content).toEqual([
+    expect.objectContaining({ type: "image", source: { type: "base64", media_type: "image/png", data } }),
+  ]);
+  expect(recordOf(id).find((event) => event.type === "user_message").message.content).toEqual([image]);
+  const detail = await (await core!.api(`/api/sessions/${id}`)).json() as any;
+  expect(detail.exchange).toContainEqual(expect.objectContaining({ kind: "user", text: "", image }));
+  await events.cancel();
+}, 30_000);
+
+test("an image on a model without image input is refused before the request", async () => {
+  await startCore();
+  const { id } = await start({ model: "unlisted-text-only" });
+  const response = await post(`/api/sessions/${id}/messages`, {
+    text: "What is this?",
+    image: { type: "image", mimeType: "image/png", data: screenshot.toString("base64") },
+  });
+  expect(response.status).toBe(400);
+  expect(await response.text()).toContain("does not support image attachments");
+  expect(fake.requests).toHaveLength(0);
 }, 30_000);

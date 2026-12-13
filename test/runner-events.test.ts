@@ -58,7 +58,7 @@ test("a turn's reply arrives as text deltas, then its usage, then the end of the
   expect(await s.turn("hi")).toBe(true);
 
   expect(events.filter((e) => e.type === "text_delta").map((e) => (e as any).text)).toEqual(["Hello ", "there."]);
-  expect(events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["turn_started", "turn_usage", "turn_ended"]);
+  expect(events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["turn_started", "usage_progress", "turn_usage", "turn_ended"]);
   const usage = events.find((e) => e.type === "turn_usage") as Extract<RunnerEvent, { type: "turn_usage" }>;
   expect(usage.usage.turn).toBe(1);
   expect(usage.usage.tokens.input).toBe(42);
@@ -75,7 +75,7 @@ test("a tool call that needs permission reports the call, the question with its 
 
   await s.turn("write it");
 
-  const shown = events.filter((e) => e.type !== "text_delta" && e.type !== "turn_started" && e.type !== "turn_usage" && e.type !== "turn_ended");
+  const shown = events.filter((e) => e.type !== "text_delta" && e.type !== "turn_started" && e.type !== "usage_progress" && e.type !== "turn_usage" && e.type !== "turn_ended");
   expect(shown).toEqual([
     // a.txt did not exist: `previous` is null, everything written is new.
     { type: "tool_call", toolCallId: "call_1", name: "write", arguments: { path: "a.txt", content: "hi" }, previous: null },
@@ -138,4 +138,31 @@ test("the runner writes nothing to stdout or stderr itself", async () => {
     console.error = log;
   }
   expect(writes).toEqual([]);
+});
+
+test("each response sends usage_progress with the turn's tokens so far and the context; none of it is recorded (milestone six)", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "call_p1", name: "read", input: { path: "a.txt" } }, usage: { input: 100, output: 10 } },
+    { chunks: ["Done."], usage: { input: 150, output: 20 } },
+  );
+  await Bun.write(join(root, "a.txt"), "hello\n");
+  const { s, events } = await session();
+
+  await s.turn("read it");
+
+  const progress = events.filter((e): e is Extract<RunnerEvent, { type: "usage_progress" }> => e.type === "usage_progress");
+  // One per response, the turn's tokens summed as they come; the context is what the next request carries.
+  expect(progress.map((e) => e.turn)).toEqual([
+    { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 },
+    { input: 250, output: 30, cacheRead: 0, cacheWrite: 0 },
+  ]);
+  expect(progress.map((e) => e.context.tokens)).toEqual([110, 170]);
+  expect(progress[0]!.context.limit).toBe(200_000);
+  // The last figures agree with the turn's usage, which stays the record's one account of it.
+  const usage = events.find((e) => e.type === "turn_usage") as Extract<RunnerEvent, { type: "turn_usage" }>;
+  expect(progress.at(-1)!.turn).toEqual(usage.usage.tokens);
+  expect(progress.at(-1)!.context.tokens).toBe(usage.usage.context.tokens);
+  const sessions = join(root, "home", "sessions");
+  const record = readdirSync(sessions).filter((f) => f.endsWith(".jsonl")).map((f) => Bun.file(join(sessions, f)).text());
+  for (const text of await Promise.all(record)) expect(text).not.toContain("usage_progress");
 });

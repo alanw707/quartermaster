@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SessionEvent, SessionRecord } from "./record.ts";
-import type { Fetch } from "./request-routing.ts";
+import { BudgetRefused, type Fetch } from "./request-routing.ts";
 
 /**
  * Requests in the session record (ADR-0003): capturing the bytes sent to the
@@ -70,10 +70,11 @@ function bodyBytes(body: unknown): Uint8Array | undefined {
  * (see request-routing.ts), so this sees the bytes that go on the wire.
  * `secrets` returns values that must never be reported.
  */
-export function captureRequests(real: Fetch, baseUrl: string, secrets: () => string[], listener: (request: SentRequest) => void): Fetch {
+export function captureRequests(real: Fetch, baseUrl: string, secrets: () => string[], listener: (request: SentRequest) => void, beforeAttempt?: () => Promise<boolean>): Fetch {
   return async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith(baseUrl)) {
+      if (beforeAttempt && !(await beforeAttempt())) throw new BudgetRefused("Request stopped at the budget");
       const request = typeof input === "object" && !(input instanceof URL) ? input : undefined;
       const headers = new Headers(init?.headers ?? request?.headers);
       listener({

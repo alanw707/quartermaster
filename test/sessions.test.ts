@@ -88,7 +88,7 @@ test("qm sessions lists past sessions newest first with date, folder, provider, 
   const unpriced = rowOf(out, second);
   expect(unpriced).toContain("claude-not-in-the-table");
   expect(unpriced).toMatch(/\s1\s/);
-  expect(unpriced).toContain("price unknown (anthropic)");
+  expect(unpriced).toContain("unknown (1 turn at an unknown price, anthropic)");
   expect(unpriced).not.toContain("$");
 });
 

@@ -126,6 +126,7 @@ export type Connection = {
     listener: (request: SentRequest) => void,
     attempts: AttemptReporter & { refused?(reason: string): void },
     responses: (scan: ResponseScan) => void,
+    beforeAttempt?: () => Promise<boolean>,
   ): { settled(): Promise<void>; within<T>(work: () => T): T };
 };
 
@@ -223,7 +224,7 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
  * listing to check against, so an id Pi does not know is passed through with
  * Pi's usual Codex limits, as for the Anthropic API.
  */
-export function codexModel(modelId: string): Model<Api> {
+export function codexModel(modelId: string, listed?: CodexModel): Model<Api> {
   const known = getModels("openai-codex").find((m) => m.id === modelId) as Model<Api> | undefined;
   const model: Model<Api> = known
     ? { ...known }
@@ -239,7 +240,11 @@ export function codexModel(modelId: string): Model<Api> {
         contextWindow: 272_000,
         maxTokens: 128_000,
       };
-  return { ...model, baseUrl: codexBaseUrl() };
+  // Account listings can include newer models than the bundled Pi table.
+  // Prefer explicit capabilities, including a provider's text-only restriction.
+  const images = listed?.acceptsImages ?? (model.input.includes("image") ||
+    /^gpt-(?:6\.3-astra|6\.2-(?:sol|astra)|6\.1-sol|6-(?:sol|astra)|5\.6-sol)$/.test(modelId));
+  return { ...model, input: images ? ["text", "image"] : ["text"], baseUrl: codexBaseUrl() };
 }
 
 /** Pi's Codex provider retries 3 times, waiting 1s, 2s and 4s. Neither can be changed. */
@@ -272,7 +277,7 @@ async function connectCodex(modelId: string): Promise<Connection> {
     console.error(`qm: could not read the Codex model listing (${error.message}); context limits come from Pi's table.`);
   }
   const known = getModels("openai-codex").some((m) => m.id === modelId);
-  const model = codexModel(modelId);
+  const model = codexModel(modelId, listed);
   if (listed?.contextWindow) model.contextWindow = listed.contextWindow;
   const contextLimit = (listed && listedContextLimit(CODEX, listed)) ?? (known ? { tokens: model.contextWindow, source: "Pi's Codex model table" } : undefined);
   return connection(
@@ -344,9 +349,9 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
       // The session id changes the bytes sent, so only a provider that asks for it gets it.
       return streamSimple(m, context, { ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key });
     },
-    watch(listener, attempts, responses) {
+    watch(listener, attempts, responses, beforeAttempt) {
       attemptLog = attempts;
-      const captured = captureRequests(routeRequests(), model.baseUrl, access.secrets, listener);
+      const captured = captureRequests(routeRequests(), model.baseUrl, access.secrets, listener, beforeAttempt);
       // Outside the capture, so each retry is recorded as its own request.
       const retried = retryRequests(captured, model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
       // Outside the retries, so only the response handed to Pi is read.

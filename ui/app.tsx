@@ -1,4 +1,6 @@
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 /** The page's layout, and its views, one per route (state/route.ts). */
+import { Studio } from "./components/studio.tsx";
 import { Drawer } from "./components/drawer.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { TabBar } from "./components/tabs.tsx";
@@ -55,17 +57,34 @@ function View({ route }: { route: Route }) {
  */
 export function App() {
   const { seq, route: current } = route.value;
+  const [nav, setNav] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { setNav(false); }, [seq]);
+  useLayoutEffect(() => {
+    if (!nav) return;
+    const close = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setNav(false); trigger.current?.focus(); } };
+    document.addEventListener("keydown", close, true);
+    document.querySelector<HTMLElement>("#sidebar a")?.focus();
+    return () => document.removeEventListener("keydown", close, true);
+  }, [nav]);
   return (
     <>
+      {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); trigger.current?.focus(); }} />}
       <Sidebar />
       <main id="main">
-        <TabBar />
+        <div class="window-bar">
+          <button type="button" ref={trigger} class="nav-trigger" aria-label="Sessions and settings" aria-controls="sidebar" aria-expanded={nav} onClick={() => setNav(!nav)}>
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="1.6" /></svg>
+          </button>
+          <TabBar />
+        </div>
         <div id="view">
           {/* Keyed by the navigation, so every `go()` mounts its view afresh. */}
           <View key={seq} route={current} />
         </div>
       </main>
       {drawerOpen.value && <Drawer />}
+      <Studio />
     </>
   );
 }

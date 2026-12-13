@@ -8,7 +8,13 @@ import { api } from "../api.ts";
 import { count, messageOf } from "../format.ts";
 
 /** The settings a session starts with, as a client gives them. */
-export type StartSettings = { provider: string; model: string; cwd: string; permissionLevel: string; thinking?: string; contextWindow?: number };
+export type StartSettings = { provider: string; model: string; cwd: string; permissionLevel: string; thinking?: string; contextWindow?: number; workIn?: WorkIn };
+
+/** Where a new session works: its folder, or a new worktree of it (milestone eight, ticket 07). */
+export type WorkIn = "folder" | "worktree";
+
+/** What `GET /api/work-in` says of a folder: its git facts (null outside git), the default place to work and why. */
+export type WorkInOffer = { git: { root: string; branch: string | null; head: string | null; worktreeOf?: string } | null; workIn: WorkIn; reason: string; writers: string[] };
 
 /** A line for problems: undefined when there is none. */
 export type Problem = Signal<string | undefined>;
@@ -58,6 +64,12 @@ export class StartForm {
     const picked = this.wantedWindow.value;
     return picked !== undefined && this.contextWindows.value.includes(picked) ? picked : this.option.value?.defaultWindow;
   });
+  /** Where the session works; offered only for a git folder (`workInOffer`), by the new-session form. */
+  readonly workIn = signal<WorkIn>("folder");
+  /** What the core says of the folder typed: undefined until asked (the Handoff panel never asks). */
+  readonly workInOffer = signal<WorkInOffer | undefined>(undefined);
+  /** The folder `workInOffer` is for. */
+  private workInFor: string | undefined;
   /** The folders sessions were last started in, most recent first (`GET /api/folders/recent`). */
   readonly recentFolders = signal<string[]>([]);
   /**
@@ -67,7 +79,7 @@ export class StartForm {
    */
   followsSettings = false;
   /** The provider or model, the permission level or the thinking level was changed by hand: settings no longer move it. */
-  touched = { model: false, permissionLevel: false, thinking: false };
+  touched = { model: false, permissionLevel: false, thinking: false, workIn: false };
 
   constructor(
     readonly providers: string[],
@@ -99,6 +111,27 @@ export class StartForm {
   async chooseFolder(folder: string): Promise<void> {
     this.cwd.value = folder;
     if (this.followsSettings) await this.applyDefaults(folder);
+  }
+
+  /**
+   * Ask the core where a session in `cwd` should work (`GET /api/work-in`): the choice is
+   * offered for a git folder, its default followed until the developer picks one by hand.
+   */
+  async loadWorkIn(cwd: string): Promise<void> {
+    const folder = cwd.trim();
+    if (folder === this.workInFor) return;
+    this.workInFor = folder;
+    let offer: WorkInOffer | undefined;
+    try {
+      offer = folder ? await api(`/api/work-in?cwd=${encodeURIComponent(folder)}`) : undefined;
+    } catch {
+      offer = undefined;
+    }
+    // Another folder was typed meanwhile: its answer wins.
+    if (this.workInFor !== folder) return;
+    this.workInOffer.value = offer?.git ? offer : undefined;
+    if (!offer?.git) this.workIn.value = "folder";
+    else if (!this.touched.workIn) this.workIn.value = offer.workIn;
   }
 
   /** Pick a provider and list its models; `chosen` is kept even when the listing leaves it out (such as a hidden one). */
@@ -145,6 +178,8 @@ export class StartForm {
       permissionLevel: this.permissionLevel.value,
       ...(thinking !== undefined ? { thinking } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
+      // Only where the choice was offered: a folder outside git always works in itself.
+      ...(this.workInOffer.value ? { workIn: this.workIn.value } : {}),
     };
   }
 }

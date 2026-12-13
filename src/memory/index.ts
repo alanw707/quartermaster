@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { basename, join, resolve } from "node:path";
 import { qmHome } from "../paths.ts";
 import { sha256 } from "../requests.ts";
-import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer, type MemoryType } from "./files.ts";
+import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, userMemoryDir, type Memory, type MemoryConflict, type MemoryFileRef, type MemoryLayer, type MemoryType } from "./files.ts";
 
 /**
  * The memory index (ADR-0015): `<home>/index.db`, SQLite through `bun:sqlite`,
@@ -18,8 +18,8 @@ import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, userMemoryDir, 
  * time and hash).
  */
 
-/** Bumped when the tables change: an index of another version is dropped and rebuilt. */
-const SCHEMA_VERSION = 1;
+/** Bumped when the tables change. Older indexes are migrated or rebuilt from the source files. */
+const SCHEMA_VERSION = 3;
 
 /** How far back a memory's uses count towards its strength. */
 export const STRENGTH_DAYS = 90;
@@ -45,6 +45,13 @@ export type IndexedDoc = {
   body: string;
   expires?: string;
   supersededBy?: string;
+  /** Provenance (milestone thirteen): a Handoff's are empty. */
+  created?: string;
+  source: string[];
+  approved?: string;
+  verified?: string;
+  files: MemoryFileRef[];
+  conflict?: MemoryConflict;
   /** How often it was recalled or read with `memory_get` in the last 90 days of session records. */
   strength: number;
 };
@@ -71,6 +78,7 @@ type DocRow = {
   hash: string;
   size: number;
   mtime: number;
+  ctime: number | null;
   layer: string | null;
   type: string | null;
   description: string;
@@ -80,7 +88,17 @@ type DocRow = {
   expires: string | null;
   superseded_by: string | null;
   problem: string | null;
+  created: string | null;
+  source: string | null;
+  approved: string | null;
+  verified: string | null;
+  retired: number;
+  files: string | null;
+  conflict: string | null;
 };
+
+/** How a memory reached a session: listed in `{{memory}}` is not counted; recalled in a note, or read with `memory_get`. */
+export type MemoryUse = { sessionId: string; time: string; how: "recall" | "get" };
 
 /** Paths compared as Windows compares them. */
 const pathKey = (path: string) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
@@ -164,11 +182,18 @@ export class MemoryIndex {
 
   /** Make the tables when the index is of another version, or always with `afresh`. */
   private ensureSchema(db = this.db, afresh = false): void {
-    const current = () => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version === SCHEMA_VERSION;
-    if (!afresh && current()) return;
+    const version = () => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+    if (!afresh && version() === SCHEMA_VERSION) return;
     db.transaction(() => {
       // Checked again under the write lock: another session may have just made them.
-      if (!afresh && current()) return;
+      if (!afresh && version() === SCHEMA_VERSION) return;
+      // Keep existing Handoffs and usage counts. A null change time forces
+      // a one-time content check when a memory folder is next opened.
+      if (!afresh && version() === 2 && SCHEMA_VERSION === 3) {
+        db.run("ALTER TABLE docs ADD COLUMN ctime REAL");
+        db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        return;
+      }
       for (const table of ["fts", "docs", "records", "hits"]) db.run(`DROP TABLE IF EXISTS ${table}`);
       db.run(`CREATE TABLE docs (
         rowid INTEGER PRIMARY KEY,
@@ -182,6 +207,7 @@ export class MemoryIndex {
         hash TEXT NOT NULL,
         size INTEGER NOT NULL,
         mtime REAL NOT NULL,
+        ctime REAL,
         layer TEXT,
         type TEXT,
         description TEXT NOT NULL,
@@ -190,13 +216,20 @@ export class MemoryIndex {
         body TEXT NOT NULL,
         expires TEXT,
         superseded_by TEXT,
-        problem TEXT
+        problem TEXT,
+        created TEXT,
+        source TEXT,
+        approved TEXT,
+        verified TEXT,
+        retired INTEGER NOT NULL DEFAULT 0,
+        files TEXT,
+        conflict TEXT
       )`);
       db.run("CREATE INDEX docs_dir ON docs(dir)");
       db.run("CREATE INDEX docs_record ON docs(record)");
       db.run("CREATE VIRTUAL TABLE fts USING fts5(description, tags, body, tokenize = 'porter unicode61')");
       db.run("CREATE TABLE records (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL)");
-      db.run("CREATE TABLE hits (record TEXT NOT NULL, id TEXT NOT NULL, time TEXT NOT NULL)");
+      db.run("CREATE TABLE hits (record TEXT NOT NULL, id TEXT NOT NULL, time TEXT NOT NULL, how TEXT NOT NULL)");
       db.run("CREATE INDEX hits_record ON hits(record)");
       db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     }).immediate();
@@ -213,10 +246,11 @@ export class MemoryIndex {
 
   /**
    * Bring the index up to date for a session in `cwd`: the user's memory
-   * folder, the project's, and every session record. Returns a notice for each
+   * folder, the project's, and unless filesOnly, every session record. checkId
+   * forces a byte check of the requested memory. Returns a notice for each
    * memory file left out for bad frontmatter.
    */
-  refresh(cwd: string): { notices: string[] } {
+  refresh(cwd: string, options: { filesOnly?: boolean; checkId?: string } = {}): { notices: string[] } {
     const dirs: [string, MemoryLayer][] = [
       [userMemoryDir(this.home), "user"],
       [projectMemoryDir(cwd), "project"],
@@ -225,8 +259,10 @@ export class MemoryIndex {
     if (pathKey(dirs[0]![0]) === pathKey(dirs[1]![0])) dirs.pop();
     // IMMEDIATE: a session that reads and then writes waits for another one writing, instead of failing at once.
     this.db.transaction(() => {
-      for (const [dir, layer] of dirs) this.refreshDir(dir, layer);
-      this.refreshRecords();
+      for (const [dir, layer] of dirs) this.refreshDir(dir, layer, options.checkId);
+      // An explicit lookup sees direct edits without re-reading active transcripts
+      // or changing session strengths between calls.
+      if (!options.filesOnly) this.refreshRecords();
     }).immediate();
     const bad: BadMemoryFile[] = [];
     for (const [dir] of dirs) {
@@ -236,31 +272,34 @@ export class MemoryIndex {
     return { notices: bad.map(({ path, problem }) => `warning: the memory file ${path} ${problem}; it was left out.`) };
   }
 
-  private refreshDir(dir: string, layer: MemoryLayer): void {
+  private refreshDir(dir: string, layer: MemoryLayer, checkId?: string): void {
     const dirKey = pathKey(dir);
     const scope = layer === "user" ? USER_SCOPE : dirKey;
-    const known = new Map((this.db.query("SELECT * FROM docs WHERE dir = ?").all(dirKey) as DocRow[]).map((row) => [pathKey(row.path), row]));
+    type Known = Pick<DocRow, "rowid" | "path" | "id" | "size" | "mtime" | "ctime" | "hash">;
+    const rows = this.db.query("SELECT rowid, path, id, size, mtime, ctime, hash FROM docs WHERE dir = ?").all(dirKey) as Known[];
+    const known = new Map(rows.map((row) => [pathKey(row.path), row]));
     for (const file of memoryFilesIn(dir)) {
       // By the path as Windows compares it: a session may name the same folder in other letter case.
       const row = known.get(pathKey(file.path));
       known.delete(pathKey(file.path));
-      if (row && row.size === file.size && row.mtime === file.mtimeMs) continue;
+      if (row && row.id !== checkId && row.size === file.size && row.mtime === file.mtimeMs && row.ctime === file.ctimeMs) continue;
       let text: string;
       try {
         text = readFileSync(file.path, "utf8");
       } catch {
+        if (row) this.remove(row.rowid);
         continue;
       }
       if (row && row.hash === sha256(text)) {
-        this.db.query("UPDATE docs SET size = ?, mtime = ? WHERE rowid = ?").run(file.size, file.mtimeMs, row.rowid);
+        this.db.query("UPDATE docs SET size = ?, mtime = ?, ctime = ? WHERE rowid = ?").run(file.size, file.mtimeMs, file.ctimeMs, row.rowid);
         continue;
       }
       if (row) this.remove(row.rowid);
       const parsed = parseMemory(text, { path: file.path, layer });
       if ("problem" in parsed) {
-        this.insertProblem(file.path, dirKey, scope, sha256(text), file.size, file.mtimeMs, parsed.problem);
+        this.insertProblem(file.path, dirKey, scope, sha256(text), file.size, file.mtimeMs, file.ctimeMs, parsed.problem);
       } else {
-        this.insertMemory(parsed.memory, dirKey, scope, file.size, file.mtimeMs);
+        this.insertMemory(parsed.memory, dirKey, scope, file.size, file.mtimeMs, file.ctimeMs);
       }
     }
     // Files no longer there.
@@ -272,20 +311,21 @@ export class MemoryIndex {
     this.db.query("DELETE FROM docs WHERE rowid = ?").run(rowid);
   }
 
-  private insertProblem(path: string, dir: string, scope: string, hash: string, size: number, mtime: number, problem: string): void {
+  private insertProblem(path: string, dir: string, scope: string, hash: string, size: number, mtime: number, ctime: number, problem: string): void {
     this.db
       .query(
-        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, description, pinned, tags, body, problem)
-         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '', ?)`,
+        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, ctime, description, pinned, tags, body, problem)
+         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '', ?)`,
       )
-      .run(`file:${pathKey(path)}`, scope, dir, basename(path).replace(/\.md$/i, ""), path, hash, size, mtime, problem);
+      .run(`file:${pathKey(path)}`, scope, dir, basename(path).replace(/\.md$/i, ""), path, hash, size, mtime, ctime, problem);
   }
 
-  private insertMemory(memory: Memory, dir: string, scope: string, size: number, mtime: number): void {
+  private insertMemory(memory: Memory, dir: string, scope: string, size: number, mtime: number, ctime: number): void {
     const { lastInsertRowid } = this.db
       .query(
-        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, layer, type, description, pinned, tags, body, expires, superseded_by)
-         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO docs (key, kind, scope, dir, id, path, hash, size, mtime, ctime, layer, type, description, pinned, tags, body, expires, superseded_by,
+           created, source, approved, verified, retired, files, conflict)
+         VALUES (?, 'memory', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         `file:${pathKey(memory.path)}`,
@@ -296,6 +336,7 @@ export class MemoryIndex {
         memory.hash,
         size,
         mtime,
+        ctime,
         memory.layer,
         memory.type,
         memory.description,
@@ -304,9 +345,16 @@ export class MemoryIndex {
         memory.body,
         memory.expires ?? null,
         memory.supersededBy ?? null,
+        memory.created ?? null,
+        JSON.stringify(memory.source),
+        memory.approved ?? null,
+        memory.verified ?? null,
+        memory.retired ? 1 : 0,
+        JSON.stringify(memory.files),
+        memory.conflict ? JSON.stringify(memory.conflict) : null,
       );
-    // A superseded memory stays on disk and in this table, so its file is not read again, but out of the search.
-    if (!memory.supersededBy) {
+    // A superseded or retired memory stays on disk and in this table, so its file is not read again, but out of the search.
+    if (!memory.supersededBy && !memory.retired) {
       this.db.query("INSERT INTO fts (rowid, description, tags, body) VALUES (?, ?, ?, ?)").run(lastInsertRowid, memory.description, memory.tags.join(" "), memory.body);
     }
   }
@@ -384,12 +432,12 @@ export class MemoryIndex {
       } else if (event.type === "handoff" && typeof event.text === "string") {
         handoffs.push({ text: event.text, time });
       } else if (event.type === "user_message" && event.by === "memory" && Array.isArray(event.memories)) {
-        for (const memory of event.memories) if (typeof memory?.id === "string") this.addHit(path, memory.id, time);
+        for (const memory of event.memories) if (typeof memory?.id === "string") this.addHit(path, memory.id, time, "recall");
       } else if (event.type === "tool_call" && event.name === "memory_get" && typeof event.arguments?.id === "string") {
         gets.set(String(event.toolCallId), { id: event.arguments.id, time });
       } else if (event.type === "tool_result" && event.message?.toolName === "memory_get" && event.message.isError === false) {
         const call = gets.get(String(event.message.toolCallId));
-        if (call) this.addHit(path, call.id, call.time);
+        if (call) this.addHit(path, call.id, call.time, "get");
       }
     }
     // A session hands off once; a continued one may again, and its latest Handoff is the one kept.
@@ -405,8 +453,24 @@ export class MemoryIndex {
     this.db.query("INSERT INTO fts (rowid, description, tags, body) VALUES (?, ?, '', ?)").run(lastInsertRowid, description, last.text);
   }
 
-  private addHit(record: string, id: string, time: string): void {
-    this.db.query("INSERT INTO hits (record, id, time) VALUES (?, ?, ?)").run(record, id, time);
+  private addHit(record: string, id: string, time: string, how: MemoryUse["how"]): void {
+    this.db.query("INSERT INTO hits (record, id, time, how) VALUES (?, ?, ?, ?)").run(record, id, time, how);
+  }
+
+  /**
+   * Which sessions each memory reached, and how (recalled, or read with
+   * `memory_get`), oldest first: recorded in the session records, read from
+   * them as strength is. By memory id, of either layer.
+   */
+  uses(): Map<string, MemoryUse[]> {
+    const rows = this.db.query("SELECT record, id, time, how FROM hits ORDER BY time, record").all() as { record: string; id: string; time: string; how: MemoryUse["how"] }[];
+    const uses = new Map<string, MemoryUse[]>();
+    for (const row of rows) {
+      const list = uses.get(row.id) ?? [];
+      list.push({ sessionId: basename(row.record, ".jsonl"), time: row.time, how: row.how });
+      uses.set(row.id, list);
+    }
+    return uses;
   }
 
   /** Each memory's strength: its recall and `memory_get` hits in the last `days` days (90 by default; the retrospective asks for 60). */
@@ -434,6 +498,12 @@ export class MemoryIndex {
       body: row.body,
       ...(row.expires ? { expires: row.expires } : {}),
       ...(row.superseded_by ? { supersededBy: row.superseded_by } : {}),
+      ...(row.created ? { created: row.created } : {}),
+      source: row.source ? JSON.parse(row.source) : [],
+      ...(row.approved ? { approved: row.approved } : {}),
+      ...(row.verified ? { verified: row.verified } : {}),
+      files: row.files ? JSON.parse(row.files) : [],
+      ...(row.conflict ? { conflict: JSON.parse(row.conflict) } : {}),
       strength: strengths.get(row.id) ?? 0,
     };
   }
@@ -452,7 +522,7 @@ export class MemoryIndex {
     const rows = this.db
       .query(
         `SELECT docs.*, bm25(fts, ${WEIGHTS.join(", ")}) AS rank FROM fts JOIN docs ON docs.rowid = fts.rowid
-         WHERE fts MATCH ? AND docs.kind = ? AND docs.scope IN (?, ?) AND docs.problem IS NULL AND docs.superseded_by IS NULL
+         WHERE fts MATCH ? AND docs.kind = ? AND docs.scope IN (?, ?) AND docs.problem IS NULL AND docs.superseded_by IS NULL AND docs.retired = 0
            AND (docs.expires IS NULL OR docs.expires >= ?)
          ORDER BY rank LIMIT 100`,
       )
@@ -476,7 +546,7 @@ export class MemoryIndex {
     const [user, project] = this.scopes(cwd, "memory");
     const rows = this.db
       .query(
-        `SELECT * FROM docs WHERE kind = 'memory' AND scope IN (?, ?) AND problem IS NULL AND superseded_by IS NULL
+        `SELECT * FROM docs WHERE kind = 'memory' AND scope IN (?, ?) AND problem IS NULL AND superseded_by IS NULL AND retired = 0
            AND (expires IS NULL OR expires >= ?)`,
       )
       .all(user, project, localDay(now)) as DocRow[];
@@ -484,6 +554,17 @@ export class MemoryIndex {
     return rows
       .map((row) => this.toDoc(row, strengths))
       .sort((x, y) => projectFirst(x, y) || y.strength - x.strength || x.id.localeCompare(y.id));
+  }
+
+  /** Include incoming conflicts even when their sources did not match this query.
+   * Fetch only conflict metadata, never the unrelated bodies or referenced files. */
+  conflictSources(cwd: string, now: Date): { id: string; path: string; conflict: MemoryConflict }[] {
+    const [user, project] = this.scopes(cwd, "memory");
+    const rows = this.db.query(
+      `SELECT id, path, conflict FROM docs WHERE kind = 'memory' AND scope IN (?, ?) AND conflict IS NOT NULL
+       AND problem IS NULL AND superseded_by IS NULL AND retired = 0 AND (expires IS NULL OR expires >= ?)`,
+    ).all(user, project, localDay(now)) as { id: string; path: string; conflict: string }[];
+    return rows.map(({ id, path, conflict }) => ({ id, path, conflict: JSON.parse(conflict) }));
   }
 
   /** Whether a session in `cwd` has any Handoff to find: one of an earlier session in the same folder. */
@@ -497,7 +578,7 @@ export class MemoryIndex {
    * project's memory first, then the user's, then a Handoff. A superseded or
    * expired memory is returned as `gone`, with what replaced it.
    */
-  get(id: string, cwd: string, now = new Date()): { doc: IndexedDoc } | { gone: IndexedDoc; why: "superseded" | "expired" } | undefined {
+  get(id: string, cwd: string, now = new Date()): { doc: IndexedDoc } | { gone: IndexedDoc; why: "superseded" | "expired" | "retired" } | undefined {
     const [user, project] = this.scopes(cwd, "memory");
     const handoffScope = pathKey(cwd);
     const rows = this.db
@@ -509,6 +590,8 @@ export class MemoryIndex {
     const row = rows[0];
     if (!row) return undefined;
     const doc = this.toDoc(row, this.strengths(now));
+    // Retired stays on disk and in this table: found, so the model is told why it is not recalled.
+    if (row.retired) return { gone: doc, why: "retired" };
     if (doc.supersededBy) return { gone: doc, why: "superseded" };
     if (doc.expires && doc.expires < localDay(now)) return { gone: doc, why: "expired" };
     return { doc };

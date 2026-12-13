@@ -1,0 +1,15 @@
+# Critique: a past session
+
+Shots: `shots/{light,dark}-02-past-session.png` (and the left half of 03–06). Code: `ui/views/session.tsx`, `ui/components/continue-offer.tsx`, `ui/components/common.tsx` (`StartFacts`).
+
+**Verdict.** Everything about the session is here and accurate, but it is ordered like a report, not a conversation: four lines of facts, a Continue offer, Cost, a lone Reprice link, a lone Usage link and the Requests table all come before the Exchange, which starts at the very bottom edge of a 1440×900 window. With the drawer open on Inspector the Requests table is on screen twice, side by side. The headline is the session ID.
+
+| Rank | Rating | What | Where | Estimated effort |
+|---|---|---|---|---|
+| 1 | high | The Exchange starts below the fold: its heading is at y≈830 (y≈865 with the drawer open) of a 900px window; the conversation, the thing being reviewed, needs a scroll. Put the Exchange first under a compact head, or leave Cost and Requests to the drawer. | `ui/views/session.tsx:42–70` | 2 h |
+| 2 | medium | With the drawer on Inspector, the page's Requests table and the drawer's identical table sit side by side (dark-04, light-04). Drop Requests from the page (it is one click away in the drawer), or hide it while the drawer shows it. | `ui/views/session.tsx:66`, `ui/components/drawer.tsx:70–83` | 45 min |
+| 3 | medium | The headline is "Session 20261212-014514-868ee7" and the facts are one run-on sentence ("anthropic, claude-sonnet-4-5, started 2026-12-12 01:45 UTC in C:\…\work, ended") that wraps to two lines once the drawer opens; four fact lines in all. Use the live head's one-line form (model · folder · status) with the rest behind Details. | `ui/views/session.tsx:45–47` | 1 h |
+| 4 | medium | "Continue" is a default grey button glued to a sentence fragment ("this session in its own record, on the same model, prompt and tools."); in light the grey fill and border make it look disabled. Give it a clear label ("Continue in a new session") and the primary style: it is this page's one action. | `ui/components/continue-offer.tsx`, `ui/style.css:162` | 20 min |
+| 5 | medium | "Reprice" and "Usage" are underlined links alone in their own paragraphs above and below the cost table, with no hint of what they open; Usage leads to a full page that duplicates the drawer's Usage tab. Make them small buttons in the Cost heading's row; Usage opens the drawer tab. | `ui/views/session.tsx:57–59`, `ui/views/session.tsx:63–65` | 30 min |
+| 6 | low | The amber bordered "project" chip (bold, the colour that means "needs you") marks a fact, not a warning, beside muted text. A neutral chip would keep amber for what needs the person. | `ui/style.css:402` (`.source.project`) | 15 min |
+| 7 | low | The developer's message bubble floats mid-page (x≈820–1040 without the drawer) because `#exchange` is a 46rem column pinned left while the bubble aligns right in it; it looks unanchored next to the left-aligned headings. Centre the column as the live view does, or align the bubble to the content's left. | `ui/style.css:184`, `ui/style.css:222` | 20 min |

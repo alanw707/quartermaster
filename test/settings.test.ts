@@ -319,3 +319,13 @@ test("qm serve: a malformed project file refuses the session with 400, naming th
     await core.stop();
   }
 });
+
+test("a project may tighten a user hard budget but cannot replace it with a weaker budget", async () => {
+  writeUser({ budgets: { day: { amount: 5, unit: "USD", hard: true } } });
+  for (const day of [null, { amount: 3, unit: "USD" }, { amount: 6, unit: "USD", hard: true }, { amount: 4, unit: "credits", hard: true }]) {
+    writeProject({ budgets: { day } });
+    expect((await settingLines())["budgets.day"]).toContain("(user)");
+  }
+  writeProject({ budgets: { day: { amount: 3, unit: "USD", hard: true } } });
+  expect((await settingLines())["budgets.day"]).toContain("(project)");
+});

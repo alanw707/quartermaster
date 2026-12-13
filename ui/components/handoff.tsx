@@ -7,8 +7,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { messageOf } from "../format.ts";
 import { NO_HANDOFF, startFromHandoff, type ReadyHandoff } from "../state/handoff.ts";
+import { entryOf } from "../state/session-list.ts";
 import { go } from "../state/route.ts";
-import type { LiveSession } from "../state/sessions.ts";
+import { openSessions, type LiveSession } from "../state/sessions.ts";
 import { Field, ProblemLine, SessionLink } from "./common.tsx";
 import { StartFields } from "./start-fields.tsx";
 
@@ -38,7 +39,10 @@ export function HandoffPanel({ ready, reveal = false }: { ready: ReadyHandoff; r
         event.preventDefault();
         problem.value = undefined;
         try {
-          go({ view: "live", id: await startFromHandoff(ready) });
+          const id = await startFromHandoff(ready);
+          const source = openSessions.peek().get(ready.handoff.sessionId);
+          if (source) source.continuedIn.value = { id, auto: false };
+          go({ view: "live", id });
         } catch (error) {
           // A second start names the session already started from this Handoff.
           problem.value = messageOf(error);
@@ -68,7 +72,7 @@ export function HandoffStarted({ handoff }: { handoff: any }) {
     <div id="handoff-started">
       <Heading handoff={handoff} />
       <p>
-        This Handoff started session <SessionLink id={handoff.startedSessionId} />.
+        This Handoff started session <SessionLink id={handoff.startedSessionId} status={entryOf(handoff.startedSessionId)?.status} />.
       </p>
       <details>
         <summary>Handoff as drafted</summary>

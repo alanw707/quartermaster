@@ -9,6 +9,12 @@ import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, user
 import { ConfigError, loadSettings } from "./settings.ts";
 import { discoverSkills } from "./skills.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
+import { discoverWorkflows } from "./workflows/file.ts";
+import { STAGE_DONE, STAGE_DONE_PARAMETERS } from "./workflows/tool.ts";
+import { DELEGATE, delegateParameters } from "./workers/delegate.ts";
+import { CODE_TOOL_NAMES, CODE_TOOL_PARAMETERS } from "./code/tools.ts";
+import { hasTypeScript } from "./code/typescript.ts";
+import { BROWSER, BROWSER_PARAMETERS, browserWanted } from "./browser/tool.ts";
 
 /**
  * What a new session in a folder would be told (Settings' Prompts tab, story
@@ -91,7 +97,7 @@ export const NO_MEMORY_NOTICE = "memory_search and memory_get are not sent: ther
  * for a config file that cannot be used, and an `ExtensionError` for an
  * extension that cannot be loaded, as a session start would.
  */
-export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPreview> {
+export async function previewPrompts(cwd: string, now?: Date, desktop = false): Promise<PromptPreview> {
   const loaded = loadSettings(cwd);
   const { settings } = loaded;
   let shell = chooseShell(settings.shell);
@@ -108,7 +114,7 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const available = undescribedTools(
       { cwd, outputCap: DEFAULT_TOOL_OUTPUT_CAP, gitignore: settings.search.gitignore },
       // `result_search` as `tools.result_search` says; its store is never opened here, as nothing runs.
-      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}) },
+      { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}), fileTool: settings.tools.interface === "file" },
     );
     const memoryStart = memory.start(now);
     const found = discoverSkills(cwd, settings.skills.off);
@@ -120,20 +126,32 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     const lateNames = extensions.toolSources.map((source) => source.name);
     const split = splitTools(available, extensionTools, settings.tools);
     const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+    // `browser` before `delegate`, when the config approves origins or has a visual check (milestone fourteen).
+    const browserNames = browserWanted(settings) ? [BROWSER] : [];
+    // `delegate` last, as a new chief sends it (milestone ten).
+    const stageNames = desktop || discoverWorkflows(cwd).workflows.length ? [STAGE_DONE] : [];
+    const delegateNames = settings.workers.enabled ? [DELEGATE] : [];
+    // The code tools right before it, in a folder that holds TypeScript, unless `code.enabled` is off (milestone eleven; ADR-0025).
+    const codeNames = settings.code.enabled && hasTypeScript(cwd) ? [...CODE_TOOL_NAMES] : [];
     const catalogue = catalogueText(sourced(split.hidden), lateNames);
     const prompts = sessionPrompts({
       cwd,
       shell: shell.label,
-      tools: [...available.map((tool) => tool.name), ...lookupNames],
+      tools: [...available.map((tool) => tool.name), ...lookupNames, ...codeNames, ...browserNames, ...delegateNames, ...stageNames],
       catalogue,
       skills: found,
       memory: memoryStart.text,
+      shortDescriptions: settings.tools.interface === "short",
       ...(now ? { now } : {}),
     });
     const descriptions = prompts.toolDescriptions;
     const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
     const lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
-    const tools = toolDefinitions([...sent, ...(lookup?.tools ?? [])]);
+    const delegate = delegateNames.map((name) => ({ name, description: descriptions[name]!, parameters: delegateParameters(settings.models.roles) }));
+    const code = codeNames.map((name) => ({ name, description: descriptions[name]!, parameters: CODE_TOOL_PARAMETERS[name] }));
+    const browser = browserNames.map((name) => ({ name, description: descriptions[name]!, parameters: BROWSER_PARAMETERS }));
+    const stages = stageNames.map(name => ({ name, description: descriptions[name]!, parameters: STAGE_DONE_PARAMETERS }));
+    const tools = [...toolDefinitions([...sent, ...(lookup?.tools ?? [])]), ...code, ...browser, ...delegate, ...stages];
 
     const extensionOf = (by: string) => extensions.sources.find((source) => source.name === by);
     const extensionToolSources = Object.fromEntries(

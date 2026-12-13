@@ -1,0 +1,1 @@
+Say the current stage of the running workflow is done. Call it once the stage's work is finished, then end your turn: Quartermaster runs the stage's checks, and a stage with a gate waits for the developer's approval. It cannot approve a gate: only the developer can.

@@ -62,7 +62,10 @@ test("the page opened with the token lists a past session, and opens its exchang
 
   const row = page.locator("#sessions tbody tr", { hasText: id });
   await row.waitFor();
-  expect(await row.textContent()).toContain("$0.008655 (anthropic, USD)");
+  // The provider and unit every cost shares are said once, in the heading.
+  expect(await row.textContent()).toContain("$0.008655");
+  expect(await row.textContent()).not.toContain("(anthropic, USD)");
+  expect(await page.locator("#sessions th", { hasText: "cost" }).textContent()).toBe("cost (anthropic, USD)");
   // The token does not stay in the address bar.
   expect(page.url()).not.toContain(core.token);
 
@@ -93,10 +96,11 @@ test("sessions linked by a Handoff show where each came from, and a past session
   const row = page.locator("#sessions tbody tr", { hasText: `${next}` }).filter({ has: page.getByRole("link", { name: next, exact: true }) });
   await row.waitFor();
   expect(await row.textContent()).toContain(first);
-  expect(await row.textContent()).toContain("Handoff not started");
+  expect(await row.textContent()).toContain("Handoff drafted, not started");
   // The first session is named in the second's "from" cell too, so its row is found by its own cell.
   const firstRow = page.locator("#sessions tbody tr").filter({ has: page.locator("td:nth-child(2)", { hasText: first }) });
-  expect(await firstRow.textContent()).not.toContain("Handoff not started");
+  expect(await firstRow.textContent()).toContain("handed off");
+  expect(await firstRow.textContent()).not.toContain("not started");
 
   await row.getByRole("link", { name: next, exact: true }).click();
   const links = page.locator("#chain-links");
@@ -278,20 +282,27 @@ test("a session started from the form streams its reply and shows the turn's usa
   expect(await live.textContent()).toContain("say hello");
   expect(await live.textContent()).toContain("context: 1,200 of 200,000 tokens (0.6%)");
 
-  // Back to the list: the session is there, running; and it opens live again.
+  // Back to the list: the session is there, idle between turns, as the sidebar says; and it opens live again.
   await page.getByRole("link", { name: "Quartermaster" }).click();
   const id = basename(box.recordFiles()[0]!, ".jsonl");
   const row = page.locator("#sessions tbody tr", { hasText: id });
   await row.waitFor();
-  expect(await row.textContent()).toContain("running");
+  expect(await row.textContent()).toContain("idle");
   await row.getByRole("link", { name: id }).click();
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
+  // End session asks in place first (critique live#7): No keeps the session, and nothing was ended.
   await page.getByRole("button", { name: "End session" }).click();
+  const ask = page.getByRole("group", { name: "End session?" });
+  await ask.getByRole("button", { name: "No" }).click();
+  await ask.waitFor({ state: "detached" });
+  expect(await page.locator("#live").getByText("Session ended by user", { exact: true }).count()).toBe(0);
+  await page.getByRole("button", { name: "End session" }).click();
+  await ask.getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await page.locator("#live").getByText("session ended (user_exit)").waitFor();
+  await page.locator("#live").getByText("Session ended by user").waitFor();
   // The header says so too: it was written while the session ran.
-  expect(await page.locator(".facts").textContent()).toEndWith(", ended (user_exit)");
+  expect(await page.locator(".facts").textContent()).toEndWith(" · ended by user");
 }, 30_000);
 
 test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
@@ -309,7 +320,9 @@ test("a write asked about in a session from the app is allowed from the page, an
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByLabel("Permissions").selectOption("ask");
   await page.getByRole("button", { name: "Start" }).click();
-  expect(await page.getByRole("button", { name: "Interrupt" }).isDisabled()).toBe(true);
+  // No turn running: no Interrupt (live#6), rather than a faded one.
+  await page.getByLabel("Message").waitFor();
+  expect(await page.getByRole("button", { name: "Interrupt" }).count()).toBe(0);
 
   await page.getByLabel("Message").fill("write the file");
   await page.getByRole("button", { name: "Send" }).click();
@@ -319,10 +332,13 @@ test("a write asked about in a session from the app is allowed from the page, an
   await page.getByRole("button", { name: "Allow", exact: true }).click();
 
   await live.getByText("File written.").waitFor();
+  // Milestone six: the work is folded under "Worked for", and a card shows its result once opened (Ctrl+O).
+  await live.locator("details.worked > summary").click();
+  await page.keyboard.press("Control+o");
   expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
   expect(await live.textContent()).toContain("write: allowed (by user)");
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
-  await page.getByRole("button", { name: "Interrupt" }).and(page.locator(":disabled")).waitFor();
+  await page.getByRole("button", { name: "Interrupt" }).waitFor({ state: "detached" });
   expect(readFileSync(join(box.work, "from-page.txt"), "utf8")).toBe("allowed\n");
 }, 30_000);
 
@@ -359,9 +375,11 @@ test("a past session's context usage report: per-turn table and bars by category
   await page.goto(core.open);
   await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
 
-  await page.getByRole("link", { name: "Usage", exact: true }).click();
+  // Usage by turn opens the drawer's Usage tab.
+  await page.getByRole("button", { name: "Usage by turn" }).click();
+  await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
 
-  const turn = page.locator("#context-turns tbody tr").first();
+  const turn = page.locator("#drawer #context-turns tbody tr").first();
   await turn.waitFor();
   // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000; the exact figure on hover.
   expect(await turn.textContent()).toContain("2k · 1.0%");
@@ -374,7 +392,7 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await page.locator("#context-turns .context-bar").count()).toBe(1);
   expect(await page.locator("#largest-parts tbody tr").count()).toBe(5);
   expect(await page.locator("#largest-parts").textContent()).toContain("first line");
-  expect(await page.locator(".key").first().textContent()).toContain("estimated");
+  expect(await page.locator("#drawer .key").first().textContent()).toContain("estimated");
 }, 30_000);
 
 test("suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so", async () => {
@@ -401,9 +419,12 @@ test("suggestions are shown with their figures and a link to the session they ca
   expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
   await page.getByRole("link", { name: "Suggestions" }).click();
   await page.getByLabel("Recent sessions").fill("1");
-  await page.getByRole("button", { name: "Show" }).click();
+  await page.getByLabel("Recent sessions").press("Enter");
   await page.getByText("Nothing to suggest").waitFor();
   expect(await page.locator(".suggestion").count()).toBe(0);
+  // It says what was checked.
+  expect(await page.locator(".rules-checked li").count()).toBe(4);
+  expect(await page.locator('.rules-checked li[data-rule="tool_results_fill_context"]').textContent()).toBe("tool results over 50% of the last turn's context");
 }, 30_000);
 
 test("the page without the token shows no sessions and says why", async () => {
@@ -451,6 +472,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   await page.goto(core.open);
   await liveSession("find the widget", "Found it in src/widget.ts.");
   const first = basename(box.recordFiles()[0]!, ".jsonl");
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private draft for the original model.");
 
   await page.getByRole("button", { name: "Hand off" }).click();
   const live = page.locator("#live");
@@ -459,8 +481,8 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   await text.waitFor();
   expect(await text.inputValue()).toBe(HANDOFF);
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await live.getByText("session ended (handoff)").waitFor();
-  expect(await page.locator(".facts").first().textContent()).toEndWith(", ended (handoff)");
+  await live.getByText("Session ended with a Handoff").waitFor();
+  expect(await page.locator(".facts").first().textContent()).toEndWith(" · ended with a Handoff");
   // The defaults are the old session's; another model is offered with its context limit.
   expect(await page.getByLabel("Model").inputValue()).toBe("claude-sonnet-4-5");
   expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);
@@ -479,6 +501,12 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   // Its first message was the edited Handoff, on the model chosen.
   expect(fake.requests[2]!.json.model).toBe("claude-haiku-4-5");
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Rename it to gadget.");
+  expect(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()).toBe("");
+  await page.locator(`#tabs [data-session="${first}"] [aria-pressed]`).click();
+  await page.locator("#handoff-started").getByRole("link", { name: second }).waitFor();
+  expect(await page.getByRole("textbox", { name: "Unsent draft", exact: true }).inputValue()).toBe("Private draft for the original model.");
+  expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
+  expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Private draft");
 }, 30_000);
 
 test("a drafting failure in the app offers retry and the rules; the rule-built Handoff is marked so", async () => {

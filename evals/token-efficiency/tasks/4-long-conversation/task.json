@@ -1,0 +1,13 @@
+{
+  "description": "A long conversation: five steps in sequence, each with its own reads, edits and test runs, in one prompt.",
+  "repo": "../repo",
+  "revision": "586b9973a98d1c58e929c78c152931e7738025eb",
+  "prompt": "Work through these steps in order, running `bun test` after each one that changes code:\n1. Add `median(values: readonly number[]): number` to src/stats.ts: the middle value of the values in order, the mean of the two middle ones for an even count, and 0 for none. It must not change the list it is given.\n2. Add tests for median to tests/stats.test.ts: an odd count, an even count and no values.\n3. In src/report.ts, add a line `Median order: <amount>` to the sales report straight after the `Mean order` line, its amount formatted as the other lines' are.\n4. Add median to the list of functions for src/stats.ts in README.md.\n5. Run `bun run typecheck` and `bun test`, and fix anything that fails.",
+  "setup": "bun install --frozen-lockfile",
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" },
+    { "name": "task", "command": "bun test ./checks/median.check.ts", "format": "bun" }
+  ],
+  "timeoutMinutes": 30
+}

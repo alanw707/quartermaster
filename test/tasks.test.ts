@@ -88,8 +88,8 @@ test("the fake provider calls tasks: the tool is in the first request's definiti
   expect(start.prompts).toMatchObject({ "tools/tasks.md": "builtin", "TASKS-REMINDER.md": "builtin", "TASKS-HANDOFF.md": "builtin" });
   expect(start.extensions.map((e: any) => e.name)).toContain("tasks");
   expect(start.settings.tools.core).toContain("tasks");
-  // The default system prompt asks for a plan.
-  expect(start.systemPrompt).toContain("task list");
+  expect(start.systemPrompt).not.toContain("task list");
+  expect(tasks.description).toContain("when progress tracking helps");
 });
 
 test("a turn ending with open tasks and no tool calls gets one reminder, recorded by the extension, never twice in a row", async () => {
@@ -195,5 +195,6 @@ test("extensions.off can switch the task list off: no tool, no extension", async
   const result = await box.run(RUN, "hello\n", env);
   expect(result.code).toBe(0);
   expect((fake.requests[0]!.json.tools as any[]).map((tool) => tool.name)).not.toContain("tasks");
+  expect(ofType(box.records()[0]!, "session_start")[0].systemPrompt).not.toContain("task list");
   expect(ofType(box.records()[0]!, "session_start")[0].extensions.map((e: any) => e.name)).not.toContain("tasks");
 });

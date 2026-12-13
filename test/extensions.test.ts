@@ -74,7 +74,7 @@ test("extensions load from the user's folder then the project's; a project's rep
 
   // Their tools, the async factory's included, sit behind the lookup (ticket 02), which names each extension.
   const tools = fake.requests[0]!.json.tools.map((t: any) => t.name);
-  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "tool_search", "use_tool"]);
+  expect(tools).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "tool_search", "use_tool", "delegate"]);
   expect(fake.requests[0]!.json.tools.find((t: any) => t.name === "tool_search").description).toContain("greet (1 tool): greet\nlater (1 tool): later_tool");
   expect(recorded.tools.map((t: any) => t.name)).toEqual(tools);
 }, 30_000);
@@ -142,7 +142,7 @@ test("an extension command is listed and run by the composer's routes", async ()
   ]);
 
   const { commands } = (await (await core.api(`/api/sessions/${id}/commands`)).json()) as any;
-  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "retro", "folder", "hello", "shared"]);
+  expect(commands.map((c: any) => c.name)).toEqual(["handoff", "end", "verify", "workflow", "retro", "folder", "hello", "shared"]);
   expect(commands.find((c: any) => c.name === "hello")).toEqual({
     name: "hello",
     description: "Say hello (the greet extension)",

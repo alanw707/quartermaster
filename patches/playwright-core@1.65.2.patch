@@ -1,0 +1,22 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -10367,6 +10367,18 @@
+   stderr.on("line", (data) => {
+     options.log(`[pid=${spawnedProcess.pid}][err] ` + data);
+   });
++  // Quartermaster: on Windows a helper may inherit the browser's log pipes.
++  // Give trailing diagnostics time to drain after process exit, then release
++  // only the log readers. Keep Playwright's transport and cleanup intact.
++  if (process.platform === "win32" && process.versions.bun && options.stdio === "pipe") {
++    spawnedProcess.once("exit", () => {
++      const drain = setTimeout(() => {
++        spawnedProcess.stdout.destroy();
++        spawnedProcess.stderr.destroy();
++      }, 100);
++      spawnedProcess.once("close", () => clearTimeout(drain));
++    });
++  }
+   let processClosed = false;
+   let fulfillCleanup = () => {
+   };

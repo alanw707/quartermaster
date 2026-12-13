@@ -8,7 +8,7 @@ import { LiveSession, type StreamEvent } from "../src/serve/live-sessions.ts";
 test("a failing subscriber cannot prevent session close or delivery to another subscriber", async () => {
   const events: StreamEvent[] = [];
   let forgotten = 0;
-  const session = { record: { sessionId: "test", path: "test.jsonl" }, skillNotices: [], extensions: { dialogs: { end() {} }, events: { handles: () => false } }, end() {} } as unknown as Session;
+  const session = { record: { sessionId: "test", path: "test.jsonl", watch() {} }, skillNotices: [], extensions: { dialogs: { end() {} }, events: { handles: () => false } }, end() {} } as unknown as Session;
   const live = new LiveSession(() => ({ session, provider: "anthropic", model: "test", cwd: ".", permissionLevel: "ask" }), {
     forget() { forgotten++; },
     async continueFrom() { throw new Error("unexpected continuation"); },

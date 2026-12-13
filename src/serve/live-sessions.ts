@@ -1,4 +1,6 @@
-import type { EndReason, RunnerEvent, RunnerEventListener } from "../events.ts";
+import type { EndReason, RunnerEvent, RunnerEventListener, WorkerLabel } from "../events.ts";
+import type { CancelOutcome, RunningWorker } from "../workers/running.ts";
+import type { ChatImage } from "../chat-image.ts";
 import type { Skill } from "../skills.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
 import type { Connection, ProviderName } from "../gateway.ts";
@@ -11,17 +13,24 @@ import {
   type StartFromHandoff,
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
+import type { Verdict } from "../checks/verdict.ts";
 import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
-import { Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
+import { WorkflowError, SwitchRefused, Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
 import type { ThinkingSetting } from "../settings.ts";
+import type { ModelsSettings, SwitchReason } from "../model-roles.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
-import { newSessionId } from "../record.ts";
+import { DesktopRun } from "./studio.ts";
+import { discoverWorkflows } from "../workflows/file.ts";
+import { templates, type Plan, type Progress } from "../studio.ts";
+import { newSessionId, type SessionEvent } from "../record.ts";
+import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
+import type { PendingGate } from "../workflows/state.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -60,7 +69,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = RunnerEvent | HandoffEvent | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = { type: "desktop_progress"; progress: Progress } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -68,11 +77,19 @@ export type StreamListener = (event: StreamEvent) => void;
  * Everything `LiveSessions.start` needs: the settings for `cwd` and its
  * extensions, loaded (asynchronously) before the session is made. Throws a
  * `ConfigError` (an `ExtensionError` is one) naming the file that stops the start.
+ * `made`: the session's id when it was chosen beforehand, and the worktree
+ * made for it to work in (ticket 07), `cwd` being in it.
  */
-export async function startOptions(connection: Connection, cwd: string, permissionLevel: PermissionLevel, thinking?: ThinkingSetting): Promise<StartOptions> {
+export async function startOptions(
+  connection: Connection,
+  cwd: string,
+  permissionLevel: PermissionLevel,
+  thinking?: ThinkingSetting,
+  made: { sessionId?: string; worktree?: SessionWorktree } = {},
+): Promise<StartOptions> {
   const settings = loadSettings(cwd);
-  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: newSessionId() });
-  return { connection, cwd, permissionLevel, settings, extensions, ...(thinking ? { thinking } : {}) };
+  const extensions = await loadExtensions({ cwd, settings, model: connection.model.id, sessionId: made.sessionId ?? newSessionId() });
+  return { connection, cwd, permissionLevel, settings, extensions, ...(thinking ? { thinking } : {}), ...(made.worktree ? { worktree: made.worktree } : {}) };
 }
 
 export type StartOptions = {
@@ -84,6 +101,8 @@ export type StartOptions = {
   extensions: SessionExtensions;
   /** A thinking level chosen at start, in place of the settings' (ADR-0018). */
   thinking?: ThinkingSetting;
+  /** The worktree made for the session (ticket 07), recorded in its `session_start`. */
+  worktree?: SessionWorktree;
 };
 
 /** What a start from a Handoff is given; each setting left out is the old session's. */
@@ -122,7 +141,16 @@ export class NoDraftingFailure extends Error {}
 export type PermissionAnswer = "allow" | "deny" | "always";
 
 /** A permission prompt waiting for the developer's answer; `inner`: for a `use_tool` call, the tool it calls, which is what is asked about (ticket 02). */
-export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string };
+export type PendingPrompt = { toolCallId: string; name: string; inner?: string; description: string; arguments?: unknown; previous?: PreviousContent; proposal?: string; worker?: WorkerLabel };
+
+/**
+ * A reached budget waiting for the developer's answer (milestone twelve, ticket 03): the question, the
+ * budget, and the raise suggested. Asked on the tree's chief, for every session of the tree.
+ */
+export type PendingBudget = Omit<Extract<RunnerEvent, { type: "budget_asked" }>, "type">;
+
+/** An answer to a budget question already answered, or none asked. The API answers 409. */
+export class NoBudgetQuestion extends Error {}
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
@@ -130,17 +158,29 @@ export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: 
 /**
  * Where a running session stands, for the app's session list (ticket 08):
  * `waiting` while a permission prompt or a dialog waits for the developer, else
- * `running`; `busy` while a turn (or a drafting turn) runs.
+ * `running`; `busy` while a turn (or a drafting turn) runs. `writing` (milestone eight,
+ * ticket 08): the current turn, or the last one until the next starts, has a
+ * `file_changed` event; left out otherwise.
  */
-export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor };
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor; writing?: true };
 
 /** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
-export type WaitingFor = { kind: "permission" } | { kind: "dialog"; by: string };
+/** `gate` (milestone thirteen, ticket 04): a workflow stage waits for the developer's approval. */
+export type WaitingFor = { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string } | { kind: "gate"; workflow: string; stage: string };
 
 export function liveStatus(live: LiveSession): LiveStatus {
   const dialog = live.pendingDialogs[0];
-  const waitingFor: WaitingFor | undefined = live.pendingPrompt ? { kind: "permission" } : dialog ? { kind: "dialog", by: dialog.by } : undefined;
-  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor } : { status: "running", busy: live.busy };
+  const gate = live.pendingGate;
+  const waitingFor: WaitingFor | undefined = live.pendingPrompt
+    ? { kind: "permission" }
+    : live.pendingBudget ? { kind: "budget" }
+    : dialog
+      ? { kind: "dialog", by: dialog.by }
+      : gate
+        ? { kind: "gate", workflow: gate.name, stage: gate.stage }
+        : undefined;
+  const writing = live.writing ? { writing: true as const } : {};
+  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor, ...writing } : { status: "running", busy: live.busy, ...writing };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -153,12 +193,19 @@ export type LiveChange =
 
 export type LiveChangeListener = (change: LiveChange) => void;
 
+/** A worker started by a running chief's `delegate`, or ended (`LiveSessions.watchWorkers`, milestone ten, ticket 07). */
+export type WorkerChange = { type: "started" | "ended"; chief: string; id: string; record: string };
+
+export type WorkerChangeListener = (change: WorkerChange) => void;
+
 /** How the runner reaches its live session. */
 type Hooks = {
   onEvent: RunnerEventListener;
   readAnswer: (signal?: AbortSignal) => Promise<string | undefined>;
   /** A turn an extension starts (ticket 03): run as the session's turn, so it is busy meanwhile. */
   startTurn: (run: () => Promise<boolean>) => void;
+  /** A worker the session's `delegate` started (milestone ten, ticket 07). */
+  onWorker: (worker: { sessionId: string; record: string }) => void;
 };
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
@@ -170,6 +217,20 @@ export class LiveSession {
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   private readonly session: Session;
+  get budgets() {
+    return this.session.settings.settings.budgets;
+  }
+  readonly studio: DesktopRun;
+  startPlan(plan: Plan) {
+    this.refuseUnlessIdle();
+    this.track(this.studio.start(plan));
+  }
+  controlPlan(action: "resume" | "pause" | "stop", id: string) {
+    if (this.studio.state?.id !== id) throw new Error("This run has changed. Refresh the session.");
+    if (action === "resume" || this.studio.state.status !== "running") this.refuseUnlessIdle();
+    const work = this.studio.control(action);
+    if (work) this.track(work);
+  }
   private readonly listeners = new Set<StreamListener>();
   /** The running turn (and any Handoff drafted after it); undefined between turns. */
   private running: Promise<void> | undefined;
@@ -181,7 +242,11 @@ export class LiveSession {
   private prompt: (PendingPrompt & { arguments: unknown; give?: (answer: string | undefined) => void }) | undefined;
   /** Every prompt asked in this session, by tool call id, so an answer to one already decided is told so. */
   private readonly asked = new Set<string>();
+  /** A reached budget's question waiting for an answer (milestone twelve, ticket 03), and how to give it. */
+  private budgetAsk: (PendingBudget & { give?: (answer: string | undefined) => void }) | undefined;
   private handoff: PendingHandoff | undefined;
+  /** Whether the current turn (or the last, until the next starts) has recorded a `file_changed` event. */
+  private wrote = false;
 
   /** The provider the next request goes to: the one it started on, or switched to (ADR-0018). */
   get provider(): ProviderName {
@@ -193,7 +258,19 @@ export class LiveSession {
     return this.session.runsOn.model;
   }
 
+  /** The session's model settings (milestone twelve): its roles, pin and fallbacks, as read at its start. */
+  get models(): ModelsSettings {
+    return this.session.settings.settings.models;
+  }
+
   /** The model, thinking level and context limit in effect, and what the model offers to switch to (ADR-0018). */
+  async chooseAutomatic(draft: string, objective?: NonNullable<ModelChoice["auto"]>): Promise<void> {
+    this.refuseUnlessIdle();
+    await this.session.chooseAutomatic(draft, objective);
+    this.refuseUnlessIdle();
+    this.owner.modelChanged(this);
+  }
+
   get modelChoice(): ModelChoice {
     return this.session.modelChoice;
   }
@@ -204,16 +281,23 @@ export class LiveSession {
    * `TurnRunning` while a turn runs and `SessionEnded` once it has ended; the runner's
    * `SwitchRefused` for a thinking level or context window the model does not offer.
    */
-  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number }): ModelChoice {
+  switchModel(connection: Connection, choice: { thinking?: ThinkingSetting; contextTokens?: number }, reason?: SwitchReason): ModelChoice {
     this.refuseUnlessIdle();
-    const chosen = this.session.switchModel(connection, choice);
+    const chosen = this.session.switchModel(connection, choice, reason);
     this.owner.modelChanged(this);
     return chosen;
   }
 
-  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged">) {
+  constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged"> & Partial<Pick<LiveSessions, "workerStarted" | "workersReported">>) {
     const made = make({
       onEvent: (event) => {
+        // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
+        // `track` marks the session busy; `track` clears it too and tells both at once, so it is told here only mid-run
+        // (a drafting or auto-continued turn after the one tracked).
+        if (event.type === "turn_started" && this.wrote) {
+          this.wrote = false;
+          if (this.busy) this.owner.changed(this);
+        }
         if (event.type === "permission_asked") {
           this.asked.add(event.toolCallId);
           this.prompt = {
@@ -224,29 +308,57 @@ export class LiveSession {
             arguments: event.arguments,
             ...(event.previous !== undefined ? { previous: event.previous } : {}),
             ...(event.proposal !== undefined ? { proposal: event.proposal } : {}),
+            // A worker's prompt, routed here (milestone ten, ticket 03): answered as the chief's own are, labelled.
+            ...(event.worker !== undefined ? { worker: event.worker } : {}),
           };
         }
         if (event.type === "permission_decided" && this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
+        // A budget's question (milestone twelve, ticket 03): the runner reads its answer right after asking.
+        if (event.type === "budget_asked") {
+          const { type: _type, ...asked } = event;
+          this.budgetAsk = asked;
+        }
+        if (event.type === "budget_decided") this.budgetAsk = undefined;
+        // Every worker of a `delegate` call has ended by its result: each is told ended (ticket 07).
+        if (event.type === "tool_result" && event.name === "delegate") this.owner.workersReported?.(this.id);
         this.broadcast(event);
-        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered"].includes(event.type)) this.owner.changed(this);
+        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "budget_asked", "budget_decided", "workflow_stage", "workflow_gate"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
       // Later than now: the session may start one while it is being made, before this live session is registered.
       startTurn: (run) => queueMicrotask(() => this.extensionTurn(run)),
+      onWorker: (worker) => this.owner.workerStarted?.(this.id, worker),
     });
     this.session = made.session;
     this.cwd = made.cwd;
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    this.studio = new DesktopRun(this.session, {
+      update: (progress) => this.broadcast({ type: "desktop_progress", progress }),
+      workersEnded: () => this.owner.workersReported?.(this.id),
+      switched: () => this.owner.modelChanged(this),
+    });
+    // A file the session changed this turn marks it in the session list (ticket 08), told as the change is recorded.
+    this.session.record.watch((event) => {
+      if (event.type !== "file_changed" || this.wrote) return;
+      this.wrote = true;
+      this.owner.changed(this);
+    });
     // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
     for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
     if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
+    else if (!this.studio.engaged && this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
   /** True while a turn runs, a drafting turn included. */
   get busy(): boolean {
     return this.running !== undefined;
+  }
+
+  /** Whether the current turn, or the last one until the next starts, changed files (a `file_changed` event, ticket 08). */
+  get writing(): boolean {
+    return this.wrote;
   }
 
   /** The session's extensions, loaded at its start, with the commands they registered. */
@@ -259,7 +371,7 @@ export class LiveSession {
     if (!this.prompt) return undefined;
     // The page shows a write's or an edit's prompt as a diff, so it needs the arguments and the file as it was;
     // for a shell call, the prefix "always" proposes.
-    const { toolCallId, name, description, arguments: args, previous, proposal } = this.prompt;
+    const { toolCallId, name, description, arguments: args, previous, proposal, worker } = this.prompt;
     return {
       toolCallId,
       name,
@@ -267,12 +379,62 @@ export class LiveSession {
       arguments: args,
       ...(previous !== undefined ? { previous } : {}),
       ...(proposal !== undefined ? { proposal } : {}),
+      ...(worker !== undefined ? { worker } : {}),
     };
   }
 
   /** The skills that are commands in this session (`Session.skills`). */
   get skills(): readonly Skill[] {
     return this.session.skills;
+  }
+
+  /** The workflow gate waiting for the developer's approval (milestone thirteen, ticket 04), if any. */
+  get pendingGate(): PendingGate | undefined {
+    return this.session.pendingGate;
+  }
+
+  /**
+   * `/workflow <name> [request]` (ticket 03): start a workflow, its first stage's turn running, as a skill
+   * runs. Refused while a turn runs; the runner's `WorkflowError` for a workflow that cannot start.
+   */
+  startWorkflow(name: string, request: string): void {
+    this.refuseUnlessIdle();
+    if (this.studio.engaged) throw new WorkflowError("Finish or stop the active run first.");
+    this.handoff = undefined;
+    // A project definition (including a broken one) always takes priority.
+    const builtin = templates.find(plan => plan.name.toLowerCase() === name.toLowerCase());
+    if (builtin) {
+      const found = discoverWorkflows(this.cwd);
+      if (!found.workflows.some(w => w.name === name) && !found.notices.some(n => n.includes(name + ".md"))) {
+        this.startPlan({ ...structuredClone(builtin), request });
+        return;
+      }
+    }
+    this.track(this.session.startWorkflow(name, request).then(() => this.afterTurn()));
+  }
+
+  /** `/workflow stop`: the running workflow stops where it stands. */
+  stopWorkflow(): void {
+    this.refuseUnlessIdle();
+    if (this.studio.engaged && this.studio.state?.plan.kind === "workflow") this.studio.control("stop");
+    else this.session.stopWorkflow();
+  }
+
+  /**
+   * The developer's answer at the gate (ticket 04), from the app's gate prompt: the only route by which
+   * `qm serve` passes a gate. Approved, the next stage's turn starts. Refused while a turn runs; the
+   * runner's `WorkflowError` when no gate waits, or the one waiting is another stage's.
+   */
+  answerGate(stage: string, decision: "approved" | "rejected", revision?: number): void {
+    this.refuseUnlessIdle();
+    // The original API could identify the first claim by stage alone.
+    if ((this.pendingGate?.revision ?? 0) > 1 && revision === undefined) throw new WorkflowError("Refresh this gate before answering.");
+    this.session.answerGate(stage, decision, "app", revision);
+    this.owner.changed(this);
+    if (this.studio.engaged && this.studio.state?.plan.kind === "workflow") {
+      const work = this.studio.gate(decision === "approved");
+      if (work) this.track(work);
+    } else if (this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
   /** The extensions' dialogs waiting for an answer (ticket 04), oldest first. */
@@ -298,8 +460,40 @@ export class LiveSession {
     return this.handoff;
   }
 
+  /** The budget question waiting for an answer, if any (milestone twelve, ticket 03). */
+  get pendingBudget(): PendingBudget | undefined {
+    if (!this.budgetAsk) return undefined;
+    const { give: _give, ...asked } = this.budgetAsk;
+    return asked;
+  }
+
+  /**
+   * Answer the budget question: raise the budget by `by` (a positive amount, in its unit) or stop. Refused with
+   * `NoBudgetQuestion` when none waits.
+   */
+  answerBudget(answer: { raise: number } | "stop"): void {
+    const asked = this.budgetAsk;
+    if (!asked?.give) throw new NoBudgetQuestion(`no budget question waits in session ${this.id}`);
+    asked.give(answer === "stop" ? "stop" : String(answer.raise));
+  }
+
   /** The runner's `readAnswer`: waits for `answer`, or for an interrupt (undefined). */
   private readAnswer(signal?: AbortSignal): Promise<string | undefined> {
+    // A budget's question just asked takes this read: the runner reads right after asking.
+    const budget = this.budgetAsk && !this.budgetAsk.give ? this.budgetAsk : undefined;
+    if (budget) {
+      if (signal?.aborted) return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        const onAbort = () => give(undefined);
+        const give = (answer: string | undefined) => {
+          signal?.removeEventListener("abort", onAbort);
+          budget.give = undefined;
+          resolve(answer);
+        };
+        budget.give = give;
+        signal?.addEventListener("abort", onAbort);
+      });
+    }
     const prompt = this.prompt;
     if (!prompt || signal?.aborted) return Promise.resolve(undefined);
     return new Promise((resolve) => {
@@ -357,6 +551,43 @@ export class LiveSession {
     }
   }
 
+  /**
+   * Record a decision made about the session from outside its turns (a restore of its
+   * changes, milestone eight) in its own record, so its numbering stays its own. Refused
+   * with `TurnRunning` while a turn runs and `SessionEnded` once it has ended. `fields`
+   * is called only once the event can be recorded: the work it describes is done there.
+   */
+  recordBetweenTurns(type: string, fields: () => Record<string, unknown>): SessionEvent {
+    this.refuseUnlessIdle();
+    const event = this.session.record.append(type, fields());
+    if (type === "restored") this.filesChanged();
+    return event;
+  }
+
+  /**
+   * Record several events at once from outside its turns, as `recordBetweenTurns` records one: an accepted
+   * worker's changes (milestone ten, ticket 06). `make` is called only once they can be recorded, and does
+   * the work they describe; nothing runs between its events.
+   */
+  recordAllBetweenTurns(make: () => readonly { type: string; fields: Record<string, unknown> }[]): SessionEvent[] {
+    this.refuseUnlessIdle();
+    const events = make().map(({ type, fields }) => this.session.record.append(type, fields));
+    if (events.some(event => event.type === "file_changed" || event.type === "restored")) this.filesChanged();
+    return events;
+  }
+
+  // A state change is not a completed check. In particular, acceptance
+  // starts a real verification immediately after the files are recorded.
+  private filesChanged(): void {
+    this.session.revalidatePendingGate();
+    this.broadcast({ type: "verdict_changed" });
+  }
+
+  /** Whether the session has checks to run (milestone nine): the settings' list, read at its start. */
+  get hasChecks(): boolean {
+    return this.session.checks.length > 0;
+  }
+
   /** Refused while a turn runs or once the session has ended. */
   private refuseUnlessIdle(): void {
     if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
@@ -379,15 +610,34 @@ export class LiveSession {
         this.owner.changed(this);
       });
     this.running = turn;
+    this.wrote = false;
     this.owner.changed(this);
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
-  send(text: string): void {
+  send(text: string, image?: ChatImage): void {
     this.refuseUnlessIdle();
+    if (image && !this.session.acceptsChatImages) {
+      throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
+    }
     // A drafting failure's choice lapses once the developer carries on, as in `qm run`.
     this.handoff = undefined;
-    this.track(this.session.turn(text).then(() => this.afterTurn()));
+    this.track(this.session.turn(text, undefined, undefined, image).then(() => this.afterTurn()));
+  }
+
+  /**
+   * Run the checks (milestone nine, ADR-0022), as `/verify` and the Verify button do: the session is busy
+   * meanwhile, a check needing approval asks as a shell call would, and each result is recorded and told on
+   * the stream (`checks_started`, `check_run`, `checks_ended`). Refused while a turn runs.
+   */
+  verify(): void {
+    this.refuseUnlessIdle();
+    this.track(this.session.runChecks());
+  }
+
+  /** The verdict now (milestone nine, ticket 05), judged on the session's own checks and its folder's HEAD. */
+  verdict(): Verdict {
+    return this.session.verdict();
   }
 
   /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */
@@ -416,7 +666,13 @@ export class LiveSession {
    * before the next message is taken. A drafting turn clears it.
    */
   private async afterTurn(): Promise<void> {
-    for (let due = this.session.handoffDue; due; due = this.session.handoffDue) await this.draft(due);
+    for (;;) {
+      const due = this.session.handoffDue;
+      if (due) await this.draft(due);
+      // Milestone thirteen: a workflow stage started (its checks passed with no gate, or its gate approved) runs its turn.
+      else if (!this.studio.engaged && this.session.workflowStageDue) await this.session.runWorkflowStage();
+      else return;
+    }
   }
 
   /** Ask for a Handoff, as `/handoff` does; refused while a turn runs. Also the retry after a drafting failure. */
@@ -512,7 +768,21 @@ export class LiveSession {
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt() {
+    if (this.studio.state?.status === "running") {
+      this.studio.control("pause");
+      return "interrupted" as const;
+    }
     return this.session.interrupt();
+  }
+
+  /** The workers this session's `delegate` call is running now (milestone ten, ticket 05). */
+  get workers(): RunningWorker[] {
+    return this.session.workers.list();
+  }
+
+  /** Cancel one of its running workers: it stops, keeps its worktree and record, and reports what it had (ticket 05). */
+  cancelWorker(workerId: string): CancelOutcome {
+    return this.session.workers.cancel(workerId);
   }
 
   /**
@@ -530,7 +800,7 @@ export class LiveSession {
         // A dialog waiting answers undefined first (ticket 04): a turn whose tool waits on one could not end otherwise.
         this.session.extensions.dialogs.end();
         if (this.running) {
-          this.session.interrupt();
+          this.interrupt();
           await this.running;
         }
         // Ended by the developer: an extension's `session_ending` handler may run one more turn first (ticket 03).
@@ -592,6 +862,41 @@ export class LiveSessions {
     for (const watcher of this.deletionWatchers) watcher(id);
   }
 
+  private readonly workerWatchers = new Set<WorkerChangeListener>();
+  /** The workers running now, by chief: each one's record, until its chief's `delegate` result. */
+  private readonly runningWorkers = new Map<string, Map<string, string>>();
+
+  /**
+   * Hear each worker a running chief's `delegate` starts, and each one ended, once the call's result
+   * is in (milestone ten, ticket 07). Workers are sessions of their chief's process, not live sessions
+   * of their own: this is what the session list shows of them. Returns the function that stops listening.
+   */
+  watchWorkers(listener: WorkerChangeListener): () => void {
+    this.workerWatchers.add(listener);
+    return () => this.workerWatchers.delete(listener);
+  }
+
+  /** Whether a worker is running now, in a chief this core runs. */
+  workerRunning(id: string): boolean {
+    return [...this.runningWorkers.values()].some((workers) => workers.has(id));
+  }
+
+  /** Called by a live session when its `delegate` started a worker. */
+  workerStarted(chief: string, worker: { sessionId: string; record: string }): void {
+    const workers = this.runningWorkers.get(chief) ?? new Map<string, string>();
+    workers.set(worker.sessionId, worker.record);
+    this.runningWorkers.set(chief, workers);
+    for (const watcher of this.workerWatchers) watcher({ type: "started", chief, id: worker.sessionId, record: worker.record });
+  }
+
+  /** Called by a live session when a `delegate` call's result is in, or it ended: its workers have all ended. */
+  workersReported(chief: string): void {
+    const workers = this.runningWorkers.get(chief);
+    if (!workers) return;
+    this.runningWorkers.delete(chief);
+    for (const [id, record] of workers) for (const watcher of this.workerWatchers) watcher({ type: "ended", chief, id, record });
+  }
+
   /** A session now running in this core: kept, its folder counted as used, and told. */
   private register(live: LiveSession): LiveSession {
     this.sessions.set(live.id, live);
@@ -618,10 +923,10 @@ export class LiveSessions {
   }
 
   start(options: StartOptions): LiveSession {
-    const { connection, cwd, permissionLevel, settings, extensions, thinking } = options;
+    const { connection, cwd, permissionLevel, settings, extensions, thinking, worktree } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}) }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,
@@ -647,6 +952,7 @@ export class LiveSessions {
     const relayed = Promise.withResolvers<void>();
     const started = await startFromHandoff(handoff, {
       ...choices,
+      onWorker: (worker) => relay?.onWorker(worker),
       onEvent: (event) => {
         if (relay) relay.onEvent(event);
         else early.push(event);
@@ -685,6 +991,7 @@ export class LiveSessions {
     let relay: Hooks | undefined;
     const relayed = Promise.withResolvers<void>();
     const session = await continueSession(id, {
+      onWorker: (worker) => relay?.onWorker(worker),
       onEvent: (event) => relay?.onEvent(event),
       readAnswer: (signal) => relay!.readAnswer(signal),
       startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
@@ -717,6 +1024,8 @@ export class LiveSessions {
     if (this.sessions.get(live.id) !== live) return;
     this.sessions.delete(live.id);
     this.told.delete(live.id);
+    // Workers left running by a chief that ended without its `delegate` result (an interrupted turn) end with it.
+    this.workersReported(live.id);
     this.tell({ type: "ended", live, reason });
   }
 

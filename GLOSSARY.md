@@ -16,13 +16,21 @@ _Avoid_: Transcript, history, trajectory
 What was said and done in a session, in record order, as a person reads it: the user's messages, the model's replies, tool calls and their results, permission decisions, interrupts, warnings and each turn's usage. Derived from the **Session Record**, leaving out requests and other bookkeeping.
 _Avoid_: Conversation, chat log, transcript
 
+**Worktree Session**:
+A **Session** started in a new git worktree of its folder's repository, on a branch of its own (`qm/<short id>`), kept under Quartermaster's home, so it never writes into a checkout another session is writing in. Its record names the worktree and the commit it started from; when it ends, the worktree is removed only on the user's yes, and only when nothing is left in it.
+_Avoid_: Sandbox, branch session, isolated session
+
 **Chief**:
-The session the user talks to, which may delegate jobs to **Workers** and combines their reports.
+The session the user talks to, which may delegate jobs to **Workers** through its `delegate` tool and combines their reports.
 _Avoid_: Orchestrator, main agent, parent agent
 
 **Worker**:
-A session started by a **Chief** to do one job and return a report, after which it ends. It has its own session record and its own cost.
+A session started by a **Chief** to do one job and return a report, after which it ends. It starts from a **Brief** (its record's `started_from` names the chief and the tool call), has its own session record, model and cost, and cannot delegate itself.
 _Avoid_: Sub-agent, child agent, teammate
+
+**Brief**:
+The job a **Chief** gives a **Worker**: its objective, acceptance criteria, dependencies, files in scope and limits, written to stand alone. It is the worker's first message.
+_Avoid_: Task description, prompt
 
 **Session Tree**:
 A chief together with every worker it started, directly or indirectly. Cost is reported per session and per tree.
@@ -36,8 +44,12 @@ A named set of written instructions (a folder with `SKILL.md`, in the Agent Skil
 _Avoid_: Prompt template, command file, recipe
 
 **Memory**:
-A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted.
+A short fact that outlives any one session, kept as one markdown file with a type (`user`, `feedback`, `project`, `reference` or `mistake`). User memory belongs to one person; project memory belongs to a repository and is shared by everyone working in it. The files are the truth; a search index is derived from them. A session sees memory only through recorded parts: the memory index in its system prompt, **Memory Recall** notes and the memory tools. A changed memory is superseded, not deleted; one no longer wanted is retired, kept on disk. Each names the sessions it came from, whether the developer approved it and when it was last verified; it is a **Stale Memory** or in conflict when flagged so.
 _Avoid_: Notes, knowledge base, context
+
+**Stale Memory**:
+A **Memory** last verified more than 30 days ago, or about a file that changed since. It is flagged in the Memory view and recalled marked "may be stale"; nothing removes it but the developer.
+_Avoid_: Expired memory (an expired memory is past its `expires` date and is no longer recalled at all)
 
 **Memory Recall**:
 A recorded note appended before a user's message, naming the few memories that best match it and that the session has not seen yet: each one's id, description and score, not its text.
@@ -91,6 +103,14 @@ _Avoid_: Summary, compaction, checkpoint
 A change of a live session's provider, model, thinking level or context window between turns, recorded as `model_changed` and applied from the next request (ADR-0018). The session, its record and its tools stay the same; a **Handoff** starts a new session instead.
 _Avoid_: Model change, re-model, rerouting
 
+**Role**:
+A kind of work (such as `explore`, `implement` or `review`) mapped to a model in the settings (`models.roles`), or answered by one pinned model for all (`models.pin`). The composer and a worker job may choose a model by role; the switch records the role as its reason (ADR-0026).
+_Avoid_: Profile, tier, alias
+
+**Fallback**:
+A model the developer listed (`models.fallbacks`) to take a turn on when a request to another still fails with a rate limit or an overload after the gateway's retries. Recorded as a **Model Switch** with its reason and the error; never taken on any other failure, nor to a provider that is not logged in (ADR-0026).
+_Avoid_: Failover, retry model, backup model
+
 **Session Chain**:
 Sessions linked by **Handoffs**, each started from the one before. Cost is reported per session and per chain. Not a **Session Tree**, which is a chief and its workers.
 _Avoid_: Lineage, thread, continuation
@@ -143,6 +163,61 @@ _Avoid_: Rules file, memory, context file
 The append-only list, kept on this machine, of every call to a provider that is not a model request: logins, token exchange and renewal, model listings. Each line has the time, method, address with secrets masked, status, duration and size, never headers or bodies. Model requests are in **Session Records**, not here.
 _Avoid_: Request log, traffic log
 
+**Checkpoint**:
+The recorded before and after of every change a turn made to the files in its session's folder: each change a `file_changed` event naming the tool call, with both contents kept by their SHA-256 in a store outside the project and away from git (ADR-0021). A session's starting state (HEAD and the dirty files) is recorded beside them.
+_Avoid_: Snapshot, backup, stash
+
+**Restore**:
+Undoing a session's changes to its files, a turn's or a file's, by reverse-applying each change's hunks onto the file as it is now, in reverse call order, as `git revert` does (ADR-0021). Edits made since by the developer or another session stay; a file whose changed lines were changed since is a conflict and is left alone, never overwritten. A restore is previewed first and recorded as `restored` in the session it undoes.
+_Avoid_: Rollback, revert, reset
+
+**Stale-file guard**:
+The rule that `edit` and `write` refuse to change an existing file unless it is as the session last saw it through `read`, `write` or `edit`, compared by SHA-256: "<path> changed since you last read it. Read it again before changing it." A file the session never saw is refused the same way; a new file is always allowed. What the session saw is in its record, so a continued session remembers it.
+_Avoid_: File lock, conflict check
+
+**Check**:
+A command a project names in its config (`checks`: a name, a command, whether it is required, a timeout) that the harness runs, not the model, under the same permission check as a shell call: on `/verify` or Verify, after every turn that changed files, and on the starting state as the baseline. Its results are told to the model at the next turn in a recorded notice (`checks.tellModel`). Each result is recorded as `check_run` with its exit code, duration, output and the file state it ran on (ADR-0022).
+_Avoid_: Test, hook, gate
+
+**Verdict**:
+What the record says of each **Check** on the files as they are now, a pure function of its events: `pass`, `fail-new` (failing now, not at the start), `fail-preexisting` (failing at the baseline too), `fail-known` (named in `checks.knownFailures`), `timeout`, `skipped` (not run, denied or stopped), `missing` (its command not found) or `stale` (it ran on another file state: a file the session changed, or HEAD moved, since). With a parser (`format`), a failure is judged per test: new, already failing at start, or known (`check:test`).
+_Avoid_: Status, test result, score
+
+**Verified**:
+Said of a change only when there is a required **Check** and every required check passes on the current file state, a known failure excepted. A failure already there at the start still stops it until the developer marks it known.
+_Avoid_: Done, green, passing
+
+**Workflow**:
+A file `.quartermaster/workflows/<name>.md` of **Stage**s in order, run with `/workflow <name>` (milestone thirteen). Starting one records `workflow_started` with the file as read (its skills' bodies included), and every move of its stages as `workflow_stage` events, never messages. Its state is a function of the record, and a **Handoff** carries it to the session started from it, a pending **Gate** included.
+_Avoid_: Pipeline, playbook, process
+
+**Stage**:
+One step of a **Workflow**: its instructions (a **Skill**'s body may start them), the **Check**s that must pass before it is done, and optionally a **Gate**. Quartermaster sends its instructions; the model says it is done with `stage_done`; when that turn ends its checks are run, and it is done only when they pass (and its gate is approved).
+_Avoid_: Step, phase, task
+
+**Gate**:
+The developer's approval a **Stage** waits for before the next one starts: asked in the app and on the command line, and answered only there, recorded as `workflow_gate { decision, by: "developer" }`. No tool, message, **Skill** or extension can pass one.
+_Avoid_: Checkpoint, approval step, review
+
+**Evaluation**:
+A suite of coding tasks, each a folder with `task.json` (a repository and the revision to start from, the prompt, the checks, a time limit, an optional setup command), run by `qm eval run` on a chosen model: each task's **Trial**s in clean worktrees, recorded in `run.json` with the model, settings, harness version, outcomes, time, tokens and cost.
+_Avoid_: Benchmark, test run
+
+**Trial**:
+One run of one evaluation task: a clean worktree at the task's revision, its setup, one headless session sent the prompt (yolo, in the worktree), then the checks. Its outcome is `completed` (**Verified**), `regression` (a required check passing at the revision fails now), `false-claim` (the model changed files and ended its turn, unverified), `failed` (unverified, no claim), `timeout` or `error` (the harness could not run it). Linked to its session's record by id.
+_Avoid_: Attempt, sample
+
+**Language Server**:
+A process that answers questions about one project's code in one language (where a symbol is declared, where it is used, what errors a file has, what a rename would change) over the Language Server Protocol. One is started per project root on the first question and stopped when the session ends; for TypeScript it is TypeScript 7's own compiler, `tsc --lsp --stdio` (ADR-0025).
+_Avoid_: tsserver, language service, LSP (the protocol, not the process)
+
 **Summariser**:
 A context rule that shows the model the evidence in one kind of command output instead of the whole of it: a test run's counts and failures, a type check's errors by file, `git status`'s paths by state, an install's result and warnings, or any output with its repeated lines collapsed. The whole output stays in the session's stored outputs, and the summary says where. It answers only for output it recognises, and passes anything else on unchanged. Each is switched on by name, for new sessions or in a replay.
 _Avoid_: Filter, compressor, log parser
+
+**History Summary**:
+An experiment, off by default (ADR-0028): one user message, written by Quartermaster from the record and not by a model, sent in place of a session's oldest messages once a request passes a share of the context limit. It names the user's messages, the replies trimmed, and each tool call with where its full output is stored. Recorded (`history_summarised`) before the request that first sends it; the newest one recorded covers the conversation from its first message. Not a **Summariser**, which shortens one tool output, and not compaction: the record keeps every message.
+_Avoid_: Compaction, compressed history
+**Budget**:
+A limit on what a session, a **Session Tree** or a day may spend, in one unit: an amount in a price table's unit (dollars, credits), billed or **Notional** and never the two added, or tokens. Checked before every request; reaching one pauses new requests across the whole tree until the developer raises it or stops. A turn whose price is unknown is not counted as nothing: the budget counts it in tokens and says its price is unknown.
+_Avoid_: Spending cap, quota, limit

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { defaultModel, OBJECTIVES, type Objective } from "./model-roles.ts";
 import { printEvent } from "./cli-output.ts";
 import { codexLogin } from "./codex-commands.ts";
 import { copilotLogin, logout, models } from "./copilot-commands.ts";
@@ -13,7 +14,7 @@ import { handleInterrupts } from "./interrupt.ts";
 import { isPermissionLevel, PERMISSION_LEVELS } from "./permissions.ts";
 import { ConfigError, loadSettings, SETTING_KEYS, userConfigPath } from "./settings.ts";
 import { commandLine, ExtensionCommandError, extensionsLine, loadExtensions, runExtensionCommand } from "./extensions.ts";
-import { newSessionId } from "./record.ts";
+import { newSessionId, readRecord } from "./record.ts";
 import { existsSync } from "node:fs";
 import { Session, type AutoContinue } from "./runner.ts";
 import { describeAutoContinueStop, describeTrigger } from "./handoff-settings.ts";
@@ -34,10 +35,16 @@ import { CannotContinue, continueSession } from "./continue.ts";
 import { CannotDelete, deleteSession } from "./delete.ts";
 import { replayCommand } from "./context/replay-command.ts";
 import { chainCostTable } from "./chain.ts";
+import { treeCostTable } from "./workers/tree-cost.ts";
 import { costTable, listSessions } from "./sessions.ts";
 import { versionLine } from "./version.ts";
 import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
+import { worktreesListing } from "./worktrees-cli.ts";
+import { changesCommand, restoreCommand, RestoreError } from "./restore-cli.ts";
+import { evalCommand, EvalUsageError } from "./eval/cli.ts";
+import { runEndLine, verifyCommand, VerifyError } from "./verify-cli.ts";
+import { workflowCommand, workflowSteps } from "./workflows/cli.ts";
 
 const USAGE = `qm, the Quartermaster command line
 
@@ -63,11 +70,43 @@ const USAGE = `qm, the Quartermaster command line
   qm replay <session> [--off <rule>]       what a past session sent, and would have sent with other context rules,
             [--on <summariser>]            from its record and stored outputs alone (no tools, no provider), verified
             [--only <rule>]
+            [--mask <share> | --summarise <share>] [--keep <n>]
   qm sessions                              list past sessions, newest first, with their cost
   qm sessions delete <session>             move a session's record to QM_HOME's trash/sessions (not a running
                                            session); empty that folder to remove records for good
   qm cost <session>                        print a past session's tokens and cost, turn by turn
   qm cost <session> --chain                the same for every session of its Session Chain, with totals per unit
+  qm cost <session> --tree                 each session of its Session Tree (the chief and every worker) and the
+                                           tree's totals per unit, notional apart from billed
+  qm changes <session> [--turn N]          print the files a past session changed, turn by turn, with each change's diff
+  qm restore <session> --turn N            undo a turn's changes to the files (or, with --file <path>, one file's),
+      [--file <path> [--partial]] [--yes]  reverse-applying them onto the files as they are now: the plan is printed
+                                           and asked about (--yes: not asked); a file changed since in the same
+                                           lines stays untouched. --partial also restores matching hunks in one conflicted file.
+                                           Exits 2 when any file was left alone
+  qm verify <session> [--status]           run an ended session's checks in its folder, record each result in the
+                                           session and print the verdict, beside each check's baseline (--status: print
+                                           the verdict as recorded, running nothing). Exits 2 when not verified
+  qm worktrees                             list the worktrees sessions were started in (QM_HOME's worktrees folder):
+                                           branch, repository, session, and the commits and files left in each
+  qm eval run <suite> [--model <[provider/]id>] run an evaluation suite (a folder of task folders, each with task.json):
+      [--provider <name>] [--trials N]     each task's trials in clean worktrees at its revision, a headless session
+      [--label <text>] [--keep] [--yes]    (yolo) sent its prompt, then its checks; each trial completed, failed,
+      [--set <key>=<value>]...             false-claim, regression, timeout or error. Writes run.json under QM_HOME's
+      [--out <folder>]                     evals/runs (--out: elsewhere). --keep keeps the worktrees. --set puts a
+                                           setting over every trial's (code.enabled=false: no code tools), recorded
+                                           in run.json. A paid provider's run prints an estimate and asks first
+                                           (--yes: not asked)
+  qm eval compare <baseline> <candidate>   compare two evaluation runs (each a run id, its folder or its run.json) as
+      [--out <file.md>] [--any]            Markdown, per task and in total: outcomes, completion rate, time, tokens
+                                           and cost, each trial linked to its session record. Tasks are matched by
+                                           their task.json; runs of different suites are refused unless --any
+  qm eval report <baseline> [<run>...]     the before/after report (milestone 7B) as Markdown: each change's run,
+      [--estimate] [--min-trials N]        found by its --set settings, against the baseline (pass rate, cost per
+      [--out <file.md>]                    verified task, tokens, errors, permissions) and the adoption decision;
+                                           --estimate adds each change's replay estimate over the baseline's records
+  qm eval estimate-changes <run>           each replay-able change (summarisers, masking) over a run's recorded
+      [--change <name>]...                 sessions: tokens sent and with the change, verified, evidence lost
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
   qm update                                update Quartermaster when it was installed with npm install -g (the app
                                            must be closed); --check only says whether a newer version is out
@@ -300,12 +339,14 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     // Flags win; a setting fills in what they leave out.
     const permissionLevel = values.permissions ?? settings.permissionLevel;
     if (!isPermissionLevel(permissionLevel)) fail(`unknown permission level "${permissionLevel}". Known: ${PERMISSION_LEVELS.join(", ")}`);
-    if (values.provider === undefined && settings.provider === null) {
+    // With neither flag, the settings choose (milestone twelve, ADR-0026): the pin, else the implement role, else provider and model.
+    const routed = values.provider === undefined && values.model === undefined ? defaultModel(settings) : undefined;
+    if (values.provider === undefined && settings.provider === null && !routed) {
       fail(`name a provider with --provider, or set "provider" in ${userConfigPath()}: ${PROVIDERS.join(", ")}`);
     }
-    const provider = requireProvider(values.provider ?? settings.provider ?? undefined);
+    const provider = routed?.provider ?? requireProvider(values.provider ?? settings.provider ?? undefined);
     // The default model belongs to the default provider: another provider named by flag does not take it.
-    const model = values.model ?? (settings.provider === null || settings.provider === provider ? settings.model : null);
+    const model = routed?.model ?? values.model ?? (settings.provider === null || settings.provider === provider ? settings.model : null);
     if (!model) fail(`name a model with --model, or set "model" in ${userConfigPath()}`);
     let connection;
     try {
@@ -316,7 +357,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     }
     try {
       const extensions = await loadExtensions({ cwd, settings: loaded, model: connection.model.id, sessionId: newSessionId() });
-      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions });
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions, ...(routed?.role ? { role: routed.role } : {}) });
     } catch (error) {
       // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
       if (error instanceof ConfigError) fail(error.message);
@@ -381,6 +422,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     return (await offerStart(handoff, auto.do === "start" ? auto.count : undefined)) ? "carry_on" : "quit";
   };
 
+  // A session started from a Handoff with a gate pending asks it before the first prompt (ticket 05).
+  await workflowSteps(session, input);
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await nextLine(); line !== undefined; line = await nextLine()) {
     interrupts.lineEntered();
@@ -391,6 +434,20 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     const extensionCommand = commandLine(text, session.extensions.commands);
     if (text === "/handoff") {
       if ((await handOff("asked")) === "quit") return;
+    } else if (text === "/auto" || text.startsWith("/auto ")) {
+      const objective = text.slice(5).trim() as Objective;
+      if (text === "/auto off") session.keepModel();
+      else if (!OBJECTIVES.includes(objective)) console.error("qm: choose /auto economy, /auto balanced, /auto quality or /auto off");
+      else {
+        try { await session.chooseAutomatic("", objective); }
+        catch (error) { console.error("qm: " + (error as Error).message); }
+      }
+    } else if (text === "/verify") {
+      // Milestone nine: the checks, each result and the verdict printed as their events come.
+      await session.runChecks();
+    } else if (text === "/workflow" || text.startsWith("/workflow ")) {
+      // Milestone thirteen: list, start or stop a workflow; its gate is asked below.
+      await workflowCommand(session, text.slice("/workflow".length).trim(), text);
     } else if (extensionCommand) {
       // An extension's command (ticket 01): run, its text printed; nothing is sent to the model.
       try {
@@ -403,19 +460,30 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     } else if (skill && session.skills.some((s) => s.name === skill[1])) {
       await session.runSkill(skill[1]!, skill[2] ?? "", text);
     } else if (text) {
+      if (session.modelChoice.auto) {
+        try { await session.chooseAutomatic(text); }
+        catch (error) { console.error("qm: " + (error as Error).message); continue; }
+      }
       await (steering ? steering.during(() => session.turn(text)) : session.turn(text));
     }
+    // Milestone thirteen: a gate waiting is asked, and a stage due is run, before anything else.
+    await workflowSteps(session, input);
     // The automatic trigger, between turns only: the last turn ended at or past
     // handoff.contextShare. A new session's first turn can reach it too.
     for (let due = session.handoffDue; due; due = session.handoffDue) {
       console.error(`qm: ${describeTrigger(due)}: drafting a Handoff.`);
       if ((await handOff("automatic")) === "quit") return;
+      // The session started from it may carry a pending gate (ticket 05).
+      await workflowSteps(session, input);
     }
     if (process.stdin.isTTY) process.stdout.write("> ");
   }
   // An extension's turn still running ends first; then `session_ending` may run one more (ticket 03).
   await extensionTurns;
   await session.ending("user_exit");
+  // Milestone nine: a session that changed files ends with its verdict.
+  const verdictLine = runEndLine(readRecord(session.record.path, () => {}), session.verdict());
+  if (verdictLine) console.error(verdictLine);
   session.end("user_exit");
 }
 
@@ -535,12 +603,73 @@ switch (command) {
     console.log(`Memory index rebuilt: ${memories} ${memories === 1 ? "memory" : "memories"} and ${handoffs} ${handoffs === 1 ? "Handoff" : "Handoffs"} for ${process.cwd()}.`);
     break;
   }
+  case "changes":
+    try {
+      process.stdout.write(changesCommand(rest));
+    } catch (error) {
+      if (error instanceof RestoreError) fail(error.message);
+      throw error;
+    }
+    break;
+  case "restore":
+    try {
+      process.exit(await restoreCommand(rest, {
+        out: (text) => process.stdout.write(text),
+        // Asked whether or not stdin is a terminal, so a piped answer still shows what it answered.
+        ask: async (question) => {
+          process.stdout.write(question);
+          for await (const line of console) return line;
+          return undefined;
+        },
+      }));
+    } catch (error) {
+      if (error instanceof RestoreError) fail(error.message);
+      throw error;
+    }
+  case "eval":
+    try {
+      process.exit(await evalCommand(rest, {
+        say: (line) => console.error(line),
+        // Asked whether or not stdin is a terminal, as qm restore asks.
+        ask: async (question) => {
+          process.stderr.write(question);
+          for await (const line of console) return line;
+          return undefined;
+        },
+      }));
+    } catch (error) {
+      if (error instanceof EvalUsageError) fail(error.message);
+      throw error;
+    }
+  case "verify": {
+    const input = new LineReader();
+    const stop = new AbortController();
+    process.on("SIGINT", () => stop.abort());
+    try {
+      process.exit(
+        await verifyCommand(rest, {
+          out: (text) => process.stdout.write(text),
+          err: (text) => process.stderr.write(text),
+          readAnswer: (signal) => input.next(signal),
+          signal: stop.signal,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof VerifyError) fail(error.message);
+      throw error;
+    }
+  }
+  case "worktrees":
+    if (rest.length > 0) fail("usage: qm worktrees");
+    process.stdout.write(await worktreesListing());
+    break;
   case "cost":
     try {
       const chain = rest.includes("--chain");
-      const [id, ...extra] = rest.filter((arg) => arg !== "--chain");
-      if (!id || extra.length > 0 || id.startsWith("-")) fail("usage: qm cost <session> [--chain]");
-      const { output, notes } = chain ? chainCostTable(id) : costTable(id);
+      const tree = rest.includes("--tree");
+      const [id, ...extra] = rest.filter((arg) => arg !== "--chain" && arg !== "--tree");
+      if (!id || extra.length > 0 || id.startsWith("-") || (chain && tree)) fail("usage: qm cost <session> [--chain | --tree]");
+      const { output, notes } = chain ? chainCostTable(id) : tree ? treeCostTable(id) : costTable(id);
       process.stdout.write(output);
       for (const note of notes) console.error(`qm: note: ${note}`);
     } catch (error) {

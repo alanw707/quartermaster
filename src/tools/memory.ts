@@ -4,7 +4,7 @@ import type { SessionMemory } from "../memory/session.ts";
 
 /**
  * `memory_search` and `memory_get` (ADR-0015): read-only, never asked about,
- * and sent in every session whatever the `tools` setting says. Each reads
+ * and included when there is memory to search. Each reads
  * through the session's memory (memory/session.ts).
  */
 
@@ -39,8 +39,8 @@ export function memorySearchTool(host: MemoryHost = unavailable): UndescribedToo
       const text =
         matches.length === 0
           ? `No ${kind === "handoff" ? "Handoffs" : "memories"} match "${query}".`
-          : matches.map((m) => `- ${m.id}${m.type ? ` [${m.type}]` : ""} ${m.description} (score ${m.score.toFixed(2)})`).join("\n");
-      return { content: [{ type: "text", text }], details: { matches: matches.map(({ id, path, hash, score }) => ({ id, path, hash, score })) } };
+          : matches.map((m) => `- ${m.id}${m.type ? ` [${m.type}]` : ""} ${m.description} (score ${m.score.toFixed(2)}${m.marks ? `; ${m.marks.join("; ")}` : ""})`).join("\n");
+      return { content: [{ type: "text", text }], details: { matches: matches.map(({ id, path, hash, score, marks }) => ({ id, path, hash, score, ...(marks ? { marks } : {}) })) } };
     },
   };
 }
@@ -60,12 +60,14 @@ export function memoryGetTool(host: MemoryHost = unavailable): UndescribedTool<t
       if ("gone" in found) {
         const { gone } = found;
         throw new Error(
-          found.why === "superseded"
+          found.why === "retired"
+            ? `Memory ${id} is retired: it is kept on disk but no longer recalled.`
+            : found.why === "superseded"
             ? `The memory ${id} was superseded by ${gone.supersededBy}; read that one instead.`
             : `The memory ${id} expired on ${gone.expires} and no longer holds.`,
         );
       }
-      const { doc } = found;
+      const { doc, marks } = found;
       const head =
         doc.kind === "handoff"
           ? [`id: ${doc.id}`, `kind: handoff`, `description: ${doc.description}`]
@@ -74,10 +76,11 @@ export function memoryGetTool(host: MemoryHost = unavailable): UndescribedTool<t
               `type: ${doc.type}`,
               `whose: ${doc.layer === "project" ? "the project's" : "the user's"}`,
               `description: ${doc.description}`,
+              ...(marks ? [`Check before relying on this memory (${marks.join("; ")}).`] : []),
               ...(doc.tags.length > 0 ? [`tags: ${doc.tags.join(", ")}`] : []),
             ];
       const text = `${head.join("\n")}\n\n${doc.body}`;
-      return { content: [{ type: "text", text }], details: { id: doc.id, path: doc.path, hash: doc.hash } };
+      return { content: [{ type: "text", text }], details: { id: doc.id, path: doc.path, hash: doc.hash, ...(marks ? { marks } : {}) } };
     },
   };
 }

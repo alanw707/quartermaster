@@ -55,7 +55,7 @@ test("the first request sends the built-ins, tool_search and use_tool; the catal
   expect(result.code).toBe(0);
 
   const tools = sentTools(0);
-  expect(tools.map((t) => t.name)).toEqual([...BUILTINS, "tasks", "tool_search", "use_tool"]);
+  expect(tools.map((t) => t.name)).toEqual([...BUILTINS, "tasks", "tool_search", "use_tool", "delegate"]);
   const search = tools.find((t) => t.name === "tool_search")!;
   expect(search.description).toContain("greet (1 tool): greet\nstamps (1 tool): stamp");
   expect(search.description).not.toContain("{{catalogue}}");
@@ -163,7 +163,7 @@ test("tools.core sends an extension tool in full; tools.lookup puts a built-in b
   expect(result.code).toBe(0);
 
   const tools = sentTools(0);
-  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "job", "greet", "tool_search", "use_tool"]);
+  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "job", "greet", "tool_search", "use_tool", "delegate"]);
   const search = tools.find((t) => t.name === "tool_search")!.description;
   expect(search).toContain("stamps (1 tool): stamp\nbuilt-in (1 tool): ls");
   expect(search).not.toContain("greet (1 tool)");
@@ -177,7 +177,7 @@ test("with nothing behind the lookup, tool_search and use_tool are not sent", as
   projectFile("config.json", { extensions: { off: ["example", "greet", "stamps"] } });
   fake.script({ chunks: ["Hi."] });
   expect((await box.run(RUN, "hi\n", env)).code).toBe(0);
-  expect(sentTools(0).map((t) => t.name)).toEqual([...BUILTINS, "tasks"]);
+  expect(sentTools(0).map((t) => t.name)).toEqual([...BUILTINS, "tasks", "delegate"]);
 }, 30_000);
 
 test("a continued session sends its recorded definitions and its use_tool still reaches the tools behind the lookup", async () => {
@@ -235,3 +235,13 @@ test("a shell behind the lookup is asked about as shell", async () => {
   expect(result.stdout).toContain("Permission needed to run a command:");
   expect(box.records()[0]!.find((e: any) => e.type === "permission")).toMatchObject({ name: "use_tool", inner: "shell", decision: "denied" });
 }, 30_000);
+
+test("a result only inherits the first preceding call's inner name", () => {
+  const result = { type: "tool_result", message: { toolCallId: "id", toolName: "use_tool", content: [] } };
+  const call = { type: "tool_call", toolCallId: "id", name: "use_tool", inner: "read" };
+  const events = [result, call, { ...call, inner: "edit" }, result].map((item, seq) =>
+    ({ ...item, seq, time: "2026-12-12T00:00:00Z" }));
+  const items = exchange(events);
+  expect(items[0]).not.toHaveProperty("inner");
+  expect(items[3]).toMatchObject({ kind: "tool_result", inner: "read" });
+});

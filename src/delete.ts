@@ -1,6 +1,7 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
-import { sessionsDir, sessionsTrashDir } from "./paths.ts";
+import { collectAfterDelete } from "./checkpoints/gc.ts";
+import { qmHome, sessionsDir, sessionsTrashDir } from "./paths.ts";
 import { outputsDir } from "./context/output-store.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
 import { runningIn } from "./running-mark.ts";
@@ -85,6 +86,8 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
       rmSync(outputs, { recursive: true, force: true });
     }
   }
+  // The checkpoint blobs no record, live or trashed, refers to any more (milestone eight, ticket 09).
+  collectAfterDelete(qmHome(), trashedTo);
   for (const name of readdirSync(sessionsDir())) {
     if (name.startsWith(`${id}.`) && name !== `${id}.jsonl`) rmSync(join(sessionsDir(), name), { force: true });
   }
