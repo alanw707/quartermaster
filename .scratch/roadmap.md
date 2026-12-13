@@ -335,7 +335,7 @@ Use an isolated browser against approved local apps. Attach screenshots, interac
 
 ## Milestone sixteen: A fluid desktop experience
 
-**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. The installed Windows build is ebd4653. It protects concurrent visual checks and retains the browser shutdown fix. The [Windows evaluation](evaluation.md) records 24 passing focused tests and six packaged visual checks. The earlier build 8e47ab1 passed 1,644 distinct tests, including five rounds of the seven performance cases.
+**In validation.** See the [review by surface](evaluation.md) for measured behavior, decisions and open gaps. The installed Windows build is 7056e37. Held Enter no longer approves a write when Allow takes focus. The [Windows evaluation](evaluation.md) records the desktop reproduction, 29 focused tests, permission descriptions in WebView2 and the preceding browser cleanup checks. The earlier build 8e47ab1 passed 1,644 distinct tests, including five rounds of the seven performance cases.
 
 On 6b4cb9f, the keyboard walkthrough covered changes to model selection and interruption. Escape and Tab work while the model list loads, thinking changes retain focus, and Escape in the message box stops a reply without losing the draft. The keyboard walkthrough passed on the extracted and installed builds. All 1,642 distinct tests passed, including five rounds of the seven performance cases. Simulated taps passed 18 layouts. The [Windows evaluation](evaluation.md) distinguishes local results from the remaining real-use checks.
 

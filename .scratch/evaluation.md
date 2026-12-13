@@ -2,7 +2,15 @@
 
 12 December 2026 · Windows 11 Pro · Core i7-8700K · Bun 1.4.5 · x64
 
-**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at ebd4653.
+**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at 7056e37.
+
+## Held keys and permission decisions · 7056e37
+
+**High severity.** On ebd4653 a held Enter activated Allow after focus moved from the composer. The installed desktop received a repeated Enter on Allow, dispatched a click, wrote the test file and sent the next scripted request. An isolated probe cancelled just the repeated keydown. The file stayed absent and the provider had one request. The automated regression also reproduced the write when Enter moved from an unsent draft to the prompt.
+
+The app intercepts repeated Enter and Escape before they can answer another question. Multiline editing and composition remain available. The permission buttons expose the request heading and worker identity when applicable. This keeps patch contents out of the button description. The packaged and installed WebView2 walkthroughs both kept the write pending, verified the filename on Allow and Deny in the accessibility tree, denied the first write with a fresh Escape and allowed the second with a new Enter. Only the second content reached disk. The held-key dialog test checked the recorded answers to three consecutive questions.
+
+Type checking passed. The packaged core passed 29 tests in six files with 237 assertions across permission rendering, workers, dialogs, the composer, budgets and workflow gates. The local fixtures used no live quota. This checks the accessibility information exposed by the desktop. Spoken output and sustained real use still require observation.
 
 ## Concurrent visual checks · ebd4653
 
