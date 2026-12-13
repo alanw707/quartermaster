@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { applyMasks, chooseBatch, maskItems, maskText, resolveMasking, DEFAULT_MASKING_SETTINGS, type MaskItem } from "../src/context/masking.ts";
+import { replay } from "../src/context/replay.ts";
+import { FileOutputStore } from "../src/context/output-store.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
@@ -152,6 +154,11 @@ test("past the threshold, results older than the newest kept go as one-line refe
   const third = resultsSent(fake.requests[2]);
   expect(third["toolu_1"]).toMatch(/^\[Output of read one\.txt, [\d,]+ characters, not resent: .+\.outputs.+\.txt\]$/);
   expect(third["toolu_2"]).toContain("line 1900 of a long file");
+  const store = new FileOutputStore(join(box.home, "sessions", basename(box.recordFiles()[0]!, ".jsonl") + ".outputs"));
+  // An earlier hypothetical mask ceases to save tokens when the actual record masks that result.
+  const early = replay(events, store, { masking: { contextShare: 0.01, keep: 0 } });
+  expect(early.requests[1]!.tokens).toBeLessThan(early.requests[1]!.recordedTokens);
+  expect(early.requests[3]!.tokens).toBe(early.requests[3]!.recordedTokens);
   const fourth = resultsSent(fake.requests[3]);
   expect(fourth["toolu_1"]).toBe(third["toolu_1"]!);
   expect(fourth["toolu_2"]).toMatch(/^\[Output of read two\.txt, /);
@@ -219,7 +226,7 @@ test("qm replay measures masking on a session recorded without it: the batches a
 
   // A threshold no request passes: no batch, and the same tokens.
   const high = await box.run(["replay", id, "--mask", "0.9"]);
-  expect(high.stdout).toContain("masking: 0 batches (no request passed 90% of the 200k limit with enough to mask)");
+  expect(high.stdout).toContain("masking: 0 batches (no request passed 90% of the 180k limit with enough to mask)");
   expect((await box.run(["replay", id, "--mask", "2"])).stderr).toContain("--mask needs a share");
 }, 60_000);
 
@@ -227,6 +234,44 @@ test("new masks preserve failure evidence while historical masks still rebuild",
   const failure = { role: "toolResult", toolName: "shell", isError: true, toolCallId: "error",
     content: [{ type: "text", text: "fail".repeat(2000) }],
     details: { shown: { chars: 8000, sha256: "abc", path: "result.txt" } } };
+  const nonzero = { ...failure, isError: false, details: { ...failure.details, exitCode: 1 } };
+  const diagnostic = { ...nonzero, details: { ...failure.details, exitCode: 0 }, content: [{ type: "text", text: "[ERROR] failed step" }] };
+  for (const text of ["[ERROR] failed step", "Assertion failed: missing", "\x1b[31mFAIL\x1b[0m src/foo.test.js", "Build FAILED."]) {
+    expect(maskItems([{ ...diagnostic, content: [{ type: "text", text }] }], true)[0]!.mask).toBeNull();
+  }
+  expect(maskItems([{ ...diagnostic, content: [{ type: "text", text: "Tests: 0 failed, 42 passed" }] }], true)[0]!.mask).not.toBeNull();
+  expect(maskItems([nonzero], true)[0]!.mask).toBeNull();
+  expect(maskItems([nonzero])[0]!.mask).toContain("result.txt");
   expect(maskItems([failure], true)[0]!.mask).toBeNull();
   expect(maskItems([failure])[0]!.mask).toContain("result.txt");
 });
+
+test("cache-heavy requests defer small batches until pressure is high", () => {
+  const items = [item("1", 25000), item("2", 100), item("3", 100)];
+  const warm = { tokens: 50000, limit: LIMIT, masking, cache: { cacheRead: 45000, input: 300, cacheWrite: 0 } };
+  expect(chooseBatch(items, new Set(), warm)).toBeNull();
+  expect(chooseBatch(items, new Set(), { ...warm, tokens: 80000 })).not.toBeNull();
+  expect(chooseBatch(items, new Set(), { ...warm, cache: undefined })).not.toBeNull();
+});
+
+test("Maximum only shortens a fresh identical read while the earlier whole result is visible", async () => {
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ contextPolicy: "maximum" }));
+  const contents = "unabridged line\n".repeat(300);
+  await Bun.write(join(box.work, "one.txt"), contents);
+  await Bun.write(join(box.work, "two.txt"), contents);
+  fake.script(
+    { chunks: [], toolUse: read("first", "one.txt") },
+    { chunks: [], toolUse: read("second", "one.txt") },
+    { chunks: [], toolUse: read("different", "two.txt") },
+    { chunks: ["Done."] },
+  );
+  await session("read them\n");
+  const sent = resultsSent(fake.requests[3]);
+  expect(sent.first).toContain("unabridged line");
+  expect(sent.second).toContain("Identical to earlier result");
+  expect(sent.second).toContain(".outputs");
+  expect(sent.different).toContain("unabridged line");
+  const events = box.records()[0]!;
+  expect(events.filter(e => e.type === "tool_result")).toHaveLength(3);
+  expect(checkRecord(events)).toEqual([]);
+}, 30000);

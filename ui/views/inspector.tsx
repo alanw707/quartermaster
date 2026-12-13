@@ -464,13 +464,12 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
         {cacheLine(r.cache, r.parts)}
       </p>
       <table id="parts">
-        <caption>{r.split.basis === "reported"
-          ? `Shares of ${count(total)} input tokens are estimated by length. Estimates can vary even when the text stays the same.`
-          : "Token counts are estimated locally by length."}</caption>
+        <caption>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Local estimates stay stable for unchanged content.`}</caption>
         <thead>
           <tr>
             <th class="num">#</th>
             <th>part</th>
+            <th class="num">≈ local</th>
             <th class="num">≈ tokens</th>
             <th class="num">share</th>
             <th>cache</th>
@@ -489,6 +488,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                   {/* A message part an extension, a skill or memory put there is labelled with its source (ADR-0013). */}
                   {p.source && <span class="source">{` (${p.source})`}</span>}
                 </td>
+                <td class="num">{count(p.localTokens)}</td>
                 <td class="num">{count(p.estimatedTokens)}</td>
                 <td class="num">{total > 0 ? percent(p.estimatedTokens / total) : "-"}</td>
                 <td>{p.cached ? "cached" : p.partlyCached ? `partly, ≈ ${count(p.cachedTokens)}` : ""}</td>
@@ -499,7 +499,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
             return [
               row,
               <tr class="part-text">
-                <td colSpan={5}>
+                <td colSpan={6}>
                   <div id="part">
                     {shown.source && <p class="source">{`from ${shown.source}`}</p>}
                     {/* Typed against sent (ticket 11): the part holds what was sent. */}

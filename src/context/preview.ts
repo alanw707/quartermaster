@@ -288,8 +288,26 @@ export const sliceRule: PreviewRule = {
   },
 };
 
-/** Every rule a session can name, by name: these, and the summarisers (summarisers.ts), which a session has only when the `summarisers` setting names them. */
+/** Maximum uses tighter limits only for unbounded reads and searches. */
+const adaptive: PreviewRule = {
+  name: "adaptive",
+  show(input) {
+    if (input.isError || input.content.some(b => b.type !== "text")) return undefined;
+    const via = input.toolName === "use_tool" ? input.args as { name?: string; arguments?: unknown } : undefined;
+    const toolName = via?.name ?? input.toolName;
+    const args = via ? via.arguments : input.args;
+    if (ranged(args)) return undefined;
+    const budget = toolName === "read" ? 16000 : ["grep", "find", "ls"].includes(toolName) ? 6000 : undefined;
+    if (!budget || budget >= input.cap) return undefined;
+    const full = textOf(input.content);
+    if (full.length < budget * 1.5) return undefined;
+    const call = { ...input, args, toolName, cap: budget };
+    return toolName === "read" ? outlineRule.show(call) : previewRule.show(call);
+  },
+};
+
 export const PREVIEW_RULES: Record<string, PreviewRule> = {
+  [adaptive.name]: adaptive,
   [capRule.name]: capRule,
   [previewRule.name]: previewRule,
   [sliceRule.name]: sliceRule,

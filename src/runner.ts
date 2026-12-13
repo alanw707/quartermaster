@@ -1,3 +1,5 @@
+import { fixedCharacters } from "./context/size.ts";
+import { planMasks, planSummary } from "./context/strategy.ts";
 import { recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
@@ -12,8 +14,8 @@ import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescri
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
 import { SUMMARISER_NAMES, withSummarisers } from "./context/summarisers.ts";
-import { applyMasks, chooseBatch, estimateRequest, maskItems, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
-import { applySummary, chooseSummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
+import { applyMasks, estimateRequest, repeatedResults, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
+import { applySummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
 import { routeModel } from "./auto-model.ts";
 import { type Objective, fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
@@ -432,31 +434,35 @@ export class Session {
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
     // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
     const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
-    if ((this.masking || this.summarising) && limit) this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+    if ((this.masking || this.summarising) && limit) this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
+    const plan = { messages, masks: this.masks, summary: this.summary, fixedChars: this.fixedChars ?? 0,
+      limit: limit ?? 0, provider: this.connection.provider, model: this.model.id };
     if (this.masking && limit) {
-      const tokens = estimateRequest(applySummary(applyMasks(messages, this.masks), this.summary), this.fixedChars!);
-      // Avoid scanning tool arguments until a batch can actually be applied.
-      // Preserve error evidence. Historical masks still rebuild from the original decisions.
-      const items = tokens > this.masking.contextShare * limit ? maskItems(messages, true) : [];
-      const batch = chooseBatch(items, new Set(this.masks.keys()), { tokens, limit, masking: this.masking });
+      const batch = planMasks(plan, this.masking);
       if (batch) {
-        this.record.append("context_masked", { toolCallIds: batch.toolCallIds, rule: "mask", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
-        const ids = new Set(batch.toolCallIds);
-        for (const item of items) if (ids.has(item.id)) this.masks.set(item.id, item.mask!);
+        const { lines, ...decision } = batch;
+        this.record.append("context_masked", { rule: "mask", ...decision });
+        for (const [id, line] of lines) this.masks.set(id, line);
       }
     }
-    const masked = applyMasks(messages, this.masks);
-    // History summaries (ADR-0028): the older messages as one, by a decision recorded here, before the request.
     if (this.summarising && limit) {
-      const tokens = estimateRequest(applySummary(masked, this.summary), this.fixedChars!);
-      const batch = chooseSummary(masked, this.summary, { tokens, limit, summarising: this.summarising });
+      const batch = planSummary(plan, this.summarising);
       if (batch) {
         const range = summaryRange(readRecord(this.record.path, () => {}), batch.messages);
-        this.record.append("history_summarised", { range, text: batch.text, rule: "summarise", reason: batch.reason, tokens, savedTokens: batch.savedTokens });
+        this.record.append("history_summarised", { range, text: batch.text, rule: "summarise", reason: batch.reason, tokens: batch.tokens, savedTokens: batch.savedTokens });
         this.summary = { messages: batch.messages, text: batch.text };
       }
     }
-    return applySummary(masked, this.summary);
+    if (this.masking && this.previewRules.includes("adaptive")) {
+      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks);
+      if (repeats.size) {
+        this.record.append("context_masked", { toolCallIds: [...repeats.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
+        for (const [id, line] of repeats) this.masks.set(id, line);
+      }
+    }
+    const sent = applySummary(applyMasks(messages, this.masks), this.summary);
+    if (this.masks.size || this.summary) this.meter.sentHistory(sent);
+    return sent;
   }
   /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
   private fixedChars: number | undefined;
@@ -483,7 +489,7 @@ export class Session {
     const current = specText({ provider: this.connection.provider, model: this.model.id });
     const last = this.meter.turns.at(-1);
     const warm = last?.model === this.model.id && last.provider === this.connection.provider;
-    this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+    this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
     const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
     let pick;
     try {
@@ -683,7 +689,9 @@ export class Session {
     const maximum = settings.contextPolicy === "maximum";
     const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
     const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
-    this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(DEFAULT_PREVIEW_RULES, summaries));
+    const baseRules = maximum && this.settings.sources.summarisers === "default"
+      ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
+    this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(baseRules, summaries));
     this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
     this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
@@ -1677,7 +1685,7 @@ export class Session {
       }
       const limitTokens = connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
       if (limitTokens !== undefined || autoTurn) {
-        this.fixedChars ??= this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+        this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
         const needed = estimateRequest(applySummary(applyMasks(history, this.masks), this.summary), this.fixedChars);
         if (!limitTokens || needed >= cappedLimit(limitTokens, this.settings.settings.contextCap)) {
           this.fallbackNotes.push("The fallback " + target + " has insufficient or unknown context capacity");

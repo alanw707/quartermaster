@@ -94,7 +94,14 @@ test("responses (Codex): instructions are the system prompt, a function call is 
   });
 
   expect(first).toMatchObject({ verified: true, wire: "openai-responses" });
+  const { encode } = await import("gpt-tokenizer/encoding/o200k_base");
   const tools = fake.chat.requests[0]!.json.tools;
+  expect(first.split.label).toContain("o200k_base");
+  for (const inspection of [first, second]) {
+    expect(inspection.parts[0].localTokens).toBe(encode(first.parts[0].text).length);
+    expect(inspection.parts[1].localTokens).toBe(encode(JSON.stringify(tools)).length);
+    expect(inspection.parts.reduce((sum: number, p: any) => sum + p.estimatedTokens, 0)).toBe(inspection.split.total);
+  }
   const definitions = box!.records()[0]!.find(event => event.type === "session_start")!.tools as any[];
   expect(tools.map(({ type, name, description, parameters }: any) => ({ type, name, description, parameters })))
     .toEqual(definitions.map(({ name, description, parameters }) => ({ type: "function", name, description, parameters })));

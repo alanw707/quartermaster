@@ -123,7 +123,9 @@ In a long session, old tool outputs can be sent as one-line references to their 
 ```
 
 - `contextShare`: the share of the context limit past which old outputs are masked. `null` means three quarters of `handoff.contextShare` (0.6 with handoffs off). Keep it below `handoff.contextShare`, or the Handoff comes first.
-- `keep`: the newest tool results that are never masked.
+- `keep` protects the newest results from age-based masking. Failed commands and recognised shell diagnostics are protected.
+- When the last same-model response read more cached tokens than its other input plus twice the potential savings, Quartermaster defers the batch below 80% of the capped window. This is a heuristic. Missing cache counts give no deferral.
+- With Maximum's default previews and masking enabled, Quartermaster still executes each read, grep, find and ls. For whole text results of at least 1,000 characters it can send a reference if the same tool, arguments and content hash already have a visible whole copy. This applies even inside the newest results. The stored file remains available if the original later leaves context.
 - `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
 
 ### History summaries (an experiment)
@@ -144,7 +146,7 @@ For measuring only, a session can send its older messages as one summary instead
 A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:
 
 ```json
-{ "summarisers": ["bun-test", "tsc", "git-status", "install", "collapse"] }
+{ "summarisers": ["bun-test", "tsc", "git-status", "install", "collapse", "shell-preview"] }
 ```
 
 - `bun-test`: the exit code, the counts and each failing test with its error; the tests' own output is left out.
@@ -152,6 +154,9 @@ A summariser shows the model the evidence in a command's output instead of the w
 - `git-status`: the branch, and the paths by state (staged, not staged, untracked), capped.
 - `install`: for `bun install`, `bun add`, `npm install` and `npm ci`, what it did, its warnings and its errors, without progress or a line per package.
 - `collapse`: any tool's output with runs of identical lines, each run shown once with its count.
+- `shell-preview` keeps complete lines at the beginning and end of long successful reports. It targets 4,800 characters for general commands, 6,400 for recognised builds and 8,000 for recognised tests, plus a recovery marker. The shorter preview requires at least 30% savings. It skips explicit head/tail requests, stderr and recognised diagnostics in the omitted lines. Above the hard cap it prioritises diagnostic lines, nearby context and a link to the stored output.
+
+Maximum uses these rules by default and also budgets 6,000 characters for broad searches and 16,000 for whole-file reads once the output exceeds 1.5 times that budget. The usual hard cap still applies. Ranged reads stay under the ordinary rules. An explicit summariser list overrides the Maximum preview defaults.
 
 A summariser answers only for output it recognises, and only when the summary is much shorter; anything else is shown as before. A head or tail the call asked for comes first. A continued session keeps the rules it started with.
 
@@ -249,7 +254,7 @@ Auto applies to this live session only. It does not reroute workers, queued stee
 
 ### Context and spending controls
 
-Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Model-generated history summaries require their own setting. Continued sessions keep their recorded policy.
+Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Local history summaries require their own setting. Continued sessions keep their recorded policy.
 
 The following example limits the number of workers in one delegation, the models they may use and the size of the request budget.
 

@@ -1,3 +1,4 @@
+import { IMAGE_TOKENS, estimate, fixedCharacters } from "./context/size.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import anthropicPrices from "../prices/anthropic.json" with { type: "json" };
@@ -330,11 +331,11 @@ function addTokens(total: Tokens, more: Tokens): void {
  * derived from it is marked "counted locally".
  */
 export function countTokensLocally(characters: number): number {
-  return Math.ceil(characters / 4);
+  return estimate(characters);
 }
 
-/** The characters a message adds to a request: its text, plus the JSON of any block that is not plain text. */
-export function messageCharacters(message: unknown): number {
+/** Text and structured content, with a planning allowance for images unless measuring text alone. */
+export function messageCharacters(message: unknown, imageTokens = IMAGE_TOKENS): number {
   const content = (message as { content?: unknown }).content;
   if (typeof content === "string") return content.length;
   if (!Array.isArray(content)) return 0;
@@ -342,7 +343,7 @@ export function messageCharacters(message: unknown): number {
   for (const block of content as Array<Record<string, unknown>>) {
     if (block.type === "text" && typeof block.text === "string") characters += block.text.length;
     else if (block.type === "thinking" && typeof block.thinking === "string") characters += block.thinking.length;
-    else if (block.type === "image") continue;
+    else if (block.type === "image") characters += imageTokens * 4;
     else characters += JSON.stringify(block).length;
   }
   return characters;
@@ -422,7 +423,7 @@ export class UsageMeter {
     const table = loadPriceTable(options.provider);
     this.price = priceFor(table, options.model);
     this.contextLimit = options.contextLimit ?? table.models[options.model]?.contextLimit ?? null;
-    this.fixedCharacters = options.systemPrompt.length + (options.tools.length > 0 ? JSON.stringify(options.tools).length : 0);
+    this.fixedCharacters = fixedCharacters(options.systemPrompt, options.tools);
   }
 
   /**
@@ -449,7 +450,7 @@ export class UsageMeter {
 
   /** Begin a turn. `history` is every message already in the session before it. */
   startTurn(history: readonly unknown[]): void {
-    this.contextCharacters = history.reduce((sum: number, message) => sum + messageCharacters(message), 0);
+    this.sentHistory(history);
     this.current = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };
   }
 
@@ -461,6 +462,11 @@ export class UsageMeter {
    */
   noteResponse(scan: { usage: boolean; cachedTokens: boolean }): void {
     if (this.current && scan.usage && !scan.cachedTokens) this.current.cacheUnreported = true;
+  }
+
+  /** Rebase the missing-usage fallback on the actual masked or summarised history. */
+  sentHistory(history: readonly unknown[]): void {
+    this.contextCharacters = history.reduce<number>((sum, message) => sum + messageCharacters(message), 0);
   }
 
   /** Show the meter one completed message of the turn, in order: user, assistant or tool result. */

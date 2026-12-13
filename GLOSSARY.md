@@ -132,7 +132,7 @@ How a session's context window was filled, by category (system prompt, tool defi
 _Avoid_: Context meter, token breakdown
 
 **Estimated Split**:
-A per-part token count made by sharing a request's reported token total out in proportion to each part's characters. The total is the provider's figure; only the split is approximate, and it is always labelled as estimated.
+A per-part token count made by sharing a request's reported token total out in proportion to local weights. GPT requests use o200k_base as a proxy, other models use character length. Image blocks receive a planning allowance of 1,024 tokens each. The total is the provider's figure; only the split is approximate, and it is always labelled as estimated.
 _Avoid_: Token estimate, approximate count
 
 **Tool Result Cost**:

@@ -358,7 +358,7 @@ export function buildReport(options: ReportOptions): string {
       continue;
     }
     out.push(`- Switched on by ${code(setWords(change))}.`);
-    out.push(`- Replay estimate: ${change.replay ? `${code(`qm replay <session> ${change.replayFlags}`)}${change.replay.contextCap !== undefined ? `, with the recorded context limit capped at ${change.replay.contextCap} as \`contextCap\` caps it live (\`qm replay\` has no flag for that, and measures against the whole limit)` : ""}` : `none: ${change.noReplay ?? "replay cannot estimate it"}`}.`);
+    out.push(`- Replay estimate: ${change.replay ? `${code(`qm replay <session> ${change.replayFlags}`)}${change.replay.contextCap !== undefined ? `, with the recorded context limit capped at ${change.replay.contextCap} as \`contextCap\` caps it live (\`qm replay\` uses the recorded cap unless overridden by the evaluation)` : ""}` : `none: ${change.noReplay ?? "replay cannot estimate it"}`}.`);
     const evidenceWords = {
       summary: "every failing test and compiler error a recorded result showed is still shown with the change, and replay verifies",
       reference: "what the change leaves out of the context stays one call away, by a reference to its stored output, and replay verifies",

@@ -5,7 +5,20 @@
  * provider no longer held the cache.
  */
 import { expect, test } from "bun:test";
-import { bodyParts, cacheMissCause } from "../src/inspect.ts";
+import { allRequests, bodyParts, cacheMissCause } from "../src/inspect.ts";
+
+test("a missing cache count after a warm request is unknown, not a cache miss", () => {
+  const events = [
+    { type: "request", index: 1 },
+    { type: "assistant_message", message: { usage: { input: 100, cacheRead: 900 } } },
+    { type: "turn_usage", turn: 1 },
+    { type: "request", index: 2 },
+    { type: "assistant_message", message: { usage: { input: 1100 } } },
+    { type: "turn_usage", turn: 2, cacheReported: false },
+  ].map((event, seq) => ({ ...event, seq, time: new Date(seq).toISOString() }));
+  expect(allRequests(events)[1]).toMatchObject({ cacheMiss: false, tokens: { cacheReported: false } });
+  expect(allRequests(events.slice(0, -1))[1]?.cacheMiss).toBe(true);
+});
 
 const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
 const reply = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] });
@@ -63,10 +76,10 @@ test("a message no longer sent is named without a part", () => {
   expect(shorter.text).toContain("message 3 (no longer sent)");
 });
 
-test("with nothing changed the cache expired, and the time between the two requests is told", () => {
+test("with nothing changed the cache cause is uncertain, and the time between the two requests is told", () => {
   const found = cause(next(), 7 * 60_000 + 12_000);
   expect(found).toMatchObject({ against: 3, what: "nothing", idleMs: 432_000 });
-  expect(found.text).toBe("Nothing in the prefix changed against request 3, so the provider's cache expired or was evicted. 7 minutes passed between the two requests.");
+  expect(found.text).toBe("Nothing in the prefix changed against request 3. The provider may have expired or evicted the cache, or the prefix may be too short to cache. 7 minutes passed between the two requests.");
   expect(cause(next(), 42_000).text).toContain("42 seconds passed");
-  expect(cause(next()).text).toBe("Nothing in the prefix changed against request 3, so the provider's cache expired or was evicted.");
+  expect(cause(next()).text).toBe("Nothing in the prefix changed against request 3. The provider may have expired or evicted the cache, or the prefix may be too short to cache.");
 });

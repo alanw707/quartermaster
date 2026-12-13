@@ -137,14 +137,15 @@ export function toolResultsFillContext(session: SessionFacts): Suggestion[] {
  */
 export function contextNearLimit(session: SessionFacts, settings: RuleSettings): Suggestion[] {
   const threshold = settings.contextShare;
-  const limit = session.context.limit.tokens;
-  if (threshold === null || limit === null) return [];
-  let fullest: { turn: number; total: number; share: number } | undefined;
+  if (threshold === null) return [];
+  let fullest: { turn: number; total: number; share: number; limit: number } | undefined;
   for (const t of session.context.turns) {
     if (t.request === null || t.share === null) continue;
-    if (t.share > threshold && (!fullest || t.share > fullest.share)) fullest = { turn: t.turn, total: t.total, share: t.share };
+    const limit = t.limit?.tokens ?? session.context.limit.tokens;
+    if (limit !== null && t.share > threshold && (!fullest || t.share > fullest.share)) fullest = { turn: t.turn, total: t.total, share: t.share, limit };
   }
   if (!fullest) return [];
+  const { limit } = fullest;
   const shareAdvice = settings.handoffShare === null ? "set handoff.contextShare (now off)" : `lower handoff.contextShare (now ${percent(settings.handoffShare)})`;
   return [
     {

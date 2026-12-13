@@ -1,3 +1,4 @@
+import { hasDiagnostic } from "./evidence.ts";
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import type { PreviewInput, PreviewRule, Shown } from "./preview.ts";
 
@@ -522,6 +523,71 @@ export const collapseRule: PreviewRule = {
   },
 };
 
+// Large, successful shell reports otherwise travel in full on every later request.
+// Keep complete lines and give a one-based offset into the exact stored report.
+const SHELL_PREVIEW_CHARS = 4800;
+
+
+/** Preserve diagnostic lines and adjacent context even when the hard cap rules out sending the entire report. */
+function diagnosticExcerpt(input: PreviewInput, full: string): Shown | undefined {
+  const lines = full.split("\n");
+  const indices = new Set<number>([0]);
+  const add = (i: number) => { if (i >= 0 && i < lines.length) indices.add(i); };
+  for (let i = 0; i < lines.length; i++) {
+    if (hasDiagnostic(lines[i]!)) add(i);
+  }
+  if (indices.size === 1) return undefined;
+  const hits = [...indices].slice(1);
+  for (const i of hits) { add(i - 1); add(i + 1); add(i + 2); }
+  for (let i = lines.length - 8; i < lines.length; i++) add(i);
+  const footer = "\n[Diagnostic excerpt. Read " + input.stored.path + " by line number for the full report.]";
+  let remaining = input.cap - footer.length;
+  const kept = new Map<number, string>();
+  for (const i of indices) {
+    const line = (i ? (i + 1) + " | " : "") + lines[i]!;
+    const shown = line.length > 1200 ? line.slice(0, 1199) + "…" : line;
+    if (shown.length + 1 > remaining) continue;
+    kept.set(i, shown);
+    remaining -= shown.length + 1;
+  }
+  if (!kept.has(0) || !hits.some(i => kept.has(i))) return undefined;
+  const text = [...kept.keys()].sort((a,b) => a-b).map(i => kept.get(i)).join("\n") + footer;
+  return { content: [{ type: "text", text }], reason: "diagnostics from an oversized shell report",
+    details: { summary: { kind: "diagnostics", lines: kept.size } } };
+}
+
+export const shellPreviewRule: PreviewRule = {
+  name: "shell-preview",
+  show(input) {
+    const command = commandOf(input.toolName, input.args);
+    if (command === undefined || input.content.some(b => b.type !== "text")) return undefined;
+    const full = textOf(input.content);
+    if (full.length > input.cap && /^Exit code: -?\d+/.test(full)) return diagnosticExcerpt(input, full);
+    if (input.isError || (input.details as { exitCode?: number })?.exitCode !== 0) return undefined;
+    const call = input.args as { arguments?: { head?: number; tail?: number }; head?: number; tail?: number };
+    const args = input.toolName === "use_tool" ? call.arguments! : call;
+    if (args.head !== undefined || args.tail !== undefined) return undefined;
+    // Tests and builds need more room for evidence when no specialised rule matched.
+    const budget = /^\s*(?:(?:bun|npm|pnpm|yarn)(?:\.exe)?\s+(?:run\s+)?)?(?:test|pytest|jest|vitest|check)\b/i.test(command) ? 8000
+      : /^\s*(?:(?:bun|npm|pnpm|yarn|cargo|dotnet)(?:\.exe)?\s+(?:run\s+)?)?(?:build|tsc|typecheck|compile)\b/i.test(command) ? 6400 : SHELL_PREVIEW_CHARS;
+    if (full.length <= budget || !full.startsWith("Exit code: 0\n\n") || full.includes("[stderr]")) return undefined;
+    const room = budget / 2;
+    const start = full.lastIndexOf("\n", room - 1) + 1;
+    const end = full.indexOf("\n", full.length - room) + 1;
+    if (start <= "Exit code: 0\n\n".length || end <= start || end >= full.length) return undefined;
+    const middle = full.slice(start, end);
+    if (hasDiagnostic(middle)) return undefined;
+    const head = full.slice(0, start);
+    const offset = head.split("\n").length;
+    const omitted = middle.split("\n").length - 1;
+    const marker = "[Lines " + offset + "–" + (offset + omitted - 1) + " omitted. Read " + input.stored.path +
+      " with offset " + offset + " and a small limit, or search it with grep.]";
+    return answer(input, full, head + marker + "\n" + full.slice(end),
+      "successful shell output shortened by " + count(omitted, "line"),
+      { kind: "shell-preview", exitCode: 0, offset, omitted });
+  },
+};
+
 /** The summarisers, by name, in the order the setting's documentation lists them. */
 export const SUMMARISERS: Record<string, PreviewRule> = {
   [bunTestRule.name]: bunTestRule,
@@ -529,6 +595,7 @@ export const SUMMARISERS: Record<string, PreviewRule> = {
   [gitStatusRule.name]: gitStatusRule,
   [installRule.name]: installRule,
   [collapseRule.name]: collapseRule,
+  [shellPreviewRule.name]: shellPreviewRule,
 };
 
 export const SUMMARISER_NAMES = Object.keys(SUMMARISERS);

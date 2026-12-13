@@ -1,4 +1,6 @@
+import { historyCharacters, estimate } from "./size.ts";
 import type { SessionEvent } from "../record.ts";
+import { failedExit } from "./evidence.ts";
 import { MASKING_SHARE_OF_HANDOFF, MASKING_SHARE_WITHOUT_HANDOFF, MIN_BATCH_SHARE, subjectOf } from "./masking.ts";
 
 /**
@@ -62,7 +64,6 @@ export type Summary = { messages: number; text: string };
 
 type AnyMessage = { role?: string; content?: unknown; toolCallId?: string; toolName?: string; isError?: boolean; stopReason?: string; details?: any };
 
-const estimate = (chars: number) => Math.ceil(chars / 4);
 const count = (n: number) => n.toLocaleString("en-US");
 const parts = (content: unknown): any[] => (typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : []);
 const textOf = (content: unknown) =>
@@ -109,7 +110,8 @@ function outcomeOf(result: AnyMessage | undefined): string {
   const shown = result.details?.shown;
   const stored = shown && typeof shown.path === "string" && typeof shown.chars === "number";
   const chars = stored ? (shown.chars as number) : textOf(result.content).length;
-  const error = result.isError ? "error, " : "";
+  const exit = failedExit(result.details);
+  const error = exit !== undefined ? "exit " + exit + ", " : result.isError ? "error, " : "";
   return `${error}${count(chars)} characters${stored ? `, stored: ${shown.path}` : ""}`;
 }
 
@@ -158,8 +160,8 @@ export function chooseSummary(messages: readonly unknown[], current: Summary | n
   const cut = summaryCut(messages, summarising.keep, current?.messages ?? 0);
   if (cut === null) return null;
   const text = summaryText(messages.slice(0, cut));
-  const before = JSON.stringify(applySummary(messages.slice(0, cut), current)).length;
-  const after = JSON.stringify([summaryMessage(text)]).length;
+  const before = historyCharacters(applySummary(messages.slice(0, cut), current));
+  const after = historyCharacters([summaryMessage(text)]);
   const savedTokens = estimate(before - after);
   if (savedTokens < MIN_BATCH_SHARE * limit) return null;
   const share = `${Math.round(summarising.contextShare * 100)}%`;

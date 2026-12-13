@@ -1,5 +1,5 @@
 import { loadPriceTable, type PriceTable } from "./cost.ts";
-import { inspectRequest, listRequests, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
+import { contextRequests, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
 import type { SessionEvent } from "./record.ts";
 import { modelInEffect } from "./model-switch.ts";
 
@@ -29,6 +29,7 @@ export type TurnContext =
       /** The request's reported input total (input + cached-read + cache-write), or its local count. */
       total: number;
       /** `total` as a share of the context limit, or null when no limit is known. */
+      limit: ContextReport["limit"];
       share: number | null;
       basis: Split["basis"];
       /** The figures were counted locally: the response reported no usage. */
@@ -71,63 +72,64 @@ export type ContextReport = {
   largestParts: LargestPart[];
 };
 
+type ReportPart = Omit<SplitPart, "change">;
+
 /** How many of the largest parts are listed. */
 export const LARGEST_PARTS = 10;
 const EXCERPT_CHARACTERS = 120;
 
-const LABEL = "estimated split: each request's reported input total shared out over its parts by characters";
+const LABEL = "estimated split: each request's reported input total allocated by local token estimates";
 
 /**
  * The context limit: the one the provider stated at session start, else the
  * price table's for the session's model.
  */
-function contextLimit(events: readonly SessionEvent[], table: PriceTable | null | undefined): ContextReport["limit"] {
-  // The model in effect at the end: after a switch, its limit and its model's (ADR-0018).
-  const inEffect = modelInEffect(events);
+function contextLimit(events: readonly SessionEvent[], table: PriceTable | null | undefined, before = Infinity, tables = new Map<string, PriceTable>()): ContextReport["limit"] {
+  const inEffect = modelInEffect(events, before);
   const stated = inEffect.contextLimit?.tokens ?? 0;
   if (stated > 0) return { tokens: stated, source: inEffect.changedAt !== undefined ? "model_changed" : "session_start" };
   const model = inEffect.model;
+  if (table === undefined && inEffect.provider) {
+    table = tables.get(inEffect.provider) ?? loadPriceTable(inEffect.provider);
+    tables.set(inEffect.provider, table);
+  }
   const listed = model ? table?.models[model]?.contextLimit : undefined;
   if (typeof listed === "number" && listed > 0) return { tokens: listed, source: "price_table" };
   return { tokens: null, source: null };
 }
 
-function defaultTable(events: readonly SessionEvent[]): PriceTable | undefined {
-  const provider = modelInEffect(events).provider;
-  return typeof provider === "string" ? loadPriceTable(provider) : undefined;
-}
-
-/**
- * A session's Context Usage Report. `table` is the session's provider's price
- * table, used only for the context limit when the record states none; it is
- * loaded as the meter loads it unless given. Null: no table, so the limit
- * comes from the record alone.
- */
 /** The session's context limit as the report states it: the provider's, a model switch's, or the price table's. */
-export function contextLimitOf(events: SessionEvent[], table: PriceTable | null | undefined = defaultTable(events)): ContextReport["limit"] {
+export function contextLimitOf(events: SessionEvent[], table?: PriceTable | null): ContextReport["limit"] {
   return contextLimit(events, table);
 }
 
-export function contextReport(events: SessionEvent[], table: PriceTable | null | undefined = defaultTable(events)): ContextReport {
-  const limit = contextLimit(events, table);
-  const requests = listRequests(events);
+export function contextReport(events: SessionEvent[], table?: PriceTable | null): ContextReport {
+  const tables = new Map<string, PriceTable>();
+  const limit = contextLimit(events, table, Infinity, tables);
+  const requests = contextRequests(events);
   const turnCount = Math.max(0, ...events.filter((e) => e.type === "turn_usage").map((e) => Number(e.turn)), ...requests.map((r) => r.turn));
 
   const turns: TurnContext[] = [];
-  /** The parts of each turn's last successful request, for the largest parts' turns. */
-  const partsByTurn: { turn: number; request: number; parts: SplitPart[] }[] = [];
+  const successes = new Map(requests.filter(r => r.successful).map(r => [r.turn, r]));
+  const first = new Map<string, number>();
+  let latest: { turn: number; request: number; parts: ReportPart[] } | undefined;
   for (let turn = 1; turn <= turnCount; turn++) {
-    const last = requests.filter((r) => r.turn === turn && !r.failed).at(-1);
+    const last = successes.get(turn);
     if (!last) {
       turns.push({ turn, request: null, reason: "no successful request" });
       continue;
     }
-    const inspection = inspectRequest(events, last.index)!;
-    if (!inspection.verified) {
+    const inspection = last.inspect();
+    if (!inspection.ok) {
       turns.push({ turn, request: null, reason: `request ${last.index} could not be verified: ${inspection.reason}` });
       continue;
     }
-    partsByTurn.push({ turn, request: last.index, parts: inspection.parts });
+    latest = { turn, request: last.index, parts: inspection.parts };
+    for (const part of inspection.parts) {
+      const key = part.position + "/" + part.hash;
+      if (!first.has(key)) first.set(key, turn);
+    }
+    const turnLimit = contextLimit(events, table, last.seq, tables);
     const categories = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<PartCategory, number>;
     for (const part of inspection.parts) categories[part.category] += part.estimatedTokens;
     const total = inspection.split.total;
@@ -136,14 +138,15 @@ export function contextReport(events: SessionEvent[], table: PriceTable | null |
       request: last.index,
       categories,
       total,
-      share: limit.tokens ? total / limit.tokens : null,
+      limit: turnLimit,
+      share: turnLimit.tokens ? total / turnLimit.tokens : null,
       basis: inspection.split.basis,
       countedLocally: inspection.split.basis === "counted_locally",
     });
   }
 
-  const last = partsByTurn.at(-1);
-  return { estimated: true, label: LABEL, limit, turns, lastRequest: last?.request ?? null, largestParts: last ? largestParts(last, partsByTurn) : [] };
+  const last = latest;
+  return { estimated: true, label: LABEL, limit, turns, lastRequest: last?.request ?? null, largestParts: last ? largestParts(last, first) : [] };
 }
 
 /**
@@ -151,8 +154,8 @@ export function contextReport(events: SessionEvent[], table: PriceTable | null |
  * the first turn whose last successful request carried the same content at
  * the same position.
  */
-function largestParts(last: { turn: number; parts: SplitPart[] }, byTurn: { turn: number; parts: SplitPart[] }[]): LargestPart[] {
-  const addedIn = (part: SplitPart) => byTurn.find((t) => t.parts[part.position]?.hash === part.hash)?.turn ?? last.turn;
+function largestParts(last: { turn: number; parts: ReportPart[] }, first: Map<string, number>): LargestPart[] {
+  const addedIn = (part: ReportPart) => first.get(part.position + "/" + part.hash) ?? last.turn;
   return [...last.parts]
     .sort((a, b) => b.estimatedTokens - a.estimatedTokens || a.position - b.position)
     .slice(0, LARGEST_PARTS)

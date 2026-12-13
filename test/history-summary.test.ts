@@ -10,6 +10,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { applySummary, chooseSummary, DEFAULT_HISTORY_SETTINGS, resolveSummarising, summaryCut, summaryInForce, summaryText } from "../src/context/summary.ts";
+import { replay } from "../src/context/replay.ts";
+import { FileOutputStore } from "../src/context/output-store.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import { toolResultCosts } from "../src/inspect.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -60,6 +62,7 @@ test("the cut is always at a reply, so no tool call is parted from its result", 
 });
 
 test("the summary is written from the messages: the user's words, the replies trimmed, each call as one line", () => {
+  expect(summaryText([call("1", "a.ts"), { ...result("1", 10), details: { exitCode: 2 } }])).toContain("exit 2, ");
   const text = summaryText([...conversation.slice(0, 5), reply("y".repeat(500))]);
   expect(text).toStartWith("[Summary of the conversation's first 6 messages, written by Quartermaster from the session record, not by a model.");
   expect(text).toContain("\n\nUser: Read the four files.");
@@ -244,6 +247,19 @@ test("the Inspector names the summary as the cause of the cache miss it made", a
 test("qm replay --summarise measures summaries on a session recorded without them", async () => {
   threeReads();
   const id = await session("read them\n");
+  const events = box.records()[0]!;
+  const store = new FileOutputStore(join(box.home, "sessions", id + ".outputs"));
+  const index = events.findIndex(e => e.type === "request" && e.index === 4);
+  const switchEvent = { type: "model_changed", time: events[index]!.time, seq: events[index]!.seq - 0.5, model: "unknown" };
+  const switched = [...events.slice(0, index), switchEvent, ...events.slice(index).filter(e => e.type !== "turn_usage")];
+  const continued = replay(switched.map(e => e.type === "session_start" ? { ...e, contextLimit: { tokens: 200000 } } : e),
+    store, { summarising: { contextShare: 0.05, keep: 2 } });
+  expect(continued.summaries!.batches.map(b => b.beforeRequest)).toEqual([3]);
+  expect(continued.requests[3]!.tokens).toBeLessThan(continued.requests[3]!.recordedTokens);
+  const late = [...events.slice(0, index), switchEvent, ...events.slice(index)];
+  const fallback = replay(late.map(e => e.type === "session_start" ? { ...e, contextLimit: undefined } : e),
+    store, { masking: { contextShare: 0.05, keep: 1 } });
+  expect(fallback.masking!.batches.map(b => b.beforeRequest)).toEqual([4]);
   const plain = await box.run(["replay", id]);
   expect(plain.stdout).not.toContain("summar");
 
@@ -257,7 +273,7 @@ test("qm replay --summarise measures summaries on a session recorded without the
   expect(replayed.stdout).toContain("Verified:");
 
   const high = await box.run(["replay", id, "--summarise", "0.9"]);
-  expect(high.stdout).toContain("summaries: 0 (no request passed 90% of the 200k limit with enough to summarise)");
+  expect(high.stdout).toContain("summaries: 0 (no request passed 90% of the 180k limit with enough to summarise)");
   expect((await box.run(["replay", id, "--summarise", "0"])).stderr).toContain("--summarise needs a share");
   expect((await box.run(["replay", id, "--summarise", "0.1", "--mask", "0.1"])).stderr).toContain("give --mask or --summarise, not both");
 }, 60_000);
