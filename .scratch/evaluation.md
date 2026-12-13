@@ -2,7 +2,37 @@
 
 12 December 2026 · Windows 11 Pro · Core i7-8700K · Bun 1.4.5 · x64
 
-**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation was updated to 0.4.8 at 6b4cb9f after the Windows checks.
+**Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation was updated to 0.4.8 at 8e47ab1 after the Windows checks.
+
+## Visual checks and cancellation · 8e47ab1
+
+On 6b4cb9f, cancelling a visual check could return before Edge stopped. The abort handler started closing the browser and the final cleanup saw no running browser to wait for. A regression test observed the page still open. Both callers now await the same shutdown. A second test stops a check during navigation and verifies that the temporary profile is gone when the check reports interruption.
+
+Reopening a pending capture previously issued a second image request. The Checks panel now shares that request and keeps the result tied to the session and screenshot digest. Rerunning with a changed page fetched the new screenshot only when expanded. In WebView2, reopening a held request issued one fetch. A simulated cleanup time of 15.2 seconds fit a 419-pixel panel. The real cleanup for this rendering check took 352 ms.
+
+**Timing and retention.** To reproduce, point `QM_CLI` at the package's `qm.exe`. Run `bun scripts/bench-visual.ts` and `bun scripts/bench-visual.ts --dense`. Both fixtures run on loopback with no model requests. Each uses a 1,024 × 768 viewport. The second adds a 20-row table. The source-level browser harness measures seven consecutive snapshots, screenshots, encodes, local stores, reads and pixel comparisons. The packaged core runs the criteria and serves the saved image and text. Both pages failed when the button broke and again when shifted 120 pixels. The fixed page returned to zero pixel difference. Retrying the same capture seven times left one file in the capture store.
+
+Three launches per fixture on 8e47ab1, reversing the order in the middle pair. Startup, navigation and closing are medians of three local Edge sessions. Other stage times are medians of 21 samples per fixture. Times are in milliseconds.
+
+| Stage | Button | 20-row table |
+| --- | ---: | ---: |
+| Edge startup / local navigation / close | 818 / 71 / 259 | 721 / 65 / 264 |
+| Accessibility snapshot / PNG capture | 2.50 / 25.27 | 6.98 / 32.30 |
+| Base64 encoding / store / read | 0.012 / 0.71 / 0.96 | 0.044 / 0.75 / 4.99 |
+| Full pixel comparison | 22.53 | 24.13 |
+| Image response / base64 decode | 1.45 / 0.028 | 1.61 / 0.074 |
+| Text verdict response | 1.35 | 1.06 |
+| Snapshot / PNG bytes | 57 / 7,097 | 3,819 / 57,363 |
+| Image / verdict JSON bytes | 9,474 / 33 | 76,494 / 33 |
+| Output store after all three checks | 21,284 bytes | 172,101 bytes |
+
+The six Edge processes sampled after the capture workload reported 234–248 MiB total private memory and 3.44–4.11 cumulative CPU seconds. These point samples exclude the core, test runner and subprocesses for the separate packaged checks. Bytes exclude transport headers and model-specific processing. The 33-byte success verdict conveys the outcome alone. Keep ordinary verdicts textual and retrieve images on demand when layout matters.
+
+The 18 packaged checks included six broken interactions, six shifts and six repairs. In two of them, cleanup took 15,129 and 15,140 ms. Cleanup took 246–327 ms in the other 16. Broken interactions took 4.1–4.2 seconds including the expected three-second wait for missing text. With an intact button, the other ten checks took 1.37–1.46 seconds.
+
+**Intermittent delay.** Before the change, five of twelve checks with an intact button took 16.3–16.4 seconds. One separate Playwright trace finished capturing the page before shutdown began at 1,108 ms. Edge exited at 16,197 ms. In a local reproduction, two of ten direct closes and one of 29 page-first closes took over 15 seconds. InPrivate also stalled once in eight attempts. Neither alternative shipped. The Checks panel now reports browser cleanup when it takes at least one second. This includes waiting for Edge and profile cleanup. A delay can still occur, and the underlying Windows or Edge cause remains unknown.
+
+**Windows validation.** The release passed type checking, 1,637 functional tests with 10,990 assertions across 185 files and all seven performance tests in five consecutive rounds. A 2,000-entry conversation opened in 406–486 ms. The longest scroll frame was 8 ms. During a large streamed reply the slowest keypress to the second frame was 18 ms. Stop showed feedback in 8–10 ms and disappeared in 31–61 ms. All 12 review reproductions, 18 emulated layouts, 13 UI Automation views, keyboard controls, provider simulations, skills, filesystem MCP, memory, Handoff, rename and restore passed. Both installed executables matched the verified portable archive. An offline npm installation matched both files. The global desktop launcher and keyboard walkthrough ran with a temporary home. No additional live model calls were made.
 
 ## Keyboard controls and Windows installation · 6b4cb9f
 
