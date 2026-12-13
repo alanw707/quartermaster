@@ -270,16 +270,20 @@ test("reading back, typing and interrupting during a long reply in the 2,000-ent
     };
     document.addEventListener("keydown", down, true);
     const stop = document.querySelector("button.stop-turn");
+    // Capture before the UI's click handler. By the time a second bubble
+    // listener runs, Stop can already be disabled and showing "Stopping…".
     stop.addEventListener("click", e => {
       document.removeEventListener("keydown", down, true);
       const observer = new MutationObserver(() => {
-        if (stop.disabled || !stop.isConnected) {
-          window.qmStopMs = performance.now() - e.timeStamp;
+        const elapsed = performance.now() - e.timeStamp;
+        if (stop.disabled || !stop.isConnected) window.qmStopMs ??= elapsed;
+        if (!stop.isConnected) {
+          window.qmStopRemovedMs = elapsed;
           observer.disconnect();
         }
       });
       observer.observe(stop.parentElement, { childList: true, subtree: true, attributes: true });
-    }, { once: true });
+    }, { capture: true, once: true });
     return start;
   })()`);
   const draft = "next draft";
@@ -290,11 +294,14 @@ test("reading back, typing and interrupting during a long reply in the 2,000-ent
   await page.getByRole("button", { name: "Interrupt", exact: true }).click();
   await page.getByRole("button", { name: "Send", exact: true }).waitFor();
   await turn.getByText(/the turn was interrupted/).waitFor();
-  const { keys, stop } = await page.evaluate("({ keys: window.qmLag, stop: window.qmStopMs })") as { keys: number[]; stop: number };
-  console.log(`large stream: worst two-frame key ${Math.round(Math.max(...keys))} ms, Stop feedback ${Math.round(stop)} ms`);
+  const { keys, stop, removed } = await page.evaluate("({ keys: window.qmLag, stop: window.qmStopMs, removed: window.qmStopRemovedMs })") as {
+    keys: number[]; stop: number; removed: number;
+  };
+  console.log(`large stream: worst two-frame key ${Math.round(Math.max(...keys))} ms, Stop feedback ${Math.round(stop)} ms, removed ${Math.round(removed)} ms`);
   expect(keys).toHaveLength(draft.length);
   expect(Math.max(...keys)).toBeLessThan(KEY_MS);
   expect(stop).toBeLessThan(FRAME_MS);
+  expect(removed).toBeGreaterThanOrEqual(stop);
   expect(await input.inputValue()).toBe(draft);
   expect(await turn.textContent()).not.toContain("Never shown.");
   expect(await page.evaluate("document.getElementById('live').scrollTop")).toBe(at);
