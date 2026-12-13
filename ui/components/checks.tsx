@@ -34,7 +34,7 @@ export function VerificationFoot({ view, session }: { view: VerdictView | undefi
   if (!line) return null;
   const busy = session?.busy.value ?? false;
   return (
-    <>
+    <div class="verification-group">
       <button type="button" class={`verification-line ${line.state}`} title="The checks' verdict on the files now. Opens Checks." onClick={openChecks}>
         {line.words}
       </button>
@@ -54,7 +54,7 @@ export function VerificationFoot({ view, session }: { view: VerdictView | undefi
           ) : "Verify"}
         </button>
       )}
-    </>
+    </div>
   );
 }
 
