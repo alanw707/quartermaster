@@ -524,6 +524,9 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .composer-box { border: 1px solid var(--raised-line); border-radius: 16px; background: var(--bg-raised); box-shadow: 0 8px 24px -12px light-dark(#0003, #000a); }
 .composer-box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--raised-line)); }
 #composer textarea { width: 100%; display: block; box-sizing: border-box; border: 0; border-radius: 16px 16px 0 0; background: none; padding: var(--s-3) var(--s-4) var(--s-1); resize: none; }
+.draft-screenshot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4) 0; }
+.draft-screenshot img { max-width: 8rem; max-height: 5rem; object-fit: contain; }
+.chat-screenshot { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; margin-block: var(--s-2); }
 #composer textarea:focus-visible { outline: none; }
 #composer textarea::placeholder { color: var(--muted); opacity: 0.8; }
 #composer .field { margin: 0; }

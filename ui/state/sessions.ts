@@ -18,6 +18,7 @@ import { batch, signal, type Signal } from "@preact/signals";
 import { api, post, stream } from "../api.ts";
 import { messageOf, shownCall, type Money } from "../format.ts";
 import { asOp } from "../../src/tools/file-op.ts";
+import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
@@ -167,6 +168,8 @@ export class LiveSession {
   readonly continuedIn = signal<{ id: string; auto: boolean } | undefined>(undefined);
   /** The message being written. */
   readonly draft = signal("");
+  readonly draftImage = signal<ChatImage>();
+  readonly readingImage = signal(false);
   /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
   readonly history: Signal<string[]>;
   /** Which of `history` the composer shows while ↑ walks back through it; undefined when not walking. */
@@ -679,9 +682,37 @@ export class LiveSession {
    * `followUp` changes nothing: the message is sent.
    */
   readonly submitting = signal(false);
+
+  async attachImage(files: FileList): Promise<void> {
+    if (this.readingImage.peek() || this.submitting.peek()) return;
+    const file = files[0];
+    if (!file) return;
+    if (files.length !== 1 || !CHAT_IMAGE_TYPES.some(type => type === file.type) || file.size > MAX_CHAT_IMAGE_BYTES) {
+      this.problem.value = "Attach one PNG or JPEG screenshot up to 5 MiB.";
+      return;
+    }
+    this.readingImage.value = true;
+    try {
+      const encoded = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const image = { type: "image", mimeType: file.type, data: encoded.slice(encoded.indexOf(",") + 1) };
+      if (!isChatImage(image)) throw new Error("This file is not a PNG or JPEG screenshot.");
+      this.draftImage.value = image;
+      this.problem.value = undefined;
+    } catch (error) {
+      this.say(error);
+    } finally {
+      this.readingImage.value = false;
+    }
+  }
+
   async submit(followUp = false): Promise<void> {
     if (this.switching.peek()) { this.problem.value = "Message not sent. Send your draft after the model change finishes."; return; }
-    if (this.submitting.peek() || this.stopping.peek()) return;
+    if (this.submitting.peek() || this.stopping.peek() || this.readingImage.peek()) return;
     this.submitting.value = true;
     try {
       await this.submitOnce(followUp);
@@ -692,6 +723,14 @@ export class LiveSession {
 
   private async submitOnce(followUp: boolean): Promise<void> {
     const text = this.draft.value.trim();
+    if (this.draftImage.peek()) {
+      if (this.busy.peek()) {
+        this.problem.value = "Screenshots can't be queued. Send your draft when the current turn ends.";
+        return;
+      }
+      // With an attachment, the text is a caption, not a slash command.
+      return this.send();
+    }
     if (!text) return;
     const typed = commandIn(text);
     if (typed) {
@@ -811,9 +850,11 @@ export class LiveSession {
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
   private async send(original = this.takeDraft()): Promise<void> {
     const text = original.trim();
-    if (!text) return;
-    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text } };
+    const image = this.draftImage.peek();
+    if (!text && !image) return;
+    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text, image } };
     batch(() => {
+      this.draftImage.value = undefined;
       this.problem.value = undefined;
       this.busy.value = true;
       this.endReply();
@@ -821,11 +862,12 @@ export class LiveSession {
       this.sent.value++;
     });
     try {
-      await post(`${this.base}/messages`, { text });
-      this.remember(text);
+      await post(`${this.base}/messages`, { text, image });
+      if (text) this.remember(text);
     } catch (error) {
       batch(() => {
         this.returnDraft(original);
+        this.draftImage.value = image;
         this.remove((entry) => entry === mine);
         this.busy.value = false;
         this.say(error);

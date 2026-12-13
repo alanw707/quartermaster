@@ -201,6 +201,12 @@ To compare pixels, add `"baseline": "saved.png"` to the check and put the review
 
 Configuring origins or a visual check enables the browser tool in new sessions. With visual checks alone, the default origins are HTTP localhost and 127.0.0.1 on any port. Prefer an explicit origin. Edge runs with a separate profile. Page text and console output can reach your selected model, and screenshots are kept locally with the session. Use test accounts and sample data.
 
+### Attach a screenshot in chat
+
+Use **Attach screenshot**, paste an image into the message box, or drop it onto the composer. You can send one PNG or JPEG up to 5 MiB, with or without text. Send it once the current turn ends; attachments aren't added to the steer or follow-up queue.
+
+The current model must accept images. Screenshot messages use that model even in Auto mode. Screenshots are sent to the provider and kept in the local session record and captured requests, so redact anything sensitive before sending.
+
 ### Desktop graphics and settings
 
 Open **Settings → General** and search for a setting by name. A search keeps unsaved values in the other rows until you leave the section. The source beside each value tells you whether the project overrides your file.

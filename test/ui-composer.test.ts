@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { screenshot } from "./chat-image-fixture.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
@@ -388,3 +389,35 @@ test("analysis tabs fit and support keyboard navigation across the drawer", asyn
   await page.locator("#drawer").waitFor({ state: "hidden" });
   expect(await page.locator("#drawer-toggle").evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
 });
+
+test("pick, remove and paste a screenshot; send it with a caption and see it after reload", async () => {
+  fake.script({ chunks: ["I see the screenshot."] });
+  const id = await openLive();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Attach screenshot" }).click(),
+  ]);
+  await chooser.setFiles({ name: "screen.png", mimeType: "image/png", buffer: screenshot });
+  const preview = page.getByAltText("Screenshot preview");
+  await preview.waitFor();
+  await page.getByRole("button", { name: "Remove screenshot" }).click();
+  await preview.waitFor({ state: "detached" });
+  await composer().evaluate((area, bytes) => {
+    const { DataTransfer, ClipboardEvent } = globalThis as any;
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], "pasted.png", { type: "image/png" }));
+    area.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  }, [...screenshot]);
+  await preview.waitFor();
+  await composer().fill("What is 0% here?");
+  await composer().press("Enter");
+  await page.getByAltText("Attached screenshot").waitFor();
+  await page.getByText("I see the screenshot.", { exact: true }).waitFor();
+  const content = fake.requests.at(-1)!.json.messages.at(-1).content;
+  expect(content).toContainEqual(expect.objectContaining({ type: "text", text: "What is 0% here?" }));
+  expect(content).toContainEqual(expect.objectContaining({ type: "image", source: expect.objectContaining({ data: screenshot.toString("base64") }) }));
+  await page.goto("about:blank");
+  await page.goto(core!.open);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click({ timeout: 5_000 });
+  await page.getByAltText("Attached screenshot").waitFor({ timeout: 5_000 });
+}, 30_000);

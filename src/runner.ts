@@ -34,6 +34,7 @@ import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventLi
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
+import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
@@ -406,6 +407,10 @@ export class Session {
   /** What the session runs on: for a continued session, what its record holds. */
   get runsOn(): { provider: Connection["provider"]; model: string; cwd: string; permissionLevel: PermissionLevel } {
     return { provider: this.connection.provider, model: this.model.id, cwd: this.cwd, permissionLevel: this.permissionLevel };
+  }
+
+  get acceptsChatImages(): boolean {
+    return this.model.input.includes("image");
   }
 
   /** The session's Output Store, opened on first use. Its index, when rebuilt, reads the record so far. */
@@ -1288,7 +1293,7 @@ export class Session {
    * skill the developer ran as a command. Either goes into the record's
    * `user_message` for `text` only, never to the provider.
    */
-  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote): Promise<boolean> {
+  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote, image?: ChatImage): Promise<boolean> {
     // A message the developer typed counts automatic Handoffs afresh. Not a drafting
     // message, nor a started session's first message, which is the Handoff itself.
     const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
@@ -1319,7 +1324,7 @@ export class Session {
       [
         ...(marker ? [] : this.takeWaiting()),
         ...(recall ? [{ text: recall.text, fields: { by: "memory", memories: recall.memories } }] : []),
-        { text: sent, fields },
+        { text: sent, fields, image },
       ],
       marker,
     );
@@ -1337,7 +1342,7 @@ export class Session {
    * its fields when the loop emits it. Returns false when the provider
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
-  private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+  private async run(prompts: { text: string; fields: Record<string, unknown>; image?: ChatImage }[], marker?: WrittenByQuartermaster): Promise<boolean> {
     // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
     if (this.options.workerCancelled?.()) return false;
     if (this.baselineDue) await this.runChecks({ baselineOnly: true });
@@ -1352,7 +1357,11 @@ export class Session {
     if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
-    const messages: AgentMessage[] = prompts.map(({ text }) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }));
+    const messages: AgentMessage[] = prompts.map(({ text, image }) => ({
+      role: "user",
+      content: [...(text || !image ? [{ type: "text" as const, text }] : []), ...(image ? [image] : [])],
+      timestamp: Date.now(),
+    }));
     // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
     const userMessageFields: (Record<string, unknown> | undefined)[] = prompts.map(({ fields }) => fields);
     const context: AgentContext = { systemPrompt: this.systemPrompt, messages: this.messages, tools: this.tools };
@@ -1559,7 +1568,7 @@ export class Session {
       const last = newMessages.at(-1) as Message | undefined;
       if (this.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
       const limit = this.attempts.limit();
-      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn))) break;
+      if (!limit || !(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn, prompts.some(({ image }) => image !== undefined)))) break;
       ok = true;
       this.attempts.startStep();
       // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
@@ -1627,7 +1636,7 @@ export class Session {
    * recorded as its own `turn_usage`, at the old model's prices, then `model_changed { reason: fallback }`.
    * False when none could be taken; why each listed one was not is said after the turn's failure.
    */
-  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[], autoTurn: boolean): Promise<boolean> {
+  private async fallBack(limit: ProviderLimitError, tried: string[], history: readonly AgentMessage[], autoTurn: boolean, needsImages: boolean): Promise<boolean> {
     const from = { provider: this.connection.provider, model: this.model.id };
     if (autoTurn && this.settings.sources["models.fallbacks"] === "project") {
       this.fallbackNotes.push("Auto requires user-approved fallbacks");
@@ -1653,6 +1662,10 @@ export class Session {
         connection = await (this.options.connect ?? gatewayConnect)(to.provider, to.model);
       } catch (error) {
         this.fallbackNotes.push(`The fallback ${target} was not used: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      if (needsImages && !connection.model.input.includes("image")) {
+        this.fallbackNotes.push(`The fallback ${target} does not support image attachments`);
         continue;
       }
       const limitTokens = connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;

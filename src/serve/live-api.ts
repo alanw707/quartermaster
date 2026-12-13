@@ -25,6 +25,7 @@ import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
 import { SwitchRefused, WorkflowError } from "../runner.ts";
+import { isChatImage } from "../chat-image.ts";
 import { ChoiceRefused, withStartChoice } from "../model-switch.ts";
 import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
 import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../model-roles.ts";
@@ -42,7 +43,7 @@ import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
  *                                        each runner event also carries `cli: { out, err }`, what `qm run` prints for it
  *                                        (`cliText`), and `turn_usage` carries `text`, the usage lines alone
- *   POST /api/sessions/:id/messages      send a message: { text } → 202 { turn: "started" }; 409 while a turn runs
+ *   POST /api/sessions/:id/messages      send a message: { text?, image? } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
  * Continuing an ended session (milestone four, ticket 06; `continueSession` in continue.ts):
@@ -330,14 +331,19 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/messages", async ({ request, params }) => {
     const live = running(params.id!);
-    const { text, ...rest } = await body(request);
+    const { text, image, ...rest } = await body(request);
     if ("model" in rest || "provider" in rest) {
       throw new ApiError(400, `a message does not change the model; POST /api/sessions/${params.id}/model switches it (ADR-0018)`);
     }
-    if (typeof text !== "string" || text.trim().length === 0) throw new ApiError(400, "the message has no text");
+    if (image !== undefined && !isChatImage(image)) throw new ApiError(400, "Attach a PNG or JPEG screenshot up to 5 MiB.");
+    if ((text !== undefined && typeof text !== "string") || (!image && (typeof text !== "string" || !text.trim()))) {
+      throw new ApiError(400, "the message has no text");
+    }
+    const prompt = typeof text === "string" ? text.trim() : "";
     try {
-      if (live.modelChoice.auto) await live.chooseAutomatic(text.trim());
-      live.send(text.trim());
+      // Auto selects from a text-only estimate; use the current model for an attachment.
+      if (live.modelChoice.auto && !image) await live.chooseAutomatic(prompt);
+      live.send(prompt, image && { type: "image", data: image.data, mimeType: image.mimeType });
     } catch (error) {
       if (error instanceof SwitchRefused || error instanceof GatewayError) throw new ApiError(400, error.message);
       if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);

@@ -1,5 +1,6 @@
 import type { EndReason, RunnerEvent, RunnerEventListener, WorkerLabel } from "../events.ts";
 import type { CancelOutcome, RunningWorker } from "../workers/running.ts";
+import type { ChatImage } from "../chat-image.ts";
 import type { Skill } from "../skills.ts";
 import { HANDOFF_REQUESTED } from "../exchange.ts";
 import type { Connection, ProviderName } from "../gateway.ts";
@@ -15,7 +16,7 @@ import type { PermissionLevel } from "../permissions.ts";
 import type { Verdict } from "../checks/verdict.ts";
 import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
-import { WorkflowError, Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
+import { WorkflowError, SwitchRefused, Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
 import type { ThinkingSetting } from "../settings.ts";
 import type { ModelsSettings, SwitchReason } from "../model-roles.ts";
 import { continueSession } from "../continue.ts";
@@ -578,11 +579,14 @@ export class LiveSession {
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
-  send(text: string): void {
+  send(text: string, image?: ChatImage): void {
     this.refuseUnlessIdle();
+    if (image && !this.session.acceptsChatImages) {
+      throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
+    }
     // A drafting failure's choice lapses once the developer carries on, as in `qm run`.
     this.handoff = undefined;
-    this.track(this.session.turn(text).then(() => this.afterTurn()));
+    this.track(this.session.turn(text, undefined, undefined, image).then(() => this.afterTurn()));
   }
 
   /**

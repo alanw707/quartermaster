@@ -14,6 +14,7 @@
  * What survives switching tabs is on the session (`draft`, `history`,
  * `historyAt`); an open menu does not, as Esc would close it.
  */
+import { CHAT_IMAGE_TYPES, chatImageSrc } from "../../src/chat-image.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
@@ -36,6 +37,9 @@ export function Composer({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
   const asking = session.asking.value;
   const draft = session.draft.value;
+  const image = session.draftImage.value;
+  const attaching = session.readingImage.value || session.submitting.value;
+  const fileInput = useRef<HTMLInputElement>(null);
   const stoppedAt = useRef(-Infinity);
   const area = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState<Menu | undefined>(undefined);
@@ -71,7 +75,7 @@ export function Composer({ session }: { session: LiveSession }) {
   /** Look again at what the caret completes, and open, refill or close the menu. */
   const complete = async (text: string, caret: number) => {
     const completing = completingAt(text, caret);
-    if (!completing) return close();
+    if (!completing || (completing.kind === "command" && session.draftImage.peek())) return close();
     const mine = ++asked.current;
     lookup.current?.abort();
     let choices: Choice[];
@@ -227,7 +231,23 @@ export function Composer({ session }: { session: LiveSession }) {
         </ul>
       )}
       {/* One box: what is written, then what it goes with and the buttons that send it. */}
-      <div class="composer-box">
+      <div class="composer-box"
+        onDragOver={(event) => {
+          if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          const files = event.dataTransfer?.files;
+          if (!files?.length) return;
+          event.preventDefault();
+          close();
+          void session.attachImage(files);
+        }}
+      >
+        {image && <div class="draft-screenshot">
+          <img src={chatImageSrc(image)} alt="Screenshot preview" />
+          <button type="button" disabled={attaching} onClick={() => { session.draftImage.value = undefined; }}>Remove screenshot</button>
+          {busy && <span class="meta">Send after the current turn</span>}
+        </div>}
         <Field label="Message">
           <textarea
             ref={area}
@@ -244,6 +264,13 @@ export function Composer({ session }: { session: LiveSession }) {
               const target = event.currentTarget;
               session.draft.value = target.value;
               void complete(target.value, target.selectionStart);
+            }}
+            onPaste={(event) => {
+              const files = event.clipboardData?.files;
+              if (!files?.length) return;
+              event.preventDefault();
+              close();
+              void session.attachImage(files);
             }}
             onKeyDown={onKeyDown}
             onBlur={close}
@@ -274,6 +301,15 @@ export function Composer({ session }: { session: LiveSession }) {
             )}
           </span>
           <span class="buttons">
+            <input ref={fileInput} type="file" hidden accept={CHAT_IMAGE_TYPES.join(",")} onChange={(event) => {
+              const input = event.currentTarget;
+              if (input.files) void session.attachImage(input.files);
+              input.value = "";
+            }} />
+            <button type="button" disabled={attaching} title="Attach a PNG or JPEG screenshot (up to 5 MiB)" onClick={() => {
+              close();
+              fileInput.current?.click();
+            }}>Attach screenshot</button>
             {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
             {busy && (
               <button class="stop-turn" type="button" aria-label={session.stopping.value ? "Interrupting" : "Interrupt"} title="Stop response (Esc in Message)" aria-keyshortcuts="Escape" disabled={session.stopping.value} onClick={() => { stoppedAt.current = performance.now(); void session.interrupt(); }}>
@@ -281,15 +317,15 @@ export function Composer({ session }: { session: LiveSession }) {
                 {session.stopping.value && "Stopping…"}
               </button>
             )}
-            {busy && (
+            {busy && !image && (
               <button type="button" disabled={session.submitting.value} onClick={() => void session.submit(true)}>
                 Follow up
               </button>
             )}
-            <button type="submit" disabled={session.switching.value || session.submitting.value} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : undefined} onClick={event => {
+            <button type="submit" disabled={session.switching.value || attaching || (busy && !!image)} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : undefined} onClick={event => {
               // A second pointer click at Stop must not send a draft as the controls move.
               if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
-            }}>{busy ? "Steer" : "Send"}</button>
+            }}>{busy && !image ? "Steer" : "Send"}</button>
           </span>
         </div>
       </div>

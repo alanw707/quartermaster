@@ -2,6 +2,7 @@ import type { Tokens, TurnUsage } from "./cost.ts";
 import { readReason, type SwitchReason } from "./model-roles.ts";
 import type { SessionEvent } from "./record.ts";
 import { textOf } from "./message-text.ts";
+import { isChatImage, type ChatImage } from "./chat-image.ts";
 import { costRow } from "./sessions.ts";
 import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
@@ -28,6 +29,7 @@ export type ExchangeItem = { time: string } & (
   | {
       kind: "user";
       text: string;
+      image?: ChatImage;
       requestedBy?: "quartermaster";
       label?: string;
       delivery?: QueueKind | "nextTurn";
@@ -208,11 +210,13 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         // So does the checks notice, as its `checks_reported` line.
         if (event.notice === "checks" && event.by === "quartermaster") break;
         const { source, label } = messageSource(event, handoff);
+        const image = Array.isArray(message.content) ? message.content.find(isChatImage) : undefined;
         items.push({
           time,
           kind: "user",
           text: textOf(message.content),
           source,
+          ...(image ? { image } : {}),
           ...(isHandoffRequest(event) ? { requestedBy: "quartermaster" as const } : {}),
           ...(label !== undefined ? { label } : {}),
           ...(isQueueKind(event.delivery) || event.delivery === "nextTurn" ? { delivery: event.delivery } : {}),
