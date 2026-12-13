@@ -174,6 +174,49 @@ test("the Working Line in the footer counts the turn's tokens and the context as
   expect(await page.locator(".live-foot .context-figure").count()).toBe(1);
 }, 30_000);
 
+test("reading sideways and selecting backwards in streamed code survives the final edit and highlighting", async () => {
+  const id = await open();
+  const first = 'const name = "' + "example ".repeat(80) + '";\n';
+  const body = Array.from({ length: 120 }, (_, i) => "// line " + i + "\n");
+  fake.script(
+    { chunks: [], thinking: ["Inspect files"], toolUse: { id: "toolu_before", name: "ls", input: { path: "." } } },
+    { chunks: ["~~~ts\n" + first, ...body, "console.log(name);\n~~~\n"], holdLast: true, chunkDelayMs: 12 },
+  );
+  expect((await post(`/api/sessions/${id}/messages`, { text: "show code" })).status).toBe(202);
+  const pre = page.locator("#live .reply pre");
+  await pre.waitFor();
+  const read = () => pre.evaluate((node: any) => {
+    const selection = node.ownerDocument.getSelection();
+    return [node.scrollLeft, selection.toString(), selection.getRangeAt(0).endContainer === selection.anchorNode];
+  });
+  await pre.evaluate((node: any) => {
+    const text = node.querySelector("code").firstChild;
+    node.ownerDocument.getSelection().setBaseAndExtent(text, 10, text, 0);
+    node.scrollLeft = 180;
+  });
+  const current = await pre.textContent();
+  expect(current).not.toContain("// line 119");
+  await pre.getByText(/line 119/).waitFor();
+  expect(await read()).toEqual([180, "const name", true]);
+  fake.release();
+  await pre.locator(".hljs-keyword").first().waitFor();
+  expect(await pre.textContent()).toBe(first + body.join("") + "console.log(name);\n");
+  expect(await read()).toEqual([180, "const name", true]);
+}, 30000);
+
+test("a selection in the current paragraph stays in place as the reply grows", async () => {
+  const id = await open();
+  fake.script({ chunks: ["Start here", " then keep reading."], holdLast: true });
+  expect((await post(`/api/sessions/${id}/messages`, { text: "reply" })).status).toBe(202);
+  const p = page.locator("#live .reply p");
+  await p.evaluate((node: any) => {
+    node.ownerDocument.getSelection().setBaseAndExtent(node.firstChild, 6, node.firstChild, 10);
+  });
+  fake.release();
+  await page.getByText("Start here then keep reading.", { exact: true }).waitFor();
+  expect(await p.evaluate((node: any) => node.ownerDocument.getSelection().toString())).toBe("here");
+}, 30000);
+
 test("a table streamed a piece at a time never shows its pipes as text, and the finished reply is a table", async () => {
   // The screenshot's reply: a table whose header row arrives well before the row under it.
   const reply = "Compared:\n\n| Behaviour | Economy | Notes |\n|---|:---:|---|\n| Streams | Low | ok |\n| Waits | High | slow |\n\nThat is all.";

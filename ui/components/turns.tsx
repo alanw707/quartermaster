@@ -108,15 +108,18 @@ export function Turns({ rows, running, mark }: { rows: readonly Row[]; running: 
         if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
         const last = n === turns.length - 1;
         const finished = !last || !running || turn.rows.some((row) => row.ends);
-        return finished ? <FinishedTurn key={turn.rows[0]!.key} rows={turn.rows} mark={mark} recent={n >= recent} /> : <RunningTurn key={turn.rows[0]!.key} rows={turn.rows} />;
+        return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} />;
       })}
     </>
   );
 }
 
-function FinishedTurn({ rows, mark, recent }: { rows: Row[]; mark?: TurnMark; recent: boolean }) {
+function TurnView({ rows, finished, mark, recent }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean }) {
   // Keep mounted after first expansion so nested cards and selections survive a fold.
   const [mounted, setMounted] = useState(recent);
+  // Keep the section and keyed reply mounted when work folds. Replacing the
+  // entire running turn discards selections and resets wide code blocks.
+  if (!finished) return <section class="turn running">{grouped(rows).map((row) => row.node)}</section>;
   const finalReply = rows.findLast((row) => row.role === "reply");
   const shown = (row: Row) => row.role === "developer" || row.role === "keep" || row === finalReply;
   const folded = rows.filter((row) => !shown(row));
@@ -145,11 +148,6 @@ function FinishedTurn({ rows, mark, recent }: { rows: Row[]; mark?: TurnMark; re
       {mark?.(rows)}
     </section>
   );
-}
-
-/** The running turn: everything as it comes. Its time and what it waits on are the footer's Working Line (live.tsx). */
-function RunningTurn({ rows }: { rows: Row[] }) {
-  return <section class="turn running">{grouped(rows).map((row) => row.node)}</section>;
 }
 
 /** "Working 12s", counting up each second; with `doing`, "Working 3m 0s · running shell for 42s". */

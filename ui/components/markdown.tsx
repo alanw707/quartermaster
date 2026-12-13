@@ -39,6 +39,74 @@ export function renderMarkdown(text: string): string {
   return md.render(text);
 }
 
+// Keep the reader's scroll position and selection in the growing block.
+// Only reuse elements with the same tag and attributes, including link targets.
+function updateChildren(parent: Element, rendered: DocumentFragment | Element) {
+  let old = parent.firstChild;
+  let next = rendered.firstChild;
+  while (old && next) {
+    if (!old.isEqualNode(next)) {
+      if (old instanceof Text && next.nodeType === Node.TEXT_NODE && next.textContent!.startsWith(old.data)) {
+        old.appendData(next.textContent!.slice(old.length));
+      } else if (old instanceof Element && next.nodeType === Node.ELEMENT_NODE &&
+          old.cloneNode(false).isEqualNode(next.cloneNode(false))) {
+        updateChildren(old, next as Element);
+      } else {
+        break;
+      }
+    }
+    old = old.nextSibling;
+    next = next.nextSibling;
+  }
+  if (!old && !next) return;
+  const restore = old ? rememberSelection(parent) : undefined;
+  while (old) {
+    const rest = old.nextSibling;
+    old.remove();
+    old = rest;
+  }
+  // Move the new suffix together, even for thousands of highlighted spans.
+  if (next) {
+    const tail = document.createRange();
+    tail.selectNodeContents(rendered);
+    tail.setStartBefore(next);
+    parent.append(tail.extractContents());
+  }
+  restore?.();
+}
+
+// Highlighting can split one text node into many. Only remap endpoints whose
+// preceding text is unchanged. Keep backwards and cross-block selections.
+function rememberSelection(parent: Element) {
+  const selection = document.getSelection();
+  if (!selection || selection.isCollapsed ||
+      !(parent.contains(selection.anchorNode) || parent.contains(selection.focusNode))) return;
+  function endpoint(node: Node, offset: number) {
+    if (!parent.contains(node)) return () => ({ node, offset });
+    const range = document.createRange();
+    range.selectNodeContents(parent);
+    range.setEnd(node, offset);
+    const prefix = range.toString();
+    return () => {
+      if (!parent.textContent?.startsWith(prefix)) return;
+      const walker = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT);
+      let remaining = prefix.length;
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const length = (text as Text).length;
+        if (remaining <= length) return { node: text, offset: remaining };
+        remaining -= length;
+      }
+    };
+  }
+  const anchor = endpoint(selection.anchorNode!, selection.anchorOffset);
+  const focus = endpoint(selection.focusNode!, selection.focusOffset);
+  return () => {
+    const a = anchor();
+    const f = focus();
+    if (a && f) selection.setBaseAndExtent(a.node, a.offset, f.node, f.offset);
+  };
+}
+
 /** `streaming`: the text is still arriving, so an unfinished last block is held back (streaming-markdown.ts). */
 export function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   // Read so that a language arriving renders the reply again, highlighted.
@@ -55,17 +123,7 @@ export function Markdown({ text, streaming = false }: { text: string; streaming?
     }
     const template = document.createElement("template");
     template.innerHTML = html;
-    let current = target.firstChild as ChildNode | null;
-    while (current && template.content.firstChild?.isEqualNode(current)) {
-      template.content.firstChild.remove();
-      current = current.nextSibling;
-    }
-    while (current) {
-      const next = current.nextSibling;
-      current.remove();
-      current = next;
-    }
-    target.append(template.content);
+    updateChildren(target, template.content);
   }, [html]);
   return <div class="markdown" ref={root} />;
 }

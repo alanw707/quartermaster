@@ -247,3 +247,56 @@ test("a burst of split Markdown in the large session settles exactly without los
   expect(await latest.locator("pre code").textContent()).toBe(code.join(""));
   expect(await input.inputValue()).toBe("Keep my draft");
 }, 60000);
+
+test("reading back, typing and interrupting during a long reply in the 2,000-entry session", async () => {
+  await page.locator(`#sidebar [data-session="${big}"]`).getByRole("link").click();
+  const before = fake.requests.length;
+  const lines = Array.from({ length: 900 }, (_, i) => `const line${i} = "a long line of code";\n`);
+  let sent = 0;
+  fake.script({ chunks: ["~~~ts\n", ...lines, "~~~\n\nNever shown."], holdLast: true, chunkDelayMs: 8, onChunkSent: () => sent++ });
+  const input = page.getByLabel("Message", { exact: true });
+  await input.fill("Read and stop");
+  await input.press("Enter");
+  const turn = page.locator("#live .turn").last();
+  await turn.locator("pre code", { hasText: "line60 " }).waitFor();
+  const at = await page.evaluate(`(() => {
+    const live = document.getElementById("live");
+    if (live.scrollTop < 2 * live.clientHeight) throw Error("No history to read back");
+    live.scrollTop -= 2 * live.clientHeight;
+    const start = live.scrollTop;
+    window.qmLag = [];
+    const down = event => {
+      if (event.target.tagName === "TEXTAREA") requestAnimationFrame(() => requestAnimationFrame(() => window.qmLag.push(performance.now() - event.timeStamp)));
+    };
+    document.addEventListener("keydown", down, true);
+    const stop = document.querySelector("button.stop-turn");
+    stop.addEventListener("click", e => {
+      document.removeEventListener("keydown", down, true);
+      const observer = new MutationObserver(() => {
+        if (stop.disabled || !stop.isConnected) {
+          window.qmStopMs = performance.now() - e.timeStamp;
+          observer.disconnect();
+        }
+      });
+      observer.observe(stop.parentElement, { childList: true, subtree: true, attributes: true });
+    }, { once: true });
+    return start;
+  })()`);
+  const draft = "next draft";
+  await input.pressSequentially(draft, { delay: 30 });
+  await turn.locator("pre code", { hasText: "line140 " }).waitFor();
+  expect(await page.evaluate("document.getElementById('live').scrollTop")).toBe(at);
+  expect(sent).toBeLessThan(lines.length);
+  await page.getByRole("button", { name: "Interrupt", exact: true }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).waitFor();
+  await turn.getByText(/the turn was interrupted/).waitFor();
+  const { keys, stop } = await page.evaluate("({ keys: window.qmLag, stop: window.qmStopMs })") as { keys: number[]; stop: number };
+  console.log(`large stream: worst two-frame key ${Math.round(Math.max(...keys))} ms, Stop feedback ${Math.round(stop)} ms`);
+  expect(keys).toHaveLength(draft.length);
+  expect(Math.max(...keys)).toBeLessThan(KEY_MS);
+  expect(stop).toBeLessThan(FRAME_MS);
+  expect(await input.inputValue()).toBe(draft);
+  expect(await turn.textContent()).not.toContain("Never shown.");
+  expect(await page.evaluate("document.getElementById('live').scrollTop")).toBe(at);
+  expect(fake.requests.length).toBe(before + 1);
+}, 60_000);
