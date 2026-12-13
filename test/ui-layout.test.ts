@@ -441,6 +441,28 @@ test("the composer's model menu is worked by the keyboard alone: open, move, pic
   const names = async () => menu.getByRole("group", { name: "Anthropic" }).locator(".label").allTextContents();
   const ids = async () => menu.getByRole("group", { name: "Anthropic" }).getByRole("menuitemradio").evaluateAll((items) => items.map((item) => (item as any).dataset.model as string));
 
+  // Escape and Tab must work even on the first open, before a provider has replied.
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/providers/anthropic/models", async route => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await button.press("Enter");
+    await menu.getByText("Listing the models…").waitFor();
+    await page.keyboard.press("Escape");
+    expect(await menu.count()).toBe(0);
+    expect(await focused()).toBe("model-button");
+    await page.keyboard.press("ArrowDown");
+    await menu.waitFor();
+    await page.keyboard.press("Tab");
+    expect(await menu.count()).toBe(0);
+    expect(await focused()).not.toBe("model-button");
+  } finally {
+    release();
+  }
+
   // The arrow keys open it from the button, with the session's own model in focus.
   await button.focus();
   await page.keyboard.press("ArrowDown");

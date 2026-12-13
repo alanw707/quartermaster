@@ -39,7 +39,9 @@ export function ModelMenu({ session }: { session: LiveSession }) {
     if (!open || !menu.current) return;
     const items = [...menu.current.querySelectorAll<HTMLElement>(ITEMS)];
     const current = items.find(item => item.dataset.current === "true");
-    (choice?.auto === null ? items[0] : current ?? items[0])?.focus();
+    // While loading or empty, the menu itself must still receive Escape and Tab.
+    const target = choice?.auto === null ? items[0] : current ?? items[0];
+    (target ?? menu.current).focus();
   }, [open, catalogue.value]);
 
   // A turn starting closes it: nothing can be switched until it ends.
@@ -113,7 +115,7 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         <Chevron />
       </button>
       {open && (
-        <div id="model-menu" ref={menu} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
+        <div id="model-menu" ref={menu} tabIndex={-1} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
           {choice.auto !== undefined && <div role="group" aria-label="Auto" class="model-group">
             <div class="model-group-name" aria-hidden="true">Auto · before each message</div>
             {choice.auto === null && <Item id="manual" checked label="Manual" detail="Keep this model" onPick={() => close()} />}
