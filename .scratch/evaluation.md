@@ -4,6 +4,18 @@
 
 **Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The existing installation was left alone.
 
+## Review resolution on 9169d4a
+
+All nine findings from the 82fb6fc review passed their local reproductions. The extracted Windows pair ran 12 desktop scenarios. Duplicate context blocked Restore and worker acceptance. An applied Restore invalidated a previous pass. A resumed check with a new definition inherited no pass or baseline. After a failing rerun the approval disappeared and another client received HTTP 409. The core also rejected an earlier claim revision.
+
+Cancellation during the worker baseline produced no worker requests, tool calls or file writes. Continuing a worker separately consumed request four and prevented a fifth request across tree, day and month limits. Simultaneous chief and worker continuations shared the last reservation. Worker fallback respected both allowed and restricted lists. Two usage segments still produced a single Restore plan for both files. The successor sent the pending instruction once. Reopening the session did not send it again.
+
+The composer now shows only the selected thinking level until opened. Native checks at 372 and 734 pixels of usable width measured a six-pixel model-to-chevron gap, with the centers of both labels, chevrons and Send aligned within 0.01 pixels. Keyboard selection and delayed acknowledgement preserved the draft. Escape and Keep editing retained an unsent draft, explicit discard sent nothing and line 101 stayed on one line in a Restore preview.
+
+Four batches passed 1,632 tests across 185 files using the final executable. The six performance tests passed five times each in isolation, bringing the total to 1,638 distinct tests. The 2,000-entry session opened in 411–602 ms (median 521 ms). The longest scroll frame was 7 ms. Worst keypress-to-paint delay during 100 streaming updates per second was 14 ms.
+
+Three local provider simulations passed sign-in, approvals and denials, restart, Restore, sign-out and record rebuild. Desktop checks passed for skills, local MCP discovery and permissions, extensions, Handoff, memory recall, a three-file rename and 13 Windows UI Automation views. The installer was built and hashed. Tests used the extracted portable pair and isolated homes. No extra paid calls were made. The supervised walkthrough, installed live-provider checks, touch, screen-reader testing and sustained-use criteria remain open.
+
 ## What ran
 
 - The [original 96 trials](token-efficiency/report.md) used GPT-5.6 Luna at revision `25ee34e`. Of these, 90 verified. Both the baseline and the short tool descriptions passed 12 of 12. Short descriptions reduced estimated cost per verified task by 3.1% but increased requests from 166 to 185. The audit checked 1,485 requests and 2,127 stored results. Keep the default until the result generalises.
