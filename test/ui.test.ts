@@ -504,7 +504,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   expect(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()).toBe("");
   await page.locator(`#tabs [data-session="${first}"] [role=tab]`).click();
   await page.locator("#handoff-started").getByRole("link", { name: second }).waitFor();
-  expect(await page.getByLabel("Unsent draft").inputValue()).toBe("Private draft for the original model.");
+  expect(await page.getByRole("textbox", { name: "Unsent draft", exact: true }).inputValue()).toBe("Private draft for the original model.");
   expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
   expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Private draft");
 }, 30_000);

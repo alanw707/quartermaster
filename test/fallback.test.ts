@@ -66,8 +66,8 @@ const SONNET = '"model":"claude-sonnet-4-5"';
 const HAIKU = '"model":"claude-haiku-4-5"';
 const rateLimited = () => failure({ status: 429, errorType: "rate_limit_error", errorMessage: "Number of requests has exceeded your rate limit", match: SONNET });
 
-async function session(models: { roles?: Record<string, string>; fallbacks?: FallbackRule[] }, role?: string) {
-  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ models }));
+async function session(models: { roles?: Record<string, string>; fallbacks?: FallbackRule[] }, role?: string, allowedModels?: string[]) {
+  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ models, ...(allowedModels ? { workers: { allowedModels } } : {}) }));
   const events: RunnerEvent[] = [];
   const s = new Session({
     connection: await connect("anthropic", "claude-sonnet-4-5"),
@@ -237,3 +237,23 @@ test("mid-turn, after a tool call: the fallback answers the rest, by role, and e
   expect(checkRecord(events_)).toEqual([]);
   expect(events.find((e) => e.type === "turn_ended")).toMatchObject({ ok: true });
 });
+
+for (const allowed of [false, true]) {
+  test(`a worker fallback is ${allowed ? "permitted" : "blocked"} by the effective model list`, async () => {
+    const from = "anthropic/claude-sonnet-4-5", to = "anthropic/claude-haiku-4-5";
+    const match = "You are a worker. Another session, the chief";
+    const limit = () => ({...rateLimited(), match});
+    fake.script(
+      {chunks: [], toolUse: {id: "job", name: "delegate", input: {jobs: [{brief: "Count lines.", access: "read"}]}}},
+      limit(), limit(), {chunks: ["Counted."], match: HAIKU}, {chunks: ["Chief done."]},
+    );
+    const {s} = await session({fallbacks: [{from, to}]}, undefined, allowed ? [from, to] : [from]);
+    await s.turn("delegate");
+    s.end("user_exit");
+    const requests = fake.requests.filter(r => JSON.stringify(r.json.messages).includes(match));
+    expect(requests.map(r => r.json.model)).toEqual(["claude-sonnet-4-5", "claude-sonnet-4-5", ...(allowed ? ["claude-haiku-4-5"] : [])]);
+    const worker = recordFiles().map(readEvents).find(record => record.some(e => e.type === "started_from" && e.kind === "brief"))!;
+    expect(worker.filter(e => e.type === "model_changed")).toHaveLength(allowed ? 1 : 0);
+    if (!allowed) expect(JSON.stringify(worker.find(e => e.type === "worker_report"))).toContain("workers.allowedModels");
+  });
+}

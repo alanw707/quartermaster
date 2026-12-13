@@ -125,7 +125,8 @@ for (const [name, setUp] of Object.entries(WIRES)) {
     expect(types[resumed - 1]).toBe("session_end");
     expect(types.at(-1)).toBe("session_end");
     expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i));
-    expect(Object.keys(events[resumed]!).sort()).toEqual(["extensions", "seq", "time", "type"]);
+    expect(Object.keys(events[resumed]!).sort()).toEqual(["checks", "extensions", "seq", "time", "type"]);
+    expect(events[resumed]!.checks).toMatchObject({ list: [], knownFailures: [] });
 
     // Every request on both sides of the break rebuilds and verifies.
     expectAllVerify(events);

@@ -99,8 +99,8 @@ test("write and edit record file_changed before their tool_result, with both con
   const events = record();
   const changes = events.filter((e) => e.type === "file_changed");
   expect(changes.map(({ seq: _s, time: _t, ...rest }) => rest)).toEqual([
-    { type: "file_changed", toolCallId: "w1", path: "notes/a.txt", before: null, after: sha256("alpha\n"), by: "write", stored: true },
-    { type: "file_changed", toolCallId: "e1", path: "notes/a.txt", before: sha256("alpha\n"), after: sha256("beta\n"), by: "edit", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "w1", path: "notes/a.txt", before: null, after: sha256("alpha\n"), by: "write", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "e1", path: "notes/a.txt", before: sha256("alpha\n"), after: sha256("beta\n"), by: "edit", stored: true },
   ]);
   // Each right before its call's result.
   for (const change of changes) expect(events[events.indexOf(change) + 1]).toBe(resultOf(events, String(change.toolCallId)));

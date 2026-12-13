@@ -312,7 +312,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
         stop = live.subscribe((event) => {
           // The end, and the Handoff events (ticket 07), go as they are.
-          if (event.type === "session_ended" || isHandoffEvent(event)) send(event);
+          if (event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
           else {
             // What the command line prints for the event, so the page shows the same words.
             const cli = cliText(event);

@@ -47,6 +47,10 @@ Every session used one model chosen by hand, a rate limit stopped work, and noth
 
 Every HTTP retry must pass the budget gate, including credential renewal. An opt-in hard token or price limit requires a model ceiling and a comparable local rate. The budget_reserved record precedes dispatch. A budget_settled record links its sequence number to a confirmed rejection or to cumulative usage for the running turn. Final turn_usage replaces provisional figures. Missing metering leaves the reservation in place. A calendar limit checks other active and trashed records under a local file lock during admission. The lock is released before a prompt or network operation. The model provider still controls its actual billing.
 
+## Worker admission and cancellation
+
+Worker model restrictions apply after role resolution, on continuation and on fallback. Cancellation during a baseline prevents the generation that would have followed it. A worker leaves the live budget ledger when its session ends. At the next admission Quartermaster refreshes the tree from changed records, including any worker continued in another process. Request counts and hard tree limits use the same local lock as calendar limits. A pending reservation consumes capacity until the corresponding request or settlement replaces it.
+
 ## Local Auto selection for a live main session
 
 A user-approved list associates each provider and model with a completed paid evaluation. A project cannot grant that authority. Explicit selection in the CLI or desktop activates one objective until a manual switch, a fallback or a new session. Re-read the evidence before sending ordinary messages. Reject inconsistent cohorts, unknown prices or capacity and stale evidence instead of silently sending a draft to another provider. An unavailable login excludes that model. Recheck the winner's connected context window and the session revision before applying a change.

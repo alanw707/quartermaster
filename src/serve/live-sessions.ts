@@ -65,7 +65,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = RunnerEvent | HandoffEvent | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -523,7 +523,7 @@ export class LiveSession {
   recordBetweenTurns(type: string, fields: () => Record<string, unknown>): SessionEvent {
     this.refuseUnlessIdle();
     const event = this.session.record.append(type, fields());
-    if (type === "restored") this.session.refreshChecks();
+    if (type === "restored") this.filesChanged();
     return event;
   }
 
@@ -535,8 +535,15 @@ export class LiveSession {
   recordAllBetweenTurns(make: () => readonly { type: string; fields: Record<string, unknown> }[]): SessionEvent[] {
     this.refuseUnlessIdle();
     const events = make().map(({ type, fields }) => this.session.record.append(type, fields));
-    if (events.some(event => event.type === "file_changed" || event.type === "restored")) this.session.refreshChecks();
+    if (events.some(event => event.type === "file_changed" || event.type === "restored")) this.filesChanged();
     return events;
+  }
+
+  // A state change is not a completed check. In particular, acceptance
+  // starts a real verification immediately after the files are recorded.
+  private filesChanged(): void {
+    this.session.revalidatePendingGate();
+    this.broadcast({ type: "verdict_changed" });
   }
 
   /** Whether the session has checks to run (milestone nine): the settings' list, read at its start. */

@@ -49,11 +49,11 @@ const call = (id: string, name: string, input: unknown) => ({ chunks: [], toolUs
 const numbered = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}\n`).join("");
 
 /** A session that edited line 3 of `a.txt` and wrote `new.txt` in turn 1, then ended; the Changes tab open on it. */
-async function changesTab(before?: () => void, two = false) {
-  writeFileSync(join(box.work, "a.txt"), numbered(20));
+async function changesTab(before?: () => void, two = false, line = 3) {
+  writeFileSync(join(box.work, "a.txt"), numbered(Math.max(20, line + 3)));
   fake.script(
     call("r1", "read", { path: "a.txt" }),
-    call("e1", "edit", { path: "a.txt", oldText: "line 3\n", newText: "line three\n" }),
+    call("e1", "edit", { path: "a.txt", oldText: `line ${line}\n`, newText: "line three\n" }),
     ...(two ? [call("e2", "edit", { path: "a.txt", oldText: "line 18\n", newText: "eighteen\n" })] : []),
     call("w1", "write", { path: "new.txt", content: "made by the session\n" }),
     { chunks: ["Done."] },
@@ -74,6 +74,21 @@ async function changesTab(before?: () => void, two = false) {
   await drawer.getByRole("tab", { name: "Changes" }).click();
   return drawer;
 }
+
+test("a three-digit line number stays on one line in an ordinary restore preview", async () => {
+  await page.setViewportSize({ width: 1040, height: 720 });
+  const drawer = await changesTab(undefined, false, 101);
+  await drawer.getByRole("button", { name: "Restore file a.txt" }).click();
+  const preview = drawer.getByRole("region", { name: "Restore preview" });
+  const cell = preview.locator("td.ln", {hasText: /^101$/}).first();
+  await cell.waitFor();
+  const lines = await cell.evaluate(el => {
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBe(1);
+});
 
 test("the tab lists the turn's files with their hunks; Restore file previews the diff and writes the file", async () => {
   const drawer = await changesTab();

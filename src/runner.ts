@@ -1951,6 +1951,7 @@ export class Session {
     const state = this.workflow;
     if (!isActive(state)) throw new Error("No workflow is running: there is no stage to call done.");
     const stage = state.definition.stages[state.stage]!;
+    if (this.workflowStageDue) throw new Error("Wait for the stage instructions before calling stage_done.");
     if (state.status === "awaiting_approval") {
       throw new Error(`Stage "${stage.name}" waits at its gate for the developer's approval. Only the developer can approve it: nothing you call or write passes it. End your turn and wait for them.`);
     }
@@ -2003,6 +2004,11 @@ export class Session {
     if (next?.status !== "checks_failed") return true;
     this.recordStage(next);
     return false;
+  }
+
+  /** Restore and worker acceptance may invalidate a claim without running checks. */
+  revalidatePendingGate(): void {
+    if (this.pendingGate) this.refreshGate();
   }
 
   /** A `workflow_stage` recorded, applied and told; one the model must hear of is told at its next turn. */
@@ -2187,10 +2193,6 @@ export class Session {
     }
     // Told to the model at the next turn (ticket 03): any run but the baseline alone, when `checks.tellModel` is on.
     if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
-    return this.refreshChecks();
-  }
-
-  refreshChecks(): Verdict {
     const found = this.verdict();
     this.refreshGate(found);
     this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });

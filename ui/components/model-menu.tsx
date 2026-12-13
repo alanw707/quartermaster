@@ -1,21 +1,19 @@
-/**
- * The composer's model controls (ADR-0018), three side by side: the model
- * button and its menu of every model of every provider logged in to, grouped
- * by provider, the current one checked; the thinking level as a segmented
- * control (for a model that can reason); the context window, likewise (when
- * the model offers more than one). A choice applies from the next message; a
- * new model's thinking level and window are the server's to fit. The menu is
- * worked by keyboard alone: ↑/↓ (and Home/End) move, Enter or Space picks,
- * Escape or a click outside closes; the segmented controls are radio groups,
- * so the arrow keys move along them. While a turn runs nothing switches: the
- * button waits, and the two controls step aside.
- */
+/** Composer controls apply to the next message. The model menu and native
+ * thinking selector support keyboard input. Context windows use radio buttons. */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { catalogue, levelName, loadCatalogue, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
 import type { LiveSession, ModelChoice, ModelSwitch } from "../state/sessions.ts";
 
 const ITEMS = '[role="menuitemradio"]:not([aria-disabled="true"])';
+
+function Chevron() {
+  return (
+    <svg class="caret" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none">
+      <path d="M3.5 5.75 8 10.25l4.5-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+}
 
 export function ModelMenu({ session }: { session: LiveSession }) {
   const choice = session.modelChoice.value;
@@ -111,7 +109,8 @@ export function ModelMenu({ session }: { session: LiveSession }) {
         }}
       >
         {/* The id, as the head and the tab name it: the listed name came only once the menu had loaded, so the label changed under the developer (critique live#11). */}
-        {session.switching.value ? "Choosing…" : (choice.auto ? "Auto · " : "") + choice.model} <span class="caret" aria-hidden="true">⌄</span>
+        <span class="model-label">{session.switching.value ? "Choosing…" : (choice.auto ? "Auto · " : "") + choice.model}</span>
+        <Chevron />
       </button>
       {open && (
         <div id="model-menu" ref={menu} role="menu" aria-label="Model" class="model-popover" onKeyDown={onKeyDown}>
@@ -232,13 +231,20 @@ export function ThinkingControl({ session }: { session: LiveSession }) {
   const choice = session.modelChoice.value;
   if (!choice || choice.thinkingLevels.length < 2 || session.busy.value) return null;
   return (
-    <Segments
-      label="Thinking level"
-      name={`thinking-${session.id}`}
-      options={choice.thinkingLevels.map((level) => ({ value: level, text: levelName(level) }))}
-      value={choice.thinking}
-      onPick={(level) => void session.switchModel({ provider: choice.provider, model: choice.model, thinking: level, ...keptWindow(choice) })}
-    />
+    <span class="thinking-control" title={`Thinking level · ${levelName(choice.thinking)}`}>
+      <select
+        aria-label="Thinking level"
+        value={choice.thinking}
+        disabled={session.switching.value}
+        onChange={event => {
+          const thinking = event.currentTarget.value;
+          if (thinking !== choice.thinking) void session.switchModel({ provider: choice.provider, model: choice.model, thinking, ...keptWindow(choice) });
+        }}
+      >
+        {choice.thinkingLevels.map(level => <option key={level} value={level}>{levelName(level)}</option>)}
+      </select>
+      <Chevron />
+    </span>
   );
 }
 

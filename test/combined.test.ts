@@ -279,6 +279,19 @@ test("discard removes the worker's worktree and its branch, changes and all", as
   expect(view.conflicts).toEqual([]);
 });
 
+test("worker acceptance leaves an ambiguous duplicate alone and accepts a unique shifted block", () => {
+  const path = "app.txt";
+  const block = (name: string) => "a\nb\nc\n" + name + "\nd\ne\nf\n";
+  const plan = (base: string, theirs: string, current: string) => {
+    writeFileSync(join(work, path), current);
+    return planAccept([{ path, base: Buffer.from(base), theirs: Buffer.from(theirs) }], work).files[0];
+  };
+  expect(plan(block("base").repeat(2), block("worker") + block("base"), block("developer") + block("base"))?.result).toBe("conflict");
+  expect(plan(block("base"), block("worker"), "preface\n" + block("base"))).toMatchObject({
+    result: "applied", content: "preface\n" + block("worker"),
+  });
+});
+
 test("accept respects the chief checkout's line endings, and still rejects an overlapping edit", () => {
   for (const [chief, worker] of [["\n", "\r\n"], ["\r\n", "\n"]] as const) {
     const path = "app.txt";

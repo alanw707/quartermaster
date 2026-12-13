@@ -425,7 +425,7 @@ test("the new-session form offers the model's thinking levels and context window
   const start = box.records()[0]!.find((event) => event.type === "session_start") as any;
   expect(start.settings.thinking).toBe("low");
   expect(start.contextLimit.tokens).toBe(1_000_000);
-  await page.getByRole("radiogroup", { name: "Thinking level" }).getByRole("radio", { name: "Low" }).and(page.locator(":checked")).waitFor();
+  expect(await page.getByRole("combobox", { name: "Thinking level" }).inputValue()).toBe("low");
 }, 60_000);
 
 test("the composer's model menu is worked by the keyboard alone: open, move, pick, close", async () => {
@@ -536,10 +536,10 @@ test("a delayed model acknowledgement keeps Send disabled and preserves the draf
   await item(id).getByRole("link").click();
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   const send = page.getByRole("button", { name: "Send", exact: true });
-  const thinking = page.getByRole("radiogroup", { name: "Thinking level" });
+  const thinking = page.getByRole("combobox", { name: "Thinking level" });
   await input.fill("keep this draft");
   try {
-    await thinking.getByRole("radio", { name: "High" }).click();
+    await thinking.selectOption("high");
     await switching;
     await page.locator(".model-button", { hasText: "Choosing" }).waitFor();
     expect(await send.isDisabled()).toBe(true);
@@ -567,23 +567,38 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   await page.getByLabel("Message").waitFor();
 
   // The model button names the model alone; the level is its own control, the session's level checked.
-  const thinking = page.getByRole("radiogroup", { name: "Thinking level" });
+  const thinking = page.getByRole("combobox", { name: "Thinking level" });
   expect(await page.locator(".model-button").textContent()).not.toContain("·");
   // One context window: nothing to choose, so no control. No request yet: no context figure.
   expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
   expect(await page.locator(".context-figure").count()).toBe(0);
 
-  // The selected radio may update before the server confirms the switch.
+  // A quiet single row, even at the width of a narrow session beside a drawer.
+  const geometry = await page.locator(".composer-row").evaluate(row => {
+    const box = (selector: string) => row.querySelector(selector)!.getBoundingClientRect();
+    const mid = (selector: string) => box(selector).top + box(selector).height / 2;
+    return {
+      model: Math.abs(mid(".model-label") - mid(".model-button .caret")),
+      thinking: Math.abs(mid(".thinking-control select") - mid(".thinking-control .caret")),
+      row: Math.abs(mid(".model-button") - mid(".thinking-control select")),
+      gap: box(".model-button .caret").left - box(".model-label").right,
+    };
+  });
+  expect(geometry.model).toBeLessThanOrEqual(1);
+  expect(geometry.thinking).toBeLessThanOrEqual(1);
+  expect(geometry.row).toBeLessThanOrEqual(1);
+  expect(geometry.gap).toBeGreaterThanOrEqual(4);
+  // The selected option may update before the server confirms the switch.
   const ready = page.getByRole("button", { name: "Send", exact: true }).and(page.locator(":enabled"));
   // A click picks a level: the session switches from the next message, and the control says so.
-  await thinking.getByRole("radio", { name: "High" }).check();
-  await page.waitForFunction("document.querySelector('.segments input:checked')?.value === 'high'");
+  await thinking.selectOption("high");
+  await page.waitForFunction("document.querySelector('.thinking-control select')?.value === 'high'");
   await ready.waitFor();
   expect(box.records()[0]!.filter((event) => event.type === "model_changed").at(-1)).toMatchObject({ thinking: "high" });
-  // The arrow keys move along the row, as along any radio group.
-  await thinking.getByRole("radio", { name: "High" }).focus();
-  await page.keyboard.press("ArrowLeft");
-  await page.waitForFunction("document.querySelector('.segments input:checked')?.value === 'medium'");
+  // The selector also works with the keyboard.
+  await thinking.focus();
+  await page.keyboard.press("ArrowUp");
+  await page.waitForFunction("document.querySelector('.thinking-control select')?.value === 'medium'");
   await ready.waitFor();
 
   // A turn: the level steps aside while it runs, and the meter reads the request once it ends.

@@ -181,10 +181,10 @@ test("the dialog is modal over the whole page: the page behind is inert, Tab sta
   expect(await modal.locator(".who").textContent()).toBe("From the ask extension");
 
   // Modal in the top layer: the sidebar, tabs and drawer behind it take no clicks or focus.
-  expect(await page.evaluate(`document.querySelector("dialog.dialog").matches(":modal")`)).toBe(true);
+  expect(await modal.evaluate(el => el.matches(":modal"))).toBe(true);
   await expect(page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click({ trial: true, timeout: 1000 })).rejects.toThrow();
   // Yes has the focus; Tab walks its buttons and never leaves it.
-  const inDialog = () => page.evaluate(`document.activeElement?.closest("dialog.dialog") !== null`);
+  const inDialog = () => page.evaluate(`document.activeElement?.closest("dialog.dialog:modal") !== null`);
   expect(await page.evaluate(`document.activeElement?.textContent`)).toBe("Yes");
   for (let n = 0; n < 6; n++) {
     await page.keyboard.press("Tab");

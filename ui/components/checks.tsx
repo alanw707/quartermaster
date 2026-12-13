@@ -108,6 +108,9 @@ export function ChecksPanel({ id }: { id: string }) {
       ) : (
         <p class={`checks-verdict ${view.verified ? "verified" : "not-verified"}`}>{view.verified ? "Verified" : `Not verified: ${view.whyNot.join("; ")}`}</p>
       )}
+      {view.checks.length > 0 && (
+        <p class="muted">Checks cover the recorded file changes and Git revision. Rerun after editing outside Quartermaster.</p>
+      )}
       {running && view.checks.length > 0 && (
         <p>
           <button type="button" disabled={busy} title={busy ? "Available when the turn ends" : "Run the checks on the files now"} onClick={() => void open!.verify()}>

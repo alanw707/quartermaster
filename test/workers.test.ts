@@ -289,6 +289,8 @@ test("three workers at once: two finish independent parts and are accepted into 
     // The chief's checks run on the combined state, told on its stream.
     const ended = await events.until((e) => e.type === "checks_ended", checksBefore + n + 1);
     expect(ended).toMatchObject({ verified: true });
+    expect(events.events.filter(e => e.type === "verdict_changed")).toHaveLength(n + 1);
+    expect(events.events.filter(e => e.type === "checks_ended")).toHaveLength(checksBefore + n + 1);
   }
   // The chief's folder holds both workers' changes, byte for byte.
   for (const [w, paths] of [

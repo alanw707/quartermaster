@@ -242,9 +242,9 @@ test("a shell call's changes are recorded as file_changed right before its tool_
   expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("A");
   const changes = changesOf(events);
   expect(changes).toEqual([
-    { type: "file_changed", toolCallId: "sh1", path: "a.txt", before: sha256("a\n"), after: sha256("A"), by: "shell", stored: true },
-    { type: "file_changed", toolCallId: "sh1", path: "b.txt", before: sha256("b\n"), after: null, by: "shell", stored: true },
-    { type: "file_changed", toolCallId: "sh1", path: "made.txt", before: null, after: sha256("M"), by: "shell", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "sh1", path: "a.txt", before: sha256("a\n"), after: sha256("A"), by: "shell", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "sh1", path: "b.txt", before: sha256("b\n"), after: null, by: "shell", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "sh1", path: "made.txt", before: null, after: sha256("M"), by: "shell", stored: true },
   ]);
   const last = events.findLastIndex((e) => e.type === "file_changed");
   expect(events[last + 1]!.type).toBe("tool_result");
@@ -276,7 +276,7 @@ test("shell behind the lookup, through use_tool, is scanned too", async () => {
     { chunks: ["Done."] },
   ]);
   expect(changesOf(events)).toEqual([
-    { type: "file_changed", toolCallId: "u1", path: "a.txt", before: sha256("a\n"), after: sha256("via lookup"), by: "shell", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "u1", path: "a.txt", before: sha256("a\n"), after: sha256("via lookup"), by: "shell", stored: true },
   ]);
 }, 60_000);
 

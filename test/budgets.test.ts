@@ -337,3 +337,50 @@ test("a rejected attempt releases its monetary hold before a permitted retry", a
   expect(ofType(events, "budget_settled").map(e => e.release)).toEqual([true, true]);
   expect(ofType(events, "request")).toHaveLength(2);
 });
+
+for (const scope of ["tree", "day", "month"] as const) {
+  test(`concurrent chief and worker continuations share the final ${scope} request`, async () => {
+    budgets({ [scope]: { amount: 4, unit: "requests" } });
+    fake.script(
+      { chunks: [], toolUse: { id: "count", name: "delegate", input: { jobs: [{ brief: "Count the lines.", access: "read" }] } } },
+      { chunks: ["Counted."] }, { chunks: ["Chief finished."] },
+      { chunks: ["Final request."] }, { chunks: ["Must not arrive."] },
+    );
+    await box.run(RUN, "Delegate a count.\n", env);
+    expect(fake.requests).toHaveLength(3);
+    const records = box.records();
+    expect(records).toHaveLength(2);
+    const results = await Promise.all(records.map(events =>
+      box.run(["run", "--continue", String(events[0]!.sessionId)], "Count again.\n", env)));
+    expect(fake.requests).toHaveLength(4);
+    expect(results.filter(result => result.stderr.includes("stopped at the budget"))).toHaveLength(1);
+    const stops = box.records().flatMap(events => ofType(events, "budget_reached"));
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.scope).toBe(scope);
+    // The winning process may have a durable reservation or already have dispatched.
+    expect(Number(stops[0]?.spent) + Number(stops[0]?.reserved ?? 0)).toBe(4);
+  });
+}
+
+test("a live chief refreshes an ended worker after another process spends the last tree request", async () => {
+  budgets({ tree: { amount: 4, unit: "requests" } });
+  fake.script(
+    { chunks: [], toolUse: { id: "read", name: "delegate", input: { jobs: [{ brief: "Count lines.", access: "read" }] } } },
+    { chunks: ["Counted."] }, { chunks: ["Chief", " done."], holdLast: true },
+    { chunks: ["Continued."] }, { chunks: ["Unexpected fifth request."] },
+  );
+  const chief = box.run(RUN, "delegate\ncontinue\n", env);
+  try {
+    for (const deadline = Date.now() + 15000; fake.requests.length < 3; await Bun.sleep(25)) {
+      if (Date.now() > deadline) throw new Error("worker did not finish");
+    }
+    const worker = box.records().find(events => events.some(e => e.type === "started_from" && e.kind === "brief"))!;
+    const resumed = await box.run(["run", "--continue", String(worker[0]!.sessionId)], "count again\n", env);
+    expect(resumed.code).toBe(0);
+    expect(fake.requests).toHaveLength(4);
+  } finally {
+    fake.release();
+  }
+  expect((await chief).stderr).toContain("stopped at the budget");
+  expect(fake.requests).toHaveLength(4);
+});

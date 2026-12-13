@@ -614,6 +614,9 @@ export class LiveSession {
           },
         });
       }
+      case "verdict_changed":
+        this.loadVerdict(0);
+        return;
       case "checks_ended":
         this.stopping.value = false;
         this.busy.value = false;

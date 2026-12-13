@@ -173,3 +173,26 @@ test("declining a slow baseline skips the starting checks without treating them 
   expect(checkRuns()).toHaveLength(0);
   expect(box!.records()[0]!.some(e => e.type === "baseline_decided" && e.decision === "denied")).toBe(true);
 });
+
+test("archived verification follows restores and the last resumed definition including its parser", async () => {
+  await setUp();
+  writeProject({ checks: [{name: "fixture", command: "exit 0"}] });
+  fake!.script(
+    {chunks: [], toolUse: {id: "marker", name: "write", input: {path: "marker.txt", content: "yes"}}},
+    {chunks: ["Created."]}, {chunks: ["Continued."]},
+  );
+  expect((await runSession("yolo", "write the marker\n")).code).toBe(0);
+  const id = String(box!.records()[0]![0]!.sessionId);
+  const status = () => box!.run(["verify", id, "--status"]);
+  expect((await status()).code).toBe(0);
+  expect((await box!.run(["restore", id, "--turn", "1", "--yes"])).code).toBe(0);
+  expect((await status()).stdout).toContain("fixture: stale");
+  expect((await box!.run(["verify", id])).code).toBe(0);
+  const command = "Write-Output 'not ok 1 - regression'; exit 7";
+  writeProject({checks: [{name: "fixture", command, format: "tap"}]});
+  expect((await box!.run(["run", "--continue", id], "continue\n", { QM_ANTHROPIC_BASE_URL: fake!.url })).code).toBe(0);
+  expect((await status()).stdout).toContain("fixture: stale");
+  expect((await box!.run(["verify", id])).code).toBe(2);
+  expect(checkRuns().at(-1)).toMatchObject({command, exitCode: 7, tests: [{name: "regression", passed: false}]});
+  expect((await status()).stdout).toContain("fixture: failed (new)");
+});

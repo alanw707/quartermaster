@@ -24,7 +24,8 @@ Multi-stage work (spec, build, review) has relied on the model remembering the s
 - The model says a stage is done with `stage_done`, which only records the claim; the harness runs the stage's checks when the turn ends (ADR-0022).
 - A gate is passed only by the developer's answer, `workflow_gate { decision, by: "developer", via }`, from `qm run`'s question or the app's gate route. A skill can be a stage's instructions but never a way past a gate, and `stage_done` is refused while a gate waits.
 - The next stage's instructions are sent by Quartermaster as their own turn once a stage is done or its gate approved.
-- A Handoff carries the state both in the record and as text; the record is what counts.
+- A Handoff records `instructionsPending` if the next stage was selected but its instructions have yet to run. The successor sends that instruction once as a workflow turn. A pending approval stays pending.
+- The app sends the gate revision with the developer's decision. A claim binds the gate to the recorded file state and the checks it required. A newer failure or a change to the tracked state reopens the stage. The core also revalidates approval when a client submits it.
 - `stage_done` is in a new session's fixed tool set only when the folder has workflows (ADR-0006).
 
 ## Considered Options

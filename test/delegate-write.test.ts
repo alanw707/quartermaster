@@ -352,3 +352,31 @@ test("the prompt gate runs one ask at a time, in order, a failure not stopping t
   expect(order).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
   expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
 });
+
+test("cancelling during a writer baseline stops before its first generation or write", async () => {
+  const ready = join(root, "worker-ready");
+  mkdirSync(join(work, ".quartermaster"), {recursive: true});
+  const command = `if ((Get-Location).Path -ne '${work.replaceAll("'", "''")}') { Set-Content -LiteralPath '${ready.replaceAll("'", "''")}' -Value ready; Start-Sleep 5 }; exit 0`;
+  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({checks: [{name: "initial", command}]}));
+  // A brief is also in the chief's request history. Only the worker sees the framing.
+  const match = "You are a worker. Another session, the chief";
+  fake.script(
+    {chunks: [], toolUse: {id: "job", name: "delegate", input: {jobs: [{brief: "Write c.txt.", access: "write"}]}}},
+    {chunks: [], match, toolUse: {id: "late", name: "write", input: {path: "c.txt", content: "too late"}}},
+    {chunks: ["Worker finished."], match},
+    {chunks: ["The chief carries on."]},
+  );
+  const {s} = await chief({permissionLevel: "yolo"});
+  const turn = s.turn("go");
+  await until("the worker baseline", () => existsSync(ready));
+  const [running] = s.workers.list();
+  expect(s.workers.cancel(running!.workerId)).toBe("cancelled");
+  await turn;
+  s.end("user_exit");
+  const [worker] = workers();
+  expect(worker!.filter(e => ["request", "tool_call", "file_changed"].includes(e.type))).toHaveLength(0);
+  expect(worker!.at(-1)).toMatchObject({type: "session_end", reason: "cancelled"});
+  expect(fake.requests).toHaveLength(2);
+  expect(existsSync(join(running!.worktree!.path, "c.txt"))).toBe(false);
+  expect(existsSync(join(work, "c.txt"))).toBe(false);
+});

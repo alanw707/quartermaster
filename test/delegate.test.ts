@@ -290,11 +290,13 @@ test("reports combine under one heading per job, a job without a reply saying wh
 
 test("a chief enforces allowed worker models and reserves whole batches across calls", async () => {
   writeFileSync(join(root, "home", "config.json"), JSON.stringify({
+    models: { roles: { review: "anthropic/claude-haiku-4-5" } },
     workers: { maxPerRun: 1, allowedModels: ["anthropic/claude-sonnet-4-5"] },
   }));
   const call = (id: string, jobs: object[]) => ({ chunks: [], toolUse: { id, name: "delegate", input: { jobs } } });
   fake.script(
     call("blocked", [{ brief: "no", model: "codex/gpt-6-luna" }]),
+    call("role", [{ brief: "review", model: "review" }]),
     call("too_many", [{ brief: "one" }, { brief: "two" }]),
     call("allowed", [{ brief: "SINGLE-JOB" }]),
     { chunks: ["Done."], match: "SINGLE-JOB" },
@@ -306,7 +308,8 @@ test("a chief enforces allowed worker models and reserves whole batches across c
   s.end("user_exit");
   expect(workers()).toHaveLength(1);
   const results = events.filter(e => e.type === "tool_result");
-  expect(results.map(r => r.isError)).toEqual([true, true, false, true]);
+  expect(results.map(r => r.isError)).toEqual([true, true, true, false, true]);
+  expect(results[1]!.text).toContain("workers.allowedModels");
   expect(results[0]!.text).toContain("workers.allowedModels");
-  expect(results[3]!.text).toContain("workers.maxPerRun");
+  expect(results[4]!.text).toContain("workers.maxPerRun");
 });

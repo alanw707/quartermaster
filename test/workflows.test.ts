@@ -136,6 +136,31 @@ test("done-when: a workflow handed off with its approval pending resumes in the 
   expect(first.ended).toBe(true);
 }, 60_000);
 
+test("a handoff preserves pending stage instructions exactly once, even across a second handoff", async () => {
+  const { handoff } = await handedOff();
+  fake.script({chunks: ["Waiting."]}, {chunks: [HANDOFF]}, {chunks: ["Continuing."]},
+    {chunks: ["Building."]}, {chunks: [HANDOFF]}, {chunks: ["Already building."]});
+  const a = await startFromHandoff(handoff, { onEvent: () => {}, permissionLevel: "yolo" });
+  await a.firstTurn;
+  a.session.answerGate("spec", "approved", "app");
+  const pending = await requestHandoff(a.session);
+  if (!pending.ok) throw Error(pending.reason);
+  expect(pending.handoff.workflow?.instructionsPending).toBe(true);
+  const b = await startFromHandoff(pending.handoff, { onEvent: () => {}, permissionLevel: "yolo" });
+  await b.firstTurn;
+  expect(b.session.workflowStageDue).toBe(true);
+  await b.session.runWorkflowStage();
+  expect(userTexts(fake.requests.length - 1).at(-1)).toContain("Build what the spec says.");
+  expect(b.session.workflowStageDue).toBe(false);
+  const delivered = await requestHandoff(b.session);
+  if (!delivered.ok) throw Error(delivered.reason);
+  expect(delivered.handoff.workflow?.instructionsPending).toBeUndefined();
+  const c = await startFromHandoff(delivered.handoff, { onEvent: () => {}, permissionLevel: "yolo" });
+  await c.firstTurn;
+  expect(c.session.workflowStageDue).toBe(false);
+  c.session.end("user_exit");
+});
+
 test("qm run --from asks the carried gate before the first prompt; rejected, the stage is open again", async () => {
   const { handoff } = await handedOff();
   fake.script({ chunks: ["Picking up the spec."] }, { chunks: ["Shortening it."] });

@@ -167,8 +167,8 @@ test("a job's later write is recorded by the job call that observes it, before i
   const shellResult = events.find((e) => e.type === "tool_result" && (e.message as any).toolCallId === "sh1")!.message as any;
   expect(shellResult.details.job).toBe(1);
   expect(fileChanges(events)).toEqual([
-    { type: "file_changed", toolCallId: "j1", path: "a.txt", before: sha256("a\n"), after: sha256("by job"), by: "job", stored: true },
-    { type: "file_changed", toolCallId: "j1", path: "made.txt", before: null, after: sha256("M"), by: "job", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "j1", path: "a.txt", before: sha256("a\n"), after: sha256("by job"), by: "job", stored: true },
+    { type: "file_changed", logicalTurn: 1, toolCallId: "j1", path: "made.txt", before: null, after: sha256("M"), by: "job", stored: true },
   ]);
   const last = events.findLastIndex((e) => e.type === "file_changed");
   expect(events[last + 1]!.type).toBe("tool_result");
