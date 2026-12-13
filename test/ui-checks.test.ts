@@ -121,6 +121,9 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   await mark.waitFor({ state: "detached" });
   await tests.locator(".check-outcome", { hasText: /^passed$/ }).waitFor();
   expect(await tests.locator(".check-baseline").textContent()).toBe("Baseline: failed, exit 1");
+  // An expanded failure must not stay attached to a new passing result.
+  expect(await output.locator("pre").textContent()).toContain("all passed");
+  expect(await output.getAttribute("open")).toBeNull();
   // The baseline's own output, beside the latest's.
   expect(await tests.locator("details.check-output summary").allTextContents()).toEqual(["Output", "Baseline output"]);
 }, 90_000);
@@ -140,9 +143,10 @@ test("a session with no checks shows no Verification line, and its changed turn 
 }, 60_000);
 
 test("Checks loads a visual capture only when expanded and keeps its console evidence", async () => {
+  let changed = false;
   const app = Bun.serve({
     hostname: "127.0.0.1", port: 0,
-    fetch: () => new Response('<button onclick="this.textContent=\'Saved\';console.warn(\'fixture warning\')">Save</button>', {
+    fetch: () => new Response(`<button onclick="this.textContent='Saved';console.warn('${changed ? "revised" : "fixture"} warning')">Save</button>${changed ? "<h2>Revised</h2>" : ""}`, {
       headers: { "content-type": "text/html" },
     }),
   });
@@ -162,7 +166,23 @@ test("Checks loads a visual capture only when expanded and keeps its console evi
     await capture.waitFor({ timeout: 18000 });
     expect(await row.locator(".check-outcome").textContent()).toBe("passed");
     expect(loads).toBe(0);
-    await capture.press("Enter");
+    expect(await row.locator(".browser-evidence").textContent()).toContain("1 step completed");
+    // Reopening the fold while the first large image is in flight must reuse that request.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/screenshot/*", async route => {
+      await held;
+      await route.continue();
+    });
+    try {
+      const first = page.waitForRequest("**/screenshot/*");
+      await capture.press("Enter");
+      await first;
+      await capture.press("Enter");
+      await capture.press("Enter");
+    } finally {
+      release();
+    }
     const image = row.getByRole("img", { name: "Actual layout" });
     await image.waitFor();
     expect(await image.evaluate(async img => {
@@ -175,6 +195,17 @@ test("Checks loads a visual capture only when expanded and keeps its console evi
     await row.locator("summary", { hasText: "Browser console" }).click();
     await row.locator("pre", { hasText: "fixture warning" }).waitFor();
     expect(loads).toBe(1);
+    const oldImage = await image.getAttribute("src");
+    changed = true;
+    await page.locator("#drawer").getByRole("button", { name: "Run checks" }).click();
+    await row.locator("pre", { hasText: "revised warning" }).waitFor({ state: "attached", timeout: 35000 });
+    expect(await row.locator("details.capture").getAttribute("open")).toBeNull();
+    expect(await row.locator("details.capture img").count()).toBe(0);
+    expect(loads).toBe(1);
+    await capture.press("Enter");
+    await image.waitFor();
+    expect(await image.getAttribute("src")).not.toBe(oldImage);
+    expect(loads).toBe(2);
   } finally {
     app.stop(true);
   }

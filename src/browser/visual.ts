@@ -24,6 +24,8 @@ export type VisualEvidence = {
   difference?: number;
   console: ConsoleEntry[];
   steps: number;
+  /** Wall time from the first close request until browser and profile cleanup finish. */
+  cleanupMs?: number;
   refused: string[];
 };
 
@@ -65,8 +67,12 @@ export async function runVisual(check: CheckConfig, cwd: string, options: {
   const browser = new SessionBrowser({ sessionId: "check", origins, onRefused: url => visual.refused.push(url),
     ...(spec.viewport ? { viewport: spec.viewport } : {}) });
   let timedOut = false;
-  const close = () => { void browser.close(); };
-  const timer = setTimeout(() => { timedOut = true; close(); }, check.timeoutSeconds * 1000);
+  let closingAt: number | undefined;
+  const close = () => {
+    closingAt ??= performance.now();
+    return browser.close();
+  };
+  const timer = setTimeout(() => { timedOut = true; void close(); }, check.timeoutSeconds * 1000);
   options.signal?.addEventListener("abort", close, { once: true });
   const messages: string[] = [];
   try {
@@ -110,7 +116,8 @@ export async function runVisual(check: CheckConfig, cwd: string, options: {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", close);
     visual.console = browser.takeConsole().entries.filter(e => e.type === "error" || e.type === "pageerror" || e.type === "warning");
-    await browser.close();
+    await close();
+    visual.cleanupMs = Math.round(performance.now() - closingAt!);
   }
   if (visual.refused.length) messages.push("Blocked navigation outside approved origins.");
   const output = messages.join("\n") || "Visual check passed.";

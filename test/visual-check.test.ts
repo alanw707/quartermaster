@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,test,expect} from "bun:test";
-import {mkdirSync, copyFileSync, existsSync} from "node:fs";
+import {mkdirSync, copyFileSync, existsSync, readdirSync} from "node:fs";
 import {sandbox, type Sandbox} from "./harness.ts";
 import {join} from "node:path";
 import {runVisual} from "../src/browser/visual.ts";
@@ -66,6 +66,30 @@ test("visual check catches a broken button and a shifted layout, saves evidence,
     expect(fixed.visual!.difference).toBe(0);
   }finally{app.stop(true);store.close();}
 },60000);
+
+test("stopping a visual check waits for Edge to release its temporary profile", async () => {
+  const dir = join(box.work, "out");
+  const store = new FileOutputStore(dir);
+  const stop = new AbortController();
+  const app = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch: () => {
+      stop.abort();
+      return new Response("Interrupted during navigation");
+    },
+  });
+  try {
+    const check = filledCheck({ name: "Cancel", kind: "visual", url: app.url.href, expectText: "Saved" });
+    const result = await runVisual(check, box.work, { dir, store, signal: stop.signal });
+    expect(result.interrupted).toBe(true);
+    expect(result.exitCode).toBeUndefined();
+    expect(result.visual?.cleanupMs).toBeGreaterThanOrEqual(0);
+    expect(readdirSync(join(box.home, "browser-profiles"))).toEqual([]);
+  } finally {
+    app.stop(true);
+    store.close();
+  }
+}, 30000);
 
 test("refuses credential entry and unapproved links and redirects before reaching another server",async()=>{
   let visits=0;

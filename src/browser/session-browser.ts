@@ -82,7 +82,7 @@ export class SessionBrowser {
   private starting: Promise<Running> | undefined;
   /** A crash not yet reported to a caller. */
   private crash: string | undefined;
-  private closed = false;
+  private closing: Promise<void> | undefined;
   /** Profile folders being deleted (a crashed Edge's helpers may hold their files a few seconds). */
   private removing = new Set<Promise<void>>();
   /** How long the last start took, in milliseconds (launching Edge and its first page). */
@@ -109,7 +109,7 @@ export class SessionBrowser {
    */
   async page(): Promise<Page> {
     this.reportCrash();
-    if (this.closed) throw new BrowserClosed();
+    if (this.closing) throw new BrowserClosed();
     const running = this.running ?? (await this.start());
     return running.page;
   }
@@ -151,8 +151,13 @@ export class SessionBrowser {
   }
 
   /** Shut the browser and delete its profile folder. Safe to call more than once, and before any use. */
-  async close(): Promise<void> {
-    this.closed = true;
+  close(): Promise<void> {
+    // Abort and the check's finally block can race while Edge is still exiting.
+    // Both must wait for the profile cleanup, even after running is cleared.
+    return this.closing ??= this.shutdown();
+  }
+
+  private async shutdown(): Promise<void> {
     const starting = this.starting;
     if (starting) await starting.catch(() => {});
     const running = this.running;
@@ -228,7 +233,7 @@ export class SessionBrowser {
       await client.send("Fetch.enable", {patterns:[{resourceType:"Document", requestStage:"Request"}]});
     }
     this.lastStartMs = Math.round(performance.now() - startedMs);
-    if (this.closed) {
+    if (this.closing) {
       // The session ended while Edge was starting.
       await context.close().catch(() => {});
       await removeProfile(profileDir);

@@ -120,6 +120,21 @@ test("closing it shuts Edge and deletes the profile folder; it cannot be used af
   expect(profiles()).toEqual([]);
 });
 
+test("an interrupted check and its final cleanup both wait for the same browser shutdown", async () => {
+  const browser = session("interrupted");
+  const page = await browser.page();
+  const dir = browser.profileDir!;
+  // Cancellation starts closing Edge. The check's finally block arrives before Edge exits.
+  const interrupted = browser.close();
+  try {
+    await browser.close();
+    expect(page.isClosed()).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    await interrupted;
+  }
+});
+
 test("a navigation past its timeout fails", async () => {
   const browser = session("slow", { navigationTimeoutMs: 500 });
   expect(String(await failure(browser.open(`${origin}/slow`)))).toContain("Timeout 500ms exceeded");
