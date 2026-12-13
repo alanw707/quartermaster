@@ -22,9 +22,6 @@ const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
 
 /** The system prompt every session sent before prompt files. */
 const OLD_SYSTEM_PROMPT = "You are Quartermaster, a coding agent working in the user's project folder. Be concise.";
-/** The planning paragraph the built-in SYSTEM.md gained in milestone five (ticket 07). */
-const PLANNING =
-  "Plan before you act: for work of more than one step, break it into tasks with the task list (the tasks tool) before you touch anything. Keep the list current as you go, and mark each task done as soon as it is.";
 /**
  * Hashes taken before the texts moved to `prompts/`, from the first request of
  * a session saying "hello" to claude-sonnet-4-5: the whole body, and its tool definitions.
@@ -112,7 +109,7 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [OLD_SYSTEM_PROMPT, PLANNING, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
+  const expected = [OLD_SYSTEM_PROMPT, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find

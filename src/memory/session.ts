@@ -51,7 +51,7 @@ const marked = (doc: IndexedDoc, flags?: FlagsByPath, before = "") => {
 
 /** The line `{{memory}}` adds when any memory listed is marked. */
 export const MARKS_NOTE =
-  'A memory marked "unapproved" was not approved by the developer; "may be stale" was last verified over 30 days ago or names a file changed since; "in conflict" disagrees with another memory or a session. Check a marked memory before relying on it.';
+  'Verify marked memories before use: unapproved, may be stale (over 30 days or changed files), or in conflict.';
 
 /** Each memory's flags, worked out now: the files they are about are hashed. */
 export function flagsOf(docs: readonly IndexedDoc[], now = new Date(), sources?: ReturnType<MemoryIndex["conflictSources"]>): Map<string, MemoryFlags> {
@@ -92,7 +92,7 @@ export function memoryPromptText(docs: readonly IndexedDoc[], flags?: FlagsByPat
   }
 
   const note = index.some((listed) => listed.marks) ? `\n${MARKS_NOTE}` : "";
-  let text = `Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.${note}\n${lines.join("\n")}`;
+  let text = `Earlier sessions: memory_search finds memories; memory_get reads one by ID.${note}\n${lines.join("\n")}`;
   if (bodies.length > 0) text += `\n\nPinned memories:\n\n${bodies.join("\n\n")}`;
   return { text, recorded: { index, pinned } };
 }

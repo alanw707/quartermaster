@@ -81,7 +81,7 @@ test("the first request's system prompt lists the skills the model may use, in o
   const system = systemOf(fake.requests[0]!);
   expect(system).toContain(
     [
-      "Skills (when a task matches a skill's description, read its SKILL.md with the read tool and follow it):",
+      "Skills (read and follow the matching SKILL.md):",
       `- review: Review a change for bugs (${paths.review})`,
       `- deploy: Deploy: the steps, in order (${paths.deploy})`,
       `- end: Clashes with the built-in /end (${paths.end})`,

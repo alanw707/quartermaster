@@ -101,7 +101,7 @@ test("{{memory}} lists the memories, the project's first, then the pinned bodies
   const system = systemOf(fake.requests[0]!);
   expect(system).toContain(
     [
-      "Memories: lasting facts from earlier sessions. Look things up with memory_search and read one whole with memory_get; notes before a message list memories that may bear on it.",
+      "Earlier sessions: memory_search finds memories; memory_get reads one by ID.",
       MARKS_NOTE,
       `- fake-provider-is-the-only-seam-1d2e3f [project] The fake provider is the only seam for provider tests${marked("project", "fake-provider-is-the-only-seam-1d2e3f")}`,
       `- frozen-lockfile-in-a-fresh-worktree-4a5b6c [mistake] Run bun install --frozen-lockfile in a fresh worktree before testing${marked("project", "frozen-lockfile-in-a-fresh-worktree-4a5b6c")}`,
