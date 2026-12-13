@@ -16,6 +16,7 @@ import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 import { asOp } from "./tools/file-op.ts";
+import { recoverRun, type Progress } from "./studio.ts";
 import { carried, workflowHandoffSection, type CarriedWorkflow } from "./workflows/state.ts";
 
 /**
@@ -92,6 +93,7 @@ export type Handoff = {
    * pending. A session started from the Handoff goes on with it, whatever the text says.
    */
   workflow?: CarriedWorkflow;
+  desktopRun?: Progress;
 };
 
 /**
@@ -272,6 +274,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   const handoff = events.findLast((event) => event.type === "handoff");
   if (!start || !handoff) return undefined;
   // A Handoff carries on with the model the session ended on (ADR-0018).
+  const run = recoverRun(events);
   const inEffect = modelInEffect(events);
   const provider = String(inEffect.provider);
   const permissionLevel = String(start.permissionLevel);
@@ -281,6 +284,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   return {
     sessionId: String(start.sessionId),
     text: String(handoff.text),
+    ...(run && !["stopped","complete"].includes(run.status) ? { desktopRun: run } : {}),
     drafted: handoff.drafted === "rules" ? "rules" : "model",
     instruction: instructionOf(handoff) ?? { version: 1 },
     provider,
@@ -437,6 +441,8 @@ export async function startFromHandoff(
         text,
         ...(options.autoContinueCount !== undefined ? { autoContinueCount: options.autoContinueCount } : {}),
         ...(handoff.workflow ? { workflow: handoff.workflow } : {}),
+        // Only the same desktop project inherits a run. Its reports belong to the previous session.
+        ...(options.onWorker && cwd === handoff.cwd && handoff.desktopRun ? { desktopRun: { ...handoff.desktopRun, call: undefined } } : {}),
       },
     });
   });

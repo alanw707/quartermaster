@@ -331,9 +331,9 @@ export function codexSecrets(): string[] {
 const LISTING_CLIENT_VERSION = "0.200.0";
 
 /** `maxContextWindow`: the listing's `max_context_window`, the ceiling the backend enforces (ADR-0011); null when not listed. */
-export type CodexModel = { id: string; name: string; contextWindow: number | null; maxContextWindow?: number | null; hidden: boolean };
+export type CodexModel = { id: string; name: string; contextWindow: number | null; maxContextWindow?: number | null; acceptsImages?: boolean; hidden: boolean };
 
-type ListingEntry = { slug?: unknown; display_name?: unknown; visibility?: unknown; context_window?: unknown; max_context_window?: unknown };
+type ListingEntry = { slug?: unknown; display_name?: unknown; visibility?: unknown; context_window?: unknown; max_context_window?: unknown; input_modalities?: unknown };
 
 /**
  * The models the Codex backend offers this account, in its priority order,
@@ -361,6 +361,8 @@ export async function listCodexModels(options: { signal?: AbortSignal } = {}): P
       name: typeof entry.display_name === "string" ? entry.display_name : entry.slug,
       contextWindow: typeof window === "number" && window > 0 ? window : null,
       maxContextWindow: typeof max === "number" && max > 0 ? max : null,
+      ...(Array.isArray(entry.input_modalities) && entry.input_modalities.length
+        ? { acceptsImages: entry.input_modalities.includes("image") } : {}),
       hidden: entry.visibility === "hide",
     }];
   });

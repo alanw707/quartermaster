@@ -1,0 +1,203 @@
+import { test, expect, beforeEach, afterEach } from "bun:test";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { blankPlan, templates, type Plan, type Progress } from "../src/studio.ts";
+
+let fake: FakeProvider, box: Sandbox, app: Served, base: string;
+const post = (path: string, data: unknown) =>
+  app.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+const run = (plan: Plan) => post(base + "/run", { action: "start", plan });
+const control = (id: string, action: string) => post(base + "/run", { action, id });
+const goal = () => ({ ...blankPlan("goal"), request: "Complete the fixture", criteria: "A correct result" });
+async function wait(status: string) {
+  let r: Progress | undefined;
+  for (let n = 0; n < 250; n++) {
+    const live = await app.json(base + "/run");
+    r = live?.desktopRun;
+    if (r?.status === status && (!live.busy || status === "running")) return r!;
+    await Bun.sleep(20);
+  }
+  throw Error("Waiting for " + status + " got " + r?.status + " " + r?.note);
+}
+beforeEach(async () => {
+  fake = startFakeProvider();
+  box = sandbox();
+  await box.run(["login", "anthropic"], "sk-ant-local-test-key\n");
+  app = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0" });
+  const r = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  expect(r.status).toBe(201);
+  base = "/api/sessions/" + ((await r.json()) as any).id;
+});
+afterEach(async () => {
+  fake.release();
+  await app.stop();
+  await fake.stop();
+  box.cleanup();
+});
+const met = { chunks: [JSON.stringify({ verdict: "met", evidence: ["Replayed the check"] })] };
+test("a goal evaluates its outcome, repairs and audits again", async () => {
+  fake.script(
+    { chunks: ["Attempt 1"] },
+    { chunks: ['{"verdict":"retry","reason":"missing result"}'] },
+    { chunks: ["Attempt 2"] },
+    met,
+  );
+  expect((await run(goal())).status).toBe(202);
+  const r = await wait("complete");
+  expect(r.evidence).toEqual(["Replayed the check"]);
+  expect(r.attempt).toBe(2);
+  expect(r.used).toBe(4);
+  expect(fake.requests.length).toBe(4);
+});
+test("a goal respects request limits even inside tool use", async () => {
+  fake.script({ chunks: [], toolUse: { name: "read", id: "r", input: { path: "missing" } } }, met);
+  expect((await run({ ...goal(), requests: 1 })).status).toBe(202);
+  const r = await wait("blocked");
+  expect(fake.requests).toHaveLength(1);
+  expect((await control(r.id, "resume")).ok).toBe(false);
+  expect((await control(r.id, "stop")).ok).toBe(true);
+});
+test("pause and resume preserve the goal and reject duplicate starts and stale controls", async () => {
+  fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Resume"] }, met);
+  expect((await run(goal())).ok).toBe(true);
+  const r = await wait("running");
+  while (!fake.requests.length) await Bun.sleep(10);
+  expect((await run(goal())).ok).toBe(false);
+  expect((await control("old", "stop")).ok).toBe(false);
+  expect((await control(r.id, "pause")).ok).toBe(true);
+  await wait("paused");
+  fake.release();
+  expect((await control(r.id, "resume")).ok).toBe(true);
+  expect((await wait("complete")).id).toBe(r.id);
+});
+test("saved workflow honours a gate and advances only on approval", async () => {
+  const plan = structuredClone(templates[1]!);
+  plan.steps[0]!.gate = true;
+  plan.steps[1]!.jobs = [{ brief: "Find regressions", access: "read" }];
+  expect((await post("/api/templates", { plan })).ok).toBe(true);
+  expect((await post("/api/templates", { plan })).ok).toBe(false);
+  expect((await app.json("/api/templates")).saved[0]).toEqual(plan);
+  const done = (id: string) => ({ chunks: [], toolUse: { name: "stage_done", id, input: { summary: "Done." } } });
+  fake.script(done("d1"), { chunks: ["Done"] }, { chunks: ["Unique second stage report"] }, done("d2"), { chunks: ["Complete"] });
+  expect((await run(plan)).status).toBe(202);
+  await wait("approval");
+  expect(fake.requests).toHaveLength(2);
+  expect((await post(base + "/workflow/gate", { stage: plan.steps[0]!.name, decision: "approve" })).ok).toBe(true);
+  await wait("complete");
+  expect(fake.requests).toHaveLength(5);
+  expect(JSON.stringify(fake.requests[3]!.json)).toContain("Unique second stage report");
+});
+test("direct read workers have reports in the combined review without a chief request", async () => {
+  const plan = blankPlan("workers");
+  plan.steps[0]!.jobs = [
+    { brief: "Review A", access: "read" },
+    { brief: "Review B", access: "read" },
+  ];
+  fake.script({ chunks: ["Report A"] }, { chunks: ["Report B"] });
+  expect((await run(plan)).status).toBe(202);
+  const r = await wait("complete");
+  expect(r.report).toContain("Report A");
+  expect(fake.requests.length).toBe(2);
+  expect((await app.json(base + "/combined/" + r.call)).workers).toHaveLength(2);
+});
+
+test("a reopened goal retains its request count and waits for explicit resume", async () => {
+  fake.script(
+    { chunks: ["Needs help"] },
+    { chunks: ['{"verdict":"blocked","reason":"missing input"}'] },
+    { chunks: ["Repaired"] },
+    met,
+  );
+  expect((await run({ ...goal(), requests: 4 })).ok).toBe(true);
+  const r = await wait("blocked");
+  expect(r.used).toBe(2);
+  expect((await post(base + "/end", {})).ok).toBe(true);
+  expect((await post(base + "/continue", {})).ok).toBe(true);
+  expect((await wait("blocked")).id).toBe(r.id);
+  expect(fake.requests).toHaveLength(2);
+  expect((await control(r.id, "resume")).ok).toBe(true);
+  expect((await wait("complete")).used).toBe(4);
+});
+
+test("a stage halts at the retry limit and can be stopped without another turn", async () => {
+  const plan = structuredClone(templates[1]!);
+  plan.steps[0]!.model = "anthropic/claude-haiku-4-5";
+  fake.script({ chunks: ["No claim"] }, { chunks: ["Still no claim"] });
+  expect((await run(plan)).ok).toBe(true);
+  const r = await wait("blocked");
+  expect(r.attempt).toBe(2);
+  expect(fake.requests[0]!.json.model).toBe("claude-haiku-4-5");
+  expect((await control(r.id, "stop")).ok).toBe(true);
+  await wait("stopped");
+  expect(fake.requests).toHaveLength(2);
+});
+test("write delegation keeps the patch outside the project until preview and accept", async () => {
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(["git", "-C", box.work, ...args]);
+    if (result.exitCode !== 0) throw Error(result.stderr.toString());
+  };
+  git("init", "-q", "-b", "main");
+  git("config", "core.autocrlf", "false");
+  const file = box.work + "/a.txt";
+  await Bun.write(file, "before\n");
+  git("add", "a.txt");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "seed");
+  const start = await post("/api/sessions", {
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+    cwd: box.work,
+    permissionLevel: "yolo",
+  });
+  base = "/api/sessions/" + ((await start.json()) as any).id;
+  const plan = blankPlan("workers");
+  plan.steps[0]!.jobs = [{ brief: "Change a.txt", access: "write" }];
+  fake.script(
+    { chunks: [], toolUse: { id: "inspect", name: "read", input: { path: "a.txt" } } },
+    { chunks: [], toolUse: { id: "patch", name: "write", input: { path: "a.txt", content: "after\n" } } },
+    { chunks: ["Changed a.txt"] },
+  );
+  expect((await run(plan)).ok).toBe(true);
+  const r = await wait("complete");
+  const target = base + "/combined/" + r.call;
+  const workerId = (await app.json(target)).workers[0].workerId;
+  const preview = await post(target + "/accept/plan", { workerId });
+  if (!preview.ok) throw Error((await preview.text()) + JSON.stringify(await app.json(target)) + r.report);
+  expect(preview.status).toBe(200);
+  expect(await Bun.file(file).text()).toBe("before\n");
+  expect((await post(target + "/accept", { planToken: ((await preview.json()) as any).planToken })).ok).toBe(true);
+  expect(await Bun.file(file).text()).toBe("after\n");
+});
+test("a built-in workflow can start from the composer and rejects another active plan", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "claim", name: "stage_done", input: { summary: "Scope defined" } } },
+    { chunks: ["Ready for approval."] },
+  );
+  const started = await post(base + "/commands/workflow", { argument: "feature Build a local widget" });
+  expect(started.status).toBe(202);
+  const r = await wait("approval");
+  expect(r.plan.request).toBe("Build a local widget");
+  expect((await run(goal())).ok).toBe(false);
+  expect((await post(base + "/workflow/gate", { stage: "Plan", decision: "reject" })).ok).toBe(true);
+  await wait("paused");
+  expect((await control(r.id, "stop")).ok).toBe(true);
+  await wait("stopped");
+  expect(fake.requests).toHaveLength(2);
+});
+
+test("same-folder handoff carries the goal, without auto-resuming the loop", async () => {
+  fake.script({ chunks: ["BLOCKED: Clarify the goal"] }, { chunks: ["Carry over the goal."] }, { chunks: ["Understood."] });
+  expect((await run(goal())).ok).toBe(true);
+  const old = await wait("blocked");
+  expect((await post(base + "/handoff", {})).ok).toBe(true);
+  for (let i = 0; i < 150; i++) {
+    if ((await app.api(base + "/handoff")).ok && (await app.json(base + "/handoff")).handoff) break;
+    await Bun.sleep(20);
+  }
+  const start = await post(base + "/handoff/start", {});
+  expect(start.status).toBe(201);
+  base = "/api/sessions/" + ((await start.json()) as any).id;
+  const r = await wait("blocked");
+  expect(r.id).toBe(old.id);
+  expect(r.used).toBe(old.used);
+  expect(fake.requests).toHaveLength(3);
+});

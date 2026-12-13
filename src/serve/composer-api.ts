@@ -92,7 +92,7 @@ const BUILTIN: Command[] = [
   },
   {
     name: "workflow",
-    description: "Start a workflow from .quartermaster/workflows (stop: stop the running one)",
+    description: "Run a project or built-in workflow, or stop the active workflow",
     argument: "<name> [request] | stop",
     // Not marked as starting a turn: `stop` starts none. The first stage's `turn_started` marks the session busy.
     startsTurn: false,

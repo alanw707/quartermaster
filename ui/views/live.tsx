@@ -24,6 +24,7 @@ import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
 import { useLastContext } from "../components/context-meter.tsx";
 import { notVerifiedMark, VerificationFoot } from "../components/checks.tsx";
+import { GoalReview, RunBar } from "../components/studio.tsx";
 import { WorkflowGate } from "../components/workflow-gate.tsx";
 
 /**
@@ -57,6 +58,7 @@ export function Live({ session }: { session: LiveSession }) {
   return (
     <div class="live-layout">
       <SessionHead session={session} ended={ended} />
+      <RunBar session={session} />
       <Log session={session} jump={jump} />
       <div class="live-foot">
         <div class="foot-line">
@@ -549,7 +551,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
       return (
         <div class="item reply">
           <Who text="model" />
-          <Markdown text={entry.text.value} streaming={entry.streaming.value} />
+          {entry.goalReview && !entry.streaming.value ? <GoalReview text={entry.text.value} /> : <Markdown text={entry.text.value} streaming={entry.streaming.value} />}
         </div>
       );
     case "thinking":

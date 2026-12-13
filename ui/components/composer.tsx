@@ -22,6 +22,7 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
+import { StudioButton, Icon } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
@@ -301,15 +302,16 @@ export function Composer({ session }: { session: LiveSession }) {
             )}
           </span>
           <span class="buttons">
+            <StudioButton session={session}/>
             <input ref={fileInput} type="file" hidden accept={CHAT_IMAGE_TYPES.join(",")} onChange={(event) => {
               const input = event.currentTarget;
               if (input.files) void session.attachImage(input.files);
               input.value = "";
             }} />
-            <button type="button" disabled={attaching} title="Attach a PNG or JPEG screenshot (up to 5 MiB)" onClick={() => {
+            <button type="button" disabled={attaching} aria-label="Attach screenshot" title="Attach a PNG or JPEG screenshot (up to 5 MiB)" onClick={() => {
               close();
               fileInput.current?.click();
-            }}>Attach screenshot</button>
+            }}><Icon name="attach"/></button>
             {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
             {busy && (
               <button class="stop-turn" type="button" aria-label={session.stopping.value ? "Interrupting" : "Interrupt"} title="Stop response (Esc in Message)" aria-keyshortcuts="Escape" disabled={session.stopping.value} onClick={() => { stoppedAt.current = performance.now(); void session.interrupt(); }}>

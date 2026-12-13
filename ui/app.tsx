@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 /** The page's layout, and its views, one per route (state/route.ts). */
+import { Studio } from "./components/studio.tsx";
 import { Drawer } from "./components/drawer.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { TabBar } from "./components/tabs.tsx";
@@ -83,6 +84,7 @@ export function App() {
         </div>
       </main>
       {drawerOpen.value && <Drawer />}
+      <Studio />
     </>
   );
 }

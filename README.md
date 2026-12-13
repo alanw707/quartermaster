@@ -77,6 +77,17 @@ Every folder is trusted: a project's `.quartermaster/` files always apply, with 
 
 In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
 
+## Workflows, goals and workers in the desktop app
+
+Choose **Workflows** in the sidebar or **Run** beside the paperclip in a live session. Pick the destination session at the bottom. **Use message draft** copies the text and leaves your draft in place. Starting a run can consume provider quota.
+
+- **Workflows** is for repeatable work. Pick Feature, Bugfix, Review, Polish, Optimize, Release or Pursue, open a project workflow, or create your own. Drag stages or use the arrows. For each stage, set its instructions, model, skill, checks, workers, retries and approval. A model switch carries forward until another switch. **Save as template** stores a local copy, including the request and worker briefs, under `desktop-templates` in the Quartermaster folder. In the desktop composer, try `/workflow bugfix Reproduce the missing preview`. A project workflow with the same name takes priority.
+- **Set goal** is for a result that may take several attempts. Give one measurable success criterion per line. Each round works on the goal, runs configured checks and asks the session model to review evidence. The model can be wrong. Use project checks for objective confirmation. Choose a maximum number of rounds, requests and minutes. Requests include retries and workers. Existing spending budgets apply. Pauses and approval waits do not use the run timer.
+- **Delegate** sends up to four briefs to workers in parallel. Read-only is the default. A writing worker starts from Git HEAD in a separate worktree. Use **Reports → Review worker changes** to preview and accept or discard patches. In a workflow or goal, review write results before resuming.
+- Open **Progress** or click the run status to pause, resume or stop. Stopping leaves existing edits in place. Resuming a reopened session requires an explicit action. Retry after a failed worker group reruns the group. At a request or time limit, stop the run before starting another.
+
+The **Verified** indicator opens evidence for configured project checks. The circular arrow runs those checks again. This indicator is separate from the model's assessment of a goal.
+
 ## Skills
 
 A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.

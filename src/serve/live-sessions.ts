@@ -23,6 +23,9 @@ import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import type { QueuedMessage, QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
+import { DesktopRun } from "./studio.ts";
+import { discoverWorkflows } from "../workflows/file.ts";
+import { templates, type Plan, type Progress } from "../studio.ts";
 import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
@@ -66,7 +69,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = { type: "desktop_progress"; progress: Progress } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -214,6 +217,20 @@ export class LiveSession {
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   private readonly session: Session;
+  get budgets() {
+    return this.session.settings.settings.budgets;
+  }
+  readonly studio: DesktopRun;
+  startPlan(plan: Plan) {
+    this.refuseUnlessIdle();
+    this.track(this.studio.start(plan));
+  }
+  controlPlan(action: "resume" | "pause" | "stop", id: string) {
+    if (this.studio.state?.id !== id) throw new Error("This run has changed. Refresh the session.");
+    if (action === "resume" || this.studio.state.status !== "running") this.refuseUnlessIdle();
+    const work = this.studio.control(action);
+    if (work) this.track(work);
+  }
   private readonly listeners = new Set<StreamListener>();
   /** The running turn (and any Handoff drafted after it); undefined between turns. */
   private running: Promise<void> | undefined;
@@ -317,6 +334,11 @@ export class LiveSession {
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    this.studio = new DesktopRun(this.session, {
+      update: (progress) => this.broadcast({ type: "desktop_progress", progress }),
+      workersEnded: () => this.owner.workersReported?.(this.id),
+      switched: () => this.owner.modelChanged(this),
+    });
     // A file the session changed this turn marks it in the session list (ticket 08), told as the change is recorded.
     this.session.record.watch((event) => {
       if (event.type !== "file_changed" || this.wrote) return;
@@ -326,7 +348,7 @@ export class LiveSession {
     // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
     for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
     if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
-    else if (this.session.workflowStageDue) this.track(this.afterTurn());
+    else if (!this.studio.engaged && this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
   /** True while a turn runs, a drafting turn included. */
@@ -377,14 +399,25 @@ export class LiveSession {
    */
   startWorkflow(name: string, request: string): void {
     this.refuseUnlessIdle();
+    if (this.studio.engaged) throw new WorkflowError("Finish or stop the active run first.");
     this.handoff = undefined;
+    // A project definition (including a broken one) always takes priority.
+    const builtin = templates.find(plan => plan.name.toLowerCase() === name.toLowerCase());
+    if (builtin) {
+      const found = discoverWorkflows(this.cwd);
+      if (!found.workflows.some(w => w.name === name) && !found.notices.some(n => n.includes(name + ".md"))) {
+        this.startPlan({ ...structuredClone(builtin), request });
+        return;
+      }
+    }
     this.track(this.session.startWorkflow(name, request).then(() => this.afterTurn()));
   }
 
   /** `/workflow stop`: the running workflow stops where it stands. */
   stopWorkflow(): void {
     this.refuseUnlessIdle();
-    this.session.stopWorkflow();
+    if (this.studio.engaged && this.studio.state?.plan.kind === "workflow") this.studio.control("stop");
+    else this.session.stopWorkflow();
   }
 
   /**
@@ -398,7 +431,10 @@ export class LiveSession {
     if ((this.pendingGate?.revision ?? 0) > 1 && revision === undefined) throw new WorkflowError("Refresh this gate before answering.");
     this.session.answerGate(stage, decision, "app", revision);
     this.owner.changed(this);
-    if (this.session.workflowStageDue) this.track(this.afterTurn());
+    if (this.studio.engaged && this.studio.state?.plan.kind === "workflow") {
+      const work = this.studio.gate(decision === "approved");
+      if (work) this.track(work);
+    } else if (this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
   /** The extensions' dialogs waiting for an answer (ticket 04), oldest first. */
@@ -634,7 +670,7 @@ export class LiveSession {
       const due = this.session.handoffDue;
       if (due) await this.draft(due);
       // Milestone thirteen: a workflow stage started (its checks passed with no gate, or its gate approved) runs its turn.
-      else if (this.session.workflowStageDue) await this.session.runWorkflowStage();
+      else if (!this.studio.engaged && this.session.workflowStageDue) await this.session.runWorkflowStage();
       else return;
     }
   }
@@ -732,6 +768,10 @@ export class LiveSession {
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt() {
+    if (this.studio.state?.status === "running") {
+      this.studio.control("pause");
+      return "interrupted" as const;
+    }
     return this.session.interrupt();
   }
 
@@ -760,7 +800,7 @@ export class LiveSession {
         // A dialog waiting answers undefined first (ticket 04): a turn whose tool waits on one could not end otherwise.
         this.session.extensions.dialogs.end();
         if (this.running) {
-          this.session.interrupt();
+          this.interrupt();
           await this.running;
         }
         // Ended by the developer: an extension's `session_ending` handler may run one more turn first (ticket 03).

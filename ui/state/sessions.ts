@@ -51,7 +51,7 @@ export type LiveEntry =
   /** An item as the record holds it, shown as the past-session view shows it. */
   | { kind: "exchange"; item: any }
   /** A reply: its text grows as pieces arrive, while `streaming`; its unfinished last block is held back till then. */
-  | { kind: "reply"; text: Signal<string>; streaming: Signal<boolean> }
+  | { kind: "reply"; text: Signal<string>; streaming: Signal<boolean>; goalReview?: boolean }
   /** The model thinking (ADR-0017): its summary grows as pieces arrive; `ms` once it has ended. `since`: when it began. */
   | { kind: "thinking"; text: Signal<string>; ms: Signal<number | undefined>; since: number }
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
@@ -166,6 +166,7 @@ export class LiveSession {
   readonly handoff = signal<ReadyHandoff | undefined>(undefined);
   /** The session started from this Handoff. A manual start can change the project and provider. */
   readonly continuedIn = signal<{ id: string; auto: boolean } | undefined>(undefined);
+  readonly run = signal<import("../../src/studio.ts").Progress | undefined>();
   /** The message being written. */
   readonly draft = signal("");
   readonly draftImage = signal<ChatImage>();
@@ -322,7 +323,7 @@ export class LiveSession {
   private streamReply(text: string): void {
     this.reply = signal(text);
     this.replyStreaming = signal(true);
-    this.add({ kind: "reply", text: this.reply, streaming: this.replyStreaming });
+    this.add({ kind: "reply", text: this.reply, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
   }
 
   /** The reply streaming now, if any, has ended: it is drawn whole. */
@@ -383,7 +384,12 @@ export class LiveSession {
       this.asking.value = this.waiting.size > 0;
     }
     switch (event.type) {
+      case "desktop_progress":
+        this.run.value = event.progress;
+        this.busy.value = event.progress.status === "running";
+        break;
       case "stream_opened":
+        this.run.value = event.session.desktopRun;
         this.awaitingSnapshot.value = false;
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
@@ -538,7 +544,7 @@ export class LiveSession {
         return;
       case "turn_ended":
         this.stopping.value = false;
-        this.busy.value = false;
+        this.busy.value = this.run.value?.status === "running";
         this.loadVerdict();
         if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
         this.turnStartedAt = undefined;
@@ -622,7 +628,7 @@ export class LiveSession {
         return;
       case "checks_ended":
         this.stopping.value = false;
-        this.busy.value = false;
+        this.busy.value = this.run.value?.status === "running";
         this.loadVerdict(0);
         return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
       case "workflow_stage": {

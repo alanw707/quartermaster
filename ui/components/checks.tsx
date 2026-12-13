@@ -42,11 +42,16 @@ export function VerificationFoot({ view, session }: { view: VerdictView | undefi
         <button
           type="button"
           class="verify"
+          aria-label="Verify"
           disabled={busy}
           title={busy ? "Available when the turn ends" : "Run the project's checks and record each result (/verify)"}
           onClick={() => void session.verify()}
         >
-          Verify
+          {line.state === "verified" ? (
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
+            </svg>
+          ) : "Verify"}
         </button>
       )}
     </>

@@ -1,3 +1,4 @@
+import { recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
 import { dirname } from "node:path";
@@ -182,7 +183,7 @@ export type StartedFrom = HandoffStart | BriefStart;
 
 /** The Handoff a session starts from, and the auto-continue count it carries (ticket 06). */
 /** `workflow`: the workflow state the Handoff carries (milestone thirteen, ticket 05), recorded in `started_from`. */
-export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number; workflow?: CarriedWorkflow };
+export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number; workflow?: CarriedWorkflow; desktopRun?: import('./studio.ts').Progress };
 
 /**
  * A Worker's start (milestone ten; ADR-0023): the chief's session, its `delegate` call and the job's
@@ -355,6 +356,9 @@ export class Session {
   readonly workers = new RunningWorkers();
   /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
   private budget: TreeBudget | undefined;
+  /** One reservation counter shared by an explicit desktop run and all of its workers. */
+  desktopPermit?: () => boolean;
+  readonly previousRun?: import("./studio.ts").Progress;
   private reservation: number | undefined;
   private attemptSent = false;
   private retryStopped = false;
@@ -641,6 +645,7 @@ export class Session {
   constructor(private readonly options: SessionOptions) {
     const { connection } = options;
     const earlier = options.continuing;
+    this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
     // First: a config file that cannot be used stops the session before anything is made.
     this.settings = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
@@ -741,6 +746,7 @@ export class Session {
             model: { provider: this.connection.provider, model: this.model.id },
             newSession: (workerOptions) => {
               const worker = new Session(workerOptions);
+              worker.desktopPermit = this.desktopPermit;
               // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
               options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
               return worker;
@@ -766,7 +772,7 @@ export class Session {
       !brief &&
       (recorded
         ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
-        : discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
+        : !!options.onWorker || discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
     const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
     // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
     // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
@@ -972,6 +978,7 @@ export class Session {
         this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}), ...(workflow ? { workflow } : {}) });
       }
     }
+    if (!earlier && this.previousRun) this.record.append("desktop_run", { progress: this.previousRun });
     // The workflow its record says (milestone thirteen): a continued session's, or the one `started_from` carries.
     for (const event of earlier ?? []) {
       this.workflow = applyWorkflowEvent(this.workflow, event);
@@ -1085,15 +1092,15 @@ export class Session {
    * those after credential renewal, must independently pass the same gate. */
   private async beforeAttempt(): Promise<boolean> {
     if (this.options.workerCancelled?.()) return false;
-    if (!this.budget) return true;
+    if (!this.budget) return this.desktopPermit?.() ?? true;
     if (this.retryStopped || this.current?.signal.aborted) return false;
-    if (!this.attemptSent) return true;
+    if (!this.attemptSent) return this.desktopPermit?.() ?? true;
     this.finishReservation(false);
     if (!await this.budgetAllows(this.current?.signal)) {
       this.retryStopped = true;
       return false;
     }
-    return true;
+    return this.desktopPermit?.() ?? true;
   }
 
   /**
@@ -1882,7 +1889,7 @@ export class Session {
    * for a file that is missing or not valid, a skill it names that is not found, or a session started
    * without `stage_done`; `TurnRunningError` while a turn runs.
    */
-  startWorkflow(name: string, request = "", typed = `/workflow ${name}${request.trim() ? ` ${request.trim()}` : ""}`): Promise<boolean> {
+  startWorkflow(name: string, request = "", typed = `/workflow ${name}${request.trim() ? ` ${request.trim()}` : ""}`, prepared?: import("./workflows/file.ts").Workflow): Promise<boolean> {
     if (this.ended) throw new Error("the session has ended");
     if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; start the workflow once they have ended");
     if (isActive(this.workflow)) {
@@ -1893,7 +1900,7 @@ export class Session {
       throw new WorkflowError("this session started without the stage_done tool (its folder had no workflows then): start a new session to run a workflow");
     }
     const found = discoverWorkflows(this.cwd);
-    const workflow = found.workflows.find((each) => each.name === name);
+    const workflow = prepared ?? found.workflows.find((each) => each.name === name);
     if (!workflow) {
       const skipped = found.notices.find((notice) => notice.includes(`${name}.md`));
       const offered = found.workflows.map((each) => each.name).join(", ");
@@ -1910,7 +1917,38 @@ export class Session {
     const definition = { ...workflow, stages };
     this.recordWorkflow("workflow_started", { name, definition });
     this.recordStage(stageFields(definition, 0, "started"));
+    if (prepared) {
+      this.stageDue = true;
+      return Promise.resolve(true);
+    }
     return this.sendStage(request, typed);
+  }
+
+  get canDelegate(): boolean {
+    return this.tools.some((tool) => tool.name === DELEGATE);
+  }
+
+  /** Developer assignments share the resident delegate's permission, concurrency and budget rules.
+   * Keep them separate from model tool results, which must have a matching assistant call. */
+  async assignWorkers(jobs: import("./studio.ts").Assignment[], signal: AbortSignal) {
+    const delegate = this.tools.find((tool) => tool.name === DELEGATE);
+    if (!delegate) throw new Error("Workers are unavailable in this session.");
+    const toolCallId = "manual-" + crypto.randomUUID();
+    this.record.append("desktop_assignment", { toolCallId, jobs });
+    const result = await delegate.execute(toolCallId, { jobs }, signal);
+    this.record.append("desktop_workers", { message: { ...result, toolCallId, toolName: DELEGATE } });
+    const workers = (result.details as { workers: { ok: boolean; stopped?: string; cancelled?: boolean }[] }).workers;
+    return {
+      toolCallId,
+      ok: workers.every((w) => w.ok && !w.stopped && !w.cancelled),
+      report: result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+    };
+  }
+
+  /** A continuation requested by the desktop, never a simulated developer message. */
+  desktopTurn(text: string): Promise<boolean> {
+    this.stageDue = false;
+    return this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow" } }]);
   }
 
   /** Run the turn that sends the started stage's instructions (`workflowStageDue`). */

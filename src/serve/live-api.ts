@@ -21,6 +21,8 @@ import {
   type LiveSessions,
   type StreamEvent,
 } from "./live-sessions.ts";
+import { library, saveTemplate } from "./studio.ts";
+import type { Plan } from "../studio.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
@@ -226,6 +228,7 @@ export function liveEntry(live: LiveSession) {
     cwd: live.cwd,
     permissionLevel: live.permissionLevel,
     busy: live.busy,
+    ...(live.studio.state ? { desktopRun: live.studio.state } : {}),
     // The permission prompt waiting for an answer, if any.
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
     // A reached budget's question waiting for an answer (milestone twelve, ticket 03), if any.
@@ -259,6 +262,37 @@ function isHandoffEvent(event: StreamEvent): event is HandoffEvent {
 
 export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   const running = (id: string) => runningSession(sessions, id);
+  router.get("/api/templates", () => json(library()));
+  router.get("/api/sessions/:id/templates", ({ params }) => {
+    const live = running(params.id!);
+    return json({ ...library(live.cwd), budgets: live.budgets, skills: live.skills.map((s) => s.name) });
+  });
+  router.post("/api/templates", async ({ request }) => {
+    const data = await body(request);
+    try {
+      saveTemplate(data.plan as Plan, data.replace === true);
+    } catch (e) {
+      throw new ApiError(400, (e as Error).message);
+    }
+    return json({ saved: true });
+  });
+  router.get("/api/sessions/:id/run", ({ params }) => {
+    const live = running(params.id!);
+    return json({ desktopRun: live.studio.state, busy: live.busy });
+  });
+  router.post("/api/sessions/:id/run", async ({ params, request }) => {
+    const data = await body(request);
+    const live = running(params.id!);
+    try {
+      if (data.action === "start") live.startPlan(data.plan as Plan);
+      else if (data.action === "stop" || data.action === "pause" || data.action === "resume")
+        live.controlPlan(data.action, String(data.id));
+      else throw new Error("Choose a valid action.");
+    } catch (e) {
+      throw new ApiError(e instanceof TurnRunning ? 409 : 400, (e as Error).message);
+    }
+    return json({ progress: live.studio.state }, 202);
+  });
 
   router.post("/api/sessions", async ({ request }) => {
     const { provider, model, cwd, permissionLevel, workIn = "folder", ...rest } = await body(request);
@@ -313,7 +347,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
         stop = live.subscribe((event) => {
           // The end, and the Handoff events (ticket 07), go as they are.
-          if (event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
+          if (event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
           else {
             // What the command line prints for the event, so the page shows the same words.
             const cli = cliText(event);

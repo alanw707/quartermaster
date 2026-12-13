@@ -27,6 +27,7 @@ import {
 } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
+import { LibraryButton } from "./studio.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
 import { update, type UpdateState } from "../state/update.ts";
 
@@ -77,6 +78,7 @@ export function Sidebar() {
         >
           New session
         </a>
+        <LibraryButton />
       </p>
       {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
       <div class="sidebar-sessions">

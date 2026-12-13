@@ -97,7 +97,7 @@ export const NO_MEMORY_NOTICE = "memory_search and memory_get are not sent: ther
  * for a config file that cannot be used, and an `ExtensionError` for an
  * extension that cannot be loaded, as a session start would.
  */
-export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPreview> {
+export async function previewPrompts(cwd: string, now?: Date, desktop = false): Promise<PromptPreview> {
   const loaded = loadSettings(cwd);
   const { settings } = loaded;
   let shell = chooseShell(settings.shell);
@@ -129,7 +129,7 @@ export async function previewPrompts(cwd: string, now?: Date): Promise<PromptPre
     // `browser` before `delegate`, when the config approves origins or has a visual check (milestone fourteen).
     const browserNames = browserWanted(settings) ? [BROWSER] : [];
     // `delegate` last, as a new chief sends it (milestone ten).
-    const stageNames = discoverWorkflows(cwd).workflows.length ? [STAGE_DONE] : [];
+    const stageNames = desktop || discoverWorkflows(cwd).workflows.length ? [STAGE_DONE] : [];
     const delegateNames = settings.workers.enabled ? [DELEGATE] : [];
     // The code tools right before it, in a folder that holds TypeScript, unless `code.enabled` is off (milestone eleven; ADR-0025).
     const codeNames = settings.code.enabled && hasTypeScript(cwd) ? [...CODE_TOOL_NAMES] : [];
