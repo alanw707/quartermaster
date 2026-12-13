@@ -103,6 +103,32 @@ const lastUserText = () => {
   return typeof last.content === "string" ? last.content : last.content.map((part: any) => part.text ?? "").join("");
 };
 
+test("Escape dismisses completion first, then interrupts only the reply and preserves the draft", async () => {
+  fake.script({ chunks: ["Still running", " finished."], holdLast: true });
+  const id = await openLive();
+  const interrupt = `POST /api/sessions/${id}/interrupt`;
+  await composer().fill("Start");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await page.locator("#live").getByText("Still running").waitFor();
+  await cleared();
+  await page.keyboard.type("/");
+  await page.locator("#completions").waitFor();
+  await page.keyboard.down("Escape");
+  await page.locator("#completions").waitFor({ state: "detached" });
+  await page.keyboard.down("Escape"); // auto-repeat from the key that closed the menu
+  await page.keyboard.up("Escape");
+  await page.keyboard.press("Shift+Escape");
+  expect(asked).not.toContain(interrupt);
+  expect(await composer().inputValue()).toBe("/");
+  await composer().fill("unsent draft");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Send", exact: true }).waitFor({ timeout: 5000 });
+  expect(asked.filter(request => request === interrupt)).toHaveLength(1);
+  expect(await composer().inputValue()).toBe("unsent draft");
+  expect(fake.requests).toHaveLength(1);
+}, 30000);
+
 test("Enter sends and Shift+Enter makes a new line; while a turn runs the composer stays editable and Enter queues a steer", async () => {
   fake.script({ chunks: ["First ", "reply."], holdLast: true }, { chunks: ["Second reply."] });
   await openLive();

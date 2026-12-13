@@ -235,8 +235,20 @@ export function ThinkingControl({ session }: { session: LiveSession }) {
       <select
         aria-label="Thinking level"
         value={choice.thinking}
-        disabled={session.switching.value}
+        // Native disabled drops keyboard focus on every arrow key. Keep the
+        // select in tab order while the core acknowledges the previous choice.
+        aria-disabled={session.switching.value}
+        onPointerDown={event => {
+          if (session.switching.peek()) event.preventDefault();
+        }}
+        onKeyDown={event => {
+          if (session.switching.peek() && event.key !== "Tab" && event.key !== "Escape") event.preventDefault();
+        }}
         onChange={event => {
+          if (session.switching.peek()) {
+            event.currentTarget.value = choice.thinking;
+            return;
+          }
           const thinking = event.currentTarget.value;
           if (thinking !== choice.thinking) void session.switchModel({ provider: choice.provider, model: choice.model, thinking, ...keptWindow(choice) });
         }}

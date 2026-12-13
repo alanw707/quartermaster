@@ -658,7 +658,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
 .model-button:hover:not(:disabled), .thinking-control select:hover:not(:disabled), .thinking-control select:focus-visible {
   background: var(--surface-hover); color: var(--text);
 }
-.thinking-control select:disabled { cursor: wait; }
+.thinking-control select[aria-disabled="true"] { cursor: wait; }
 .model-button:disabled { background: none; color: var(--muted); font-weight: 500; }
 .model-popover { position: absolute; bottom: calc(100% + var(--s-2)); left: 0; z-index: 20; min-width: 20rem; max-height: min(22rem, 50vh); overflow-y: auto; padding: var(--s-1); border: 1px solid var(--raised-line); border-radius: 12px; background: var(--bg-raised); box-shadow: var(--shadow-raised); font-size: var(--text-sm); }
 .model-group + .model-group { border-top: 1px solid var(--line); margin-top: var(--s-1); padding-top: var(--s-1); }

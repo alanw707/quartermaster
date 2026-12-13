@@ -160,6 +160,15 @@ export function Composer({ session }: { session: LiveSession }) {
           return;
       }
     }
+    // A held Escape that dismissed completions must not also interrupt the turn.
+    // Dialogs handle Escape themselves, even before focus reaches the dialog.
+    if (event.key === "Escape" && plain && !event.repeat && !event.defaultPrevented &&
+        session.busy.peek() && !session.dialogs.peek().length) {
+      event.preventDefault();
+      close();
+      void session.interrupt();
+      return;
+    }
     // A permission prompt waiting: Enter is for it, not a steer. The draft stays.
     if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek()) {
       event.preventDefault();
@@ -267,7 +276,7 @@ export function Composer({ session }: { session: LiveSession }) {
           <span class="buttons">
             {/* Only while a turn runs: a faded button with nothing to stop read as broken (Esc is its key). */}
             {busy && (
-              <button class="stop-turn" type="button" aria-label={session.stopping.value ? "Interrupting" : "Interrupt"} title="Stop response (Esc)" disabled={session.stopping.value} onClick={() => { stoppedAt.current = performance.now(); void session.interrupt(); }}>
+              <button class="stop-turn" type="button" aria-label={session.stopping.value ? "Interrupting" : "Interrupt"} title="Stop response (Esc in Message)" aria-keyshortcuts="Escape" disabled={session.stopping.value} onClick={() => { stoppedAt.current = performance.now(); void session.interrupt(); }}>
                 <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="2" width="12" height="12" rx="2" fill="currentColor" /></svg>
                 {session.stopping.value && "Stopping…"}
               </button>

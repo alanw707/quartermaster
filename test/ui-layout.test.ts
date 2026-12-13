@@ -539,10 +539,13 @@ test("a delayed model acknowledgement keeps Send disabled and preserves the draf
   const thinking = page.getByRole("combobox", { name: "Thinking level" });
   await input.fill("keep this draft");
   try {
-    await thinking.selectOption("high");
+    await thinking.focus();
+    await page.keyboard.press("End");
     await switching;
     await page.locator(".model-button", { hasText: "Choosing" }).waitFor();
     expect(await send.isDisabled()).toBe(true);
+    expect(await thinking.evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
+    await page.keyboard.press("ArrowUp");
     await input.press("Enter");
     expect(await input.inputValue()).toBe("keep this draft");
     expect(fake.requests.length).toBe(0);
@@ -550,6 +553,8 @@ test("a delayed model acknowledgement keeps Send disabled and preserves the draf
     release();
   }
   await send.and(page.locator(":enabled")).waitFor();
+  expect(await thinking.inputValue()).toBe("high");
+  expect(await input.evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
   expect(await input.inputValue()).toBe("keep this draft");
   expect(fake.requests.length).toBe(0);
   await input.press("Enter");
@@ -600,6 +605,12 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   await page.keyboard.press("ArrowUp");
   await page.waitForFunction("document.querySelector('.thinking-control select')?.value === 'medium'");
   await ready.waitFor();
+
+  expect(await thinking.evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
+  await page.keyboard.press("ArrowDown");
+  await ready.waitFor();
+  expect(await thinking.inputValue()).toBe("high");
+  expect(await thinking.evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
 
   // A turn: the level steps aside while it runs, and the meter reads the request once it ends.
   await page.getByLabel("Message").fill("hello");
