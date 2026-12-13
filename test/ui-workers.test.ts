@@ -87,7 +87,9 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   const prompt = page.locator(".item.prompt.from-worker");
   await prompt.locator(".worker-asks", { hasText: "Worker 1 asks:" }).waitFor();
   expect(await prompt.getAttribute("data-tool")).toBe("write");
-  await prompt.getByRole("button", { name: "Allow", exact: true }).click();
+  const allow = prompt.getByRole("button", { name: "Allow", exact: true });
+  expect(await allow.getAttribute("aria-description")).toContain("Worker 1 asks. Permission needed to write one.txt");
+  await allow.click();
 
   // Under the delegate card: both workers; worker 1 reports, worker 2 runs until cancelled.
   const rows = page.locator(".delegate-workers .worker");

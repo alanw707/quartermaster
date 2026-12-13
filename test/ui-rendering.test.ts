@@ -374,6 +374,29 @@ test("a permission prompt shows a write's and an edit's diff, still shown when t
   expect(await page.locator("#live .prompt table.diff").count()).toBe(2);
 }, 60_000);
 
+test("holding Enter to focus a permission prompt cannot approve a write", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_hold", name: "write", input: { path: "review.txt", content: "unreviewed" } } },
+    { chunks: ["Finished."] },
+  );
+  await liveSession("propose a write", "ask");
+  const allow = page.getByRole("button", { name: "Allow", exact: true });
+  await allow.waitFor();
+  const message = page.getByLabel("Message");
+  await message.fill("unsent draft");
+  await page.keyboard.down("Enter");
+  try {
+    expect(await allow.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+    await page.keyboard.down("Enter"); // key repeat while Allow has focus
+  } finally {
+    await page.keyboard.up("Enter");
+  }
+  await page.keyboard.press("Escape");
+  await page.getByText("Finished.", { exact: true }).waitFor();
+  expect(await Bun.file(join(box.work, "review.txt")).exists()).toBe(false);
+  expect(await message.inputValue()).toBe("unsent draft");
+});
+
 test("a prompt takes the focus on Allow; Enter in the composer goes to it, not a steer; Escape denies; a write that changes nothing says so", async () => {
   writeFileSync(join(box.work, "same.txt"), "a\nb\n");
   fake.script(

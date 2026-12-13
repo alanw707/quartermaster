@@ -57,6 +57,8 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
   const asDiff = (prompt.name === "write" || prompt.name === "edit") && prompt.arguments !== undefined;
   const rename = prompt.name === "rename" ? renamePreview(prompt.description) : undefined;
   const [heading = ""] = prompt.description.split("\n", 1);
+  // Focus lands on a decision. Give it context without reading the entire patch aloud.
+  const description = (prompt.worker ? `Worker ${prompt.worker.job} asks. ` : "") + heading;
   return (
     <div class={`item meta prompt${prompt.worker ? " from-worker" : ""}`} data-tool={prompt.name} {...(prompt.worker ? { "data-worker": prompt.worker.id } : {})}>
       {prompt.worker && (
@@ -91,12 +93,12 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
       ) : (
         <pre>{prompt.description}</pre>
       )}
-      {waiting && <Buttons prompt={prompt} answer={answer} />}
+      {waiting && <Buttons prompt={prompt} answer={answer} description={description} />}
     </div>
   );
 }
 
-function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
+function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answering; description: string }) {
   /** The shell prefix being confirmed, once "Always allow…" is pressed. */
   const [prefix, setPrefix] = useState<string>();
   const [problem, setProblem] = useState<string>();
@@ -143,13 +145,13 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
           Always allow commands starting with{" "}
           <input type="text" name="prefix" value={prefix} size={30} ref={(input) => input?.focus()} onInput={(event) => setPrefix(event.currentTarget.value)} /> in this project
         </label>{" "}
-        <button type="submit" disabled={sending || prefix.trim() === ""}>
+        <button type="submit" aria-description={description} disabled={sending || prefix.trim() === ""}>
           Save rule and allow
         </button>{" "}
         <button type="button" onClick={() => (setPrefix(undefined), setProblem(undefined))}>
           Back
         </button>
-        {problem && <p class="error">{problem}</p>}
+        {problem && <p role="alert" class="error">{problem}</p>}
       </form>
     );
   }
@@ -165,22 +167,22 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
       }}
     >
       <p>
-        <button type="button" onClick={() => void send("allow")}>
+        <button type="button" aria-description={description} onClick={() => void send("allow")}>
           {prompt.name === "baseline" ? "Run baseline" : "Allow"}
         </button>{" "}
-        <button type="button" onClick={() => void send("deny")}>
+        <button type="button" aria-description={description} onClick={() => void send("deny")}>
           {prompt.name === "baseline" ? "Skip baseline" : "Deny"}
         </button>{" "}
         {prompt.name === "baseline" ? null : shell ? (
           // A command with nothing to propose (no first word) can still be allowed once.
           prompt.proposal !== "" && (
-            <button type="button" onClick={() => setPrefix(prompt.proposal ?? "")}>
+            <button type="button" aria-description={description} onClick={() => setPrefix(prompt.proposal ?? "")}>
               Always allow…
             </button>
           )
         ) : (
           // The rule is saved in the session folder's .quartermaster/permissions.json: every later session there has it.
-          <button type="button" title={`Saves a rule in this folder's .quartermaster/permissions.json: every ${prompt.name} call in this project is allowed from now on`} onClick={() => void send("always")}>
+          <button type="button" aria-description={`${description} Applies to all future ${prompt.name} calls in this project.`} title={`Saves a rule in this folder's .quartermaster/permissions.json: every ${prompt.name} call in this project is allowed from now on`} onClick={() => void send("always")}>
             {`Always allow ${prompt.name} in this project`}
           </button>
         )}{" "}
@@ -188,7 +190,7 @@ function Buttons({ prompt, answer }: { prompt: Prompt; answer: Answering }) {
           <kbd>Enter</kbd> answers · <kbd>Esc</kbd> denies
         </span>
       </p>
-      {problem && <p class="error">{problem}</p>}
+      {problem && <p role="alert" class="error">{problem}</p>}
     </div>
   );
 }

@@ -122,6 +122,28 @@ test("the modal answers each kind of dialog, the toast shows, and the Exchange s
   expect(await page.locator("#live .dialog-item").count()).toBe(4);
 }, 60_000);
 
+test("holding Enter or Escape cannot answer the next extension dialog", async () => {
+  await openLive();
+  await page.getByLabel("Message").fill("/ask");
+  await page.getByLabel("Message").press("Enter");
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("button", { name: "Yes" }).focus();
+  await page.keyboard.down("Enter");
+  await modal.getByRole("heading", { name: "Pick a colour" }).waitFor();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await page.keyboard.down("Escape");
+  const input = modal.getByRole("textbox", { name: "Your name" });
+  await input.waitFor();
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await input.fill("Ada");
+  await input.press("Enter");
+  await modal.waitFor({ state: "detached" });
+  const dialogs = box.records()[0]!.filter(e => e.type === "dialog" && e.kind !== "notify");
+  expect(dialogs.map(d => d.answer)).toEqual([true, undefined, "Ada"]);
+});
+
 test("Cancel answers none, and a dialog waiting when the page opens shows at once", async () => {
   const id = await openLive();
   await page.getByLabel("Message").fill("/ask");

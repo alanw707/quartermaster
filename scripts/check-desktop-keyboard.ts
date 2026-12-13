@@ -98,9 +98,27 @@ try {
     await key("Control+a");
     await key("Backspace");
     fake.script(write("blocked", "first"), write("accepted", "second"), { chunks: ["Finished."] });
-    await send("Propose changes");
+    await page.keyboard.type("Propose changes");
+    await page.keyboard.down("Enter");
     const prompt = page.locator("#live .prompt").filter({ has: button("Allow") });
     const path = join(box.work, "new.txt");
+    await prompt.filter({ hasText: "first" }).waitFor();
+    assert(await focused(button("Allow")));
+    // The original Enter is still down when the permission question takes focus.
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+      for (const name of ["Allow", "Deny"]) {
+        const decision = nodes.find(n => n.role?.value === "button" && n.name?.value === name);
+        assert.equal(decision?.description?.value, "Permission needed to write new.txt (5 characters):");
+      }
+    } finally {
+      await cdp.detach();
+    }
+    assert.equal(fake.requests.length, 1);
+    console.log("Held Enter left the write pending. Allow and Deny exposed the filename to assistive technology.");
     for (const [text, action] of [["first", "Escape"], ["second", "Enter"]] as const) {
       await prompt.filter({ hasText: text }).waitFor();
       await reach(button("Allow"));
