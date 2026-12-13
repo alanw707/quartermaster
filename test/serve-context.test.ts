@@ -1,3 +1,4 @@
+import { contextReport } from "../src/context-report.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -67,6 +68,14 @@ test("a turn's context is split by category, adding up to the reported total of 
   expect(sum(turn.categories)).toBe(2400);
   for (const tokens of Object.values(turn.categories)) expect(tokens).toBeGreaterThan(0);
   expect(turn.share).toBeCloseTo(2400 / 200000, 9);
+  const events = box.records()[0]!;
+  const switched = contextReport([...events, { ...events.at(-1)!, seq: events.at(-1)!.seq + 1,
+    type: "model_changed", model: "new", contextLimit: { tokens: 8000 } }]);
+  expect(switched.limit.tokens).toBe(8000);
+  // A request that was still in flight at shutdown has no response and cannot replace request 1.
+  const pending = contextReport(events.slice(0, events.findIndex(e => e.type === "request" && e.index === 2) + 1));
+  expect(pending.lastRequest).toBe(1);
+  expect(switched.turns[0]).toMatchObject({ limit: report.limit, share: turn.share });
 }, 30_000);
 
 test("each category grows across a multi-turn session with tool results, and a turn with no successful request is shown as such", async () => {

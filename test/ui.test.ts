@@ -125,7 +125,7 @@ test("the inspector says why a request read less from cache than the one before 
 
   await page.locator("#parts tbody tr").first().waitFor();
   const line = await page.locator("#cache").textContent();
-  expect(line).toContain("the cache broke here. Nothing in the prefix changed against request 1, so the provider's cache expired or was evicted.");
+  expect(line).toContain("the cache broke here. Nothing in the prefix changed against request 1. The provider may have expired or evicted the cache, or the prefix may be too short to cache.");
   expect(await page.locator("#cache").getAttribute("class")).toBe("warning");
 }, 30_000);
 
@@ -149,6 +149,8 @@ test("the inspector opens on a request from the session's request list, with its
   expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("model reply → Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("estimated");
+  expect(await page.locator("#parts thead th").allTextContents()).toEqual(["#", "part", "≈ local", "≈ tokens", "share", "cache"]);
+  expect(await parts.first().locator("td").count()).toBe(6);
   expect(await page.locator("#cache").textContent()).toContain("900");
   expect(await page.locator("#usage").textContent()).toContain("1,100");
 
@@ -229,6 +231,7 @@ test("the session view ranks its tool results by cost, opens a tool to list its 
   const { characters, estimatedTokens } = costs.tools[0].calls[0];
   const table = page.locator("#tool-results");
   await table.waitFor();
+  expect(await table.locator("thead th").count()).toBe(5);
   const tool = table.locator("tbody tr").first();
   expect(await tool.locator("td").allTextContents()).toEqual(["read", "1", String(characters), "1", `≈ ${estimatedTokens}`]);
   await tool.getByRole("link", { name: "read" }).click();

@@ -231,7 +231,7 @@ test("summarisers go after slice and before the rules that shorten what is left,
   expect(withSummarisers(["slice", "bun-test", "outline", "preview"], ["bun-test", "collapse"])).toEqual(["slice", "bun-test", "collapse", "outline", "preview"]);
   // A record from before there were any rules but the cap.
   expect(withSummarisers(["cap"], ["install"])).toEqual(["install", "cap"]);
-  expect(SUMMARISER_NAMES).toEqual(["bun-test", "tsc", "git-status", "install", "collapse"]);
+  expect(SUMMARISER_NAMES).toEqual(["bun-test", "tsc", "git-status", "install", "collapse", "shell-preview"]);
 });
 
 test("a command counts only when it runs the one command and nothing else that prints", () => {
@@ -256,7 +256,7 @@ test("the summarisers setting: none by default, and only summarisers' names", ()
     writeFileSync(join(settingsHome, "config.json"), JSON.stringify({ summarisers: ["bun-test", "tsc"] }));
     expect(loadSettings().settings.summarisers).toEqual(["bun-test", "tsc"]);
     writeFileSync(join(settingsHome, "config.json"), JSON.stringify({ summarisers: ["preview"] }));
-    expect(() => loadSettings()).toThrow('has a "summarisers" that is not a list of summariser names (bun-test, tsc, git-status, install, collapse)');
+    expect(() => loadSettings()).toThrow('has a "summarisers" that is not a list of summariser names (bun-test, tsc, git-status, install, collapse, shell-preview)');
   } finally {
     if (previous === undefined) delete process.env.QM_HOME;
     else process.env.QM_HOME = previous;
@@ -304,19 +304,64 @@ function firstToolResult(request: { json: any }): string {
 }
 
 /** A session in a new sandbox that runs the failing test file once; the sandbox, its session id and the fake provider. */
-async function recordTestRun(config: object | undefined) {
+async function recordTestRun(config: object | undefined, command = "bun test ./orders.test.ts") {
   const fake = startFakeProvider();
   const box = sandbox();
   const env = { QM_ANTHROPIC_BASE_URL: fake.url };
   await box.run(["login", "anthropic"], KEY + "\n");
   if (config) writeFileSync(join(box.home, "config.json"), JSON.stringify(config));
   writeFileSync(join(box.work, "orders.test.ts"), ORDERS_TEST);
-  fake.script({ chunks: [], toolUse: { name: "shell", input: { command: "bun test ./orders.test.ts" } } }, { chunks: ["Two tests fail."] });
+  fake.script({ chunks: [], toolUse: { name: "shell", input: { command } } }, { chunks: ["Two tests fail."] });
   const result = await box.run(RUN, "why do the tests fail?\n", env);
   if (result.code !== 0) throw new Error(`the session failed: ${result.stderr}`);
   const events = box.records()[0]! as any[];
   return { fake, box, events, sessionId: String(events.find((event) => event.type === "session_start").sessionId) };
 }
+
+test("Maximum sends a bounded shell preview with exact recovery lines and can reproduce it", async () => {
+  const command = "bun -e \"for(let i=0;i<600;i++) console.log('matching line number '+i)\"";
+  const { fake, box, events, sessionId } = await recordTestRun({ contextPolicy: "maximum" }, command);
+  try {
+    const { shown, summary } = events.find(e => e.type === "tool_result").message.details;
+    const sent = firstToolResult(fake.requests[1]!);
+    expect(shown.rule).toBe("shell-preview");
+    expect(sent).toContain("matching line number 0");
+    expect(sent).toContain("matching line number 599");
+    expect(sent).not.toContain("matching line number 300");
+    expect(sent).toContain(shown.path);
+    const full = readFileSync(shown.path, "utf8");
+    expect(full).toContain("matching line number 300");
+    const lines = full.split("\n");
+    expect(sent).toStartWith(lines.slice(0, summary.offset - 1).join("\n") + "\n");
+    expect(sent).toEndWith(lines.slice(summary.offset - 1 + summary.omitted).join("\n"));
+    expect(sent.length).toBeLessThan(full.length * 0.7);
+    const outputs = new FileOutputStore(join(box.home, "sessions", sessionId + ".outputs"));
+    expect(replay(events, outputs).verification).toEqual({ requestFailures: [], notReproduced: [] });
+  } finally {
+    await fake.stop();
+    box.cleanup();
+  }
+}, 30000);
+
+test("shell previews skip diagnostics, explicit ranges, files and nonzero exits", () => {
+  const chunk = "some command output\n".repeat(350);
+  const text = "Exit code: 0\n\n" + chunk + chunk;
+  const check = (options: Parameters<typeof show>[2]) => show("sample", ["shell-preview"], { text, command: "example", ...options }).rule;
+  expect(check({})).toBe("shell-preview");
+  expect(check({ toolName: "use_tool", args: { name: "shell", arguments: { command: "example" } } })).toBe("shell-preview");
+  for (const middle of ["Assertion failed: missing", "FAIL src/foo.test.js", "Build FAILED.", "[stderr]", "warning: skipped", "error TS2304: missing", "(fail) expected true", "TypeError: cannot read", "[ERROR] file missing", "    at helper (src/test.ts:22:3)"]) {
+    expect(check({ text: "Exit code: 0\n\n" + chunk + middle + "\n" + chunk })).toBe("whole");
+  }
+  const oversized = show("sample", ["shell-preview"], { command: "example", cap: 2000,
+    text: "Exit code: 1\n\n" + chunk + "TypeError: failed lookup\n    at helper (src/test.ts:22:3)\n" + chunk });
+  expect(oversized.text).toContain("TypeError: failed lookup");
+  expect(oversized.text).toContain("at helper");
+  expect(oversized.text).toContain(oversized.path);
+  expect(oversized.text.length).toBeLessThanOrEqual(2000);
+  expect(check({ text: text.replace("code: 0", "code: 1") })).toBe("whole");
+  expect(check({ args: { command: "example", head: 1000 } })).toBe("whole");
+  expect(check({ toolName: "read" })).toBe("whole");
+});
 
 test("a real session with the setting on: the model is sent the summary of a failing bun test, and the whole is stored", async () => {
   const { fake, box, events, sessionId } = await recordTestRun({ summarisers: ["bun-test"] });
@@ -417,3 +462,19 @@ test("context profiles record effective previews and preserve explicit settings 
     }
   }
 }, 60000);
+
+test("adaptive bounds broad reads and searches but preserves chosen ranges", () => {
+  const text = Array.from({ length: 1000 }, (_, i) => "export function named" + i + "() {}").join("\n");
+  const run = (toolName: string, args: object) => show("sample", ["adaptive"], { text, toolName, args, cap: 30000 });
+  const whole = run("read", { path: "test.ts" });
+  expect(whole.text).toContain("[Outline");
+  expect(whole.text.length).toBeLessThan(17000);
+  expect(run("read", { path: "test.ts", offset: 2, limit: 1000 }).text).toBe(text);
+  const matches = run("grep", { pattern: "named" });
+  expect(matches.text.length).toBeLessThan(7000);
+  expect(matches.text).toContain(matches.path);
+  const report = "Exit code: 0\n\n" + "progress record\n".repeat(1000);
+  const size = (command: string) => show("sample", ["shell-preview"], { text: report, command }).text.length;
+  expect(size("bun test")).toBeGreaterThan(size("bun run build"));
+  expect(size("bun run build")).toBeGreaterThan(size("git log"));
+});

@@ -112,6 +112,11 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
   const git = gitWords(foldersGit.value.get(folder.toLowerCase()));
   return (
     <summary title={folder}>
+      <svg class="folder-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 16V4a1 1 0 0 1 1-1h5l2 2h6a1 1 0 0 1 1 1v2" />
+        <path class="folder-closed" d="M17 8v8H2" />
+        <path class="folder-open" d="M2 16l2-8h15l-2 8z" />
+      </svg>
       <span class="folder-name">{label}</span>
       {git.branch && (
         <span class="folder-git">

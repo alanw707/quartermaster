@@ -1,3 +1,4 @@
+import { sizedJson, IMAGE_TOKENS, characterWeight } from "./context/size.ts";
 import { countTokensLocally, messageCharacters, type Tokens } from "./cost.ts";
 import { masksInForce } from "./context/masking.ts";
 import { isMessageEvent } from "./context/summary.ts";
@@ -143,7 +144,7 @@ function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSumma
     stop: typeof p.response?.stopReason === "string" ? p.response.stopReason : null,
     calls,
     ms: Number.isFinite(sentAt) && Number.isFinite(answeredAt) ? Math.max(0, answeredAt - sentAt) : null,
-    cacheMiss: tokens !== null && before !== null && before.cached > 0 && tokens.cached < before.cached,
+    cacheMiss: !!tokens?.cacheReported && !!before?.cacheReported && before.cached > 0 && tokens.cached < before.cached,
   };
 }
 
@@ -164,6 +165,23 @@ function summarise(placed: Placement[]): RequestSummary[] {
  */
 export function allRequests(events: SessionEvent[]): RequestSummary[] {
   return summarise(placements(events));
+}
+
+/** The report only needs each answered request's split. Avoid rebuilding its predecessor,
+ * labelling sources or retaining full bodies for every turn. */
+export function contextRequests(events: SessionEvent[]) {
+  return placements(events).map(place => ({
+    index: place.index,
+    seq: place.event.seq,
+    turn: place.turn,
+    successful: !place.failed && !!place.response,
+    inspect() {
+      const result = analyse(events, place);
+      if (!result.ok) return result;
+      const parts = result.parts.map((part, i) => ({ ...part, ...result.cache[i]! }));
+      return { ok: true as const, parts, split: result.split };
+    },
+  }));
 }
 
 /** The request list by its earlier name: the same as `allRequests`. */
@@ -305,7 +323,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
     // A `file` call (milestone 7B) by its op, so reads and changes are told apart: "file read", "file edit".
     const op = opOf(name, args);
     const tool = op ? `${name} ${op}` : name;
-    const text = messageCharacters(message);
+    const text = messageCharacters(message, 0);
     const until = summarisedAt.get(event.seq) ?? Infinity;
     const sent = requestsAfter(event.seq, until);
     const line = lines.get(id);
@@ -329,7 +347,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
       characters: whole === 0 && masked > 0 ? line!.length : text,
       sent,
       masked,
-      estimatedTokens: whole * countTokensLocally(text) + masked * countTokensLocally(line?.length ?? 0),
+      estimatedTokens: whole * countTokensLocally(messageCharacters(message)) + masked * countTokensLocally(line?.length ?? 0),
     });
   }
 
@@ -366,6 +384,10 @@ export type Part = {
   category: PartCategory;
   /** Characters of the part's JSON, with the provider's cache markers left out. */
   characters: number;
+  /** Stable local weight before allocating the provider total. */
+  localTokens: number;
+  images: number;
+  opaque: boolean;
   /** SHA-256 of that JSON. Two parts with the same hash are the same content. */
   hash: string;
   /** Against the part at the same position in the request before: none there, a different hash, or the same. */
@@ -465,12 +487,35 @@ export function bodyParts(body: Json): { category: PartCategory; value: Json; it
   return parts;
 }
 
+// Only load the vocabulary when inspecting GPT requests. Retain hashes and counts, never prompt text.
+const counts = new Map<string, number>();
+function localCount(text: string, hash: string): number {
+  const cached = counts.get(hash);
+  if (cached !== undefined) return cached;
+  const tokenizer = require("gpt-tokenizer/encoding/o200k_base") as typeof import("gpt-tokenizer/encoding/o200k_base");
+  const count = tokenizer.countTokens(text, { disallowedSpecial: new Set<string>() });
+  if (counts.size >= 4096) counts.delete(counts.keys().next().value!);
+  counts.set(hash, count);
+  return count;
+}
+
+function useVocabulary(body: Json): boolean {
+  return wireOf(body) !== "anthropic-messages" && /^(gpt-|o[1-9])/i.test(String(body?.model));
+}
+
 /** A body's parts measured and hashed, not yet compared. */
-function measure(body: Json): (Omit<Part, "change"> & { item?: number })[] {
+function measure(body: Json): (Omit<Part, "change"> & { item?: number; weight: number })[] {
   return bodyParts(body).map(({ category, value, item }, position) => {
     const content = withoutCacheMarks(value);
     const json = JSON.stringify(content);
-    return { position, category, characters: json.length, hash: sha256(json), text: readable(content), ...(item !== undefined ? { item } : {}) };
+    const hash = sha256(json);
+    const text = readable(content);
+    const size = category === "tool_definitions" || category === "system_prompt" ? { json, images: 0, opaque: false } : sizedJson(content);
+    const source = category === "system_prompt" ? text : size.json;
+    const weight = size.images * IMAGE_TOKENS + (useVocabulary(body)
+      ? localCount(source, category + hash)
+      : characterWeight(size.json.length));
+    return { position, category, characters: json.length, hash, text, weight, localTokens: Math.ceil(weight), images: size.images, opaque: size.opaque, ...(item !== undefined ? { item } : {}) };
   });
 }
 
@@ -572,7 +617,7 @@ export function cacheMissCause(before: Json, after: Json, against: number, parts
   const idle = idleMs !== undefined ? { idleMs } : {};
   if (change === null) {
     const waited = idleMs !== undefined ? ` ${idleWords(idleMs)} passed between the two requests.` : "";
-    return { against, what: "nothing", ...idle, text: `Nothing in the prefix changed against request ${against}, so the provider's cache expired or was evicted.${waited}` };
+    return { against, what: "nothing", ...idle, text: `Nothing in the prefix changed against request ${against}. The provider may have expired or evicted the cache, or the prefix may be too short to cache.${waited}` };
   }
   if (change.what !== "message") {
     const why = change.what === "model" ? " A model keeps its own cache, so a switch starts over." : " The provider caches them before every message, so nothing after them could be read.";
@@ -588,9 +633,8 @@ export type Split = {
   estimated: true;
   /**
    * `reported`: the response's reported input total (input + cached-read +
-   * cache-write) shared out in proportion to characters. `counted_locally`:
-   * no usage was reported, so each part is counted locally (a token per four
-   * characters) and the total is their sum.
+   * cache-write) shared according to local weights. `counted_locally`:
+   * no usage was reported, so each part is counted locally (by tokenizer or length) and the total is their sum.
    */
   basis: "reported" | "counted_locally";
   total: number;
@@ -654,23 +698,24 @@ export function shareOut(total: number, weights: number[]): number[] {
 }
 
 /** The Estimated Split of a request's parts, from the response's reported tokens. */
-function splitTokens<P extends { characters: number }>(parts: P[], reported: Tokens | undefined): { parts: (P & { estimatedTokens: number })[]; split: Split } {
+function splitTokens(measured: ReturnType<typeof measure>, reported: Tokens | undefined, method: string): { parts: (Omit<ReturnType<typeof measure>[number], "weight"> & { estimatedTokens: number })[]; split: Split } {
+  const weights = measured.map(part => part.weight);
   const total = reported ? reported.input + reported.cacheRead + reported.cacheWrite : 0;
   if (total > 0) {
-    const shares = shareOut(total, parts.map((p) => p.characters));
+    const shares = shareOut(total, weights.some(w => w > 0) ? weights : weights.map(() => 1));
     return {
-      parts: parts.map((p, i) => ({ ...p, estimatedTokens: shares[i]! })),
-      split: { estimated: true, basis: "reported", total, label: "estimated split of the provider's reported input total, by characters" },
+      parts: measured.map(({ weight, ...part }, i) => ({ ...part, estimatedTokens: shares[i]! })),
+      split: { estimated: true, basis: "reported", total, label: "estimated split of the provider's reported input total using " + method },
     };
   }
-  const local = parts.map((p) => ({ ...p, estimatedTokens: countTokensLocally(p.characters) }));
+  const local = measured.map(({ weight, ...part }) => ({ ...part, estimatedTokens: part.localTokens }));
   return {
     parts: local,
     split: {
       estimated: true,
       basis: "counted_locally",
       total: local.reduce((sum, p) => sum + p.estimatedTokens, 0),
-      label: "estimated, counted locally: the response reported no usage",
+      label: "estimated, counted locally using " + method + " (no reported input)",
     },
   };
 }
@@ -709,11 +754,14 @@ function analyse(events: SessionEvent[], place: Placement): Analysis {
         ...(typeof message.errorMessage === "string" ? { errorMessage: message.errorMessage } : {}),
       }
     : null;
-  const { parts, split } = splitTokens(measure(rebuilt.body), response?.tokens);
+  const measured = measure(rebuilt.body);
+  const method = (useVocabulary(rebuilt.body) ? "o200k_base as a proxy" : "character length") +
+    (measured.some(p => p.images) ? ` with an allowance of ${IMAGE_TOKENS} tokens per image` : "") +
+    (measured.some(p => p.opaque) ? " (opaque signatures excluded)" : "");
+  const { parts, split } = splitTokens(measured, response?.tokens, method);
   // The cache is reported when the response carried usage and its turn did
   // not note a response without a cached-token count (see TurnUsage.cacheReported).
-  const turnUsage = events.find((e) => e.type === "turn_usage" && Number(e.turn) === place.turn);
-  const cacheReported = split.basis === "reported" && turnUsage?.cacheReported !== false;
+  const cacheReported = split.basis === "reported" && place.cacheReported;
   const cachedReadTokens = cacheReported ? response!.tokens.cacheRead : 0;
   const cache = cachedTokensByPart(parts, cachedReadTokens);
   return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens, body: rebuilt.body };
@@ -817,7 +865,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
         const idleMs = earlier.responseTime ? Date.parse(String(place.event.time)) - Date.parse(earlier.responseTime) : NaN;
         cause = cacheMissCause(compared.body, analysis.body, earlier.index, analysis.parts, Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : undefined);
         // A changed message after a masking batch recorded between the two requests is that batch's doing.
-        const batches = events.filter((e) => e.type === "context_masked" && e.seq > earlier.event.seq && e.seq < place.event.seq);
+        const batches = events.filter((e) => e.type === "context_masked" && e.rule !== "repeat" && e.seq > earlier.event.seq && e.seq < place.event.seq);
         const masked = batches.reduce((sum, e) => sum + (Array.isArray(e.toolCallIds) ? e.toolCallIds.length : 0), 0);
         if (cause.what === "message" && masked > 0) {
           const from = cause.part !== undefined ? `, from part ${cause.part} on` : "";

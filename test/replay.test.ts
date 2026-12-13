@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileOutputStore } from "../src/context/output-store.ts";
+import { withCappedLimit } from "../src/eval/replay-estimates.ts";
 import { replay } from "../src/context/replay.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -47,6 +48,15 @@ function cutChars(): number {
       return sum + message.details.shown.chars - message.content.map((c: any) => c.text ?? "").join("").length;
     }, 0);
 }
+
+test("evaluation overrides the recorded context cap instead of applying both", () => {
+  const start = { seq: 0, time: "", type: "session_start", contextLimit: { tokens: 272000 }, settings: { contextCap: 0.9 } };
+  const capped = withCappedLimit([start], 0.1);
+  const policy = { contextShare: 0.3, keep: 4 };
+  expect(replay(capped, store, { masking: policy }).masking!.limit).toBe(27200);
+  expect(replay(capped, store, { summarising: policy }).summaries!.limit).toBe(27200);
+  expect(replay([start], store, { masking: policy }).masking!.limit).toBe(244800);
+});
 
 test("replayed with its recorded rules, the fixture sends what it sent, and every request and result verifies", () => {
   const result = replay(events, store);

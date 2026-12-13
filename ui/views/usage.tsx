@@ -99,7 +99,6 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
   const loaded = useLoad(() => load(id));
   if (!loaded) return null;
   const { cost, context, heads } = loaded;
-  const limit: number | null = context.limit.tokens;
   // The per-turn bars compare the turns with each other: the largest fills its cell. The limit is said beside each.
   const scale = Math.max(0, ...context.turns.map((t: any) => t.total ?? 0));
   const latest = [...context.turns].reverse().find((t: any) => t.request !== null);
@@ -125,7 +124,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
           {c && c.request !== null && (
             <div>
               <Bar turn={c} scale={scale} />
-              <span class="num">{`${tokens(c.total)}${c.share === null ? "" : ` · ${percent(c.share)}`}`}</span>
+              <span class="num" title={c.limit.tokens ? `Of ${tokens(c.limit.tokens)} from ${LIMIT_SOURCES[c.limit.source] ?? "?"}` : undefined}>{`${tokens(c.total)}${c.share === null ? "" : ` · ${percent(c.share)}`}`}</span>
             </div>
           )}
         </td>
@@ -156,7 +155,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
           {context.notice}
         </p>
       )}
-      {latest && <ContextNow turn={latest} limit={limit} />}
+      {latest && <ContextNow turn={latest} limit={latest.limit.tokens} />}
       <div class="usage-breakdown">
         <p class="key muted compact-key">Tokens by turn · estimated breakdown</p>
         <p class="key muted wide-key">By turn, in tokens; the kinds are estimated. Hover a heading for what it counts.</p>
@@ -166,7 +165,7 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
               <th class="num">turn</th>
               <th title="The message that opened the turn">message</th>
               <th
-                title={`What the turn's last request sent; the bars compare the turns with each other${limit ? `, the share is of the ${tokens(limit)} limit (from ${LIMIT_SOURCES[context.limit.source] ?? "?"})` : ""}`}
+                title="Each percentage uses the limit in effect when the request was sent. Bars compare turns."
               >
                 context
               </th>

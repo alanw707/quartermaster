@@ -300,7 +300,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
           </p>
         )}
         {row.key === "models.auto" && <p class="setting-help">Approve models and matching evaluation IDs here. Turn on Auto from the model menu for each session.</p>}
-        {row.key === "contextPolicy" && <p class="setting-help">Full keeps the output limit. Balanced uses configured previews. Maximum adds local summaries and reversible masking by default.</p>}
+        {row.key === "contextPolicy" && <p class="setting-help">Full keeps the output limit. Balanced uses configured previews. Maximum adds tool-specific previews and replaces large identical reads with references when the original is visible. Explicit summary and masking settings take priority.</p>}
         {problem && (
           <p class="error" role="alert">
             {problem}

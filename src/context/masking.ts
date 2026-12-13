@@ -1,3 +1,5 @@
+import { failedExit, hasDiagnostic } from "./evidence.ts";
+import { historyCharacters, estimate } from "./size.ts";
 import type { SessionEvent } from "../record.ts";
 import { opOf } from "../tools/file-op.ts";
 
@@ -45,7 +47,6 @@ export function recordedMasking(start: SessionEvent | undefined): Masking | null
   return { contextShare: m.contextShare, keep: m.keep };
 }
 
-const estimate = (chars: number) => Math.ceil(chars / 4);
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** What a call was about, in a few words: the path it read, the page it opened, the command it ran, what it searched for. */
@@ -91,11 +92,14 @@ export function maskItems(messages: readonly unknown[], protectFailures = false)
       const allText = parts.length > 0 && parts.every((part) => part?.type === "text" && typeof part.text === "string");
       const shown = message.details?.shown;
       const stored = shown && typeof shown.sha256 === "string" && typeof shown.path === "string" && typeof shown.chars === "number";
+      // A shell process returning a nonzero status is a successful tool invocation.
+      const failed = message.isError || failedExit(message.details) !== undefined ||
+        (protectFailures && message.details?.exitCode === 0 && parts.some(p => p.text && hasDiagnostic(p.text)));
       const id = String(message.toolCallId);
       items.push({
         id,
         chars: parts.reduce((sum, part) => sum + (typeof part?.text === "string" ? part.text.length : 0), 0),
-        mask: allText && stored && !(protectFailures && message.isError) ? maskText(String(message.toolName ?? ""), args.get(id), shown) : null,
+        mask: allText && stored && !(protectFailures && failed) ? maskText(String(message.toolName ?? ""), args.get(id), shown) : null,
       });
     }
   }
@@ -108,6 +112,7 @@ export type BatchInput = {
   /** The context limit in effect. */
   limit: number;
   masking: Masking;
+  cache?: { cacheRead: number; input: number; cacheWrite: number };
 };
 
 export type Batch = { toolCallIds: string[]; savedTokens: number; reason: string };
@@ -117,12 +122,14 @@ export type Batch = { toolCallIds: string[]; savedTokens: number; reason: string
  * and none when masking everything maskable older than the newest `keep`
  * results would save less than `MIN_BATCH_SHARE` of the limit.
  */
-export function chooseBatch(items: readonly MaskItem[], masked: ReadonlySet<string>, { tokens, limit, masking }: BatchInput): Batch | null {
+export function chooseBatch(items: readonly MaskItem[], masked: ReadonlySet<string>, { tokens, limit, masking, cache }: BatchInput): Batch | null {
   if (!(limit > 0) || tokens <= masking.contextShare * limit) return null;
   const old = items.slice(0, Math.max(0, items.length - masking.keep));
   const chosen = old.filter((item) => item.mask !== null && !masked.has(item.id) && item.chars >= MASK_MIN_CHARS && item.chars > item.mask.length);
   const savedTokens = estimate(chosen.reduce((sum, item) => sum + item.chars - item.mask!.length, 0));
   if (chosen.length === 0 || savedTokens < MIN_BATCH_SHARE * limit) return null;
+  // A warm prefix may cost more to replace than this batch saves. Pressure overrides the deferral.
+  if (cache && tokens < limit * 0.8 && cache.cacheRead > cache.input + cache.cacheWrite + 2 * savedTokens) return null;
   const share = `${Math.round(masking.contextShare * 100)}%`;
   return {
     toolCallIds: chosen.map((item) => item.id),
@@ -143,19 +150,54 @@ export function applyMasks<T>(messages: readonly T[], masks: ReadonlyMap<string,
 
 /** The estimated tokens of a request made of `messages` and `fixedChars` of system prompt and tool definitions. */
 export function estimateRequest(messages: readonly unknown[], fixedChars: number): number {
-  return estimate(JSON.stringify(messages).length + fixedChars);
+  return estimate(historyCharacters(messages) + fixedChars);
 }
+
+/** Replace only fresh, byte-identical, unabridged reads. Never change a prior request's prefix. */
+export function repeatedResults(messages: readonly unknown[], masked: ReadonlyMap<string, string>) {
+  const history = messages as AnyMessage[];
+  const last = history.findLastIndex(m => m.role === "assistant");
+  const references = new Map<string, string>();
+  if (last < 0 || !history.slice(last + 1).some(m => m.role === "toolResult")) return references;
+  const args = new Map<string, unknown>();
+  const seen = new Set<string>();
+  for (const [index, m] of history.entries()) {
+    if (m.role === "assistant") {
+      for (const call of textParts(m.content) as any[]) if (call.type === "toolCall") args.set(call.id, call.arguments);
+      continue;
+    }
+    const id = m.toolCallId;
+    const shown = m.details?.shown;
+    if (m.role !== "toolResult" || !id || masked.has(id) || m.isError || failedExit(m.details) !== undefined ||
+        !args.has(id) || !["read", "find", "grep", "ls"].includes(m.toolName ?? "") ||
+        shown?.rule !== "whole" || !shown.path || !shown.sha256 || !(shown.chars >= 1000)) continue;
+    const parts = textParts(m.content);
+    if (parts.length !== 1 || parts[0]?.type !== "text" || parts[0].text?.length !== shown.chars) continue;
+    const key = JSON.stringify([m.toolName, args.get(id), shown.sha256]);
+    if (index > last && seen.has(key)) {
+      const line = repeatLine(maskText(m.toolName!, args.get(id), shown));
+      if (line.length < shown.chars) references.set(id, line);
+    } else seen.add(key);
+  }
+  return references;
+}
+
+const repeatLine = (line: string) => "[Identical to earlier result in context] " + line;
 
 /** The masks in force for a request recorded at `before` (every mask, when left out): tool call id to the line sent, from the record alone. */
 export function masksInForce(events: readonly SessionEvent[], before = Infinity): Map<string, string> {
   const ids = new Set<string>();
+  const repeats = new Set<string>();
   for (const event of events) {
     if (event.seq >= before) break;
-    if (event.type === "context_masked" && Array.isArray(event.toolCallIds)) for (const id of event.toolCallIds) ids.add(String(id));
+    if (event.type === "context_masked" && Array.isArray(event.toolCallIds)) for (const id of event.toolCallIds) {
+      ids.add(String(id));
+      if (event.rule === "repeat") repeats.add(String(id));
+    }
   }
   const masks = new Map<string, string>();
   if (ids.size === 0) return masks;
   const messages = events.filter((event) => event.type === "assistant_message" || event.type === "tool_result").map((event) => event.message);
-  for (const item of maskItems(messages)) if (ids.has(item.id) && item.mask !== null) masks.set(item.id, item.mask);
+  for (const item of maskItems(messages)) if (ids.has(item.id) && item.mask !== null) masks.set(item.id, repeats.has(item.id) ? repeatLine(item.mask) : item.mask);
   return masks;
 }

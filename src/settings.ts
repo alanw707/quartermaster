@@ -92,7 +92,7 @@ export type Settings = {
   history: HistorySettings;
   /**
    * Summarisers (milestone 7B): preview rules that show the model a command's evidence instead of its
-   * log, by name (`bun-test`, `tsc`, `git-status`, `install`, `collapse`). New sessions ask them in the
+   * log, by name (`bun-test`, `tsc`, `git-status`, `install`, `collapse`, `shell-preview`). New sessions ask them in the
    * order named, after `slice` and before `outline` and `preview`; none by default. Replaced whole.
    */
   summarisers: string[];

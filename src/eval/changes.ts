@@ -11,7 +11,7 @@ import type { RunFile } from "./run.ts";
 /**
  * What replay is given to estimate a change: summarisers added after `slice` (`--on`), masking (`--mask`, `--keep`),
  * and `contextCap`: the share of the recorded context limit masking is measured against, as a live session with
- * that setting measures it (`qm replay` has no flag for it: it measures against the whole limit).
+ * that setting measures it (`qm replay` has no flag for it: it uses the recorded cap).
  */
 export type ChangeReplay = {
   on?: string[];

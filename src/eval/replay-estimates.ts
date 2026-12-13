@@ -105,20 +105,11 @@ export function lostEvidence(events: readonly SessionEvent[], store: OutputStore
   return lost;
 }
 
-/**
- * The events with the context limit masking is judged against capped at `cap` of the recorded one, as a live
- * session with `contextCap` measures it: the limit is put on `session_start` (a copy), where replay looks first.
- * Nothing a request is rebuilt from changes. As they are when no limit is recorded.
- */
+/** Override the recorded policy, not the model window. Replay applies the cap once, including after model switches. */
 export function withCappedLimit(events: readonly SessionEvent[], cap: number): readonly SessionEvent[] {
-  const start = events.find((event) => event.type === "session_start");
-  if (!start) return events;
-  const startLimit = (start.contextLimit as { tokens?: unknown } | undefined)?.tokens;
-  const measured = (events.find((event) => event.type === "turn_usage")?.context as { limit?: unknown } | undefined)?.limit;
-  const limit = typeof startLimit === "number" ? startLimit : typeof measured === "number" ? measured : undefined;
-  if (limit === undefined) return events;
-  const capped = { ...start, contextLimit: { tokens: Math.floor(limit * cap), source: "contextCap" } } as SessionEvent;
-  return events.map((event) => (event === start ? capped : event));
+  return events.map(event => event.type === "session_start"
+    ? { ...event, settings: { ...(event.settings as object), contextCap: cap } }
+    : event);
 }
 
 /** A recorded session's estimate under one change's replay. */

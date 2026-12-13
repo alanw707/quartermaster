@@ -180,7 +180,7 @@ test("the cached prefix ends at the last leading part that fits in the cached-re
   expect(third.cache).toMatchObject({ reported: true, cachedReadTokens: 0, parts: 0, shorterThanBefore: true, cachedReadTokensBefore: 4100 });
   // Why: the third request repeats all of the second, so the provider no longer held the cache.
   expect(third.cache.cause).toMatchObject({ against: 2, what: "nothing" });
-  expect(third.cache.cause.text).toContain("Nothing in the prefix changed against request 2, so the provider's cache expired or was evicted.");
+  expect(third.cache.cause.text).toContain("Nothing in the prefix changed against request 2. The provider may have expired or evicted the cache, or the prefix may be too short to cache.");
   expect(third.cache.cause.idleMs).toBeGreaterThanOrEqual(0);
   // A request whose cache held has no cause to name.
   expect(second.cache.cause).toBeUndefined();
