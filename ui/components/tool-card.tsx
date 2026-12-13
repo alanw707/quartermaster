@@ -12,7 +12,7 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
 import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
@@ -35,8 +35,6 @@ const argsOf = (args: unknown): Args => (typeof args === "object" && args !== nu
 
 /** Lines of a shell's output shown in its opened card before the full output. */
 const OUTPUT_LINES = 20;
-/** Lines of a running command's latest output shown under its card's line, in a box that does not grow (milestone six). */
-const LIVE_LINES = 5;
 
 export { shellOutput };
 
@@ -249,9 +247,28 @@ export function FullOutput({ result }: { result: ToolResult }) {
 
 /** A running command's latest lines, in a box that does not grow; or why there are none yet. */
 function LiveTail({ command, live }: { command: string; live?: string }) {
-  const lines = (live ?? "").split(/\r?\n/);
-  if (lines.at(-1) === "") lines.pop();
-  if (lines.length > 0) return <pre class="output live">{lines.slice(-LIVE_LINES).join("\n")}</pre>;
+  const output = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  const text = live?.replace(/\r?\n$/, "");
+  useLayoutEffect(() => {
+    const box = output.current;
+    if (box && follow.current) box.scrollTop = box.scrollHeight;
+  }, [text]);
+  useLayoutEffect(() => {
+    const box = output.current;
+    if (!box) return;
+    const resize = new ResizeObserver(() => {
+      if (follow.current) box.scrollTop = box.scrollHeight;
+    });
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, [Boolean(text)]);
+  if (text) return (
+    <pre class="output live" ref={output} tabIndex={0} role="region" aria-label="Recent command output"
+      onScroll={({ currentTarget: box }) => {
+        follow.current = box.scrollHeight - box.clientHeight - box.scrollTop <= 2;
+      }}>{text}</pre>
+  );
   return <p class="live-note">{redirectsOutput(command) ? "Its output goes to a file, so nothing shows until it ends." : "Nothing printed yet."}</p>;
 }
 

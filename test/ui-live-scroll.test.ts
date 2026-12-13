@@ -148,11 +148,17 @@ test("a running command's card shows what it has printed so far, and its result 
   await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
   const card = page.locator("#live .card[data-tool='shell']");
 
-  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "'first line'; Start-Sleep 4; 'second line'" } } }, { chunks: ["Done."] });
+  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "'first line'; ('wrapped ' * 60); 1..10; Start-Sleep 2; 'more output'; Start-Sleep 2; 'second line'" } } }, { chunks: ["Done."] });
   await page.getByLabel("Message").fill("go");
   await page.getByLabel("Message").press("Enter");
 
-  await card.locator("pre.output.live", { hasText: "first line" }).waitFor();
+  const output = card.getByRole("region", { name: "Recent command output" });
+  await output.filter({ hasText: "10" }).waitFor();
+  expect(await output.textContent()).toContain("first line");
+  expect(await output.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2)).toBe(true);
+  await output.press("Control+Home");
+  await output.filter({ hasText: "more output" }).waitFor();
+  expect(await output.evaluate(el => el.scrollTop)).toBe(0);
   expect(await card.locator(".status").textContent()).toBe("running");
   expect(await card.locator("pre.output.live").textContent()).not.toContain("second line");
 
