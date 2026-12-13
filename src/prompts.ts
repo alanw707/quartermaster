@@ -254,6 +254,12 @@ export function findInstructionFiles(cwd: string): InstructionFile[] {
   return files;
 }
 
+/** Keep explicit memory templates and sessions without automatic recall on the full index. */
+export function pinsOnly(cwd: string, memory: { recall: boolean; recallCount: number }): boolean {
+  return memory.recall && memory.recallCount > 0 && resolvePrompt("SYSTEM.md", cwd).layer === "builtin"
+    && !appendSystemFiles(cwd).some(p => p.text.includes("{{memory}}"));
+}
+
 /** The text `{{instructions}}` stands for: each file headed by its path. */
 export function instructionsText(files: InstructionFile[]): string {
   return files.map((file) => `# Instructions from ${file.path}\n\n${file.text}`).join("\n\n");
@@ -444,7 +450,15 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const found = options.skills ?? discoverSkills(cwd);
 
   const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions), skills: skillsText(found.skills), memory: options.memory ?? "" };
-  const filled = [system, ...appendSystem].map((prompt) => fillPlaceholders(prompt.text, values).trimEnd()).filter(Boolean);
+  // Only abbreviate a single local heading. Keep the full provenance in the record and custom templates.
+  const local = instructions.length === 1 && instructions[0]?.layer === "folder" && dirname(instructions[0].path) === resolve(cwd)
+    ? instructions[0] : undefined;
+  const filled = [system, ...appendSystem].map((prompt) => {
+    const fields = local && prompt === system && system.layer === "builtin"
+      ? { ...values, instructions: relative(cwd, local.path) + "\n" + local.text }
+      : values;
+    return fillPlaceholders(prompt.text, fields).trimEnd();
+  }).filter(Boolean);
   const systemPrompt = filled.join("\n\n");
   const toolDescriptions = Object.fromEntries(
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),

@@ -5,7 +5,7 @@ import { loadExtensions } from "./extensions.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL } from "./lookup.ts";
 import { userMemoryDir } from "./memory/files.ts";
 import { SessionMemory } from "./memory/session.ts";
-import { BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
+import { pinsOnly, BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
 import { ConfigError, loadSettings } from "./settings.ts";
 import { discoverSkills } from "./skills.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
@@ -116,7 +116,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       // `result_search` as `tools.result_search` says; its store is never opened here, as nothing runs.
       { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}), fileTool: settings.tools.interface === "file" },
     );
-    const memoryStart = memory.start(now);
+    const memoryStart = memory.start(now, pinsOnly(cwd, settings.memory));
     const found = discoverSkills(cwd, settings.skills.off);
     // The tool set as the Session constructor makes it: extension tools after the built-ins, behind the
     // lookup unless `tools.core` names them, and `tool_search` and `use_tool` when anything is behind it.

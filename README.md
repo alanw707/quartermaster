@@ -306,7 +306,17 @@ This builds `dist/qm.exe`, copies it into the Tauri project as the sidecar (`app
 
 The installer installs for the current user (no administrator rights), under `%LOCALAPPDATA%\Quartermaster`, with a Start menu entry. It is not signed, so Windows SmartScreen may warn on first run. The app shares credentials, sessions and price tables with the command line under the Quartermaster home folder; log in from the app's Providers view or with `qm login <provider>` on the command line.
 
+## System prompt and memory
+
+New sessions assemble the prompt once. Continuing a session reuses its recorded prompt. The default template includes the shell, OS, working folder, date, branch, matching instruction files and available skills. A single local instruction file uses its filename in the prompt. Its full path stays in the record.
+
+With automatic recall enabled, the built-in template lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom SYSTEM.md with {{memory}}, an explicit {{memory}} in APPEND_SYSTEM.md, or disabling recall retains the full bounded index. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector token shares are estimates. Compare the content hashes to check whether a prompt or tool definition changed.
+
 ## Tests
+
+Run `bun run typecheck` and `bun run test:affected` for local changes. This selects edited tests, direct importers and related integration suites for changes since the merge base with origin/main, including uncommitted files. Use `--list` to preview, `--deep` for transitive imports, or pass paths such as `bun run test:affected src/prompts.ts`. The selector cannot see every runtime dependency.
+
+CI runs all test files on six Windows runners using Bun's timing weights in `.github/test-timings.json` from main run 49079926800. Refresh that file with `bun test --timeout 30000 --timings=.github/test-timings.json --update-timings` in a clean checkout during a full run. README and documentation-only Markdown edits skip CI. New commits supersede old PR checks. Main and tagged releases reuse a successful six-part run only for identical source. Otherwise they run the suite. Tags also run the packaged desktop walkthrough with local providers before publishing.
 
 To run the test suite against the executable instead of the source:
 

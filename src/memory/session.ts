@@ -8,7 +8,7 @@ import { hashFiles, marksOf, memoryFlags, type MemoryFlags } from "./provenance.
 /**
  * What a session knows of memory (ADR-0015), every piece recorded:
  *
- *   1. at start, `{{memory}}` in the system prompt: one index line per memory
+ *   1. at start, `{{memory}}` in the system prompt: pinned entries by default, or the requested index
  *      (4 KB at most) and the bodies of pinned ones (1 KB at most), their
  *      paths and hashes in `session_start.memory`;
  *   2. before each developer message, a Memory Recall note: the best unseen
@@ -169,10 +169,10 @@ export class SessionMemory {
   }
 
   /** `{{memory}}` for a new session, and what `session_start.memory` records. Its pinned memories count as seen. */
-  start(now?: Date): { text: string; recorded: StartMemory } {
+  start(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
     if (!this.usable) return memoryPromptText([]);
     const docs = this.withIndex((index) => index.listed(this.cwd, now));
-    const prompt = memoryPromptText(docs, this.flags(docs, now));
+    const prompt = memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
     for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
     return prompt;
   }
