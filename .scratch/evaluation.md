@@ -4,6 +4,14 @@
 
 **Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The existing installation was left alone.
 
+## Installed filesystem MCP and skills · e98e0a3
+
+On 12 December the global npm launchers resolved to build e98e0a3. Both executables matched the reviewed ZIP. The global desktop launcher opened the app and reached its local core with a temporary home. An additional WebView2 integration check ran the installed pair against the official `@modelcontextprotocol/server-filesystem` 2.4.3 stdio server with Node 24.0.2. The server's only configured folder was the disposable sample directory. The model provider ran locally with scripted responses.
+
+An ordinary first message started no server. A `/review-note quarterly` skill expanded its argument before the first tool search. Searching for “read text file” returned the named MCP definition. One server started and read a filename with spaces and non-ASCII characters. Denying the first write preserved the original bytes. Allowing the second produced exactly the expected UTF-8 text. After ending that session, a new session found the tool from the catalogue without starting another process. Its first read started a new process and returned the approved bytes. Both processes exited on End session while the desktop stayed open. The harness checked hashes and message reconstruction for both records. All 70 focused tests across the four MCP and skills test files passed with 216 assertions. These were part of the existing test inventory.
+
+To repeat, set `QM_CLI` to the absolute path of `qm.exe` beside the desktop executable. With Node on PATH and the filesystem package available locally, run `bun scripts/check-desktop-filesystem.ts <path-to-server-filesystem/dist/index.js>`. The check uses a separate home and a temporary project. It adds no MCP configuration to the user's installation. Live model selection, tool choice and the full provider scenarios in [ticket 12](extensible/issues/12-manual-check.md) still need direct evidence.
+
 ## Reading while a response streams · e98e0a3
 
 The earlier scroll test proved the vertical position of the conversation. It missed the reading position inside one wide code block. On 9169d4a, selecting 20 characters backwards and scrolling 200 CSS pixels to the right gave an empty selection and offset zero as more code arrived. The problem remained after syntax highlighting. A separate test reproduced lost selection in a growing paragraph.
