@@ -109,7 +109,7 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [OLD_SYSTEM_PROMPT, environmentBlock(box.work), ...(instructions ? [instructions] : [])].join("\n\n");
+  const expected = [`You are Quartermaster. Be concise.\n${version()} (${release()}) · PowerShell · ${localDate()}\nFolder: ${box.work}`, instructions].filter(Boolean).join("\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
@@ -317,7 +317,7 @@ test("AGENTS.md files go into the prompt in order, user first then root-most fol
   );
   expect(system).toContain(`# Instructions from ${ours[0]}\n\nUser instructions.`);
   expect(system).not.toContain("Not used");
-  expect(system).toContain(`- Folder: ${deep}\n`);
+  expect(system).toContain(`Folder: ${deep}\n`);
 
   // The Inspector's system-prompt part names where the prompt came from.
   const inspection: any = await core.json(`/api/sessions/${id}/requests/1`);

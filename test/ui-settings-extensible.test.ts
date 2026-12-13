@@ -219,7 +219,8 @@ test("the Prompts tab labels {{skills}}, {{memory}} and tool_search's catalogue 
   const skill = page.locator('#preview-skills li[data-skill="review"]');
   await skill.waitFor();
   expect(await skill.locator(".source").textContent()).toBe("project");
-  expect(await page.locator('#preview-memory li[data-memory="prefers-bun-for-scripts-and-tests-3f1a2b"] .source').textContent()).toBe("user");
+  expect(await page.locator('#preview-memory li[data-memory="answers-in-british-english-b2e4f6"] .source.user').textContent()).toBe("user");
+  expect(await page.locator('#preview-memory li[data-memory="prefers-bun-for-scripts-and-tests-3f1a2b"]').count()).toBe(0);
   expect(await page.locator("#preview-memory li .source.pinned").count()).toBeGreaterThan(0);
   const tally = page.locator('#preview-catalogue li[data-source="tally"]');
   expect(await tally.textContent()).toContain("2 tools: tally_count, tally_reset");

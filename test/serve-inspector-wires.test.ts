@@ -94,6 +94,13 @@ test("responses (Codex): instructions are the system prompt, a function call is 
   });
 
   expect(first).toMatchObject({ verified: true, wire: "openai-responses" });
+  const tools = fake.chat.requests[0]!.json.tools;
+  const definitions = box!.records()[0]!.find(event => event.type === "session_start")!.tools as any[];
+  expect(tools.map(({ type, name, description, parameters }: any) => ({ type, name, description, parameters })))
+    .toEqual(definitions.map(({ name, description, parameters }) => ({ type: "function", name, description, parameters })));
+  expect(new Set(tools.map((t: any) => t.name)).size).toBe(tools.length);
+  expect(tools.find((t: any) => t.name === "read").parameters.required).toEqual(["path"]);
+  expect(second.parts.slice(0, 2).map((p: any) => p.hash)).toEqual(first.parts.slice(0, 2).map((p: any) => p.hash));
   // The reply's text and its function call are two input items.
   expect(shape(second)).toEqual([...TOOL_LOOP_SHAPE.slice(0, 4), ["model_reply", "new"], ["tool_result", "new"]]);
   expect(second.parts[0].text).toContain("You are Quartermaster");

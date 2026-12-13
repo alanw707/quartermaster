@@ -1,33 +1,68 @@
-# Typecheck and the test suite on Windows, the platform qm is built for.
-# The UI tests drive the runner's installed Edge; no browser is downloaded.
 name: CI
-
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**/*.md', 'README.md']
   pull_request:
+    paths-ignore: ['docs/**/*.md', 'README.md']
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
+  # For a release tag or a main push, require a green run for the identical tree
+  # or fall back to a full suite. Never skip checks on a pull request.
+  previous:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verified-ci.mjs
+
   test:
+    needs: previous
+    if: ${{ !cancelled() && needs.previous.outputs.verified != 'true' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
-
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
 
-      - run: bun install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: windows-bun-1.4.5-${{ hashFiles('bun.lock', 'patches/**') }}
 
-      - run: bun run typecheck
+      - run: bun install --frozen-lockfile
+      - if: matrix.shard == 1
+        run: bun run typecheck
+
+      # Pay for CLI and WebView bundling once per runner, not on every sandbox launch.
+      - run: bun run build
 
       # Git and Bun can disagree about RUNNER~1 vs runneradmin in the default temp path.
-      - run: bun test --timeout 30000 --shard=${{ matrix.shard }}/4
+      - run: bun test --timeout 30000 --shard=${{ matrix.shard }}/6 --timings=.github/test-timings.json
         env:
+          QM_CLI: dist/qm.exe
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}

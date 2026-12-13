@@ -39,7 +39,7 @@ import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
-import { environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
+import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
@@ -779,7 +779,7 @@ export class Session {
     const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
     const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
-    const memoryStart = recorded ? undefined : this.memory.start();
+    const memoryStart = recorded ? undefined : this.memory.start(undefined, pinsOnly(this.cwd, settings.memory));
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
     this.extensions = options.extensions;
     const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);

@@ -464,7 +464,9 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
         {cacheLine(r.cache, r.parts)}
       </p>
       <table id="parts">
-        <caption>{`Its parts, in tokens estimated: the reported ${count(total)} shared out over them by length.`}</caption>
+        <caption>{r.split.basis === "reported"
+          ? `Shares of ${count(total)} input tokens are estimated by length. Estimates can vary even when the text stays the same.`
+          : "Token counts are estimated locally by length."}</caption>
         <thead>
           <tr>
             <th class="num">#</th>
@@ -483,7 +485,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                   <Link action={() => setPart(part === p.position ? undefined : p.position)}>
                     <PartName p={p} />
                   </Link>
-                  {p.change !== "same" && <span class="tag">{p.change}</span>}
+                  {p.change !== "same" && <span class="tag" title={p.change === "new" ? "No previous part at this position" : "Content differs from the previous request"}>{p.change}</span>}
                   {/* A message part an extension, a skill or memory put there is labelled with its source (ADR-0013). */}
                   {p.source && <span class="source">{` (${p.source})`}</span>}
                 </td>
@@ -502,6 +504,12 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                     {shown.source && <p class="source">{`from ${shown.source}`}</p>}
                     {/* Typed against sent (ticket 11): the part holds what was sent. */}
                     {shown.typed !== undefined && <p class="typed meta">{`typed: ${shown.typed}`}</p>}
+                    {(shown.category === "system_prompt" || shown.category === "tool_definitions") && (
+                      <p class="muted">{shown.change === "same" ? "Unchanged since the previous request" :
+                        shown.change === "changed" ? "Changed since the previous request" : "First occurrence at this position"}
+                        {` · ${count(shown.characters)} JSON characters · `}<code title={shown.hash}>{shown.hash.replace(/^sha256:/, "").slice(0, 12)}</code>
+                      </p>
+                    )}
                     <Sources category={shown.category} sources={r.promptSources} />
                     <pre>{shown.text}</pre>
                   </div>

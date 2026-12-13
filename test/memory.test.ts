@@ -91,8 +91,9 @@ function expectRecordPassesBothChecks(events: SessionEvent[]) {
 
 // ------------------------------------------------------------ at start
 
-test("{{memory}} lists the memories, the project's first, then the pinned bodies; session_start records their paths and hashes", async () => {
+test("an explicit {{memory}} template lists the memories, the project's first, then the pinned bodies; session_start records their paths and hashes", async () => {
   copyFixtures();
+  write(join(box.home, "prompts", "SYSTEM.md"), "{{memory}}");
   fake.script({ chunks: ["Hi."] });
 
   const result = await box.run(RUN, "hello\n", env);
@@ -234,6 +235,12 @@ test("memory.recallCount caps a note, and memory.recall false turns recall off",
   await box.run(RUN, "how do I run the tests with bun\n", env);
   const second = records()[1]!;
   expect(recallNotes(second)).toEqual([]);
+  const first = start(records()[0]!);
+  expect(first.memory.index.map((ref: { id: string }) => ref.id)).toEqual([
+    "quartermaster-is-a-bun-coding-agent-c1c2c3", "answers-in-british-english-b2e4f6",
+  ]);
+  expect(first.systemPrompt).toContain("Use British spelling");
+  expect(first.systemPrompt).not.toContain("frozen-lockfile-in-a-fresh-worktree");
   expect(start(second).settings.memory).toEqual({ recall: false, recallCount: 1 });
   // The index and the tools stay.
   expect(start(second).memory.index).toHaveLength(7);
@@ -314,6 +321,7 @@ test("a Handoff is found by memory_search with kind handoff, and never recalled"
 
 test("an edited memory file is picked up by the next session, and qm memory reindex rebuilds the index from the files", async () => {
   copyFixtures();
+  write(join(box.home, "prompts", "SYSTEM.md"), "{{memory}}");
   fake.script({ chunks: ["One."] });
   await box.run(RUN, "hello\n", env);
 

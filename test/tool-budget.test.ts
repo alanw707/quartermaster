@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { dirname, join } from "node:path";
 import { NO_MEMORY_NOTICE, previewPrompts } from "../src/prompt-preview.ts";
 import { sandbox } from "./harness.ts";
@@ -129,3 +130,28 @@ for (const [arm, { size, names }] of Object.entries(ARMS)) {
     expect(size).toBeLessThanOrEqual(BUDGET);
   });
 }
+
+test("built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory", async () => {
+  const box = sandbox();
+  root = dirname(box.work);
+  process.env.QM_HOME = box.home;
+  process.env.QM_AGENTS_HOME = box.agents;
+  const rules = readFileSync(join(import.meta.dir, "../AGENTS.md"), "utf8").trim();
+  writeFileSync(join(box.work, "AGENTS.md"), rules);
+  mkdirSync(join(box.work, ".git"), { recursive: true });
+  writeFileSync(join(box.work, ".git/HEAD"), "ref: refs/heads/qm/473450\n");
+  mkdirSync(join(box.home, "memory"), { recursive: true });
+  writeFileSync(join(box.home, "memory/example-123456.md"),
+    "---\ndescription: Clear completed lists\ntype: feedback\ncreated: 2026-12-11\n---\nOnly recall this when relevant.");
+  const preview = await previewPrompts(box.work, new Date("2026-12-13T12:00:00"), true);
+  expect(preview.systemPrompt).toContain(rules);
+  expect(preview.systemPrompt).not.toMatch(/full (test )?suite|minutes/i);
+  expect(preview.systemPrompt).toContain("Branch: qm/473450");
+  expect(preview.systemPrompt).not.toContain("Clear completed lists");
+  expect(preview.tools.map(t => t.name)).toContain("memory_search");
+  expect(preview.memory.index).toEqual([]);
+  // Normalize machine-specific paths and OS builds only in the budget fixture.
+  const prompt = preview.systemPrompt.replace(box.work, String.raw`C:\Users\example\.quartermaster\worktrees\quartermaster-473450`)
+    .replace(preview.environment.os!, "Windows 11 Pro (10.0.26300)");
+  expect(encode(prompt).length).toBeLessThan(100);
+});
