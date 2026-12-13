@@ -622,7 +622,7 @@ export class LiveSession {
       case "workflow_stage": {
         // Milestone thirteen: a stage waiting at its gate asks the developer; any other move answers or passes it.
         const { name, stage, index, status, checks, approval } = event;
-        if (approval === "pending") this.gate.value = { name, stage, index, ...(checks ? { checks } : {}) };
+        if (approval === "pending") this.gate.value = { name, stage, index, ...(event.revision ? { revision: event.revision } : {}), ...(checks ? { checks } : {}) };
         else if (status !== "claimed" && this.gate.peek()?.name === name) this.gate.value = undefined;
         return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name, stage, status, ...(approval === "pending" ? { gate: "pending" } : {}) } });
       }
@@ -898,7 +898,7 @@ export class LiveSession {
    */
   async answerGate(stage: string, decision: "approve" | "reject"): Promise<string | undefined> {
     try {
-      await post(`${this.base}/workflow/gate`, { stage, decision });
+      await post(`${this.base}/workflow/gate`, { stage, decision, revision: this.gate.peek()?.revision });
       return undefined;
     } catch (error) {
       this.say(error);

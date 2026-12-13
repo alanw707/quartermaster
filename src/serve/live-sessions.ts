@@ -15,7 +15,7 @@ import type { PermissionLevel } from "../permissions.ts";
 import type { Verdict } from "../checks/verdict.ts";
 import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
-import { Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
+import { WorkflowError, Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
 import type { ThinkingSetting } from "../settings.ts";
 import type { ModelsSettings, SwitchReason } from "../model-roles.ts";
 import { continueSession } from "../continue.ts";
@@ -325,6 +325,7 @@ export class LiveSession {
     // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
     for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
     if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
+    else if (this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
   /** True while a turn runs, a drafting turn included. */
@@ -390,9 +391,11 @@ export class LiveSession {
    * `qm serve` passes a gate. Approved, the next stage's turn starts. Refused while a turn runs; the
    * runner's `WorkflowError` when no gate waits, or the one waiting is another stage's.
    */
-  answerGate(stage: string, decision: "approved" | "rejected"): void {
+  answerGate(stage: string, decision: "approved" | "rejected", revision?: number): void {
     this.refuseUnlessIdle();
-    this.session.answerGate(stage, decision, "app");
+    // The original API could identify the first claim by stage alone.
+    if ((this.pendingGate?.revision ?? 0) > 1 && revision === undefined) throw new WorkflowError("Refresh this gate before answering.");
+    this.session.answerGate(stage, decision, "app", revision);
     this.owner.changed(this);
     if (this.session.workflowStageDue) this.track(this.afterTurn());
   }
@@ -519,7 +522,9 @@ export class LiveSession {
    */
   recordBetweenTurns(type: string, fields: () => Record<string, unknown>): SessionEvent {
     this.refuseUnlessIdle();
-    return this.session.record.append(type, fields());
+    const event = this.session.record.append(type, fields());
+    if (type === "restored") this.session.refreshChecks();
+    return event;
   }
 
   /**
@@ -529,7 +534,9 @@ export class LiveSession {
    */
   recordAllBetweenTurns(make: () => readonly { type: string; fields: Record<string, unknown> }[]): SessionEvent[] {
     this.refuseUnlessIdle();
-    return make().map(({ type, fields }) => this.session.record.append(type, fields));
+    const events = make().map(({ type, fields }) => this.session.record.append(type, fields));
+    if (events.some(event => event.type === "file_changed" || event.type === "restored")) this.session.refreshChecks();
+    return events;
   }
 
   /** Whether the session has checks to run (milestone nine): the settings' list, read at its start. */

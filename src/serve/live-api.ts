@@ -458,11 +458,12 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   // Milestone thirteen, ticket 04: the developer's answer at a workflow gate, the app's only way past one.
   router.post("/api/sessions/:id/workflow/gate", async ({ request, params }) => {
     const live = running(params.id!);
-    const { stage, decision } = await body(request);
+    const { stage, decision, revision } = await body(request);
+    if (revision !== undefined && !Number.isInteger(revision)) throw new ApiError(400, "invalid gate revision");
     if (decision !== "approve" && decision !== "reject") throw new ApiError(400, 'decision "approve" or "reject"');
     if (typeof stage !== "string") throw new ApiError(400, "name the stage the gate is for");
     try {
-      live.answerGate(stage, decision === "approve" ? "approved" : "rejected");
+      live.answerGate(stage, decision === "approve" ? "approved" : "rejected", revision as number | undefined);
     } catch (error) {
       if (error instanceof SessionEnded || error instanceof TurnRunning || error instanceof WorkflowError) throw new ApiError(409, error.message);
       throw error;

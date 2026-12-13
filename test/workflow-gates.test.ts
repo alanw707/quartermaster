@@ -100,7 +100,7 @@ test("the model trying to pass a gate is refused: stage_done again, saying it is
   );
   const { s, record } = await session();
   await s.startWorkflow("gated");
-  expect(s.pendingGate).toEqual({ name: "gated", stage: "draft", index: 0, of: 2, next: "finish" });
+  expect(s.pendingGate).toEqual({ revision: 1, name: "gated", stage: "draft", index: 0, of: 2, next: "finish" });
   expect(s.workflowStageDue).toBe(false);
 
   await s.turn("can we move on?");
@@ -196,11 +196,12 @@ test("qm serve: the gate is in the session and answered only through its route; 
     if (session?.gate && !session.busy) break;
     await Bun.sleep(10);
   }
-  expect(session.gate).toEqual({ name: "gated", stage: "draft", index: 0, of: 2, next: "finish" });
+  expect(session.gate).toEqual({ revision: 1, name: "gated", stage: "draft", index: 0, of: 2, next: "finish" });
 
   // Refused: a decision that is not one, another stage's gate.
   expect((await post(`/api/sessions/${id}/workflow/gate`, { stage: "draft", decision: "yes" })).status).toBe(400);
   expect((await post(`/api/sessions/${id}/workflow/gate`, { stage: "finish", decision: "approve" })).status).toBe(409);
+  expect((await post(`/api/sessions/${id}/workflow/gate`, { stage: "draft", revision: 99, decision: "approve" })).status).toBe(409);
   const answered = await post(`/api/sessions/${id}/workflow/gate`, { stage: "draft", decision: "approve" });
   expect(answered.status).toBe(200);
   expect(await answered.json()).toEqual({ stage: "draft", decision: "approve" });
@@ -216,3 +217,33 @@ test("qm serve: the gate is in the session and answered only through its route; 
   expect(ofType(events, "workflow_gate")[0]).toMatchObject({ decision: "approved", by: "developer", via: "app" });
   expect((await post(`/api/sessions/${id}/workflow/gate`, { stage: "draft", decision: "approve" })).status).toBe(409);
 }, 60_000);
+
+test("a new failure withdraws approval and a previous window cannot approve a fresh claim", async () => {
+  const config = join(box.work, ".quartermaster");
+  writeFileSync(join(config, "workflows", "gated.md"), GATED.replace("gate:", "checks: all\ngate:"));
+  writeFileSync(join(config, "config.json"), JSON.stringify({checks: [{name: "ready", command: "bun ready.js"}]}));
+  const marker = join(box.work, "ready.js");
+  writeFileSync(marker, "process.exit(0)");
+  fake.script(done("d1"), {chunks: ["First draft."]}, done("d2"), {chunks: ["Second draft."]});
+  const { s, record } = await session();
+  try {
+    await s.startWorkflow("gated");
+    const first = s.pendingGate?.revision;
+    expect(first).toBe(1);
+    writeFileSync(marker, "process.exit(7)");
+    await s.runChecks();
+    expect(s.pendingGate).toBeUndefined();
+    expect(s.workflowNow?.status).toBe("checks_failed");
+    expect(() => s.answerGate("draft", "approved", "app", first)).toThrow();
+    expect(fake.requests).toHaveLength(2);
+    writeFileSync(marker, "process.exit(0)");
+    await s.turn("Try again");
+    expect(s.pendingGate?.revision).toBe(2);
+    expect(() => s.answerGate("draft", "approved", "app", first)).toThrow();
+    expect(ofType(record(), "workflow_gate")).toHaveLength(0);
+    s.answerGate("draft", "approved", "app", 2);
+    expect(s.workflowStageDue).toBe(true);
+  } finally {
+    s.end("user_exit");
+  }
+});

@@ -38,13 +38,32 @@ export const AT_SESSION_END = "session-end";
  */
 export function changeTurns(): (event: SessionEvent) => { turn: number; toolCallId: string } | undefined {
   let lastTurn = 0;
+  const completed = logicalTurns();
   let callTurn = 0;
   return (event) => {
-    if (event.type === "turn_usage" && typeof event.turn === "number") lastTurn = event.turn;
+    lastTurn = completed(event);
     if (event.type === "tool_call") callTurn = lastTurn + 1;
     if (event.type !== "file_changed") return undefined;
-    if (typeof event.toolCallId === "string") return { turn: lastTurn + 1, toolCallId: event.toolCallId };
+    if (typeof event.toolCallId === "string") return { turn: typeof event.logicalTurn === "number" ? event.logicalTurn : lastTurn + 1, toolCallId: event.toolCallId };
     return { turn: callTurn || lastTurn + 1, toolCallId: AT_SESSION_END };
+  };
+}
+
+/** A fallback can split one logical turn across several model accounting records.
+ * Older records identify a split by the immediately following fallback switch. */
+export function logicalTurns() {
+  let last = 0, splits = 0, legacy = false;
+  return (event: SessionEvent): number => {
+    if (legacy && event.type === "model_changed" && (event.reason as {kind?: string} | undefined)?.kind === "fallback") {
+      splits++;
+      last--;
+    }
+    legacy = false;
+    if (event.type === "turn_usage" && typeof event.turn === "number") {
+      legacy = typeof event.logicalTurn !== "number";
+      last = typeof event.logicalTurn === "number" ? event.logicalTurn - (event.partialTurn ? 1 : 0) : event.turn - splits;
+    }
+    return last;
   };
 }
 
@@ -180,7 +199,7 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
       const first = contents(ordered[0]!);
       const last = contents(ordered.at(-1)!);
       if (typeof first === "string" || typeof last === "string" || first.before === null || last.after === null) return file;
-      const candidate = reverseApply(first.before, last.after, now, change.toolCallId, true);
+      const candidate = reverseApply(first.before, last.after, now, change.toolCallId);
       if (candidate.content !== now && candidate.conflicts.length && storable(Buffer.from(candidate.content))) {
         file.partial = { content: candidate.content, diff: unifiedDiff(path, now, candidate.content) };
       }
@@ -206,20 +225,21 @@ function planFile(changes: ChangeToUndo[], readCurrent: ReadCurrent, getBlob: Ge
  * nearest place `applyPatch` finds them). Every hunk that does not apply is
  * returned as a conflict.
  */
-function reverseApply(before: string, after: string, current: string, toolCallId: string, requireUnique = false): { content: string; conflicts: ConflictHunk[] } {
+function reverseApply(before: string, after: string, current: string, toolCallId: string): { content: string; conflicts: ConflictHunk[] } {
   const patch = structuredPatch("a", "b", before, after, "", "", { context: 3 });
   const conflicts: ConflictHunk[] = [];
   let content = current;
   for (const hunk of patch.hunks.toReversed()) {
-    // Partial restores must not silently undo an identical block elsewhere.
-    // A full context that occurs twice has no unique target.
-    if (requireUnique) {
-      const context = hunk.lines.filter(line => line.startsWith(" ") || line.startsWith("+")).map(line => line.slice(1)).join("\n");
-      if (!context || [after, current].some(source => source.indexOf(context) !== source.lastIndexOf(context))) {
-        return { content: current, conflicts: [] };
-      }
-    }
-    const applied = applyPatch(content, { oldFileName: "b", newFileName: "a", oldHeader: "", newHeader: "", hunks: [reverseHunk(hunk)] });
+    // With a diverged file even a single surviving copy can be the wrong
+    // one. Require a unique whole-line match in both images and after edits.
+    const context = hunk.lines.filter(line => line.startsWith(" ") || line.startsWith("+")).map(line => line.slice(1)).join("\n");
+    const needle = "\n" + context + "\n";
+    const unique = (source: string) => {
+      const lines = "\n" + source + (source.endsWith("\n") ? "" : "\n");
+      const at = lines.indexOf(needle);
+      return at >= 0 && at === lines.lastIndexOf(needle);
+    };
+    const applied = !!context && unique(after) && unique(current) && (content === current || unique(content)) && applyPatch(content, { oldFileName: "b", newFileName: "a", oldHeader: "", newHeader: "", hunks: [reverseHunk(hunk)] });
     if (applied === false) {
       const lines = content.split("\n");
       const from = Math.max(0, hunk.newStart - 1);

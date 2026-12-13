@@ -170,6 +170,7 @@ function endWithHandoff(session: Session, text: string, drafted: Drafted): Hando
   const { handoff, handoffRules } = session.handoffPrompts;
   // A running workflow is carried (ticket 05): its state recorded beside the text, and a section added to the text.
   const workflow = carried(session.workflowNow);
+  if (workflow && session.workflowStageDue) workflow.instructionsPending = true;
   const carriedText = workflow ? `${text}\n\n${workflowHandoffSection(workflow)}` : text;
   session.record.append("handoff", { text: carriedText, ...(workflow ? { workflow } : {}), drafted, instruction: promptRef(handoff), ...(drafted === "rules" ? { template: promptRef(handoffRules) } : {}) });
   session.end("handoff");

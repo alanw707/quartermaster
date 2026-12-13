@@ -268,7 +268,7 @@ The [96-trial report](token-efficiency/report.md) covers eight configurations on
 | Serial vs bounded batches and loop detection | Fewer inference calls without racing edits or suppressing legitimate retries |
 | Fixed masking vs cache-aware batches | Net savings after cache rebuilds, extra retrievals and Handoffs |
 | Local search vs optional local ranker vs Jev | Better evidence recall or cost than the best local baseline, including helper latency and charges |
-| Handoff vs experimental older-message summary | Constraints and provenance survive; count generation and lost cache. Offline research only unless ADR-0002 is revisited |
+| Handoff vs experimental older-message summary | Constraints and provenance survive; count generation and lost cache. Experimental opt-in via `history.summarise` under ADR-0028. Off by default. Handoff remains the default. |
 
 For Jev, evaluate structured relevance decisions, not prose generation. Shortlist locally, send only explicitly approved candidate content, never whole histories by default. Check data handling, retention, provider terms and pricing first. Key reusable decisions by task, candidate version, policy and ranker version. On uncertainty, retain evidence; on outage, fall back to local selection. No ranker decides permissions. See [TypeSafe's passage example](https://docs.typesafe.ai/cookbooks/classifying_rag_passages).
 

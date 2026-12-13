@@ -46,10 +46,12 @@ export type WorkflowState = {
 };
 
 /** The workflow state a Handoff carries (ticket 05), in the `handoff` event and the new session's `started_from`. */
-export type CarriedWorkflow = { definition: WorkflowDefinition; stage: number; status: StageStatus; checks?: StageCheck[] };
+export type CarriedWorkflow = { instructionsPending?: true; definition: WorkflowDefinition; stage: number; status: StageStatus; checks?: StageCheck[] };
 
 /** A `workflow_stage` event's fields. */
 export type StageFields = {
+  revision?: number;
+  fileState?: string;
   name: string;
   stage: string;
   index: number;
@@ -64,7 +66,7 @@ export type StageFields = {
 export type GateFields = { name: string; stage: string; index: number; decision: "approved" | "rejected"; by: "developer"; via: "app" | "cli" };
 
 /** A gate waiting for the developer, as clients show it. */
-export type PendingGate = { name: string; stage: string; index: number; of: number; checks?: StageCheck[]; next?: string };
+export type PendingGate = { revision?: number; name: string; stage: string; index: number; of: number; checks?: StageCheck[]; next?: string };
 
 const isStatus = (value: unknown): value is StageStatus => typeof value === "string" && (STAGE_STATUSES as readonly string[]).includes(value);
 

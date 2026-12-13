@@ -1,9 +1,9 @@
-import { runVisual } from "./browser/visual.ts";
+import { checkAction, executeCheck } from "./checks/execute.ts";
+import { recordedChecks } from "./checks/verdict.ts";
 import { parseArgs } from "node:util";
 import { printEvent } from "./cli-output.ts";
 import { checkRunWords, fileStateOf, type CheckRun } from "./checks/events.ts";
 import type { CheckConfig } from "./checks/config.ts";
-import { runCheck } from "./checks/run.ts";
 import { verdictLines, verdictSentence, verdictView } from "./checks/view.ts";
 import { headOf } from "./checkpoints/git.ts";
 import { FileOutputStore, outputsDir } from "./context/output-store.ts";
@@ -40,12 +40,6 @@ export type VerifyIo = {
 
 const USAGE = "usage: qm verify <session> [--status]";
 
-/** The checks and known failures a session's start recorded. */
-function recordedChecks(events: readonly SessionEvent[]): CheckConfig[] {
-  const start = events.find((event) => event.type === "session_start");
-  const list = (start?.settings as { checks?: { list?: unknown } } | undefined)?.checks?.list;
-  return Array.isArray(list) ? (list as CheckConfig[]) : [];
-}
 
 /** The shell the session ran its commands in, as its start recorded it. */
 function recordedShell(start: SessionEvent): Pick<ShellChoice, "name" | "program"> {
@@ -80,7 +74,7 @@ export async function verifyCommand(args: string[], io: VerifyIo): Promise<numbe
   if (!start) throw new VerifyError(`the record ${path} has no session_start`);
   const id = String(start.sessionId);
   const cwd = String(start.cwd);
-  const checks = recordedChecks(events);
+  const checks = recordedChecks(events).list;
 
   if (!values.status) {
     if (!lastEnd(events) && runningIn(id) !== undefined) {
@@ -112,8 +106,7 @@ async function runAll(path: string, id: string, cwd: string, start: SessionEvent
   for (const check of checks) {
     const started = Date.now();
     const toolCallId = `check-verify-${++n}-${id}`;
-    const tool = check.visual ? "browser" : "shell";
-    const args = check.visual ?? { command: check.command, timeout: check.timeoutSeconds };
+    const { tool, args } = checkAction(check);
     let permission: CheckRun["permission"];
     if (io.signal?.aborted) {
       permission = { decision: "denied", by: "interrupt", how: "asked" };
@@ -136,24 +129,11 @@ async function runAll(path: string, id: string, cwd: string, start: SessionEvent
       permission = decision;
     }
     const head = headOf(cwd);
-    const base = { name: check.name, command: check.command, fileState: fileStateOf(readRecord(path, () => {}), head), head, permission };
-    let fields: CheckRun;
-    if (permission.decision === "denied") {
-      fields = { ...base, skipped: permission.by === "interrupt" ? "interrupted" : "denied", durationMs: Date.now() - started };
-    } else {
-      const result = check.visual ? await runVisual(check, cwd, {dir: store.dir, store, origins: (start.settings as {browser?: {origins?: string[]}})?.browser?.origins ?? null, ...(io.signal ? {signal: io.signal} : {})}) : await runCheck(check, cwd, { shell, store, ...(io.signal ? { signal: io.signal } : {}) });
-      fields = {
-        ...base,
-        ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
-        ...(result.timedOut ? { timedOut: true as const } : {}),
-        ...(result.missing ? { missing: true as const } : {}),
-        ...(result.interrupted ? { skipped: "interrupted" as const } : {}),
-        durationMs: result.durationMs,
-        ...(result.visual ? {visual: result.visual} : {}),
-        outputRef: result.outputRef,
-        tail: result.tail,
-      };
-    }
+    const fields = await executeCheck(check, cwd, {
+      started, shell, store, dir: store.dir, head, permission, fileState: fileStateOf(readRecord(path, () => {}), head),
+      origins: (start.settings as {browser?: {origins?: string[]}})?.browser?.origins ?? null,
+      ...(io.signal ? { signal: io.signal } : {}),
+    });
     try {
       await appendToIdleRecord(path, "check_run", fields);
     } catch (error) {

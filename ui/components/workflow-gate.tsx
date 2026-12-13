@@ -8,7 +8,7 @@
 import { useState } from "preact/hooks";
 
 /** The gate as the core gives it (`PendingGate` in src/workflows/state.ts). */
-export type GateView = { name: string; stage: string; index: number; of?: number; next?: string; checks?: { name: string; outcome: string }[] };
+export type GateView = { revision?: number; name: string; stage: string; index: number; of?: number; next?: string; checks?: { name: string; outcome: string }[] };
 
 export function WorkflowGate({ gate, busy, answer }: { gate: GateView; busy: boolean; answer: (decision: "approve" | "reject") => Promise<string | undefined> }) {
   const [sending, setSending] = useState(false);

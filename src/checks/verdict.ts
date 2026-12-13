@@ -1,6 +1,6 @@
 import type { SessionEvent } from "../record.ts";
 import type { CheckConfig } from "./config.ts";
-import { fileStateOf, isCheckRun, lastKnownHead, type CheckRunEvent } from "./events.ts";
+import { definitionHash, fileStateOf, isCheckRun, lastKnownHead, type CheckRunEvent } from "./events.ts";
 
 /**
  * The verdict (milestone nine, ticket 02; ADR-0022): what the record says of
@@ -68,10 +68,12 @@ export type VerdictOptions = {
   head?: string | null;
 };
 
-/** What `session_start` recorded of the checks settings. */
-function recordedChecks(events: readonly SessionEvent[]): { list: CheckConfig[]; knownFailures: string[] } {
+/** Continuations record their effective checks. Old continuations lack that snapshot. */
+export function recordedChecks(events: readonly SessionEvent[]): { list: CheckConfig[]; knownFailures: string[] } {
   const start = events.find((event) => event.type === "session_start");
-  const checks = (start?.settings as { checks?: { list?: unknown; knownFailures?: unknown } } | undefined)?.checks;
+  const resume = events.findLast(event => event.type === "session_resumed" && event.checks);
+  const checks = (resume?.checks ?? (start?.settings as { checks?: unknown } | undefined)?.checks) as
+    { list?: unknown; knownFailures?: unknown } | undefined;
   return {
     list: Array.isArray(checks?.list) ? (checks.list as CheckConfig[]) : [],
     knownFailures: Array.isArray(checks?.knownFailures) ? checks.knownFailures.map(String) : [],
@@ -123,11 +125,18 @@ export function verdict(events: readonly SessionEvent[], options: VerdictOptions
   const known = new Set(options.knownFailures ?? recorded.knownFailures);
   const fileState = fileStateOf(events, options.head !== undefined ? options.head : lastKnownHead(events));
   const runs = events.filter(isCheckRun);
+  const legacy = events.some(event => event.type === "session_resumed") ? [] : recorded.list;
   const checks = configured.map((check): CheckVerdict => {
     const mine = runs.filter((run) => run.name === check.name);
-    const latest = mine.at(-1);
-    const baseline = mine.findLast((run) => run.baseline === true);
+    const hash = definitionHash(check);
+    const matches = (run: CheckRunEvent) => run.command === check.command && (run.definitionHash !== undefined
+      ? run.definitionHash === hash
+      : legacy.some(original => original.name === check.name && definitionHash(original) === hash));
+    const last = mine.at(-1);
+    const latest = last && matches(last) ? last : undefined;
+    const baseline = mine.findLast(run => run.baseline === true && matches(run));
     let outcome: CheckOutcome =
+      last && !latest ? "stale" :
       latest === undefined || latest.skipped !== undefined
         ? "skipped"
         : latest.missing

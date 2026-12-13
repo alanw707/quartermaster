@@ -4,7 +4,7 @@ import { withFileLock } from "./file-update.ts";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { budgetState, type BudgetDecision, type BudgetSettings, type BudgetState, type ScopeState, type RequestCeiling } from "./budgets.ts";
 import { readRecord } from "./record.ts";
-import { recordPaths, summariseFile } from "./sessions.ts";
+import { recordPaths } from "./sessions.ts";
 import { flatten, treeOf } from "./workers/tree.ts";
 
 /**
@@ -14,7 +14,7 @@ import { flatten, treeOf } from "./workers/tree.ts";
  * Before every request, each session of the tree calls `check` (runner.ts wraps the stream the loop
  * sends through, so no request goes out unchecked). It judges `budgetState` on every member's events
  * (live sessions' own, their running turn included; the tree's ended sessions read from their records
- * once; for a day budget, every other record changed today), and when a budget is reached the tree's
+ * at admission; for a day budget, every other record changed today), and when a budget is reached the tree's
  * chief asks the developer, once for the whole tree: every other session that reaches a request
  * boundary meanwhile waits on the same answer. A raise is recorded and the requests go on; a stop
  * ends each session's turn at its next request, until the chief's next turn.
@@ -30,15 +30,19 @@ const compact = (event: Events[number]) => event.type === "request" ? { type: ev
 /** Ask the developer about a reached budget; `sessionId` is the session that reached it. */
 export type BudgetAsk = (state: ScopeState, sessionId: string, signal?: AbortSignal) => Promise<BudgetDecision>;
 
-/** Cache only budget events in the current period, outside the live tree. */
-class DayRecords {
-  private readonly cache = new Map<string, { size: number; mtimeMs: number; events: Events }>();
+/** Cache compact accounting data, never a frozen tree membership. A worker
+ * can be continued or created by another process between any two requests. */
+type LedgerRow = { id: string; size: number; mtimeMs: number; events: Events; brief?: { chief: string }; incomplete: boolean };
 
-  read(skip: ReadonlySet<string>, now: Date, monthly: boolean, strict: boolean): Events[] {
+class BudgetRecords {
+  private readonly cache = new Map<string, LedgerRow>();
+
+  read(live: ReadonlySet<string>, rootId: string, now: Date, settings: BudgetSettings, strict: boolean) {
     const start = new Date(now);
-    if (monthly) start.setDate(1);
+    if (settings.month) start.setDate(1);
     start.setHours(0, 0, 0, 0);
-    const found: Events[] = [];
+    const period: Events[] = [];
+    const rows: LedgerRow[] = [];
     const trash = sessionsTrashDir();
     const paths = recordPaths();
     if (strict && existsSync(trash)) {
@@ -46,55 +50,52 @@ class DayRecords {
     }
     for (const path of paths) {
       const id = path.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
-      if (skip.has(id)) continue;
-      let stat;
-      try {
-        stat = statSync(path);
-      } catch (error) {
-        if (strict) throw error;
-        continue;
-      }
-      if (stat.mtimeMs < start.getTime()) continue;
+      // For a live member only its immutable parent link matters.
+      const local = live.has(id);
       const known = this.cache.get(path);
-      if (known?.size === stat.size && known.mtimeMs === stat.mtimeMs) {
-        found.push(known.events);
+      if (local && !settings.tree) continue;
+      if (local && known) {
+        rows.push(known);
         continue;
       }
       try {
-        const events = readRecord(path, () => { if (strict) throw new Error("Incomplete budget record"); }).filter(budgetEvent).map(compact);
-        this.cache.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, events });
-        found.push(events);
+        const { size, mtimeMs } = statSync(path);
+        const inPeriod = !local && (settings.month || settings.day) && mtimeMs >= start.getTime();
+        if (!settings.tree && !inPeriod) continue;
+        let row = known;
+        if (!row || row.size !== size || row.mtimeMs !== mtimeMs) {
+          let incomplete = false;
+          const record = readRecord(path, () => { incomplete = true; });
+          const from = record.find(e => e.type === "started_from" && e.kind === "brief");
+          const brief = typeof from?.chief === "string" ? { chief: from.chief } : undefined;
+          row = { id, size, mtimeMs, incomplete, ...(brief ? { brief } : {}), events: record.filter(budgetEvent).map(compact) };
+          this.cache.set(path, row);
+        }
+        if (settings.tree) rows.push(row);
+        if (inPeriod) {
+          if (strict && row.incomplete) throw new Error("Incomplete budget record");
+          period.push(row.events);
+        }
       } catch (error) {
         if (strict) throw error;
-        // A damaged record counts nothing: the day budget cannot read it.
       }
     }
-    return found;
-  }
-}
-
-/** The events of every session in `sessionId`'s tree but itself, from their records. */
-function treeOnDisk(sessionId: string): Map<string, Events> {
-  const out = new Map<string, Events>();
-  try {
-    const tree = treeOf(recordPaths().map(summariseFile), sessionId);
-    for (const { node } of tree ? flatten(tree) : []) {
-      if (node.session.id === sessionId) continue;
-      out.set(node.session.id, readRecord(node.session.path, () => {}).filter(budgetEvent).map(compact));
+    const members = new Map<string, Events>();
+    const tree = settings.tree && treeOf(rows, rootId);
+    for (const { node: { session } } of tree ? flatten(tree) : []) {
+      if (strict && session.incomplete) throw new Error("Incomplete tree budget record");
+      if (!live.has(session.id)) members.set(session.id, session.events);
     }
-  } catch {
-    // Unreadable records leave the tree as the live sessions.
+    return { members, period };
   }
-  return out;
 }
 
 export class TreeBudget {
   private readonly live = new Map<string, () => Events>();
-  private readonly onDisk: Map<string, Events>;
   private readonly pending = new Map<string, Events[number]>();
   readonly reserves: boolean;
   private readonly shared: boolean;
-  private readonly day: DayRecords | undefined;
+  private readonly records: BudgetRecords | undefined;
   private asking: Promise<BudgetDecision> | undefined;
   /** Set by a stop: every request of the tree is refused until the chief's next turn (`reset`). */
   private stopped = false;
@@ -106,11 +107,9 @@ export class TreeBudget {
     readonly rootId: string,
   ) {
     const reserve = (budget: BudgetSettings["day"] | undefined) => !!(budget?.hard || budget?.unit === "requests");
-    this.shared = reserve(settings.day) || reserve(settings.month);
-    this.reserves = this.shared || reserve(settings.tree) || reserve(settings.session);
-    const wide = !!settings.tree;
-    this.onDisk = wide ? treeOnDisk(rootId) : new Map();
-    this.day = settings.day || settings.month ? new DayRecords() : undefined;
+    this.shared = reserve(settings.day) || reserve(settings.month) || reserve(settings.tree);
+    this.reserves = this.shared || reserve(settings.session);
+    this.records = settings.tree || settings.day || settings.month ? new BudgetRecords() : undefined;
   }
 
   /** The tree's budgets for the session `rootId` that starts it; undefined when no budget is set. */
@@ -124,6 +123,12 @@ export class TreeBudget {
     this.live.set(sessionId, events);
   }
 
+  /** Once closed, a member can be continued independently in another process. */
+  leave(sessionId: string): void {
+    this.pending.delete(sessionId);
+    this.live.delete(sessionId);
+  }
+
   /** The chief's next turn: a stop applies no more (the budget, still reached, is asked about again). */
   reset(): void {
     this.stopped = false;
@@ -131,16 +136,15 @@ export class TreeBudget {
 
   /** The budgets judged for `sessionId` now. */
   state(sessionId: string, now = new Date(), quote?: RequestCeiling): BudgetState {
-    const members = new Map(this.onDisk);
+    const local = new Set([...this.live.keys(), ...this.pending.keys()]);
+    const { members, period } = this.records?.read(local, this.rootId, now, this.settings, this.shared)
+      ?? { members: new Map<string, Events>(), period: [] };
     for (const [id, events] of this.live) members.set(id, events());
     for (const [id, hold] of this.pending) members.set(id, [...(members.get(id) ?? []), hold]);
     const tree = [...members.values()];
-    // A continued worker may now belong to a different process. Refresh
-    // calendar totals from disk for everyone except the live members.
-    const local = new Set([...this.live.keys(), ...this.pending.keys()]);
-    const day = this.day ? [
+    const day = this.settings.day || this.settings.month ? [
       ...[...local].map(id => members.get(id)!),
-      ...this.day.read(local, now, !!this.settings.month, this.shared),
+      ...period,
     ] : undefined;
     return budgetState({ sessionId, session: members.get(sessionId) ?? [], tree, ...(day ? { day } : {}) }, this.settings, now, quote);
   }

@@ -89,6 +89,7 @@ export function ChangesPanel({ id }: { id: string }) {
           setPreview(undefined);
         }}
         done={() => {
+          openSessions.peek().get(id)?.loadVerdict(0);
           setPreview(undefined);
           setLoads((n) => n + 1);
         }}

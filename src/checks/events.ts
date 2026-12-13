@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SessionEvent } from "../record.ts";
 import type { PermissionDecision } from "../permissions.ts";
+import type { CheckConfig } from "./config.ts";
 import type { TestResult } from "./parsers.ts";
 
 /**
@@ -12,6 +13,7 @@ export type CheckRun = {
   visual?: import("../browser/visual.ts").VisualEvidence;
   name: string;
   command: string;
+  definitionHash?: string;
   /** The command's exit code; absent when it did not run, timed out or was stopped. */
   exitCode?: number;
   /** It ran past its `timeoutSeconds`, and it and everything it started were stopped. */
@@ -37,6 +39,15 @@ export type CheckRun = {
   permission: Pick<PermissionDecision, "decision" | "by" | "how"> & Partial<Pick<PermissionDecision, "rules" | "saved" | "notSaved">>;
 };
 
+/** Stable across key order changes, including nested browser steps. */
+export function definitionHash(check: CheckConfig): string {
+  const { name, command, required = true, timeoutSeconds = 600, format = "none", visual } = check;
+  const json = JSON.stringify({ name, command, required, timeoutSeconds, format, visual }, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+  return createHash("sha256").update(json).digest("hex");
+}
+
 /** A `check_run` event read back from a record. */
 export type CheckRunEvent = SessionEvent & CheckRun & { type: "check_run" };
 
@@ -52,6 +63,12 @@ export const isCheckRun = (event: SessionEvent): event is CheckRunEvent => event
 export function fileStateOf(events: readonly SessionEvent[], head: string | null): string {
   const after = new Map<string, string | null>();
   for (const event of events) {
+    if (event.type === "restored" && Array.isArray(event.files)) {
+      for (const file of event.files) {
+        if (file?.result === "applied" && typeof file.path === "string" && (typeof file.after === "string" || file.after === null))
+          after.set(file.path, file.after);
+      }
+    }
     if (event.type !== "file_changed" || typeof event.path !== "string") continue;
     after.set(event.path, typeof event.after === "string" ? event.after : null);
   }

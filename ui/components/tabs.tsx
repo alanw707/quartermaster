@@ -105,6 +105,7 @@ export function TabBar() {
 }
 
 function Tab({ session, selected, focusable, close }: { session: LiveSession; selected: boolean; focusable: boolean; close: () => void }) {
+  const discard = useRef<HTMLDialogElement>(null);
   const s = session.session;
   const entry = entryOf(session.id);
   const ended = session.endReason;
@@ -126,9 +127,20 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
         <span class="tab-title">{title}</span>
         <span class="status">{state} <span class="model">· {s.model ?? "?"}</span></span>
       </button>
-      <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${session.id}`} title="Close this tab (the session keeps running)" onClick={close}>
+      <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${session.id}`} title="Close this tab (the session keeps running)" onClick={() => {
+        if (session.draft.peek().length) discard.current?.showModal();
+        else close();
+      }}>
         ×
       </button>
+      <dialog class="dialog" ref={discard} aria-label="Discard unsent draft?">
+        <strong>Discard unsent draft?</strong>
+        <p>Closing this tab will discard your draft in {title}.</p>
+        <div class="answer">
+          <button type="button" onClick={() => discard.current?.close()}>Keep editing</button>
+          <button type="button" onClick={() => { discard.current?.close(); close(); }}>Discard and close</button>
+        </div>
+      </dialog>
     </span>
   );
 }

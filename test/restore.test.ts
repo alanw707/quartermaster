@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyRestore, changesOf, planRestore, readIn, selectPartial, type ChangeToUndo, type FilePlan } from "../src/checkpoints/restore.ts";
+import { applyRestore, changeTurns, changesOf, planRestore, readIn, selectPartial, type ChangeToUndo, type FilePlan } from "../src/checkpoints/restore.ts";
 import { sha256 } from "../src/checkpoints/store.ts";
 import { appendToIdleRecord, newSessionId, readEvents, RecordBusy, SessionRecord, type SessionEvent } from "../src/record.ts";
 import { markRunning, unmarkRunning } from "../src/running-mark.ts";
@@ -283,6 +283,18 @@ test("matching hunks require explicit selection and cannot overwrite a later sav
   }
 });
 
+test("a diverged duplicate never redirects rollback to the surviving copy", () => {
+  const block = (value: string) => lines("a", "b", "c", value, "d", "e", "f");
+  const before = block("old") + block("new");
+  const after = block("new").repeat(2);
+  const plan = (now: string) => only(planRestore([change("call", "a", before, after)], folder({ a: now }), blobs(before, after)));
+  expect(plan(after)).toMatchObject({ result: "applied", content: before });
+  for (const now of [block("developer") + block("new"), "preface\n" + after]) {
+    expect(plan(now).result).toBe("conflict");
+    expect(plan(now)).not.toHaveProperty("partial");
+  }
+});
+
 test("restore avoids lossy text conversion and ambiguous matching blocks", () => {
   const before = lines(...ten(24));
   const after = before.replace("line 3\n", "three\n").replace("line 20\n", "twenty\n");
@@ -290,4 +302,17 @@ test("restore avoids lossy text conversion and ambiguous matching blocks", () =>
   const current = after.replace("three\n", "developer\n") + after.split("\n").slice(15).join("\n");
   expect(only(planRestore(changes, folder({ a: current }), blobs(before, after)))).not.toHaveProperty("partial");
   expect(only(planRestore(changes, () => Buffer.from([255]), blobs(before, after))).result).toBe("skipped");
+});
+
+test("billing segments do not split one restore turn in legacy or current records", () => {
+  for (const legacy of [true, false]) {
+    const turn = changeTurns();
+    const feed = (type: string, fields: Record<string, unknown>) => turn({ seq: 0, time: "", type, ...fields });
+    expect(feed("file_changed", { toolCallId: "one" })?.turn).toBe(1);
+    feed("turn_usage", { turn: 1, ...(legacy ? {} : { logicalTurn: 1, partialTurn: true }) });
+    feed("model_changed", { reason: { kind: "fallback" } });
+    expect(feed("file_changed", { toolCallId: "two" })?.turn).toBe(1);
+    feed("turn_usage", { turn: 2, ...(legacy ? {} : { logicalTurn: 1 }) });
+    expect(feed("file_changed", { toolCallId: "three" })?.turn).toBe(2);
+  }
 });

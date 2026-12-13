@@ -243,6 +243,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...(job.tokenLimit !== undefined ? { tokenLimit: job.tokenLimit } : {}),
     };
     worker = host.newSession({
+      workerCancelled: () => cancelled || !!run.signal?.aborted || stop === "time",
       connection,
       cwd,
       settings: host.settings,
@@ -293,7 +294,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   const timer = setTimeout(() => stopAt("time"), job.timeLimitMinutes * 60_000);
   let ok = false;
   try {
-    ok = await worker.turn(text);
+    if (!cancelled && !run.signal?.aborted) ok = await worker.turn(text);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
   } finally {
@@ -307,7 +308,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   let diff: string | undefined;
   if (worktree) {
     try {
-      if (!cancelled && !interrupted && worker.checks.length > 0) {
+      if (!cancelled && !interrupted && !stop && worker.checks.length > 0) {
         let found = worker.verdict();
         if (found.checks.some((check) => !check.latest || check.outcome === "stale")) found = await worker.runChecks();
         checks = checksNoticeText(reportedVerdict(found));

@@ -1,5 +1,5 @@
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
-import { runVisual } from "./browser/visual.ts";
+import { checkAction, executeCheck } from "./checks/execute.ts";
 import { dirname } from "node:path";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
@@ -44,6 +44,7 @@ import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
 import type { SessionWorktree } from "./workspace.ts";
+import { logicalTurns } from "./checkpoints/restore.ts";
 import { CheckpointStore } from "./checkpoints/store.ts";
 import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from "./checkpoints/git.ts";
 import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
@@ -54,8 +55,6 @@ import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
 import { fileStateOf, type CheckRun } from "./checks/events.ts";
-import { runCheck } from "./checks/run.ts";
-import { parseTests } from "./checks/parsers.ts";
 import { verdict, type Verdict } from "./checks/verdict.ts";
 import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 import { DELEGATE, delegateTool } from "./workers/delegate.ts";
@@ -93,6 +92,8 @@ export const CUT_OFF_REASON =
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
 
 export type SessionOptions = {
+  /** Latched by the parent across worker setup, baseline and generation. */
+  workerCancelled?: () => boolean;
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
   connection: Connection;
   cwd: string;
@@ -333,6 +334,16 @@ export class Session {
   private endReason: EndReason | undefined;
   /** The checks running now (milestone nine), stopped by `interrupt`; undefined when none run. */
   private checking: AbortController | undefined;
+
+  private workerModelAllowed(target: string): boolean {
+    const allowed = this.settings.settings.workers.allowedModels;
+    return !this.access || !allowed || allowed.includes(target);
+  }
+
+  private assertWorkerModel(connection: Connection): void {
+    if (!this.workerModelAllowed(connection.provider + "/" + connection.model.id))
+      throw new SwitchRefused("Model outside workers.allowedModels.");
+  }
   /** Whether the required checks still wait to run on the starting state (ticket 02): a new session's, until its first run. */
   private baselineDue: boolean;
   /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
@@ -354,6 +365,8 @@ export class Session {
   private workflow: WorkflowState | undefined;
   /** A stage has started whose instructions wait to be sent: the client runs `runWorkflowStage` (ticket 03). */
   private stageDue = false;
+  private gateRevision = 0;
+  private gateState?: string;
   /** What the model is told at its next turn about its stage (checks failed, gate rejected), oldest first. */
   private readonly workflowNotices: string[] = [];
   /** Whether Ctrl+C stopped the last turn that ran. */
@@ -523,6 +536,7 @@ export class Session {
   ): ModelChoice {
     if (this.ended) throw new Error("the session has ended");
     if (this.current) throw new TurnRunningError("a turn is running; switch the model once it has ended");
+    this.assertWorkerModel(connection);
     const levels = connection.thinkingLevels;
     if (choice.thinking !== undefined && !levels.includes(choice.thinking)) {
       throw new SwitchRefused(`${connection.model.id} takes thinking ${levels.join(", ")}, not ${choice.thinking}`);
@@ -708,6 +722,7 @@ export class Session {
     // calls are decided at the read-only level (`checkPermission`).
     const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
     this.access = brief?.access;
+    this.assertWorkerModel(connection);
     // `delegate` (milestone ten): a chief's resident tool, last in the tool set, after the lookup's two. Never
     // a worker's: one level. A continued session has it only when its recorded tool set does (ADR-0006).
     const delegateOn = !brief && (recorded ? recorded.tools.some((definition) => definition.name === DELEGATE) : settings.workers.enabled);
@@ -864,7 +879,8 @@ export class Session {
       for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
       this.summary = summaryInForce(earlier);
       this.meter.carryOn(recorded.turns);
-      this.turns = recorded.turns.length;
+      const completed = logicalTurns();
+      for (const event of earlier) this.turns = completed(event);
       this.autoContinueCount = recorded.autoContinueCount;
       this.proposalCount = earlier.filter((event) => event.type === "improvement_proposal").length;
       // The Handoff texts resolved for this continuation are not listed here: a drafting turn records
@@ -873,7 +889,7 @@ export class Session {
       const unanswered = options.recovering ? this.answerCutOffCalls(earlier) : 0;
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
-      this.record.append("session_resumed", { extensions: options.extensions.sources, ...recovered });
+      this.record.append("session_resumed", { checks: this.settings.settings.checks, extensions: options.extensions.sources, ...recovered });
       this.recordWorkspace(earlier);
       markRunning(recorded.sessionId);
     } else {
@@ -952,9 +968,22 @@ export class Session {
       }
     }
     // The workflow its record says (milestone thirteen): a continued session's, or the one `started_from` carries.
-    for (const event of earlier ?? []) this.workflow = applyWorkflowEvent(this.workflow, event);
-    if (!earlier && from?.kind === undefined && from?.workflow) this.workflow = applyWorkflowEvent(undefined, { type: "started_from", workflow: from.workflow });
-    this.stageDue = false;
+    for (const event of earlier ?? []) {
+      this.workflow = applyWorkflowEvent(this.workflow, event);
+      if (event.type === "started_from") this.stageDue = !!(event.workflow as CarriedWorkflow | undefined)?.instructionsPending;
+      if (event.type === "workflow_stage") {
+        this.stageDue = event.status === "started" && !event.reopened;
+        if (event.approval === "pending") {
+          this.gateRevision++;
+          if (typeof event.fileState === "string") this.gateState = event.fileState;
+        }
+      }
+      if (event.type === "user_message" && event.notice === "workflow" && event.workflow) this.stageDue = false;
+    }
+    if (!earlier && from?.kind === undefined && from?.workflow) {
+      this.workflow = applyWorkflowEvent(undefined, { type: "started_from", workflow: from.workflow });
+      this.stageDue = !!from.workflow.instructionsPending;
+    }
     // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
     if (!earlier) this.recordWorkspace();
     // The last request before the break, so the first one after it is judged against it for the cache warning;
@@ -1050,6 +1079,7 @@ export class Session {
   /** The stream already reserved its first attempt. HTTP retries, including
    * those after credential renewal, must independently pass the same gate. */
   private async beforeAttempt(): Promise<boolean> {
+    if (this.options.workerCancelled?.()) return false;
     if (!this.budget) return true;
     if (this.retryStopped || this.current?.signal.aborted) return false;
     if (!this.attemptSent) return true;
@@ -1141,7 +1171,7 @@ export class Session {
   /** The loop's `beforeToolCall`: decide (asking if the level and rules say so), record the decision, block a denied call. */
   private async checkPermission(toolCallId: string, name: string, args: unknown, signal?: AbortSignal) {
     // A call reached after Ctrl+C does not run, and nobody is asked about it.
-    if (signal?.aborted) return { block: true, reason: INTERRUPTED_REASON };
+    if (signal?.aborted || this.options.workerCancelled?.()) return { block: true, reason: INTERRUPTED_REASON };
     // A `use_tool` call is decided as the call it makes, by the inner tool's own name (ADR-0014). One whose
     // tool is not behind the lookup, or whose arguments do not match its schema, throws here: the loop
     // answers it as a tool error, and it is never asked about, as a top-level call with bad arguments is not.
@@ -1204,7 +1234,7 @@ export class Session {
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...via, ...decision });
     this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
-    if (decision.by === "interrupt") return { block: true, reason: INTERRUPTED_REASON };
+    if (decision.by === "interrupt" || signal?.aborted || this.options.workerCancelled?.()) return { block: true, reason: INTERRUPTED_REASON };
     return decision.decision === "denied" ? { block: true, reason: deniedReason(asked) } : undefined;
   }
 
@@ -1309,7 +1339,9 @@ export class Session {
    */
   private async run(prompts: { text: string; fields: Record<string, unknown> }[], marker?: WrittenByQuartermaster): Promise<boolean> {
     // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
+    if (this.options.workerCancelled?.()) return false;
     if (this.baselineDue) await this.runChecks({ baselineOnly: true });
+    if (this.options.workerCancelled?.()) return false;
     // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
     const head = marker ? undefined : this.headMoved();
     // Check results not yet told (ticket 03): recorded now, and sent after any HEAD notice, before the rest.
@@ -1354,6 +1386,11 @@ export class Session {
       this.attemptSent = false;
       if (this.retryStopped || !(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
         budgetStopped = true;
+        return notSentForBudget(model);
+      }
+      this.assertWorkerModel(this.connection);
+      if (controller.signal.aborted || this.options.workerCancelled?.()) {
+        this.finishReservation(true);
         return notSentForBudget(model);
       }
       return this.connection.stream(model, streamContext, streamOptions);
@@ -1448,7 +1485,7 @@ export class Session {
         const failed = this.shellScan?.takeFailed(message.toolCallId) ?? [];
         const changedNow = [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed];
         for (const one of changedNow) {
-          this.record.append("file_changed", { toolCallId: message.toolCallId, ...one });
+          this.record.append("file_changed", { toolCallId: message.toolCallId, logicalTurn: this.turns, ...one });
           changedFiles = true;
         }
         // The language server is told of the session's own changes, or its next answer may miss them (ADR-0025).
@@ -1546,7 +1583,7 @@ export class Session {
     // Every response of the turn has been read for what it said about usage.
     await this.responses.settled();
     const usage = this.meter.endTurn();
-    this.record.append("turn_usage", usage);
+    this.record.append("turn_usage", { ...usage, logicalTurn: this.turns });
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
     // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
@@ -1575,6 +1612,7 @@ export class Session {
     }
     // Auto-verify (ticket 03): a turn that changed files is followed by the checks, still within the turn, so
     // nothing else starts meanwhile; Ctrl+C stops them. Not after Ctrl+C stopped the turn itself.
+    if (changedFiles && this.pendingGate) this.refreshGate();
     if (changedFiles && !interrupted && this.checks.length > 0) await this.runChecks({ afterTurn: true });
     // A stage the model claimed done (milestone thirteen): its checks judged now, still within the turn.
     if (!interrupted && !marker && this.workflow?.status === "claimed") await this.settleClaim();
@@ -1597,6 +1635,10 @@ export class Session {
     }
     for (const to of fallbacksFor(from, this.role, limit.kind, this.settings.settings.models, tried)) {
       const target = specText(to);
+      if (!this.workerModelAllowed(target)) {
+        this.fallbackNotes.push(`The fallback ${target} is outside workers.allowedModels`);
+        continue;
+      }
       if (autoTurn && !this.settings.settings.models.auto?.some(entry => entry.model === target)) {
         this.fallbackNotes.push("The fallback is outside your Auto list");
         continue;
@@ -1628,7 +1670,7 @@ export class Session {
       const t = progress?.turn;
       if (t && t.input + t.output + t.cacheRead + t.cacheWrite > 0) {
         const usage = this.meter.endTurn();
-        this.record.append("turn_usage", usage);
+        this.record.append("turn_usage", { ...usage, logicalTurn: this.turns, partialTurn: true });
         this.emit({ type: "turn_usage", usage, total: this.meter.total() });
         this.meter.startTurn(history);
       }
@@ -1811,7 +1853,8 @@ export class Session {
 
   /** The gate waiting for the developer's answer (ticket 04), if any. */
   get pendingGate(): PendingGate | undefined {
-    return pendingGate(this.workflow);
+    const gate = pendingGate(this.workflow);
+    return gate && this.gateRevision ? { ...gate, revision: this.gateRevision } : gate;
   }
 
   /** A stage has started and its instructions wait to be sent: the client runs `runWorkflowStage` next, as it runs a due Handoff. */
@@ -1887,12 +1930,14 @@ export class Session {
    * (`workflowStageDue`); rejected, the stage is open again and the model is told at its next turn.
    * `stage` must name the stage waiting, so an answer meant for another is refused (`WorkflowError`).
    */
-  answerGate(stage: string, decision: GateFields["decision"], via: GateFields["via"]): void {
+  answerGate(stage: string, decision: GateFields["decision"], via: GateFields["via"], revision?: number): void {
     if (this.ended) throw new Error("the session has ended");
     if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; answer the gate once they have ended");
     const gate = pendingGate(this.workflow);
     if (!gate) throw new WorkflowError("no gate waits for an answer");
     if (gate.stage !== stage) throw new WorkflowError(`the gate waiting is stage "${gate.stage}"'s, not "${stage}"'s`);
+    if (revision !== undefined && revision !== this.gateRevision) throw new WorkflowError("This approval belongs to an earlier claim.");
+    if (decision === "approved" && !this.refreshGate()) throw new WorkflowError("The stage checks no longer pass. Claim the stage again after fixing them.");
     const fields: GateFields = { name: gate.name, stage: gate.stage, index: gate.index, decision, by: "developer", via };
     this.record.append("workflow_gate", fields);
     this.emit({ type: "workflow_gate", ...fields });
@@ -1940,8 +1985,32 @@ export class Session {
     this.stageDue = next.some((each) => each.status === "started");
   }
 
+  /** Re-evaluate the claim on the current files. Removing a required check
+   * cannot turn a pending approval into permission to skip that check. */
+  private refreshGate(found?: Verdict): boolean {
+    const gate = this.pendingGate;
+    if (!gate) return true;
+    const state = this.workflow!;
+    const names = new Set([
+      ...stageCheckNames(state.definition.stages[state.stage]!, this.checks.map(check => check.name)),
+      ...(gate.checks ?? []).map(check => check.name),
+    ]);
+    const current = found ?? this.verdict();
+    const changed = this.gateState !== undefined && this.gateState !== current.fileState;
+    const results = [...names].map(name => ({ name, outcome: current.checks.find(check => check.name === name)?.outcome ?? "unknown" }));
+    if (changed) results.push({ name: "Files since the claim", outcome: "stale" });
+    const [next] = settleStage(state, results);
+    if (next?.status !== "checks_failed") return true;
+    this.recordStage(next);
+    return false;
+  }
+
   /** A `workflow_stage` recorded, applied and told; one the model must hear of is told at its next turn. */
   private recordStage(fields: StageFields): void {
+    if (fields.approval === "pending") {
+      this.gateState = this.verdict().fileState;
+      fields = { ...fields, revision: ++this.gateRevision, fileState: this.gateState };
+    }
     this.recordWorkflow("workflow_stage", fields);
     this.emit({ type: "workflow_stage", ...fields });
     const notice = stageNotice(fields);
@@ -2047,7 +2116,7 @@ export class Session {
     this.meter.startTurn(this.messages.slice(0, at));
     for (const message of this.messages.slice(at)) this.meter.observe(message as Message);
     this.turns++;
-    this.record.append("turn_usage", { ...this.meter.endTurn(), recovered: true });
+    this.record.append("turn_usage", { ...this.meter.endTurn(), logicalTurn: this.turns, recovered: true });
   }
 
   /** The checks this session runs: the settings' (milestone nine), read at its start. */
@@ -2118,7 +2187,12 @@ export class Session {
     }
     // Told to the model at the next turn (ticket 03): any run but the baseline alone, when `checks.tellModel` is on.
     if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
+    return this.refreshChecks();
+  }
+
+  refreshChecks(): Verdict {
     const found = this.verdict();
+    this.refreshGate(found);
     this.emit({ type: "checks_ended", verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });
     return found;
   }
@@ -2127,8 +2201,7 @@ export class Session {
   private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<number | undefined> {
     const started = Date.now();
     const toolCallId = `check-${++this.checkCount}-${this.record.sessionId}`;
-    const tool = check.visual ? "browser" : "shell";
-    const args = check.visual ?? { command: check.command, timeout: check.timeoutSeconds };
+    const { tool, args } = checkAction(check);
     let permission: CheckRun["permission"];
     if (signal.aborted) {
       permission = { decision: "denied", by: "interrupt", how: "asked" };
@@ -2154,28 +2227,12 @@ export class Session {
     const head = this.repo ? headOf(this.cwd) : null;
     // The state it runs on, read as it starts: nothing else changes files between turns but the developer.
     const fileState = fileStateOf(readRecord(this.record.path, () => {}), head);
-    const base = { name: check.name, command: check.command, fileState, head, ...(baseline ? { baseline: true as const } : {}), permission };
-    let fields: CheckRun;
-    if (permission.decision === "denied") {
-      fields = { ...base, skipped: permission.by === "interrupt" ? "interrupted" : "denied", durationMs: Date.now() - started };
-    } else {
-      this.outputStore ??= new FileOutputStore(outputsDir(this.record.sessionId));
-      const result = check.visual ? await runVisual(check, this.cwd, {dir: outputsDir(this.record.sessionId), store: this.outputStore, origins: this.browserOrigins, signal}) : await runCheck(check, this.cwd, { shell: this.shell, store: this.outputStore, signal });
-      fields = {
-        ...base,
-        ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
-        ...(result.timedOut ? { timedOut: true as const } : {}),
-        ...(result.missing ? { missing: true as const } : {}),
-        ...(result.interrupted ? { skipped: "interrupted" as const } : {}),
-        durationMs: result.durationMs,
-        ...(result.visual ? {visual: result.visual} : {}),
-        outputRef: result.outputRef,
-        tail: result.tail,
-      };
-      // The tests its output names (ticket 04), read from the whole output, so the verdict is per test.
-      const tests = result.exitCode !== undefined && !result.missing ? parseTests(check.format, result.output) : undefined;
-      if (tests && tests.length > 0) fields.tests = tests;
-    }
+    const dir = outputsDir(this.record.sessionId);
+    this.outputStore ??= new FileOutputStore(dir);
+    const fields = await executeCheck(check, this.cwd, {
+      started, shell: this.shell, store: this.outputStore, dir, origins: this.browserOrigins,
+      signal, head, fileState, baseline, permission,
+    });
     this.record.append("check_run", fields);
     this.emit({ type: "check_run", ...fields });
     return fields.skipped || fields.missing ? undefined : fields.durationMs;
@@ -2187,7 +2244,6 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
-    this.budget?.dispatched(this.record.sessionId);
     // Commands still running as jobs end with the session, and so does the language server (ADR-0025).
     this.jobs.stopAll();
     void this.code?.stop();
@@ -2198,6 +2254,7 @@ export class Session {
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
+    this.budget?.leave(this.record.sessionId);
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();

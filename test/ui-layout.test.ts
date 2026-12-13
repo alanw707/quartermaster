@@ -718,6 +718,29 @@ test("a stacked bar leaves out a kind too small to see, rather than draw a slive
   expect(shownSegments(kinds, tokens, 9118, 0.5).map((s) => s.key)).toEqual(["system_prompt", "tool_definitions", "user_message"]);
 });
 
+test("closing a tab protects the unsent draft until explicit discard", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const id = await startByApi();
+  await item(id).getByRole("link").click();
+  const input = page.getByLabel("Message", { exact: true });
+  await input.fill("  keep this draft  ");
+  const close = page.getByRole("button", { name: "Close tab " + id });
+  await close.click();
+  const dialog = page.getByRole("dialog", { name: "Discard unsent draft?" });
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  expect(await input.inputValue()).toBe("  keep this draft  ");
+  await close.click();
+  await dialog.getByText("Keep editing").click();
+  expect(await input.inputValue()).toBe("  keep this draft  ");
+  await close.click();
+  await dialog.getByText("Discard and close").click();
+  await tab(id).waitFor({ state: "detached" });
+  expect(fake.requests).toHaveLength(0);
+});
+
 test("refresh with three running sessions keeps tabs, streams and drafts", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);

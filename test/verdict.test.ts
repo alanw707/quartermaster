@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SessionEvent } from "../src/record.ts";
-import { fileStateOf, lastKnownHead } from "../src/checks/events.ts";
+import { definitionHash, fileStateOf, lastKnownHead } from "../src/checks/events.ts";
 import { verdict } from "../src/checks/verdict.ts";
 import type { CheckConfig } from "../src/checks/config.ts";
 
@@ -116,7 +116,7 @@ test("only required checks stop verified; no checks, or none required, is never 
 
 test("the checks judged may be given in place of the recorded ones, and HEAD now in place of the last known", () => {
   const r = record([]);
-  r.run("typecheck", { exitCode: 0 });
+  r.run("typecheck", { exitCode: 0, definitionHash: definitionHash(check("typecheck")) });
   expect(verdict(r.events, { checks: [check("typecheck")] }).verified).toBe(true);
   expect(verdict(r.events, { checks: [check("typecheck")], head: "c".repeat(40) }).checks[0]!.outcome).toBe("stale");
 });
@@ -176,4 +176,45 @@ test("per test: a baseline that failed naming no tests leaves every failure pre-
   // A pass carries no failing tests.
   r.run("tests", { exitCode: 0, tests: tests([], ["a", "b"]) });
   expect(verdict(r.events).checks[0]!.tests).toBeUndefined();
+});
+
+test("only applied restores change the state, including deletion and partial restores", () => {
+  const r = record([check("lint")]);
+  r.change("a", "new");
+  r.run("lint", { exitCode: 0 });
+  for (const result of ["changed", "skipped", "conflict", "applied"]) {
+    r.add("restored", { files: [{ path: "a", result, after: result === "applied" ? "new" : null }] });
+    expect(verdict(r.events).verified).toBe(true);
+  }
+  for (const after of ["partially restored", null]) {
+    r.add("restored", { files: [{ path: "a", result: "applied", after }] });
+    expect(verdict(r.events).checks[0]?.outcome).toBe("stale");
+    r.run("lint", { exitCode: 0 });
+    expect(verdict(r.events).verified).toBe(true);
+  }
+});
+
+test("verification and baseline evidence belong to their effective definition, also after resume", () => {
+  const original = check("lint");
+  const r = record([original]);
+  r.run("lint", { exitCode: 1, baseline: true, definitionHash: definitionHash(original) });
+  r.run("lint", { exitCode: 0, definitionHash: definitionHash(original) });
+  expect(verdict(r.events).verified).toBe(true);
+  for (const changed of [{ command: "exit 7" }, { format: "bun" as const }, { timeoutSeconds: 20 },
+    { visual: { kind: "visual" as const, url: "http://localhost", expectText: "Ready" } }]) {
+    const result = verdict(r.events, { checks: [{ ...original, ...changed }] });
+    expect(result.checks[0]?.outcome).toBe("stale");
+    expect(result.checks[0]?.baseline).toBeUndefined();
+    expect(result.checks[0]?.latest).toBeUndefined();
+  }
+  const next = { ...original, command: "exit 7" };
+  r.add("session_resumed", { checks: { list: [next] } });
+  expect(verdict(r.events).verified).toBe(false);
+  r.run("lint", { exitCode: 7, command: next.command, definitionHash: definitionHash(next) });
+  expect(verdict(r.events).checks[0]?.outcome).toBe("fail-new");
+  r.add("session_resumed", { checks: { list: [original] } });
+  expect(verdict(r.events).verified).toBe(false);
+  const legacy = record([]);
+  legacy.run("lint", { exitCode: 0 });
+  expect(verdict(legacy.events, { checks: [original] }).verified).toBe(false);
 });
