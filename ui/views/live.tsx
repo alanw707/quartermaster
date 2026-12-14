@@ -14,7 +14,7 @@ import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
-import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from "../components/exchange.tsx";
+import { callRow, ExchangeItem, indexChatCalls, itemRow, jobRow, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -310,9 +310,11 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     toEnd();
   }, [sent]);
 
-  const { results, runs, pending } = useCalls(session);
+  const { calls, runs, pending } = useCalls(session);
   const rows = entries.map((entry, n) => {
-    const row = rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} running={runs(entry, n)} />);
+    const item = entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? entry : undefined;
+    const row = jobRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={calls.results}
+      running={runs(entry, n)} jobSubject={calls.jobOrigins.get(item?.toolCallId)?.subject} />), calls);
     const waits = pending(entry, n);
     return waits ? { ...row, pending: waits } : row;
   });
@@ -340,10 +342,14 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
  */
 function indexCalls(entries: readonly LiveEntry[]) {
   // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
-  const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
+  const calls = indexChatCalls(entries.map(entry => {
+    if (entry.kind === "exchange") return entry.item;
+    if (entry.kind === "tool") return { ...entry, kind: "tool_call" };
+    if (entry.kind === "prompt") return { kind: "permission", toolCallId: entry.prompt.toolCallId };
+  }));
   const turnStart = entries.findLastIndex((entry) => rowOf(entry, null).role === "developer");
   const prompts = entries.filter(entry => entry.kind === "prompt");
-  return { results, turnStart, prompts };
+  return { calls, turnStart, prompts };
 }
 
 // A streamed delta only changes signals inside the same entries. Do not scan
@@ -351,20 +357,20 @@ function indexCalls(entries: readonly LiveEntry[]) {
 function useCalls(session: LiveSession) {
   const entries = session.entries.value;
   const busy = session.busy.value;
-  const { results, turnStart, prompts } = useMemo(() => indexCalls(entries), [entries]);
+  const { calls, turnStart, prompts } = useMemo(() => indexCalls(entries), [entries]);
   const asking = new Set(prompts.flatMap(entry => entry.waiting.value ? [entry.prompt.toolCallId] : []));
   const callOf = (entry: LiveEntry) =>
     entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item?.kind === "tool_call" ? (entry.item as { toolCallId: string; name: string }) : undefined;
   const runs = (entry: LiveEntry, n: number) => {
     const call = callOf(entry);
-    return busy && n > turnStart && call !== undefined && !results.has(call.toolCallId) && !asking.has(call.toolCallId);
+    return busy && n > turnStart && call !== undefined && !calls.results.has(call.toolCallId) && !asking.has(call.toolCallId);
   };
   const pending = (entry: LiveEntry, n: number): string | undefined => {
     if (runs(entry, n)) return `running ${callOf(entry)!.name}`;
     if (busy && entry.kind === "prompt" && entry.waiting.value) return "waiting for your answer";
     return undefined;
   };
-  return { results, runs, pending, turnStart };
+  return { calls, runs, pending, turnStart };
 }
 
 /**
@@ -479,11 +485,11 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   }
 }
 
-function Entry({ session, entry, results, running }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean }) {
+function Entry({ session, entry, results, running, jobSubject }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean; jobSubject?: string }) {
   switch (entry.kind) {
     case "exchange":
       // A `delegate` card lists its workers itself (components/workers.tsx), each cancellable while it runs.
-      return <ExchangeItem item={entry.item} results={results} live={entry.item?.kind === "tool_call" ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
+      return <ExchangeItem item={entry.item} results={results} running={running} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
     case "reply":
       return (
         <div class="item reply">
@@ -494,7 +500,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} />;
+      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
     case "line":
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (

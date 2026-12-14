@@ -36,6 +36,7 @@ import type { InterruptOutcome } from "./interrupt.ts";
 import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
+import { backgroundJobOf } from "./job-display.ts";
 import { textOf } from "./message-text.ts";
 import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
@@ -1599,6 +1600,7 @@ export class Session {
         this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
         const inner = this.innerNames.get(message.toolCallId);
         this.innerNames.delete(message.toolCallId);
+        const backgroundJob = backgroundJobOf(inner ?? message.toolName, message.details, Boolean(changedBy));
         this.emit({
           type: "tool_result",
           toolCallId: message.toolCallId,
@@ -1606,6 +1608,7 @@ export class Session {
           ...(inner ? { inner } : {}),
           text: textOf(message.content),
           isError: message.isError,
+          ...(backgroundJob ? { backgroundJob } : {}),
         });
       }
     };

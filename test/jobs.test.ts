@@ -55,7 +55,7 @@ test("a command past its timeout keeps running as a job; job with wait returns i
   // Asked at once, it is still running and has printed nothing new.
   const early = await job.execute("call", { id: 1 }, undefined);
   expect(text(early)).toMatch(/^Job 1 \('one'; Start-Sleep 4; 'two'; exit 3\): still running after \d+ s\.\n\n\(no new output\)$/);
-  expect(early.details).toEqual({ job: 1, running: true });
+  expect(early.details).toEqual({ job: 1, running: true, quietPoll: true });
 
   // Waited for, it ends: the exit code, and only what came since the timeout.
   const done = await job.execute("call", { id: 1, wait: 30 }, undefined);
@@ -76,12 +76,24 @@ test("a wait shorter than the command comes back with it still running; stop end
   const started = Date.now();
   const waited = await job.execute("call", { id: 1, wait: 1 }, undefined);
   expect(Date.now() - started).toBeGreaterThanOrEqual(900);
-  expect(waited.details).toEqual({ job: 1, running: true });
+  expect(waited.details).toEqual({ job: 1, running: true, quietPoll: true });
 
   const stopped = await job.execute("call", { id: 1, stop: true }, undefined);
   expect(text(stopped)).toMatch(/: stopped after \d+ s\./);
-  expect(stopped.details).toEqual({ job: 1, running: false });
+  expect(stopped.details).toEqual({ job: 1, running: false, stopped: true });
 }, 30_000);
+
+test("a poll with literal no-new-output text still reports new output", async () => {
+  const jobs = new Jobs();
+  const adopted = jobs.adopt({ command: "a long command", startedAt: Date.now(), exited: new Promise(() => {}), kill() {} })!;
+  const job = jobTool(jobs);
+  adopted.heard("(no new output)");
+  const printed = await job.execute("printed", { id: adopted.id }, undefined);
+  expect(text(printed)).toEndWith("\n\n(no new output)");
+  expect(printed.details).not.toHaveProperty("quietPoll");
+  const empty = await job.execute("empty", { id: adopted.id }, undefined);
+  expect(empty.details).toMatchObject({ quietPoll: true });
+});
 
 test("a job there is none of is an error that lists the jobs there are", async () => {
   const jobs = new Jobs();
@@ -196,7 +208,7 @@ test("steering releases both waits and preserves the original process and its ou
   const waiting = job.execute("wait", { id: 1, wait: 30 }, undefined);
   await Bun.sleep(100);
   jobs.steer(true);
-  expect((await waiting).details).toEqual({ job: 1, running: true });
+  expect((await waiting).details).toEqual({ job: 1, running: true, quietPoll: true });
   jobs.steer(false);
   expect(text(await job.execute("finish", { id: 1, wait: 30 }, undefined))).toContain("still here");
 }, 10000);

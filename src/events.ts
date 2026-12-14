@@ -10,6 +10,7 @@ import type { CheckRun } from "./checks/events.ts";
 import type { CheckOutcome, FailingTests } from "./checks/verdict.ts";
 import type { ReportedVerdict } from "./checks/notice.ts";
 import type { GateFields, StageFields } from "./workflows/state.ts";
+import type { BackgroundJob } from "./job-display.ts";
 import type { BrowserActionFields } from "./browser/tool.ts";
 
 /**
@@ -68,7 +69,7 @@ export type RunnerEvent =
    */
   | { type: "worker_ended"; toolCallId: string; job: number; workerId: string; outcome: "reported" | "stopped" | "cancelled" | "failed"; stopped?: WorkerStop }
   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
-  | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
+  | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; backgroundJob?: BackgroundJob }
   /** The latest output of a tool still running (the shell's), replacing any sent before. Not in the record; the command line prints nothing for it. */
   | { type: "tool_output"; toolCallId: string; text: string }
   /** A failed request is being sent again. `text` is the line the command line prints. */

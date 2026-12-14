@@ -25,18 +25,47 @@ import { useOpen } from "./tool-card.tsx";
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
  * `silent`: renders nothing (a result shown in its card, a read-only permission decision); it does not end an Explored run.
+ * `jobActivity`, `quietPollFor`: a shell that started a job, or an uneventful check linked to that call.
  * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
 
 /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
 export const grouped = (rows: readonly Row[]): Row[] =>
-  groupExploration(rows, (run) => {
+  withJobPolls(groupExploration(rows, (run) => {
     const calls = run.filter((row) => row.toolName !== undefined);
     const pending = run.findLast((row) => row.pending !== undefined);
     return { key: run[0]!.key, role: "work", tool: true, time: run[0]!.time, ...(pending ? { pending: pending.pending, time: pending.time } : {}), node: <Explored key={run[0]!.key} rows={run} calls={calls} /> };
-  });
+  }));
+
+/** Only attach to an origin in this visible group of work, never in an earlier turn. */
+function withJobPolls(rows: Row[]): Row[] {
+  if (!rows.some(row => row.jobActivity)) return rows;
+  const polls = new Map<string, Row[]>();
+  const out: Row[] = [];
+  for (const row of rows) {
+    const history = row.quietPollFor === undefined ? undefined : polls.get(row.quietPollFor);
+    if (history) history.push(row);
+    else if (row.jobActivity && row.callId) {
+      const history: Row[] = [];
+      polls.set(row.callId, history);
+      out.push({ ...row, node: <JobActivity key={row.key} origin={row.node} polls={history} /> });
+    } else out.push(row);
+  }
+  return out;
+}
+
+function JobActivity({ origin, polls }: { origin: ComponentChildren; polls: Row[] }) {
+  const [open, onToggle] = useOpen();
+  return <div class="job-activity">
+    {origin}
+    {polls.length > 0 && <details class="item meta job-polls" open={open} onToggle={onToggle}>
+      <summary>{`${polls.length} ${polls.length === 1 ? "check" : "checks"} · no new output`}</summary>
+      {open && <div class="explored-calls">{polls.map(row => row.node)}</div>}
+    </details>}
+  </div>;
+}
 
 /** "Explored: a.ts, b.ts, /pattern/ in src", running or how many calls; opened, each call's card. */
 function Explored({ rows, calls }: { rows: Row[]; calls: Row[] }) {
