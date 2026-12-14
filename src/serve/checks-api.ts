@@ -21,7 +21,7 @@ import { openRecord } from "./sessions-api.ts";
  */
 export function addCheckRoutes(router: Router, live: LiveSessions): void {
   router.get("/api/sessions/:id/verdict", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const running = live.get(record.session.id);
     const view = running ? verdictView(record.events, {}, running.verdict()) : verdictView(record.events);
     return json(view satisfies VerdictView);

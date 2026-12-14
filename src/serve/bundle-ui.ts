@@ -60,7 +60,7 @@ export function bundleUi(): BundledUi {
     return {
       html: readFileSync(join(ui, "index.html"), "utf8"),
       js: readFileSync(join(out, "app.js"), "utf8"),
-      css: inlineFonts(readFileSync(join(ui, "style.css"), "utf8"), ui),
+      css: readFileSync(join(ui, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8") + "\n" + inlineFonts(readFileSync(join(ui, "style.css"), "utf8"), ui),
       chunks,
     };
   } finally {

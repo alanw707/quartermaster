@@ -4,6 +4,7 @@ import { collectAfterDelete } from "./checkpoints/gc.ts";
 import { qmHome, sessionsDir, sessionsTrashDir } from "./paths.ts";
 import { outputsDir } from "./context/output-store.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
+import { forgetHistory } from "./sessions.ts";
 import { runningIn } from "./running-mark.ts";
 
 /**
@@ -73,6 +74,7 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
     copyFileSync(path, trashedTo);
     rmSync(path);
   }
+  forgetHistory(path);
   // Its full tool outputs (milestone seven) go to the trash with it, so a restored record keeps them.
   const outputs = outputsDir(id);
   if (existsSync(outputs)) {

@@ -388,7 +388,7 @@ test("a past session's context usage report: per-turn table and bars by category
 
   // Usage by turn opens the drawer's Usage tab.
   await page.getByRole("button", { name: "Usage by turn" }).click();
-  await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
+  await page.locator(".drawer-tabs").locator("#analysis-view:has(option[value=usage]:checked)").waitFor();
 
   const turn = page.locator("#drawer #context-turns tbody tr").first();
   expect(await page.locator(".usage-turns").getAttribute("open")).toBeNull();
@@ -566,3 +566,25 @@ test("a past session whose Handoff was never started shows it, and starts it fro
   await page.getByText("Continued in").waitFor();
   expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
 }, 30_000);
+
+test("archive shows progress, then messages even if optional history stalls or fails", async () => {
+  fake.script({ chunks: ["Saved answer."] });
+  const id = await session("Saved question\n");
+  core = await serve(box);
+  const base = "**/api/sessions/" + id;
+  let release!: () => void, finish!: () => void;
+  const body = new Promise<void>(resolve => { release = resolve; });
+  const chain = new Promise<void>(resolve => { finish = resolve; });
+  await page.route(base, async route => { await body; await route.continue(); });
+  await page.route(base + "/chain", async route => { await chain; await route.fulfill({ status: 500, json: {error:"unavailable"} }); }, { times: 1 });
+  await page.goto(core.open);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.getByText("Opening conversation…").waitFor({ timeout: 4000 });
+  release();
+  const answer = page.locator("#exchange").getByText("Saved answer.");
+  await answer.waitFor({ timeout: 5000 });
+  finish();
+  await page.getByRole("button", {name:"Try again"}).click({timeout: 5000});
+  await page.locator(".archive-total").waitFor();
+  expect(await answer.isVisible()).toBe(true);
+}, 25000);

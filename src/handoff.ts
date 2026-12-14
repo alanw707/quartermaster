@@ -6,7 +6,7 @@ import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
-import { recordPaths } from "./sessions.ts";
+import { cachedHistory, recordRevision, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
@@ -327,9 +327,12 @@ export class HandoffAlreadyStarted extends Error {
  * names its successor. The runner writes `started_from` as a record's second
  * event, so only each record's first two lines are read.
  */
-export function startedFromHandoffOf(sessionId: string): string | undefined {
+export function startedFromHandoffOf(sessionId: string, useHistory = false): string | undefined {
   for (const path of recordPaths()) {
-    const [first, second] = firstLines(path, 2).map(parseEvent);
+    // The archive already scanned these files. Keep the start guard on a
+    // direct read so an action never relies on a cached successor.
+    const saved = useHistory && cachedHistory(path, recordRevision(path));
+    const [first, second] = saved ? saved.events : firstLines(path, 2).map(parseEvent);
     if (first && second?.type === "started_from" && second.sessionId === sessionId) return String(first.sessionId);
   }
   return undefined;
@@ -342,10 +345,12 @@ function firstLines(path: string, count: number): string[] {
     const piece = Buffer.alloc(64 * 1024);
     const pieces: Buffer[] = [];
     let newlines = 0;
-    for (let read = readSync(file, piece); read > 0 && newlines < count; read = readSync(file, piece)) {
+    while (newlines < count) {
+      const read = readSync(file, piece);
+      if (!read) break;
       const got = Buffer.from(piece.subarray(0, read));
       pieces.push(got);
-      for (const byte of got) if (byte === 0x0a) newlines++;
+      for (let i = got.indexOf(10); i >= 0 && newlines < count; i = got.indexOf(10, i + 1)) newlines++;
     }
     return Buffer.concat(pieces).toString("utf8").split("\n", count);
   } finally {

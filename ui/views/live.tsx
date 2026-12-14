@@ -285,11 +285,11 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const fit = () => {
       // Layout can observe a user's scroll before the browser dispatches its event.
       onScroll();
-      if (session.followLatest && remaining() > 1) position(element, element.scrollHeight);
-      setBelow(remaining() > 2);
+      if (session.entries.peek().length && session.followLatest && remaining() > 1) position(element, element.scrollHeight);
+      setBelow(session.entries.peek().length > 0 && remaining() > 2);
     };
     // Establish the initial position before distinguishing user and scripted scrolls.
-    if (session.followLatest) position(element, element.scrollHeight);
+    if (session.entries.peek().length && session.followLatest) position(element, element.scrollHeight);
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(element);

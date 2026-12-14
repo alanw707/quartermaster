@@ -31,12 +31,12 @@ import { ApiError, json, type Router } from "./router.ts";
 
 /** A Handoff and the session started from it, if any. */
 function view(handoff: Handoff): HandoffView {
-  return { ...handoff, startedSessionId: startedFromHandoffOf(handoff.sessionId) ?? null };
+  return { ...handoff, startedSessionId: startedFromHandoffOf(handoff.sessionId, true) ?? null };
 }
 
 /** A session's id and Handoff from its record, opened as the other per-session views open it. `handoff` is undefined when it has none. */
 async function handoffOfSession(id: string, live: LiveSessions): Promise<{ sessionId: string; handoff: Handoff | undefined }> {
-  const record = await openRecord(id, live);
+  const record = await openRecord(id, live, "history");
   try {
     return { sessionId: record.session.id, handoff: handoffOf(record.events) };
   } catch (error) {

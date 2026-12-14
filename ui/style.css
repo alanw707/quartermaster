@@ -1599,3 +1599,128 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
   .live-foot .foot-hint { display: none; }
   .live-foot .foot-line .working-line { flex-basis: 100%; }
 }
+
+/* Workspace dividers occupy the existing border. */
+.pane-grip, .sidebar-toggle { display:none; }
+@media (min-width:60.001rem) {
+  #app #sidebar { box-sizing:border-box; flex:0 0 var(--sidebar-size,290px); }
+  #app.nav-hidden #sidebar { display:none; }
+  #app #drawer { box-sizing:border-box; flex:0 0 var(--drawer-size,40%); }
+  .pane-grip { display:block; position:relative; z-index:5; flex:none; width:10px; margin-inline:-5px; cursor:col-resize; touch-action:none; }
+  .pane-grip::after {content:"";position:absolute;top:48%;left:3px;width:4px;height:36px;border-radius:4px;background:var(--muted);opacity:.55}
+  .pane-grip:focus-visible::after {content:"← → Resize · Enter Reset";width:max-content;left:50%;transform:translateX(-50%);height:auto;padding:.4rem .6rem;color:var(--text);background:var(--surface);border:1px solid var(--line);font-size:var(--text-sm);opacity:1}
+  .pane-grip::before {content:""; position:absolute; inset:0 4px; background:transparent; transition:background .15s;}
+  .pane-grip:is(:hover,:active,:focus-visible)::before {background:var(--accent)}
+  .sidebar-toggle { display:grid; place-items:center; min-width:2.4rem; padding:0; background:var(--bg-side); color:var(--muted); border:none; border-radius:0; border-bottom:1px solid var(--line); }
+  .sidebar-toggle:hover {color:var(--text);background:var(--surface-hover)}
+}
+body.sizing {user-select:none; cursor:col-resize}
+body.sizing iframe {pointer-events:none}
+#app #drawer.maximized { position:fixed; inset:0; width:100%; height:100%; z-index:36; background:var(--bg); border:0; animation:none; }
+#app:has(.maximized) .pane-grip {display:none}
+#drawer { container: tools / inline-size; }
+#drawer .analysis-nav {align-items:center; padding-inline:.25rem; gap:.125rem}
+#drawer .drawer-tabs { flex-wrap:nowrap; gap:.125rem; align-items:stretch; min-height:2.75rem; }
+#drawer .drawer-tabs button, #drawer .drawer-tabs select, .panel-expand, #drawer .analysis-close {
+  display:inline-flex; align-items:center; justify-content:center; gap:.35rem; color:var(--muted);
+  min-width:0; border:0; border-radius:0; background:transparent; font:inherit; font-size:var(--text-sm); padding:.4rem .5rem;
+}
+#drawer .drawer-tabs button, #drawer .drawer-tabs select {flex:1 1 auto}
+#drawer .drawer-tabs select {cursor:pointer; max-width:10rem; text-overflow:ellipsis}
+#drawer .drawer-tabs option {color:var(--text);background:var(--bg)}
+#drawer .analysis-nav :is(button,select):hover:not(:disabled) { color:var(--text);background:var(--surface-hover); }
+#drawer .drawer-tabs .current {color:var(--accent); box-shadow:inset 0 -2px var(--accent); font-weight:600;}
+#drawer :is(.panel-expand,.analysis-close) {min-width:2rem;min-height:2rem; padding:.25rem; border-radius:var(--radius);}
+.drawer-panel.tools { min-height:0; padding:0; overflow:hidden; }
+.project-browser,.terminal-panel {height:100%; display:flex; flex-direction:column; min-height:0; box-sizing:border-box;}
+.tools .tool-row,.tools .location {display:flex; align-items:center; gap:.375rem; padding:.625rem .75rem; border-bottom:1px solid var(--line); font-size:var(--text-sm);}
+.tools .tool-row {flex-wrap:wrap;}
+.tools .tool-row strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis; flex:1;min-width:4rem}
+.tools .tool-row input { width:min(55%,14rem); }
+.tools .location input {min-width:0; flex:1; padding:.45rem .65rem; font:inherit; background:var(--surface);border-radius:.625rem}
+.tools .location button {display:grid;place-items:center; padding:.25rem; min-width:1.875rem; min-height:1.875rem; border:0; background:none;font-size:1.125rem}
+.tools .location button[aria-label="Project files"] {display:flex;gap:.25rem;font-size:inherit;color:var(--text)}
+.tools .location button[type=submit] {color:var(--accent-fg);background:var(--accent);font-size:inherit;font-weight:600;padding-inline:.45rem}
+.tools .location button[type=submit]:hover {filter:brightness(1.08)}
+.shell-dot {display:inline-block;width:.46rem;height:.46rem;background:var(--ok, #19976d);border-radius:50%}
+.tools .location button[type=button]:hover,.tools .file-list button:hover { background:var(--surface-hover); }
+.tools .project-browser > p {margin:.75rem;}
+.tools .file-list,.tools .file-preview,.tools .tool-empty {overflow:auto; min-height:0; flex:1; padding:.625rem .75rem;}
+.tools .file-list button {width:100%;display:flex;align-items:center;gap:.625rem; text-align:left; padding:.5rem .375rem; font-size:var(--text-sm); background:none;border:0}
+.tools .file-kind {font-size:var(--text-xs);color:var(--muted); min-width:3.3rem;text-transform:capitalize;}
+.tools .file-kind.folder {color:var(--accent);}
+.tools .file-kind.video,.tools .file-kind.audio {color:var(--ok)}
+.tools .file-preview {padding:1rem 1.25rem}
+.tools .image-zoom {display:block; padding:0; border:0; background:transparent; cursor:zoom-in; margin:auto;max-width:100%}
+.tools .image-zoom img {max-width:100%; display:block}
+.tools .image-zoom.actual,.tools .image-zoom.actual img {max-width:none;cursor:zoom-out;}
+.tools :is(audio,video) {display:block; width:100%;max-height:100%;margin:auto}
+.tools .web-surface,.tools iframe {border:0; flex:1; min-height:0; width:100%; background:var(--bg);}
+.tools .tool-empty {padding:clamp(1rem,8cqw,3rem);color:var(--muted);}
+.tools .tool-empty svg {color:var(--accent)}
+#drawer .tool-empty h2 {color:var(--text);margin-top:.75rem}
+.tools .terminal-surface {flex:1;min-height:0;padding:.625rem .25rem .5rem .625rem;background:#101316;overflow:hidden;}
+.terminal-surface > div,.terminal-surface .xterm {height:100%;}
+.terminal-surface .xterm textarea {min-height:0; padding:0;}
+@container tools (max-width:27rem) {
+  #drawer .drawer-tabs button svg {display:none}
+  #drawer .drawer-tabs :is(button,select) {font-size:var(--text-xs); padding:.375rem .25rem}
+  .tools .location {padding:.5rem;gap:.125rem}
+  .tools .location button {min-width:1.625rem}
+  .tools .location {flex-wrap:wrap;reading-flow:flex-visual}
+  .tools .location input {order:-1;flex-basis:100%}
+  .tools .location button[type=submit] {margin-left:auto}
+}
+@media (prefers-reduced-motion:reduce) { .pane-grip::before {transition:none} }
+
+/* Keep tool discovery and keyboard help beside the controls they explain. */
+#drawer .tool-help {background:transparent;color:var(--muted);display:grid;place-items:center;width:2rem;height:2rem;padding:0;border:0;flex:none}
+.tool-guide {width:min(32rem,92vw);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:1rem;padding:1.125rem;box-sizing:border-box}
+.tool-guide::backdrop {background:rgb(5 10 20 / 45%)}
+.guide-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem}
+#drawer .guide-heading h2 {margin:0;font-size:var(--text-lg)}
+.tool-guide input {width:100%;padding:.6rem .75rem}
+.guide-tips {color:var(--muted);font-size:var(--text-sm);line-height:1.65;margin:.75rem 0}
+.guide-list {display:grid;gap:2px}
+.guide-item h3 {font-size:var(--text-xs);margin:.6rem .6rem .125rem;font-weight:600;color:var(--muted)}
+.guide-list button {width:100%;display:grid;grid-template-columns:5.5rem 1fr auto;gap:.5rem;align-items:baseline;border:none;background:none;text-align:left;padding:.6rem}
+.guide-list button:hover,.guide-list button:focus-visible,.tool-guide input:focus ~ .guide-list .guide-item:first-child button {background:var(--surface-hover)}
+.guide-list:focus-within kbd {visibility:hidden}
+.pane-grip:focus-visible {outline-offset:-3px}
+.guide-tips p {margin:.25rem 0}
+.guide-list span {font-size:var(--text-sm);color:var(--muted)}
+.shell-status,.file-count {font-size:var(--text-xs);color:var(--muted)}
+.shell-status.active {color:var(--ok);font-weight:600}
+#drawer-toggle .shell-dot {margin-inline-start:.25rem}
+.tools .file-list svg {flex:none;color:var(--muted)}
+.file-name {flex:1;overflow-wrap:anywhere}
+.tools .file-kind {text-align:right;flex:none}
+.tools .file-list button:has(.folder) svg {color:var(--accent)}
+.tools .tool-empty p {overflow-wrap:anywhere}
+.tools .tool-row input {max-width:100%;min-width:0}
+.tools .location input {text-overflow:ellipsis}
+.tools .location input:focus {text-overflow:clip}
+@container tools (max-width:23rem) {
+  #drawer .analysis-nav {gap:0;padding-inline:0}
+  #drawer :is(.tool-help,.panel-expand,.analysis-close) {min-width:1.75rem;width:1.75rem}
+  #drawer .drawer-tabs button {flex-shrink:0}
+  .tools .tool-row input {width:100%}
+  .terminal-panel .tool-row {padding-inline:.5rem;gap:.3rem}
+  .terminal-panel .tool-row strong {min-width:2rem}
+  .terminal-panel .tool-row button {padding-inline:.45rem}
+}
+@media (max-width:26rem) {.guide-list button {grid-template-columns:1fr auto;gap:.125rem}.guide-list span {grid-area:2/1/3/-1}}
+@media (forced-colors:active) {
+  #drawer .drawer-tabs .current {outline:2px solid Highlight;outline-offset:-3px}
+  .shell-dot {background:Highlight}
+}
+
+button.open-external {display:inline-grid;place-items:center;vertical-align:middle;min-height:1.5rem;min-width:1.5rem;line-height:1;color:var(--accent);background:transparent;border:0;padding:0;margin-inline:.125rem;font-family:inherit}
+button.open-external:hover {background:var(--accent-soft)}
+
+.guide-tips kbd {white-space:nowrap}
+@media (max-height:44rem) {
+  .tool-guide {max-height:94dvh;padding:.875rem}
+  .guide-tips {margin:.4rem 0;line-height:1.45}
+  .guide-list button {padding:.4rem .5rem}
+}

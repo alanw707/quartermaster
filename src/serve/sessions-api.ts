@@ -4,7 +4,7 @@ import { CannotDelete, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
-import { costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
+import { cachedHistory, recordRevision, costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
@@ -32,7 +32,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 
   router.get("/api/sessions/:id", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const pendingHandoff = live?.get(record.session.id)?.pendingHandoff;
     return json({
       session: record.session,
@@ -45,7 +45,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 
   router.get("/api/sessions/:id/cost", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const report = costReport(record.summary);
     // A session still running has no session_end yet, and that is no news.
     const notes = record.session.status === "running" ? report.notes.filter((note) => !note.includes("no session_end")) : report.notes;
@@ -54,7 +54,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 
   router.get("/api/sessions/:id/chain", async ({ params }) => {
     // Opened strictly first, so a missing or damaged record answers as the other views do.
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const chain = chainReport(record.session.id);
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
@@ -136,7 +136,7 @@ export type OpenedRecord = ReadSession & { session: SessionListEntry };
  * record is shown. `session` is the one summary every per-session view
  * returns, `running` when `live` is running the session.
  */
-export async function openRecord(id: string, live?: LiveSessions): Promise<OpenedRecord> {
+export async function openRecord(id: string, live?: LiveSessions, mode: "history" | "full" = "full"): Promise<OpenedRecord> {
   // A session id is letters, digits and dashes; anything else (a path) is no session.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
   let path: string;
@@ -147,10 +147,25 @@ export async function openRecord(id: string, live?: LiveSessions): Promise<Opene
     throw error;
   }
   try {
-    const record = await readSessionAsync(path);
+    const revision = recordRevision(path);
+    const history = mode === "history" ? cachedHistory(path, revision) : undefined;
+    const record = history ?? await sharedRead(path, revision);
     return { ...record, session: withStatus(listEntry(record.summary), live) };
   } catch (error) {
     if (error instanceof DamagedRecordError) throw new ApiError(422, error.message, { line: error.line });
     throw error;
   }
+}
+
+// The archive opens exchange, cost, chain, handoff and checks together.
+// Share concurrent reads of the same revision only. Release the events
+// immediately after parsing so history never becomes a permanent cache.
+const opening = new Map<string, Promise<ReadSession>>();
+function sharedRead(path: string, revision: string): Promise<ReadSession> {
+  const key = path + ":" + revision;
+  const pending = opening.get(key);
+  if (pending) return pending;
+  const read = readSessionAsync(path).finally(() => opening.delete(key));
+  opening.set(key, read);
+  return read;
 }

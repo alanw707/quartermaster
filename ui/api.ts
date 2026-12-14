@@ -24,7 +24,7 @@ export class ApiProblem extends Error {
 }
 
 /** A request to the core with the token; an error response throws with the core's message (its `error`), else its status. */
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
+export async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token}`);
   const response = await fetch(path, { ...init, headers });
@@ -108,4 +108,10 @@ export async function serverEvents(path: string, onEvent: (event: any) => void, 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await request(path, init);
   return response.json().catch(() => ({}));
+}
+
+// Keep the launch secret inside this module. Only the desktop host receives it.
+export async function desktopTool<T>(command: "browser" | "terminal", args: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, { ...args, token });
 }

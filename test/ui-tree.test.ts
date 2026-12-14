@@ -108,12 +108,12 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await card.locator(`.delegate-workers li[data-worker="${workers[1]}"] .worker-inspector`).click();
   await page.locator(`h2[data-conversation="${workers[1]}"]`).waitFor();
   await page.locator("#drawer").waitFor();
-  expect(await page.locator("#drawer-tab-inspector").getAttribute("aria-selected")).toBe("true");
+  expect(await page.locator("#analysis-view").inputValue()).toBe("inspector");
   // The shown worker is marked current in the sidebar, its chief's workers open.
   expect(await page.locator(`#sidebar [data-session="${workers[1]}"]`).getAttribute("aria-current")).toBe("true");
 
   // Usage: the tree's total by unit, the same as `qm cost --tree` gives.
-  await page.locator("#drawer-tab-usage").click();
+  await page.locator("#analysis-view").selectOption("usage");
   const total = page.locator("#tree-total");
   await total.waitFor();
   expect(await total.locator("h3").textContent()).toBe("Session Tree: the chief and 2 workers");

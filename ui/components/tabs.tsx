@@ -6,12 +6,14 @@
  */
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { endStatus } from "../state/session-words.ts";
+import { activeShells } from "./terminal.tsx";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
 import { sessionName, entryOf, statusWords } from "../state/session-list.ts";
 import { closeTab, openSessions, type LiveSession } from "../state/sessions.ts";
 
 export function TabBar() {
+  const running = !!currentSessionId.value && activeShells.value.has(currentSessionId.value);
   const sessions = [...openSessions.value.values()];
   const current = route.value.route;
   const shown = current.view === "live" ? current.id : undefined;
@@ -81,7 +83,7 @@ export function TabBar() {
        */}
       <button
         type="button"
-        id="drawer-toggle"
+        id="drawer-toggle" aria-label="Tools panel" aria-description={running ? "Terminal running" : "Browser, terminal and session analysis"}
         onKeyDown={event => {
           if (event.key === "Escape" && drawerOpen.value) {
             event.stopPropagation();
@@ -90,7 +92,7 @@ export function TabBar() {
         }}
         aria-expanded={drawerOpen.value}
         aria-controls="drawer"
-        title={`${drawerOpen.value ? "Hide" : "Show"} the drawer: ${currentSessionId.value === undefined ? "the Improvement Proposals waiting for a decision" : "this session's usage, requests and Handoff, and the proposals"}`}
+        title="Browser, project files, terminal and session analysis"
         onClick={() => (drawerOpen.value = !drawerOpen.value)}
       >
         <svg class="panel-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -98,7 +100,7 @@ export function TabBar() {
           <path d="M10 2.5v11" stroke="currentColor" />
           {drawerOpen.value && <rect x="10" y="2.5" width="4.5" height="11" fill="currentColor" opacity="0.35" />}
         </svg>
-        Details
+        Tools{running && !drawerOpen.value && <span class="shell-dot" title="Terminal running"/>}
       </button>
     </div>
   );

@@ -15,6 +15,7 @@
 
 #[cfg(windows)]
 mod graphics;
+mod tools;
 
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
@@ -72,6 +73,8 @@ fn main() {
     #[cfg(windows)]
     let graphics = graphics::Startup::prepare();
     tauri::Builder::default()
+        .manage(tools::Shells::default())
+        .invoke_handler(tauri::generate_handler![tools::terminal, tools::browser])
         .plugin(tauri_plugin_shell::init())
         // The folder dialog. The page (the core's origin) may call only its `open`:
         // capabilities/folder-picker.json grants `dialog:allow-open` and nothing else.
@@ -114,6 +117,10 @@ fn main() {
                 .env("QM_APP_PID", std::process::id().to_string())
                 .set_raw_out(true)
                 .spawn()?;
+            // WebView2 requires identical process flags for all controllers sharing
+            // the profile. The core has already inherited its original environment.
+            #[cfg(windows)]
+            app.manage(graphics::Startup::prepare());
             let (exited_tx, exited_rx) = mpsc::channel();
             app.manage(Core { child: Mutex::new(Some(child)), exited: Mutex::new(exited_rx) });
             let handle = app.handle().clone();
@@ -136,6 +143,7 @@ fn main() {
                             later = first_line[end + 1..].to_vec();
                             match open_address(&line) {
                                 Some(url) => {
+                                    if let Some(token) = url.fragment().and_then(|f| f.strip_prefix("token=")) { let _ = tools::SECRET.set(token.to_string()); }
                                     let _ = CORE_ORIGIN.set(url.origin().ascii_serialization());
                                     let _ = window.navigate(url);
                                 }
@@ -178,6 +186,7 @@ fn main() {
         .expect("error while building the Quartermaster app")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                app.state::<tools::Shells>().stop();
                 let Some(core) = app.try_state::<Core>() else { return };
                 let Some(child) = core.child.lock().unwrap().take() else { return };
                 let pid = child.pid();

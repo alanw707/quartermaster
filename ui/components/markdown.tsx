@@ -2,11 +2,12 @@
  * A model reply rendered as markdown. markdown-it with raw HTML off: a tag in
  * the text is shown as text, never parsed, so a reply cannot inject markup or
  * script. Links it validates (no `javascript:`, `vbscript:`, `file:` or
- * non-image `data:`) open outside the page. Images are not rendered at all,
+ * non-image `data:`) open on demand in Browser or externally. Images are not rendered at all,
  * so a reply cannot make the page fetch anything; `![alt](url)` shows as "!"
  * and a link to the image.
  * Code blocks are highlighted by ../highlight.ts.
  */
+import {chatLink, isWeb} from "../state/preview.ts";
 import MarkdownIt from "markdown-it";
 import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { highlight, languagesLoaded } from "../highlight.ts";
@@ -15,16 +16,34 @@ import { settledMarkdown } from "../state/streaming-markdown.ts";
 function renderer(decorate: boolean) {
   const md = new MarkdownIt({
     html: false,
-    linkify: false,
+    linkify: true,
     typographer: false,
     // The code is escaped by highlight.js; markdown-it escapes it itself when this returns "".
     highlight: (code, fence) => decorate ? highlight(code, fence) ?? "" : "",
   }).disable("image");
 
-  // Every link leaves the page: the app's window must never navigate away from it.
+  md.linkify.set({fuzzyLink:false, fuzzyEmail:false, fuzzyIP:false});
+  // Preserve a safe fallback target. Only a deliberate click opens a preview.
+  md.renderer.rules.link_close = (tokens,i) => {
+    for (let j=i-1;j>=0;j--) {
+      const token = tokens[j]!;
+      if (token.type!=="link_open") continue;
+      const href = String(token.attrGet("href") ?? "");
+      if (isWeb(href)) {
+        const label = md.utils.escapeHtml("Open in external browser · "+href);
+        return `</a><button type="button" class="open-external" title="${label}" aria-label="${label}">↗</button>`;
+      }
+      break;
+    }
+    return "</a>";
+  };
   const renderLink = md.renderer.rules.link_open ?? ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
   md.renderer.rules.link_open = (tokens, i, options, env, self) => {
-    tokens[i]!.attrSet("target", "_blank");
+    const token = tokens[i]!;
+    const href = String(token.attrGet("href") ?? "");
+    if (!token.attrGet("title") && !href.startsWith("#") && !href.startsWith("mailto:"))
+      token.attrSet("title","Open in Browser panel · "+href);
+    token.attrSet("target", "_blank");
     tokens[i]!.attrSet("rel", "noopener noreferrer");
     return renderLink(tokens, i, options, env, self);
   };
@@ -129,5 +148,5 @@ export function Markdown({ text, streaming = false }: { text: string; streaming?
     template.innerHTML = html;
     updateChildren(target, template.content);
   }, [html]);
-  return <div class="markdown" data-streaming={streaming || undefined} ref={root} />;
+  return <div class="markdown" onClick={chatLink} data-streaming={streaming || undefined} ref={root} />;
 }

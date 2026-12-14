@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { openSessions } from "../state/sessions.ts";
 import { listed, sessionName } from "../state/session-list.ts";
 import { Beacon } from "../components/team.tsx";
@@ -27,22 +27,30 @@ import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { useDetailsKey } from "../components/tool-card.tsx";
 import { totalWords } from "../state/working-line.ts";
 
-type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; verdict?: VerdictView };
+type Loaded = { body: any; pending?: boolean; unavailable?: string[]; cost?: any; chain?: any; handoff: { started: any } | { ready: ReadyHandoff } | null; verdict?: VerdictView };
 
-async function load(id: string): Promise<Loaded> {
+async function load(id: string, show?: (data: Loaded) => void): Promise<Loaded> {
+  const unavailable: string[] = [];
+  const optional = <T,>(name: string, request: Promise<T>) => request.catch(() => {
+    unavailable.push(name);
+    return null;
+  });
   const base = `/api/sessions/${encodeURIComponent(id)}`;
   const [body, cost, chain, handoff, verdict] = await Promise.all([
-    api(base),
-    api(`${base}/cost`),
-    api(`${base}/chain`),
+    api(base).then(body => {
+      show?.({ body, pending: true, handoff: null });
+      return body;
+    }),
+    optional("cost", api(`${base}/cost`)),
+    optional("session history", api(`${base}/chain`)),
     // A Handoff not yet started shows as its panel, its settings' fields loaded.
-    api(`${base}/handoff`).then(async ({ handoff }) =>
+    optional("handoff", api(`${base}/handoff`).then(async ({ handoff }) =>
       !handoff ? null : handoff.startedSessionId ? { started: handoff } : { ready: await readyHandoff(handoff) },
-    ),
+    )),
     // For the "Not verified" mark (milestone nine): a verdict that cannot be had leaves the replies unmarked.
     api<VerdictView>(`${base}/verdict`).catch(() => undefined),
   ]);
-  return { body, cost, chain, handoff, ...(verdict ? { verdict } : {}) };
+  return { body, cost, chain, handoff, unavailable, ...(verdict ? { verdict } : {}) };
 }
 
 /**
@@ -55,7 +63,18 @@ async function load(id: string): Promise<Loaded> {
 export function SessionView({ id }: { id: string }) {
   useDetailsKey();
   const [inspect, setInspect] = useState(false);
-  const initial = useLoad(() => load(id));
+  const [initial, setInitial] = useState<Loaded>();
+  const [attempt, retry] = useState(0);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    setError(undefined);
+    const show = (data: Loaded) => { if (current) setInitial(data); };
+    void load(id, show).then(show, reason => {
+      if (current) setError(reason instanceof Error ? reason.message : String(reason));
+    });
+    return () => { current = false; };
+  }, [id, attempt]);
   const [fresh, setFresh] = useState<Loaded>();
   const entry = listed.value.find(e => e.id === id);
   const chief = entry?.brief?.chief ?? initial?.body.session.brief?.chief;
@@ -63,7 +82,7 @@ export function SessionView({ id }: { id: string }) {
   const running = worker ? ["running", "cancelling"].includes(worker.state) : (entry ?? initial?.body.session)?.status === "running";
   const activity = worker?.activity ?? (fresh ?? initial)?.body.activity;
   useEffect(() => {
-    if (!chief || !initial || initial.body.session.status === "ended") return;
+    if (!chief || !initial || initial.pending || initial.body.session.status === "ended") return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     let failures = 0;
@@ -89,6 +108,12 @@ export function SessionView({ id }: { id: string }) {
     return () => { current = false; clearTimeout(timer); };
   }, [id, initial, chief, running, worker?.activity?.steps, worker?.activity?.action]);
   const loaded = fresh ?? initial;
+  // Status changes, inspection and worker activity need not rebuild the transcript.
+  const transcript = useMemo(() => {
+    if (!loaded) return null;
+    const { session, exchange } = loaded.body;
+    return <ExchangeList items={session.autoFrom ? exchange.filter((item: any) => item.source !== "handoff") : exchange} mark={notVerifiedMark(loaded.verdict)} />;
+  }, [loaded?.body, loaded?.verdict]);
   const following = useRef(true);
   useLayoutEffect(() => {
     const view = document.getElementById("view");
@@ -99,13 +124,18 @@ export function SessionView({ id }: { id: string }) {
     view.addEventListener("scroll", track);
     return () => view.removeEventListener("scroll", track);
   }, [chief, loaded, activity, running]);
-  if (!loaded) return null;
+  const retryButton = <button type="button" onClick={() => { setFresh(undefined); retry(attempt + 1); }}>Try again</button>;
+  if (!loaded || error) return <div class="past-session">
+    <h2>{sessionName(id)}</h2>
+    {error ? <div role="alert">Couldn’t open conversation. {error} {retryButton}</div>
+      : <p class="team-status" role="status"><Beacon active />Opening conversation…</p>}
+  </div>;
   const { body, cost, chain, handoff } = loaded;
   const s = body.session;
   const inDrawer = drawerOpen.value && drawerTab.value === "inspector";
   return (
     <div class="past-session">
-      <PastHead session={s} start={body.start} total={cost.total} />
+      <PastHead session={s} start={body.start} total={cost?.total} />
       {body.notice && (
         <p class="notice" role="status">
           {body.notice}
@@ -116,24 +146,26 @@ export function SessionView({ id }: { id: string }) {
       {s.status === "interrupted" && (s.recoverable ? <ContinueOffer id={s.id} endReason={undefined} recover /> : <p class="continue-offer">Another qm is still running this session, so it cannot be continued here.</p>)}
       <section id="exchange" aria-label="Exchange">
         <EarlierMessages from={s.autoFrom}/>
-        <ExchangeList items={s.autoFrom ? body.exchange.filter((item: any) => item.source !== "handoff") : body.exchange} mark={notVerifiedMark(loaded.verdict)} />
+        {transcript}
         {chief && running && <div class="worker-now">
           <strong class="team-status"><Beacon active />{activity?.action ?? "Working"}</strong>
           {activity?.action === "Writing" && <p>{activity.reply}</p>}
           {activity?.output && <pre>{activity.output}</pre>}
         </div>}
       </section>
+      {loaded.pending && <p class="muted" role="status">Loading session details…</p>}
+      {!!loaded.unavailable?.length && <p role="status">Couldn’t load {loaded.unavailable.join(", ")}. {retryButton}</p>}
       {chief ? <details class="worker-details" onToggle={event => setInspect(event.currentTarget.open)}>
         <summary>Cost, session history and requests</summary>
-        <CostTable cost={cost} id="cost" />
+        {cost && <CostTable cost={cost} id="cost" />}
         <ChainSection chain={chain} />
         {!inDrawer && inspect && <ArchiveRequests key={s.status} id={s.id} />}
       </details> : <>
       {/* After the Exchange, as in the live view: the session's Handoff, with a start when none has started from it. */}
       {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
-      <Notes notes={cost.notes} />
+      {cost && <Notes notes={cost.notes} />}
       <div class="section-head">
-        <strong class="archive-total">{cost.total.costText}</strong>
+        {cost && <strong class="archive-total">{cost.total.costText}</strong>}
         <Link action={() => go({ view: "reprice", id: s.id })}>Reprice on another model</Link>
         <button
           type="button"
@@ -228,7 +260,7 @@ export function BackToSession({ id }: { id: string }) {
  * added together). Nothing for a session in no chain.
  */
 function ChainSection({ chain }: { chain: any }) {
-  if (chain.sessions.length < 2 && chain.notices.length === 0) return null;
+  if (!chain || (chain.sessions.length < 2 && chain.notices.length === 0)) return null;
   const statusOf = (id: string) => chain.sessions.find((s: any) => s.session.id === id)?.session.status;
   const step = (label: string, id: string | null) =>
     id ? (

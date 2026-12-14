@@ -11,6 +11,7 @@ import { LiveSessions } from "./live-sessions.ts";
 import { Logins } from "./logins.ts";
 import { addProviderRoutes } from "./providers-api.ts";
 import { addQueueRoutes } from "./queue-api.ts";
+import { addPreviewRoutes } from "./preview-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { addSessionEventRoutes } from "./session-events-api.ts";
 import { addSettingsRoutes } from "./settings-api.ts";
@@ -89,6 +90,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   // Before the session routes, so `/api/sessions/events` is not taken for a session id.
   addSessionEventRoutes(router, live, updates);
   addSessionRoutes(router, live);
+  addPreviewRoutes(router);
   addStartRoutes(router);
   addInspectorRoutes(router);
   addLiveRoutes(router, live);

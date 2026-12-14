@@ -3,6 +3,7 @@ import { endStatus } from "../state/session-words.ts";
 import { BrowserEvidence } from "./evidence.tsx";
 /** One item of a session's exchange, as the record holds it. */
 import { count, shownCall } from "../format.ts";
+import { chatLink } from "../state/preview.ts";
 import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
@@ -102,7 +103,8 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
           <Who text={item.source === "handoff" ? "Handoff" : item.label ?? (item.delivery ? `you (${DELIVERY[item.delivery as "steer" | "followUp"]})` : "you")} />
           {/* Typed versus sent (ticket 03): what the developer typed, when an extension changed it. */}
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
-          {item.text && <pre>{item.text}</pre>}
+          {item.text && <pre onClick={chatLink}>{String(item.text).split(/(https?:\/\/[^\s<>"`]+[^\s<>"`.,;:!?)\]])/gi).map((part,i)=>i%2===0 ? part :
+            <><a href={part} target="_blank" rel="noopener noreferrer" title={"Open in Browser panel · "+part}>{part}</a><button type="button" class="open-external" title={"Open in external browser · "+part} aria-label={"Open in external browser · "+part}>↗</button></>)}</pre>}
           {item.image && <img class="chat-screenshot" src={chatImageSrc(item.image)} alt="Attached screenshot" loading="lazy" />}
         </div>
       );

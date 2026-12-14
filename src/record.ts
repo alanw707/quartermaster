@@ -96,13 +96,20 @@ export function readRecord(path: string, notice: (text: string) => void): Sessio
 /** Read a historical record in chunks without blocking the server on disk I/O. */
 export async function readRecordAsync(path: string, notice: (text: string) => void): Promise<SessionEvent[]> {
   const parser = recordParser(path, notice);
-  let tail = "";
-  for await (const chunk of createReadStream(path, { encoding: "utf8" })) {
-    const lines = (tail + chunk).split("\n");
-    tail = lines.pop()!;
-    for (const line of lines) parser.line(line);
+  // A captured request can span many chunks. Scan each byte once and decode
+  // only whole lines, including UTF-8 characters split across chunk boundaries.
+  const parts: Buffer[] = [];
+  for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) {
+    let start = 0;
+    for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+      const piece = chunk.subarray(start, end);
+      parser.line((parts.length ? Buffer.concat([...parts, piece]) : piece).toString("utf8"));
+      parts.length = 0;
+      start = end + 1;
+    }
+    if (start < chunk.length) parts.push(chunk.subarray(start));
   }
-  parser.line(tail);
+  if (parts.length) parser.line(Buffer.concat(parts).toString("utf8"));
   return parser.finish();
 }
 

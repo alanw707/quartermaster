@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-workspace-tools"
+description = "The authenticated main window can manage its terminal and isolated browser."
+commands.allow = ["browser", "terminal"]

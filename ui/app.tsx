@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 /** The page's layout, and its views, one per route (state/route.ts). */
+import { expanded, collapsed, setCollapsed, paneStyle, SidebarToggle, Splitter } from "./components/panes.tsx";
 import { Studio } from "./components/studio.tsx";
 import { Drawer } from "./components/drawer.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
@@ -56,6 +57,12 @@ function View({ route }: { route: Route }) {
  * tabs over the current view), and the drawer when it is open.
  */
 export function App() {
+  const sizes = paneStyle();
+  useLayoutEffect(() => {
+    const root = document.getElementById("app")!;
+    for (const [key, value] of Object.entries(sizes)) root.style.setProperty(key, value);
+    root.classList.toggle("nav-hidden", collapsed.value);
+  }, [sizes["--sidebar-size"], sizes["--drawer-size"], collapsed.value]);
   const { seq, route: current } = route.value;
   const [nav, setNav] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -67,7 +74,9 @@ export function App() {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
           event.altKey || event.shiftKey || event.isComposing || document.querySelector("dialog[open]")) return;
       event.preventDefault();
-      if (compact.matches) setNav(true);
+      expanded.value = false;
+      if (compact.matches) { drawerOpen.value = false; setNav(true); }
+      else setCollapsed(false);
       requestAnimationFrame(() => {
         const input = document.querySelector<HTMLInputElement>("#find-session");
         input?.focus();
@@ -99,11 +108,13 @@ export function App() {
     <>
       {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
       <Sidebar />
+      {!collapsed.value && <Splitter side="left" />}
       <main id="main">
         <div class="window-bar">
           <button type="button" ref={trigger} class="nav-trigger" aria-label="Sessions and settings" aria-controls="sidebar" aria-expanded={nav} onClick={() => setNav(!nav)}>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="1.6" /></svg>
           </button>
+          <SidebarToggle />
           <TabBar />
         </div>
         <div id="view">
@@ -111,7 +122,7 @@ export function App() {
           <View key={seq} route={current} />
         </div>
       </main>
-      {drawerOpen.value && <Drawer />}
+      {drawerOpen.value && <><Splitter side="right" /><Drawer /></>}
       <Studio />
     </>
   );

@@ -1,3 +1,4 @@
+import { Beacon } from "../components/team.tsx";
 import { useState } from "preact/hooks";
 import { go } from "../state/route.ts";
 /** The sessions list: every recorded session, newest first, with the totals by provider and unit. */
@@ -10,7 +11,7 @@ import { sharedCostUnit } from "../state/session-words.ts";
 export function SessionsView() {
   const [search, setSearch] = useState("");
   const list = useLoad(() => api("/api/sessions"));
-  if (!list) return null;
+  if (!list) return <p role="status" class="team-status"><Beacon active />Loading conversations…</p>;
   if (list.sessions.length === 0)
     return (
       <section class="session-welcome">

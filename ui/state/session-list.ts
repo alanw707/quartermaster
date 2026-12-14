@@ -156,6 +156,7 @@ export function applyListEvent(event: any): void {
  * at once by the page that deleted it; doing it twice changes nothing.
  */
 export function dropSession(id: string): void {
+  window.dispatchEvent(new CustomEvent("qm-session-deleted", {detail:id}));
   batch(() => {
     listed.value = listed.value.filter((e) => e.id !== id);
     const shown = currentSessionId.value === id;
