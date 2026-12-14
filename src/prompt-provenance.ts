@@ -1,8 +1,10 @@
+export const SYSTEM_SPAN_KINDS = ["base_instructions", "persona", "instruction_file", "skills_heading", "skills_catalogue", "startup_memory"] as const;
+
 /** UTF-16 offsets in session_start.systemPrompt, not offsets in the provider's JSON. */
 export type SystemSpan = {
   start: number;
   end: number;
-  kind: "base_instructions" | "instruction_file" | "skills_catalogue";
+  kind: (typeof SYSTEM_SPAN_KINDS)[number];
   source: string;
 };
 

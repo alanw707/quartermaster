@@ -20,7 +20,11 @@ export type RequestList = { requests: any[]; turns: { turn: number; message: str
 const PART_LABELS: Record<string, string> = {
   system_prompt: "system prompt",
   base_instructions: "Base instructions",
+  persona: "Persona",
+  startup_memory: "Startup memory",
+  recalled_memory: "Recalled memory",
   instruction_file: "Instruction files",
+  skills_heading: "Skills heading",
   skills_catalogue: "Skills catalogue",
   invoked_skill: "Invoked skill (sent expansion)",
   mcp_definitions: "MCP tool definitions",

@@ -83,7 +83,7 @@ test("the record captures the system prompt, model and settings, and stores each
   expect(last.body.model).toBe("claude-sonnet-4-5");
   expect(last.body.stream).toBe(true);
   expect(typeof last.body.max_tokens).toBe("number");
-  expect(text).toContain("You are Quartermaster");
+  expect(text).toContain("You are a senior software engineer");
   expect(last.body.system).toHaveProperty("$block");
 });
 

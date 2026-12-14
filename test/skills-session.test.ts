@@ -110,12 +110,33 @@ test("the first request's system prompt lists the skills the model may use, in o
   expect(result.stderr).toContain(`the skill ${paths.noDescription} is skipped: it has no description`);
 });
 
-test("the prompt preview has the {{skills}} part, as a session started in the folder sends it", async () => {
+test("the composed preview matches the first request without duplicating role, skills, rules or memory", async () => {
   const paths = fixtureSkills();
+  const role = "Role from the user.";
+  const rule = "Check focused tests.";
+  put(join(box.home, "prompts", "PERSONA.md"), role);
+  put(join(box.work, "AGENTS.md"), rule);
+  put(join(box.home, "memory", "note-123456.md"), "---\ndescription: Remember the fixtures\ntype: feedback\ncreated: 2026-12-11\npinned: true\n---\nPinned fixture body.");
+  put(join(box.home, "APPEND_SYSTEM.md"), "User addition");
+  put(join(box.work, ".quartermaster", "APPEND_SYSTEM.md"), "Project addition");
   fake.script({ chunks: ["Hi."] });
   core = await serve(box, env);
   const preview = await core.json(`/api/prompts/preview?cwd=${encodeURIComponent(box.work)}`);
-  expect(preview.systemPrompt).toContain(`- review: Review a change for bugs (${paths.review})`);
+  const { os, shell, date, cwd } = preview.environment;
+  expect(preview.persona).toMatchObject({ name: "PERSONA.md", layer: "user" });
+  expect(preview.memory.pinned.map((entry: any) => entry.id)).toEqual(["note-123456"]);
+  expect(preview.systemPrompt).toBe([
+    role, `${os} · ${shell} · ${date}`, `Folder: ${cwd}`,
+    "Skills (read and follow the matching SKILL.md):",
+    `- review: Review a change for bugs (${paths.review})`,
+    `- deploy: Deploy: the steps, in order (${paths.deploy})`,
+    `- end: Clashes with the built-in /end (${paths.end})`,
+    `- explain: Explain code (${paths.explain})`,
+    "", "AGENTS.md", rule, preview.memory.text, "", "User addition", "", "Project addition",
+  ].join("\n"));
+  expect(preview.systemSpans.map((span: any) => span.kind)).toEqual([
+    "persona", "base_instructions", "skills_heading", "skills_catalogue", "instruction_file", "startup_memory", "base_instructions", "base_instructions",
+  ]);
   expect(preview.skills.map((s: any) => [s.name, s.layer, s.commandOnly])).toEqual([
     ["review", "project", false],
     ["deploy", "project", false],
@@ -133,14 +154,47 @@ test("the prompt preview has the {{skills}} part, as a session started in the fo
   const { id } = (await created.json()) as any;
   await core.api(`/api/sessions/${id}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello" }) });
   for (let i = 0; i < 1500 && fake.requests.length < 1; i++) await Bun.sleep(10);
-  expect(systemOf(fake.requests[0]!)).toBe(preview.systemPrompt);
+  expect(fake.requests[0]!.json.system).toEqual([{ type: "text", text: preview.systemPrompt, cache_control: { type: "ephemeral" } }]);
+  expect(start(box.records()[0]!).promptProvenance.system).toEqual(preview.systemSpans);
 });
 
-test("with no skills the system prompt has no skills line", async () => {
+test("the first request and session_start attribute the heading separately from the generated listings", async () => {
+  const name = "SKILLS-HEADING.md";
+  const project = join(box.work, ".quartermaster", "prompts", name);
+  const heading = "Project skill guide 🧰 {{cwd}}";
+  put(join(box.home, "prompts", name), "User skill guide");
+  put(project, `\uFEFF${heading}\r\n`);
+  const { review } = fixtureSkills();
   fake.script({ chunks: ["Hi."] });
-  await box.run(RUN, "hello\n", env);
+  expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
+  const wire = systemOf(fake.requests[0]!);
+  expect(wire).toContain(`\n${heading}\n- review: Review a change for bugs (${review})`);
+  expect(wire).not.toContain("User skill guide");
+  const recorded = start(box.records()[0]!);
+  expect(recorded.prompts[name]).toBe(project);
+  expect(recorded.projectFiles).toContain(`.quartermaster/prompts/${name}`);
+  const spans = recorded.promptProvenance.system;
+  const headingSpan = spans.find((span: any) => span.kind === "skills_heading");
+  const catalogueSpan = spans.find((span: any) => span.kind === "skills_catalogue");
+  expect(headingSpan.source).toBe(project);
+  expect(wire.slice(headingSpan.start, headingSpan.end)).toBe(`\n${heading}`);
+  expect(catalogueSpan.source).toBe("Discovered skills");
+  expect(catalogueSpan.start).toBe(headingSpan.end);
+  expect(wire.slice(catalogueSpan.start, catalogueSpan.end)).toStartWith("\n- review:");
+});
+
+test("with no skills the system prompt has no skills line even with an override", async () => {
+  const name = "SKILLS-HEADING.md";
+  put(join(box.work, ".quartermaster", "prompts", name), "Unused skill guide");
+  fake.script({ chunks: ["Hi."] });
+  expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
   expect(systemOf(fake.requests[0]!)).not.toContain("Skills");
-  expect(start(box.records()[0]!).skills).toEqual([]);
+  expect(systemOf(fake.requests[0]!)).not.toContain("Unused skill guide");
+  const recorded = start(box.records()[0]!);
+  expect(recorded.skills).toEqual([]);
+  expect(recorded.prompts[name]).toBeUndefined();
+  expect(recorded.projectFiles).not.toContain(`.quartermaster/prompts/${name}`);
+  expect(recorded.promptProvenance.system.some((span: any) => span.kind === "skills_heading")).toBe(false);
 });
 
 test("read reaches a user skill's files outside the session's folder, and nothing beside the skills folder", async () => {

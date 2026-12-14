@@ -857,7 +857,7 @@ export class Session {
     const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
     const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
-    const memoryStart = recorded ? undefined : this.memory.start(undefined, pinsOnly(this.cwd, settings.memory));
+    const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
     this.extensions = options.extensions;
     const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
@@ -984,6 +984,8 @@ export class Session {
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
       markRunning(this.record.sessionId);
+      const startupMemory = this.prompts!.systemSpans.some(span => span.kind === "startup_memory")
+        ? memoryStart!.recorded : { index: [], pinned: [] };
       this.record.append("session_start", {
         sessionId: this.record.sessionId,
         cwd: this.cwd,
@@ -1024,12 +1026,13 @@ export class Session {
         // The settings in effect, fixed for the session (story 10), with a thinking level chosen at start (ADR-0018).
         settings: { ...this.settings.settings, thinking: this.thinking },
         // The memories `{{memory}}` listed and those whose bodies it pinned, by path and hash (ADR-0015).
-        memory: memoryStart!.recorded,
+        memory: startupMemory,
         // Which code ran (ADR-0013): each extension's name, file, layer and hash.
         extensions: options.extensions.sources,
         // The worktree made for it, with the commit it started from, so its leftovers can be told at its end (ticket 07).
         ...(options.worktree ? { worktree: options.worktree } : {}),
       });
+      this.memory.commitStartup(startupMemory);
     }
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
