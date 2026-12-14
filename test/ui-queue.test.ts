@@ -213,9 +213,18 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
   await page.setViewportSize({ width: 1800, height: 900 });
   await activity.locator(".team-card-tasks").waitFor();
-  const composerBox = (await page.locator("#composer").boundingBox())!;
-  expect((await activity.boundingBox())!.x).toBeGreaterThanOrEqual(composerBox.x + composerBox.width);
-  await activity.click();
+  const leftOfComposer = async () => {
+    await activity.locator(".team-card-tasks").waitFor();
+    const card = (await activity.boundingBox())!;
+    const layout = (await page.locator(".live-layout").boundingBox())!;
+    const composerBox = (await page.locator("#composer").boundingBox())!;
+    expect(card.x).toBeGreaterThanOrEqual(layout.x);
+    expect(card.x + card.width).toBeLessThan(composerBox.x);
+  };
+  await leftOfComposer();
+  await page.locator(".sidebar-toggle").click();
+  await leftOfComposer();
+  await activity.press("Enter");
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
   await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
 }, 30000);
