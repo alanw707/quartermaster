@@ -646,6 +646,8 @@ details.worked[open] > summary::after { transform: rotate(90deg); }
 details.worked > summary:hover { color: var(--text); }
 .worked-items { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-2) 0 var(--s-1); padding-left: var(--s-3); border-left: 1px solid var(--line); }
 .item.thinking { border-color: var(--line); color: var(--muted); font-size: var(--text-sm); }
+/* Separate thoughts from actions without spreading out consecutive commands. */
+:is(.turn.running, .worked-items) > :is(.item.thinking + .item.tool, .item.tool + .item.thinking) { margin-block-start: var(--s-1); }
 details.item.thinking > summary { cursor: pointer; width: fit-content; }
 details.item.thinking > summary:hover { color: inherit; }
 details.item.thinking .markdown { margin-top: var(--s-1); font-style: italic; }
@@ -1360,7 +1362,7 @@ button.team-strip:hover, button.team-member:hover { background: var(--surface-ho
 @container live-chat (min-width: 82rem) {
   .live-layout:not(.details-open) button.team-strip {
     position: absolute; z-index: 1; inset-block-end: var(--s-4);
-    inset-inline-start: calc(50% + var(--column) / 2 + var(--s-3));
+    inset-inline-end: calc(50% + var(--column) / 2 + var(--s-3));
     width: 16rem; margin: 0; padding: var(--s-3);
     display: grid; grid-template-columns: auto minmax(0, 1fr); text-align: start;
     border-color: var(--line); border-radius: var(--radius);
@@ -1606,6 +1608,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 
 /* Keep the activity row aligned with the composer as controls appear. */
 .live-foot .foot-line { align-items: center; gap: var(--s-1) var(--s-3); padding: var(--s-2) var(--s-1); }
+.live-foot .foot-line:has(.working-line) { padding-block-start: var(--s-3); }
 .live-foot .foot-line:empty { min-height: 0; padding-block: var(--s-1); }
 .live-foot .foot-line :is(.working-line, .foot-hint, .verification-line, button.verify) { padding-top: 0; }
 .live-foot .foot-line .working-line { flex: 1 1 15rem; line-height: 1.6; }
