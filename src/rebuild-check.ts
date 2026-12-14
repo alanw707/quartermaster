@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import type { SessionEvent } from "./record.ts";
 import { rebuildRequest, requestEvents } from "./requests.ts";
 import { modelInEffect } from "./model-switch.ts";
+import { downgradeImages } from "./image-downgrade.ts";
 import { masksInForce } from "./context/masking.ts";
 import { isMessageEvent, summaryInForce } from "./context/summary.ts";
 
@@ -30,9 +32,12 @@ import { isMessageEvent, summaryInForce } from "./context/summary.ts";
  * completions sends a reply's text parts joined into one string.
  *
  * Left out of the comparison: the system prompt and tool definitions (fixed
- * at `session_start` and checked by the hash), images, and the model's
- * reasoning, which a wire may carry encrypted or not at all. Reasoning sent
- * back as plain text is matched to the recorded thinking.
+ * at `session_start` and checked by the hash), ordinary image parts, and the
+ * model's reasoning, which a wire may carry encrypted or not at all. For
+ * text-only Copilot requests, a recorded image explains the text notice sent
+ * instead. Vision-enabled Copilot Chat Completions sends a separate user
+ * message for each run of tool results with images; match that whole message.
+ * Reasoning sent back as plain text is matched to the recorded thinking.
  */
 
 type Json = any;
@@ -45,7 +50,9 @@ type Piece =
   | { kind: "result"; text: string };
 
 /** A piece of the record, with the event it came from. */
-type RecordPiece = Piece & { seq: number; type: string; toolCallId?: string; masked?: true };
+type ToolImage = { seq: number; url: string };
+type RecordPiece = (Piece | { kind: "toolImages"; images: ToolImage[]; resultCount: number }) & { seq: number; type: string; toolCallId?: string; masked?: true };
+const TOOL_IMAGE_NOTICE = "Attached image(s) from tool result:";
 /** A piece of the request, with the position of its message among the request's messages (from 0, system messages not counted). */
 type SentPiece = Piece & { message: number; toolSlot?: number };
 
@@ -105,7 +112,9 @@ const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "
 type Target = { provider: string; api: string; model: string } | undefined;
 
 /** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
-function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean): RecordPiece[] {
+function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean, copilotImages: boolean | undefined): RecordPiece[] {
+  const textOnlyCopilot = copilotImages === false;
+  const groupToolImages = target?.api === "openai-completions" && copilotImages === true;
   const pieces: RecordPiece[] = [];
   // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
   const masks = masksInForce(events, before);
@@ -115,9 +124,22 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
   // Pi's second pass: a tool call with no result by the next reply or user message is answered for it.
   let pending: { id: string; seq: number }[] = [];
   const answered = new Set<string>();
+  // Pi emits the image message *after* all consecutive transformed tool
+  // results, including any synthetic results inserted by settle().
+  let images: ToolImage[] = [];
+  let resultCount = 0;
+  const addResult = (piece: Extract<RecordPiece, { kind: "result" }>) => {
+    pieces.push(piece);
+    resultCount++;
+  };
+  const flushToolImages = () => {
+    if (images.length > 0) pieces.push({ kind: "toolImages", images, resultCount, seq: images[0]!.seq, type: "tool_result" });
+    images = [];
+    resultCount = 0;
+  };
   const settle = () => {
     for (const call of pending) {
-      if (!answered.has(call.id)) pieces.push({ kind: "result", text: "No result provided", seq: call.seq, type: "assistant_message" });
+      if (!answered.has(call.id)) addResult({ kind: "result", text: "No result provided", seq: call.seq, type: "assistant_message" });
     }
     pending = [];
     answered.clear();
@@ -137,14 +159,16 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
     }
     if (event.type === "user_message") {
       settle();
+      flushToolImages();
       const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
-      for (const part of Array.isArray(parts) ? parts : []) {
+      for (const part of Array.isArray(parts) ? (textOnlyCopilot ? downgradeImages(parts, "user") : parts) : []) {
         if (part?.type === "text" && !blank(part.text)) pieces.push({ kind: "user", text: part.text, ...at });
       }
     } else if (event.type === "assistant_message") {
       settle();
       // A reply that failed or was cut off is never sent again.
       if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+      flushToolImages();
       // Sent to the model that wrote it, its thinking goes as thinking; to another, as plain text.
       const sameModel = !target || (message.provider === target.provider && message.api === target.api && message.model === target.model);
       const own: RecordPiece[] = [];
@@ -169,12 +193,22 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
     } else if (event.type === "tool_result") {
       answered.add(String(message.toolCallId));
       const mask = masks.get(String(message.toolCallId));
-      pieces.push({ kind: "result", text: mask ?? textOf(message.content), ...at,
+      const content = textOnlyCopilot && mask === undefined && Array.isArray(message.content)
+        ? downgradeImages(message.content, "toolResult") : message.content;
+      addResult({ kind: "result", text: mask ?? textOf(content), ...at,
         ...(alignTools && typeof message.toolCallId === "string"
           ? { toolCallId: message.toolCallId, ...(mask !== undefined ? { masked: true } : {}) } : {}) });
+      if (groupToolImages && mask === undefined && Array.isArray(content)) {
+        for (const part of content) {
+          if (part?.type === "image" && typeof part.mimeType === "string" && typeof part.data === "string") {
+            images.push({ seq: event.seq, url: `data:${part.mimeType};base64,${part.data}` });
+          }
+        }
+      }
     }
   }
   settle();
+  flushToolImages();
   return pieces;
 }
 
@@ -218,12 +252,24 @@ function piecesOfItem(item: Json): Piece[] {
   return pieces;
 }
 
-const DESCRIBE: Record<Piece["kind"], string> = {
+/** Compare the whole Pi-generated item, with image order significant but object key order irrelevant. */
+function matchesToolImages(item: Json, images: readonly ToolImage[]): boolean {
+  return isDeepStrictEqual(item, {
+    role: "user",
+    content: [
+      { type: "text", text: TOOL_IMAGE_NOTICE },
+      ...images.map(({ url }) => ({ type: "image_url", image_url: { url } })),
+    ],
+  });
+}
+
+const DESCRIBE: Record<RecordPiece["kind"], string> = {
   user: "user text",
   reply: "reply text",
   thinking: "reasoning",
   call: "a tool call",
   result: "a tool result",
+  toolImages: "a grouped tool image message",
 };
 
 /** Placeholders a wire sends for a tool result with no text. */
@@ -261,7 +307,11 @@ export function checkMessagesInBody(events: readonly SessionEvent[], before: num
   // The model in effect when the request was sent (ADR-0018).
   const inEffect = modelInEffect(events, before);
   const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
-  const recorded = recordPieces(events, before, target, alignTools);
+  // The same model may advertise different modalities on continuation. Use
+  // the capability recorded for this request, never the placeholder on the wire.
+  const request = events.find(event => event.seq === before && event.type === "request");
+  const copilotImages = inEffect.provider === "copilot" && typeof request?.acceptsImages === "boolean" ? request.acceptsImages : undefined;
+  const recorded = recordPieces(events, before, target, alignTools, copilotImages);
   const messages = sentMessages(body);
   const sent: SentPiece[] = messages.flatMap(({ item }, message) => {
     let slot = 0;
@@ -272,13 +322,29 @@ export function checkMessagesInBody(events: readonly SessionEvent[], before: num
   const explained: ExplainedMessage[] = messages.map(({ position }) => ({ position, events: [] }));
   const explain = (piece: SentPiece, by: RecordPiece) => {
     const item = explained[piece.message]!;
-    if (!item.events.includes(by.seq)) item.events.push(by.seq);
+    for (const seq of by.kind === "toolImages" ? by.images.map(image => image.seq) : [by.seq]) {
+      if (!item.events.includes(seq)) item.events.push(seq);
+    }
     if (piece.toolSlot !== undefined && by.toolCallId !== undefined) {
       (item.tools ??= [])[piece.toolSlot] = { seq: by.seq, toolCallId: by.toolCallId, ...(by.masked ? { masked: true } : {}) };
     }
   };
   const name = (piece: RecordPiece) => `the record's ${piece.type} (seq ${piece.seq})`;
   const where = (piece: SentPiece) => `request message ${piece.message + 1}`;
+  const matches = (want: RecordPiece, got: SentPiece, sentIndex: number) => {
+    if (want.kind !== "toolImages") return same(want, got);
+    const current = messages[got.message]!;
+    if (got.kind !== "user" || !matchesToolImages(current.item, want.images)) return false;
+    // Check the already-matched results against raw wire positions: even a
+    // message that contributes no pieces must not interrupt this run.
+    for (let offset = 1; offset <= want.resultCount; offset++) {
+      const result = sent[sentIndex - offset];
+      if (result?.kind !== "result") return false;
+      const wire = messages[result.message]!;
+      if (wire.item?.role !== "tool" || wire.position !== current.position - offset) return false;
+    }
+    return true;
+  };
 
   let r = 0;
   let s = 0;
@@ -298,7 +364,7 @@ export function checkMessagesInBody(events: readonly SessionEvent[], before: num
       s++;
       continue;
     }
-    if (want && got && same(want, got)) {
+    if (want && got && matches(want, got, s)) {
       explain(got, want);
       r++;
       s++;

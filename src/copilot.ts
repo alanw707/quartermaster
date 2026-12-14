@@ -237,6 +237,8 @@ export type CopilotModel = {
   contextWindow?: number;
   maxPromptTokens?: number;
   maxOutputTokens?: number;
+  /** The account's advertised vision capability; undefined when the listing omits it. */
+  acceptsImages?: boolean;
   /** The account's policy for the model ("enabled", "disabled"); undefined when Copilot states none. A disabled model is enabled in the account's Copilot settings. */
   policy?: string;
   /** `supported_endpoints` as Copilot lists them (`/chat/completions`, `/v1/messages`, `/responses`, `ws:/responses`); undefined when it names none. */
@@ -269,6 +271,7 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
       contextWindow: limit(m.capabilities?.limits?.max_context_window_tokens),
       maxPromptTokens: limit(m.capabilities?.limits?.max_prompt_tokens),
       maxOutputTokens: limit(m.capabilities?.limits?.max_output_tokens),
+      acceptsImages: typeof m.capabilities?.supports?.vision === "boolean" ? m.capabilities.supports.vision : undefined,
     }));
 }
 
