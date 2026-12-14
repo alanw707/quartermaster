@@ -14,6 +14,8 @@ export type CheckRun = {
   name: string;
   command: string;
   definitionHash?: string;
+  /** A background command could still change inputs after this check. */
+  concurrentJob?: true;
   /** The command's exit code; absent when it did not run, timed out or was stopped. */
   exitCode?: number;
   /** It ran past its `timeoutSeconds`, and it and everything it started were stopped. */

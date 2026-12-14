@@ -29,7 +29,8 @@ const outcome = (job: JobStatus) => job.stopped ? "stopped" : job.exitCode === 0
 function testResult(job: JobStatus) {
   const plain = job.output?.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "") ?? "";
   const summary = [...plain.matchAll(/^\s*(\d+)\s+(pass|fail)\s*$/gm)];
-  return summary.slice(-2).map(([, count, kind]) => count + (kind === "pass" ? " passed" : " failed")).join(" \u00B7 ");
+  if (!summary.length) return "";
+  return "Recent output: " + summary.slice(-2).map(([, count, kind]) => count + (kind === "pass" ? " passed" : " failed")).join(" \u00B7 ");
 }
 
 export function TeamStrip({ session }: { session: LiveSession }) {

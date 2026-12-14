@@ -2426,10 +2426,12 @@ export class Session {
     const fileState = fileStateOf(readRecord(this.record.path, () => {}), head);
     const dir = outputsDir(this.record.sessionId);
     this.outputStore ??= new FileOutputStore(dir);
+    const concurrentJob = this.backgroundJobs.some(job => job.endedAt === undefined);
     const fields = await executeCheck(check, this.cwd, {
       started, shell: this.shell, store: this.outputStore, dir, origins: this.browserOrigins,
       signal, head, fileState, baseline, permission,
     });
+    if (concurrentJob) fields.concurrentJob = true;
     this.record.append("check_run", fields);
     this.emit({ type: "check_run", ...fields });
     return fields.skipped || fields.missing ? undefined : fields.durationMs;

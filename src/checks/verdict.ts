@@ -121,27 +121,32 @@ export function failingTests(name: string, latest: CheckRunEvent, baseline: Chec
 export const outcomeWords = (outcome: CheckOutcome): string => WORDS[outcome];
 
 /** Reuse only a proven pass, never a stale failure or an older result behind a later run. */
-function coversChanges(events: readonly SessionEvent[], run: CheckRunEvent, check: CheckConfig, head: string | null): boolean {
+function freshness(events: readonly SessionEvent[], run: CheckRunEvent, check: CheckConfig, head: string | null, state: string) {
+  const ordinary = run.fileState === state ? "current" : "stale";
   const rules = check.autoIgnore;
-  if (!Array.isArray(rules) || !rules.length || !run.definitionHash || run.head !== head || run.exitCode !== 0 ||
-      run.skipped !== undefined || run.missing || run.timedOut) return false;
+  if (!Array.isArray(rules) || !rules.length || run.exitCode !== 0 || run.skipped || run.missing || run.timedOut) return ordinary;
+  if (run.head !== head) return "stale";
   const at = events.lastIndexOf(run);
   let changed = false;
   for (let i = at + 1; i < events.length; i++) {
     const event = events[i]!;
-    if (["workspace", "head_moved", "restored", "session_resumed"].includes(event.type)) return false;
+    if (["workspace", "head_moved", "restored", "session_resumed"].includes(event.type)) return "stale";
+    // Shell scans can miss ignored files or edits outside Git. Never infer independence from their paths.
+    if (event.type === "tool_call" && ["shell", "job"].includes(String(event.inner ?? event.name))) return "stale";
     if (event.type !== "file_changed") continue;
-    if (typeof event.path !== "string" || !(event.after === null || typeof event.after === "string" && event.after.length > 0)) return false;
+    if (event.by === "shell" || event.by === "job" || run.concurrentJob || !run.definitionHash) return "stale";
+    if (typeof event.path !== "string" || !(event.after === null || typeof event.after === "string" && event.after.length > 0)) return "stale";
     const path = event.path.replaceAll("\\", "/");
-    if (path.includes(":") || /[\0\r\n]/.test(path) || path.split("/").some(part => !part || part === "." || part === "..")) return false;
+    if (path.includes(":") || /[\0\r\n]/.test(path) || path.split("/").some(part => !part || part === "." || part === "..")) return "stale";
     if (!rules.some(rule => {
       if (typeof rule !== "string") return false;
       const marker = rule.indexOf("**/*.");
       return marker < 0 ? path === rule : path.startsWith(rule.slice(0, marker)) && path.endsWith(rule.slice(marker + 4));
-    })) return false;
+    })) return "stale";
     changed = true;
   }
-  return changed && run.fileState === fileStateOf(events.slice(0, at), head);
+  if (!changed) return ordinary;
+  return run.fileState === fileStateOf(events.slice(0, at), head) ? "reused" : "stale";
 }
 
 /** The verdict on the record's events. */
@@ -162,14 +167,14 @@ export function verdict(events: readonly SessionEvent[], options: VerdictOptions
     const last = mine.at(-1);
     const latest = last && matches(last) ? last : undefined;
     const baseline = mine.findLast(run => run.baseline === true && matches(run));
-    const reused = latest && coversChanges(events, latest, check, head);
+    const status = latest && freshness(events, latest, check, head, fileState);
     let outcome: CheckOutcome =
       last && !latest ? "stale" :
       latest === undefined || latest.skipped !== undefined
         ? "skipped"
         : latest.missing
           ? "missing"
-          : latest.fileState !== fileState && !reused
+          : status === "stale"
             ? "stale"
             : latest.timedOut
               ? "timeout"
@@ -189,7 +194,7 @@ export function verdict(events: readonly SessionEvent[], options: VerdictOptions
       required: check.required,
       outcome,
       words: `${check.name} ${WORDS[outcome]}`,
-      ...(reused ? { reused: true as const } : {}),
+      ...(status === "reused" ? { reused: true as const } : {}),
       ...(latest ? { latest } : {}),
       ...(baseline ? { baseline } : {}),
       ...(tests ? { tests } : {}),

@@ -276,8 +276,20 @@ test("automatic checks reuse independent passes, but explicit Verify and stage c
   expect(record().some(e => e.type === "checks_reported")).toBe(false);
   expect(ran()).toEqual(["status", "fine", "status"]);
   expect(s.verdict().verified).toBe(true);
+  expect(checksNoticeText(reportedVerdict(s.verdict()))).toContain("previous pass reused: fine");
   await s.runChecks({ afterTurn: true, names: ["fine"] });
   await s.runChecks();
   expect(ran()).toEqual(["status", "fine", "status", "fine", "status", "fine"]);
+  s.end("user_exit");
+});
+
+test("untracked shell edits followed by an excluded write still rerun the check", async () => {
+  writeConfig([{ ...STATUS, autoIgnore: ["README.md"] }]);
+  fake.script(call("shell", "shell", { command: "Set-Content broken.txt broken" }),
+    call("write", "write", { path: "README.md", content: "documentation" }), { chunks: ["Done."] });
+  const { s, record } = await session();
+  await s.turn("change files");
+  expect(record().filter(e => e.type === "check_run").map(e => e.exitCode)).toEqual([0, 1]);
+  expect(s.verdict().verified).toBe(false);
   s.end("user_exit");
 });
