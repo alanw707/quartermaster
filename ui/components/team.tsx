@@ -34,7 +34,7 @@ function testResult(job: JobStatus) {
 }
 
 export function TeamStrip({ session }: { session: LiveSession }) {
-  const agents = [...session.workers.value.values()].filter(w => w.state === "running");
+  const agents = [...session.workers.value.values()].filter(w => w.state === "running" || w.state === "cancelling");
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
   const total = agents.length + jobs.length;
   const latest = session.backgroundJobs.value.at(-1);
@@ -53,13 +53,9 @@ export function TeamStrip({ session }: { session: LiveSession }) {
     drawerTab.value = "workers";
     drawerOpen.value = true;
   }}>
-    <Beacon active /><strong>{total} active</strong>
+    <Beacon active /><strong>Activity · {total} active</strong>
     <span class="team-inline">{tasks.join(" · ")}</span>
-    <span class="team-card-tasks">
-      {tasks.slice(0, 3).map((task, i) => <span key={i} title={task}>{task}</span>)}
-      {tasks.length > 3 && <small>{tasks.length - 3} more</small>}
-    </span>
-    <b>Combined view ›</b>
+    <b>Details ›</b>
   </button>;
 }
 
