@@ -1352,7 +1352,7 @@ button.team-strip, .team-map header, .worker-now strong {
   display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);
 }
 button.team-strip {
-  width: 100%; min-width: 0; padding: 5px 10px; margin: 0 auto 4px;
+  width: 100%; min-width: 0; padding: 5px 10px; margin: var(--s-2) auto 4px;
   background: var(--surface); border-color: transparent; color: var(--text);
 }
 button.team-strip:hover, button.team-member:hover { background: var(--surface-hover); }
