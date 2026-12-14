@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
@@ -141,3 +143,50 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await card.locator(`.delegate-workers li[data-worker="${workers[0]}"] .worker-open`).click();
   await page.locator(`h2[data-conversation="${workers[0]}"]`).waitFor();
 }, 60_000);
+
+test("the running delegate beacon stays centered on Job 1 when the inline row wraps", async () => {
+  writeFileSync(join(box.work, "note.txt"), "A sandbox note\n");
+  fake.script(
+    { chunks: [], toolUse: { id: "call_beacon", name: "delegate", input: { jobs: [{ brief: "BEACON: read note.txt." }] } } },
+    { chunks: [], match: "BEACON", toolUse: { id: "read_note", name: "read", input: { path: "note.txt" } } },
+    { chunks: ["Worker report."], match: "BEACON", holdLast: true },
+    { chunks: ["Reviewed."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0", QM_NO_BROWSER: "1" });
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(core.open);
+  const started = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  expect(started.status).toBe(201);
+  const { id } = await started.json() as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
+  await page.locator("#composer textarea").waitFor();
+  expect((await post(`/api/sessions/${id}/messages`, { text: "delegate the read" })).status).toBe(202);
+
+  const row = page.locator('.tool.card[data-tool="delegate"] .delegate-workers .worker.running');
+  await row.getByText("Reviewing results", { exact: true }).waitFor();
+  const beacon = row.locator(".beacon");
+  const animationName = () => page.evaluate(`getComputedStyle(document.querySelector('.delegate-workers .beacon path')).animationName`);
+  expect(await beacon.getAttribute("aria-hidden")).toBe("true");
+  expect(await animationName()).toBe("team-wave");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await animationName()).toBe("none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  const centerY = ({ y, height }: { y: number; height: number }) => y + height / 2;
+  for (const { width, wraps } of [{ width: 1400, wraps: false }, { width: 410, wraps: true }]) {
+    await page.setViewportSize({ width, height: 900 });
+    const circle = (await beacon.locator("circle").boundingBox())!;
+    const job = (await row.locator(".worker-job").boundingBox())!;
+    const cancel = (await row.getByRole("button", { name: "Cancel" }).boundingBox())!;
+    expect(centerY(cancel) - centerY(job) > job.height).toBe(wraps);
+    expect(Math.abs(centerY(circle) - centerY(job)), `beacon center at viewport width ${width}px`).toBeLessThan(2);
+    // The full animation viewport stays inside the row after the visual offset.
+    const icon = (await beacon.boundingBox())!;
+    const bounds = (await row.boundingBox())!;
+    expect(icon.y).toBeGreaterThanOrEqual(bounds.y);
+    expect(icon.y + icon.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+  }
+  fake.release();
+  await page.getByText("Reviewed.", { exact: true }).waitFor();
+}, 30_000);
