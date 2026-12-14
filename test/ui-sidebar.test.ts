@@ -167,8 +167,12 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   await page.getByRole("dialog", { name: "Delete session?" }).getByRole("button", { name: "Cancel" }).click();
   expect(existsSync(record(running))).toBe(true);
 
-  // By keyboard: Tab from the item's link reaches Delete; Delete? then No leaves the session.
+  // By keyboard: Tab from the item's link reaches Pin, Rename, then Delete; Delete? then No leaves the session.
   await item(kept).locator("a").focus();
+  for (const action of ["Pin session", "Rename session"]) {
+    await page.keyboard.press("Tab");
+    expect(await item(kept).locator(":focus").getAttribute("aria-label")).toContain(action);
+  }
   await page.keyboard.press("Tab");
   expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toMatch(/^Delete session /);
   expect(await page.evaluate(`getComputedStyle(document.activeElement).opacity`)).toBe("1");
