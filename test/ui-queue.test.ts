@@ -209,43 +209,21 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(lastUserText(1)).not.toContain("afterwards");
   expect(lastUserText(2)).toContain("afterwards");
   const activity = page.locator(".team-strip");
-  await page.setViewportSize({ width: 1100, height: 800 });
-  expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
-  const expectStripGap = async () => {
+  const expectHeaderActivity = async () => {
+    const header = (await page.locator(".session-head").boundingBox())!;
     const exchange = (await page.locator(".exchange-pane").boundingBox())!;
-    const strip = (await activity.boundingBox())!;
-    expect(strip.y - (exchange.y + exchange.height)).toBeGreaterThanOrEqual(8);
+    const row = (await activity.boundingBox())!;
+    expect(row.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(row.y + row.height).toBeLessThanOrEqual(exchange.y);
+    expect(await activity.count()).toBe(1);
   };
-  await expectStripGap();
-  await page.setViewportSize({ width: 1800, height: 900 });
-  const leftOfComposer = async () => {
-    await activity.locator(".team-card-tasks").waitFor();
-    const card = (await activity.boundingBox())!;
-    const layout = (await page.locator(".live-layout").boundingBox())!;
-    const composerBox = (await page.locator("#composer").boundingBox())!;
-    expect(card.x).toBeGreaterThanOrEqual(layout.x);
-    expect(card.x + card.width).toBeLessThan(composerBox.x);
-  };
-  await leftOfComposer();
-  await page.locator(".sidebar-toggle").click();
-  await leftOfComposer();
-  const layout = page.locator(".live-layout");
-  const breakpoint = await layout.evaluate(el => 82 * parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el.ownerDocument.documentElement).fontSize));
-  const frame = 1800 - (await layout.boundingBox())!.width;
-  await page.setViewportSize({ width: Math.round(breakpoint + frame - 1), height: 900 });
-  await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
-  await expectStripGap();
-  await page.setViewportSize({ width: Math.ceil(breakpoint + frame), height: 900 });
-  await leftOfComposer();
-  await page.setViewportSize({ width: 2200, height: 900 });
+  for (const width of [640, 1100, 2200]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectHeaderActivity();
+  }
   await activity.press("Enter");
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
-  await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
-  expect((await layout.boundingBox())!.width).toBeGreaterThanOrEqual(breakpoint);
-  expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
-  expect(await layout.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await page.getByRole("button", { name: "Close tools" }).click();
-  await leftOfComposer();
+  await expectHeaderActivity();
 }, 30000);
 
 test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {

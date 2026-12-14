@@ -1351,27 +1351,17 @@ details.largest { overflow-x: auto; }
 button.team-strip, .team-map header, .worker-now strong {
   display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);
 }
+button.team-strip, .job-finished {
+  box-sizing: border-box; flex: none; width: calc(100% - 2 * var(--s-3)); max-width: var(--column);
+  margin: var(--s-1) auto var(--s-2);
+}
 button.team-strip {
-  width: 100%; min-width: 0; padding: 5px 10px; margin: var(--s-2) auto 4px;
+  min-width: 0; padding: 5px 10px;
   background: var(--surface); border-color: transparent; color: var(--text);
 }
 button.team-strip:hover, button.team-member:hover { background: var(--surface-hover); }
 .team-strip .team-inline { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .team-strip > :is(.beacon, strong, b) { flex-shrink: 0; }
-.team-strip .team-card-tasks { display: none; }
-@container live-chat (min-width: 82rem) {
-  .live-layout:not(.details-open) button.team-strip {
-    position: absolute; z-index: 1; inset-block-end: var(--s-4);
-    inset-inline-end: calc(50% + var(--column) / 2 + var(--s-3));
-    width: 16rem; margin: 0; padding: var(--s-3);
-    display: grid; grid-template-columns: auto minmax(0, 1fr); text-align: start;
-    border-color: var(--line); border-radius: var(--radius);
-  }
-  .live-layout:not(.details-open) .team-strip .team-inline { display: none; }
-  .live-layout:not(.details-open) .team-strip :is(.team-card-tasks, b) { grid-column: 1 / -1; }
-  .live-layout:not(.details-open) .team-strip .team-card-tasks { display: grid; gap: var(--s-1); color: var(--muted); }
-  .team-card-tasks > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
 .team-strip b, .team-link { color: var(--accent); font-weight: 600; }
 .team-map { padding: 8px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .team-map header strong { font-size: var(--text-md); }
