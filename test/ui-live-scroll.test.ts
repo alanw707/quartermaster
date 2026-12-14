@@ -130,6 +130,50 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   expect(await scrollTop()).toBe(400);
 }, 40_000);
 
+for (const deep of [false, true]) test(`finishing a turn leaves inspected work open, focused and in place (${deep ? "inside output" : "summary"})`, async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
+  const live = page.locator("#live");
+  const turn = live.locator(".turn");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_inspect", name: "shell", input: { command: "'inspect this output'" } } },
+    { chunks: [lines("Reading"), "Finished."], holdLast: true },
+  );
+  expect((await post(`/api/sessions/${id}/messages`, { text: lines("Context", 20) })).status).toBe(202);
+  await live.getByText("Reading 59.").waitFor();
+  const card = turn.locator(".card[data-tool='shell'] > details");
+  const summary = card.locator("> summary");
+  await summary.scrollIntoViewIfNeeded();
+  await summary.focus();
+  await summary.press("Enter");
+  await card.getByText("inspect this output", { exact: true }).first().waitFor();
+  if (deep) {
+    // Emulate tall output without depending on the shell's line limit.
+    await card.evaluate(el => {
+      el.style.minHeight = "1600px";
+      el.scrollIntoView({ block: "center" });
+    });
+    expect((await summary.boundingBox())!.y).toBeLessThan(0);
+  }
+  const y = (await summary.boundingBox())!.y;
+
+  fake.release();
+  await live.getByText("Finished.").waitFor();
+  await turn.locator("details.worked > summary").waitFor();
+  expect(await turn.locator("details.worked").getAttribute("open")).not.toBeNull();
+  expect(await card.getAttribute("open")).not.toBeNull();
+  expect(await summary.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  expect(Math.abs((await summary.boundingBox())!.y - y)).toBeLessThan(2);
+  await turn.locator("details.worked > summary").click();
+  expect(await summary.isVisible()).toBe(false);
+  await turn.locator("details.worked > summary").click();
+  expect(await card.getByText("inspect this output", { exact: true }).first().isVisible()).toBe(true);
+}, 30_000);
+
 test("a turn started outside the page's composer shows as working there too", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
