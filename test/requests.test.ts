@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
+import { RequestLog, sha256 as requestSha256 } from "../src/requests.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
@@ -35,6 +36,15 @@ async function severalTurns(): Promise<string> {
   expect(fake.requests).toHaveLength(TURNS.length);
   return basename(box.recordFiles()[0]!, ".jsonl");
 }
+
+test("a reopened request log retains compact block digests, not historical request bodies", () => {
+  const body = "x".repeat(100_000);
+  const record = { append() {} } as any;
+  const log = new RequestLog(record, [{ type: "block", id: "0123456789abcdef", value: { body } } as any]);
+  const retained = [...(log as any).blocks.values()] as string[];
+  expect(retained).toEqual([requestSha256(JSON.stringify({ body }))]);
+  expect(retained[0]!.length).toBeLessThan(100);
+});
 
 test("every request of a several-turn session is rebuilt byte for byte from the record", async () => {
   const session = await severalTurns();

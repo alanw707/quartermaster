@@ -73,18 +73,22 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     </div>;
   }
 
-  const workers = agents.slice(0, 3).map(a => ({
+  const briefLine = (text: string | undefined) => {
+    const line = text?.trim().split("\n")[0] ?? "";
+    return line.length > 96 ? `${line.slice(0, 93).trimEnd()}…` : line;
+  };
+  const workers = agents.slice(0, 2).map(a => ({
     key: a.workerId,
-    label: a.activity?.brief || `Worker ${a.job}`,
+    label: briefLine(a.activity?.brief) || `Worker ${a.job}`,
     detail: a.activity?.action || a.model,
   }));
-  const commands = jobs.slice(0, 3).map(j => ({
+  const commands = jobs.slice(0, 2).map(j => ({
     key: `job-${j.id}`,
     label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
     detail: `Command #${j.id}`,
   }));
   // Give both kinds room in the wide card, even when one has several entries.
-  const tasks = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)].slice(0, 3);
+  const tasks = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)].slice(0, 2);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
     <span class="activity-heading"><Beacon active /><strong>Activity · {total} active</strong></span>
     <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}</span>

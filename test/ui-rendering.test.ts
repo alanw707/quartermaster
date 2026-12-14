@@ -176,6 +176,22 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
   await thinking.locator("summary").click();
   expect(await thought.isVisible()).toBe(true);
   expect((await thought.textContent())!.trim()).toBe("The notes are in notes.txt.");
+  const hierarchy = await page.evaluate(() => {
+    const browser = globalThis as any;
+    const thought = browser.document.querySelector("details.thinking")!;
+    const body = thought.querySelector(".markdown")!;
+    const tool = browser.document.querySelector(".worked-items .tool-name")!;
+    const reply = browser.document.querySelector(".turn .reply .markdown")!;
+    return {
+      thoughtSize: parseFloat(browser.getComputedStyle(thought).fontSize),
+      replySize: parseFloat(browser.getComputedStyle(reply).fontSize),
+      thoughtStyle: browser.getComputedStyle(body).fontStyle,
+      toolWeight: browser.getComputedStyle(tool).fontWeight,
+    };
+  });
+  expect(hierarchy.thoughtStyle).toBe("italic");
+  expect(hierarchy.thoughtSize).toBeLessThan(hierarchy.replySize);
+  expect(Number(hierarchy.toolWeight)).toBeLessThanOrEqual(500);
 }, 30_000);
 
 test("a streamed reply in a live session renders as markdown too", async () => {

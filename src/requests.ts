@@ -150,7 +150,7 @@ function expand(body: Json, lookup: (id: string) => Json): Json {
 
 /** Writes request events, and the blocks they refer to, to one session record. */
 export class RequestLog {
-  /** Block id to the JSON text of its value, for every block written so far. */
+  /** Block id to the digest of its JSON value. Full historical values stay on disk. */
   private readonly blocks = new Map<string, string>();
   private count = 0;
 
@@ -161,7 +161,7 @@ export class RequestLog {
    */
   constructor(private readonly record: SessionRecord, earlier: readonly SessionEvent[] = []) {
     for (const event of earlier) {
-      if (event.type === "block" && typeof event.id === "string") this.blocks.set(event.id, JSON.stringify(event.value));
+      if (event.type === "block" && typeof event.id === "string") this.blocks.set(event.id, sha256(JSON.stringify(event.value)));
       if (event.type === "request" && typeof event.index === "number") this.count = Math.max(this.count, event.index);
     }
   }
@@ -190,7 +190,7 @@ export class RequestLog {
       return;
     }
     for (const [id, json] of encoded.fresh) {
-      this.blocks.set(id, json);
+      this.blocks.set(id, sha256(json));
       this.record.append("block", { id, value: JSON.parse(json) });
     }
     this.record.append("request", { ...base, ...sent, encoding: "refs", body: encoded.body });
@@ -207,13 +207,16 @@ export class RequestLog {
     if (!isObject(parsed)) return undefined;
 
     const fresh = new Map<string, string>();
+    const values = new Map<string, string>();
     let clash = false;
     const ref = (value: Json): Ref => {
       const json = JSON.stringify(value);
       const id = blockId(json);
-      const known = this.blocks.get(id) ?? fresh.get(id);
-      if (known === undefined) fresh.set(id, json);
-      else if (known !== json) clash = true;
+      const digest = sha256(json);
+      const known = this.blocks.get(id);
+      if (known !== undefined && known !== digest) clash = true;
+      if (known === undefined && !fresh.has(id)) fresh.set(id, json);
+      values.set(id, json);
       return { $block: id };
     };
     const body: Record<string, Json> = {};
@@ -230,7 +233,7 @@ export class RequestLog {
     if (clash) return undefined;
 
     // Check now, while the bytes are at hand, that the record rebuilds them.
-    const lookup = (id: string) => JSON.parse((this.blocks.get(id) ?? fresh.get(id))!);
+    const lookup = (id: string) => JSON.parse(values.get(id)!);
     // The body goes through JSON once more on its way into and out of the file.
     const stored = JSON.parse(JSON.stringify(body));
     if (JSON.stringify(expand(stored, lookup)) !== text) return undefined;
