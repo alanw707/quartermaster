@@ -32,6 +32,8 @@ export type FakeCopilotModel = {
   policy?: string;
   /** `supported_endpoints` as Copilot lists them; left out when undefined, as for `gpt-4.1`. The fake refuses a chat request on any other. */
   endpoints?: string[];
+  /** `capabilities.supports`, as the real listing gives it; left out when undefined. */
+  supports?: Record<string, unknown>;
 };
 
 export type FakeCopilot = {
@@ -158,7 +160,7 @@ export function startFakeCopilot(): FakeCopilot {
             capabilities: {
               type: m.type ?? "chat",
               family: m.id,
-              ...(m.vision === undefined ? {} : { supports: { vision: m.vision } }),
+              ...(m.vision === undefined && !m.supports ? {} : { supports: { ...(m.supports ?? {}), ...(m.vision === undefined ? {} : { vision: m.vision }) } }),
               limits: {
                 max_context_window_tokens: m.contextWindow,
                 max_prompt_tokens: m.maxPrompt,

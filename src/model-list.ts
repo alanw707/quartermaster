@@ -41,7 +41,7 @@ export async function listModels(provider: ProviderName): Promise<ListedModel[]>
     return (await listCopilotModels()).filter((m) => m.policy !== "disabled").map((m) => ({
       id: m.id,
       name: m.name,
-      contextLimit: listedContextLimit(COPILOT, m) ?? null,
+      contextLimit: copilotWindows(m).find((window) => window.tier === "default") ?? null,
       contextWindows: copilotWindows(m),
       thinkingLevels: thinkingLevelsOf(copilotModel(m.id, "", m)),
     }));

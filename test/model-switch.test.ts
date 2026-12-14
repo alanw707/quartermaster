@@ -129,6 +129,18 @@ test("a switch to another provider's model sends the next request there, on its 
   expect(checkRecord(readEvents(s.record.path))).toEqual([]);
 }, 30_000);
 
+test("a Copilot long-context switch sends the catalog tier header through Pi", async () => {
+  const { s } = await session();
+  copilot.models.push({ id: "claude-sonnet-5.5", contextWindow: 328_000, maxPrompt: 200_000, maxOutput: 128_000, endpoints: ["/v1/messages"] });
+  s.switchModel(await connect("copilot", "claude-sonnet-5.5"), { contextTokens: 936_000 });
+  copilot.chat.script({ chunks: ["Long context."], usage: { input: 1000, output: 10 } });
+  expect(await s.turn("hello")).toBe(true);
+  const headers = copilot.chat.requests[0]!.headers;
+  expect(headers["x-copilot-client-exp-assignment-context"] ?? headers["X-Copilot-Client-Exp-Assignment-Context"]).toBe("long_context");
+  expect(readEvents(s.record.path).find((e) => e.type === "model_changed")).toMatchObject({ contextLimit: { tokens: 936_000, tier: "long_context" } });
+  s.end("user_exit");
+});
+
 test("a switch on the same provider changes the model and the thinking level, and back again", async () => {
   anthropic.script({ chunks: ["One."] }, { chunks: ["Two."] }, { chunks: ["Three."] });
   const { s } = await session();
@@ -169,9 +181,18 @@ test("the context windows offered come from the model's own data, never past wha
     { tokens: 100, source: "d" },
     { tokens: 200, source: "a" },
   ]);
-  // Copilot refuses a prompt past max_prompt_tokens, so a larger window is not offered.
-  expect(copilotWindows({ maxPromptTokens: 128_000, contextWindow: 200_000 })).toEqual([{ tokens: 128_000, source: "Copilot model listing: max_prompt_tokens" }]);
-  expect(copilotWindows({ contextWindow: 200_000 })).toEqual([{ tokens: 200_000, source: "Copilot model listing: max_context_window_tokens" }]);
+  // Copilot offers the normal prompt limit and its catalog-wide long-context tier.
+  expect(copilotWindows({ id: "claude-sonnet-5.5", maxPromptTokens: 128_000, contextWindow: 200_000 })).toEqual([
+    { tokens: 128_000, source: "Copilot model listing: max_prompt_tokens", tier: "default" },
+    { tokens: 936_000, source: "Copilot long_context tier", tier: "long_context" },
+  ]);
+  expect(copilotWindows({ id: "claude-sonnet-5.5", contextWindow: 200_000 })).toEqual([
+    { tokens: 200_000, source: "Copilot model listing: max_context_window_tokens", tier: "default" },
+    { tokens: 936_000, source: "Copilot long_context tier", tier: "long_context" },
+  ]);
+  expect(copilotWindows({ id: "mai-code-2", maxPromptTokens: 922_000, contextWindow: 1_050_000 })).toEqual([
+    { tokens: 922_000, source: "Copilot model listing: max_prompt_tokens", tier: "default" },
+  ]);
   expect(copilotWindows({})).toEqual([]);
   // Codex lists the window a model is offered with and the ceiling the backend enforces (ADR-0011).
   expect(codexWindows("gpt-5.5", { contextWindow: 272_000, maxContextWindow: 872_000 }).map((w) => w.tokens)).toEqual([272_000, 872_000]);
@@ -183,4 +204,20 @@ test("the context windows offered come from the model's own data, never past wha
   expect(anthropicWindows("claude-sonnet-4-6").map((w) => w.tokens)).toEqual([1_000_000]);
   expect(anthropicWindows("claude-sonnet-4-5").map((w) => w.tokens)).toEqual([200_000]);
   expect(anthropicWindows("claude-unknown")).toEqual([]);
+});
+
+test("a Copilot model's own listing decides images and reasoning, over Pi's table", async () => {
+  const { copilotModel } = await import("../src/gateway.ts");
+  const { thinkingLevelsOf } = await import("../src/gateway.ts");
+  // Unknown to Pi, but the listing says it sees images and reasons.
+  const fresh = copilotModel("not-in-pi-table", "http://x", { id: "not-in-pi-table", name: "n", endpoints: ["/chat/completions"], acceptsImages: true, reasoning: true });
+  expect(fresh.input).toEqual(["text", "image"]);
+  expect(thinkingLevelsOf(fresh).length).toBeGreaterThan(1);
+  // A listing that says nothing leaves an unknown model text-only and non-reasoning.
+  const silent = copilotModel("not-in-pi-table", "http://x", { id: "not-in-pi-table", name: "n", endpoints: ["/chat/completions"] });
+  expect(silent.input).toEqual(["text"]);
+  expect(thinkingLevelsOf(silent)).toEqual(["off"]);
+  // A text-only listing beats Pi's table.
+  const text = copilotModel("claude-sonnet-4.6", "http://x", { id: "claude-sonnet-4.6", name: "n", endpoints: ["/v1/messages"], acceptsImages: false });
+  expect(text.input).toEqual(["text"]);
 });

@@ -160,7 +160,7 @@ test("the context share is measured against the limit in Copilot's model listing
   // Pi's own table gives this model 1,000,000 tokens; the fake listing says a prompt may carry 128,000.
   expect(result.stderr).toContain("context: 6,600 of 128,000 tokens (5.2%)\n");
   expect(events("turn_usage")[0].context).toEqual({ tokens: 6600, limit: 128_000 });
-  expect(events("session_start")[0].contextLimit).toEqual({ tokens: 128_000, source: "Copilot model listing: max_prompt_tokens" });
+  expect(events("session_start")[0].contextLimit).toEqual({ tokens: 128_000, source: "Copilot model listing: max_prompt_tokens", tier: "default" });
 
   // A listing with no prompt limit falls back to the context window.
   fake.models = fake.models.map((m) => (m.id === "claude-sonnet-4.6" ? { ...m, maxPrompt: undefined } : m));
