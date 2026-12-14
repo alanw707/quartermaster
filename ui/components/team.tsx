@@ -34,7 +34,7 @@ function testResult(job: JobStatus) {
 }
 
 export function TeamStrip({ session }: { session: LiveSession }) {
-  const agents = [...session.workers.value.values()].filter(w => w.state === "running" || w.state === "cancelling");
+  const agents = [...session.workers.value.values()].filter(w => w.state === "running");
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
   const total = agents.length + jobs.length;
   const latest = session.backgroundJobs.value.at(-1);

@@ -1351,9 +1351,12 @@ details.largest { overflow-x: auto; }
 button.team-strip, .team-map header, .worker-now strong {
   display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);
 }
-button.team-strip {
+button.team-strip, .job-finished {
   box-sizing: border-box; flex: none; width: calc(100% - 2 * var(--s-3)); max-width: var(--column);
-  min-width: 0; padding: 5px 10px; margin: var(--s-1) auto var(--s-2);
+  margin: var(--s-1) auto var(--s-2);
+}
+button.team-strip {
+  min-width: 0; padding: 5px 10px;
   background: var(--surface); border-color: transparent; color: var(--text);
 }
 button.team-strip:hover, button.team-member:hover { background: var(--surface-hover); }
@@ -1384,7 +1387,7 @@ button.team-strip:hover, button.team-member:hover { background: var(--surface-ho
 .job-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .job-command { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .job-command summary { cursor: pointer; }
-.job-finished { box-sizing: border-box; flex: none; width: calc(100% - 2 * var(--s-3)); max-width: var(--column); margin: var(--s-1) auto var(--s-2); display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-1) var(--s-2); }
+.job-finished { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-1) var(--s-2); }
 .job-finished button:first-child { text-align: start; min-width: 0; overflow-wrap: anywhere; }
 .job-finished button { font-size: var(--text-sm); border: none; background: transparent; color: var(--accent); }
 .job-finished button:hover { text-decoration: underline; }
