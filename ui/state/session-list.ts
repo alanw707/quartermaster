@@ -175,10 +175,17 @@ export async function deleteSession(id: string, stopFirst = false): Promise<void
 
 export const sidebar = signal<SidebarPreferences>({ pins: [], sessions: {}, folders: {} });
 let preferenceVersion = 0;
-export async function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean) {
-  const version = ++preferenceVersion;
-  const prefs = await post("/api/sidebar", { kind, key, value });
-  if (version === preferenceVersion) sidebar.value = prefs;
+let sidebarSaves = Promise.resolve();
+export function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean): Promise<void> {
+  // Each save returns the whole snapshot. Apply them in order, and only
+  // invalidate pending loads once a successful save has a snapshot to use.
+  const save = sidebarSaves.then(async () => {
+    const prefs = await post("/api/sidebar", { kind, key, value });
+    preferenceVersion++;
+    sidebar.value = prefs;
+  });
+  sidebarSaves = save.catch(() => {}); // A failed save must not block the next one.
+  return save;
 }
 
 /** Keep pins and display labels on the same conversation across automatic handoffs. */
