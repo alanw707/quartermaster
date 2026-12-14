@@ -1,3 +1,4 @@
+import type { SidebarPreferences } from "../../src/serve/sidebar.ts";
 /**
  * The session list the sidebar shows, kept up to date from the core's
  * `GET /api/sessions/events` stream: a snapshot first, then each session
@@ -172,6 +173,25 @@ export async function deleteSession(id: string, stopFirst = false): Promise<void
   dropSession(id);
 }
 
+export const sidebar = signal<SidebarPreferences>({ pins: [], sessions: {}, folders: {} });
+let preferenceVersion = 0;
+export async function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean) {
+  const version = ++preferenceVersion;
+  const prefs = await post("/api/sidebar", { kind, key, value });
+  if (version === preferenceVersion) sidebar.value = prefs;
+}
+
+/** Keep pins and display labels on the same conversation across automatic handoffs. */
+export function conversationKey(entry: ListEntry) {
+  const all = byId.value;
+  for (let n = 0; entry.autoFrom && n < all.size; n++) {
+    const previous = all.get(entry.autoFrom);
+    if (!previous) break;
+    entry = previous;
+  }
+  return entry.id;
+}
+
 let listConnection: AbortController | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -182,6 +202,10 @@ export function followSessionList(): void {
   listConnection?.abort();
   const stop = new AbortController();
   listConnection = stop;
+  const version = preferenceVersion;
+  api("/api/sidebar").then(prefs => {
+    if (!stop.signal.aborted && version === preferenceVersion) sidebar.value = prefs;
+  }, () => {});
   serverEvents("/api/sessions/events", event => {
     if (!stop.signal.aborted) applyListEvent(event);
   }, stop.signal)
@@ -198,7 +222,7 @@ export function followSessionList(): void {
 export function sessionName(id: string, fallback?: ListEntry) {
   const entry = entryOf(id) ?? fallback;
   if (!entry) return "Conversation";
-  const name = conversationTitle(entry)?.trim();
+  const name = sidebar.value.sessions[conversationKey(entry)] ?? conversationTitle(entry)?.trim();
   if (name && name !== id) return name;
   if (entry.brief) return "Worker " + entry.brief.job;
   const folder = entry.cwd?.split(/[\\/]/).filter(Boolean).pop();

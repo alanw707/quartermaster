@@ -1741,3 +1741,12 @@ button.open-external:hover {background:var(--accent-soft)}
   .guide-tips {margin:.4rem 0;line-height:1.45}
   .guide-list button {padding:.4rem .5rem}
 }
+
+#sidebar button.sidebar-edit { display:inline-grid; place-items:center; flex:none; padding:2px; min-height:1.5rem; width:1.5rem; background:transparent; border:0; color:var(--muted); }
+#sidebar .folder > summary .sidebar-edit { float:right; }
+#sidebar button.sidebar-edit:is(:hover,:focus-visible,[aria-pressed=true]) { color:var(--accent); }
+#sidebar .pinned-sessions { font-size:var(--text-sm); padding:var(--s-1); border-bottom:1px solid var(--line); margin-bottom:var(--s-2); }
+#sidebar .pinned-sessions div { display:flex; align-items:center; }
+#sidebar .pinned-sessions a { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#sidebar .sidebar-rename { max-width:min(24rem,90vw); }
+#sidebar .sidebar-rename input { width:100%; box-sizing:border-box; }
