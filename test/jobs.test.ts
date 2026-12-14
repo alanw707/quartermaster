@@ -251,3 +251,37 @@ test("lost foreground exit keeps partial output", async () => {
   expect(failure.message).toContain("partial");
   expect(failure.message).toContain("lost exit");
 });
+
+test("unconfirmed stop and failed exit observation never claim a stopped job", async () => {
+  const jobs = new Jobs();
+  const fixture = { command: "fixture", startedAt: Date.now(), kill() { throw new Error("denied"); } };
+  jobs.adopt({ ...fixture, exited: new Promise<number>(() => {}) });
+  jobs.adopt({ ...fixture, exited: Promise.reject(new Error("missing")) });
+  let cleaned = false;
+  jobs.adopt({ ...fixture, exited: new Promise<number>(() => {}), kill() { cleaned = true; } });
+  const tool = jobTool(jobs, { stopGraceMs: 1 });
+  const stop = await tool.execute("stop", { id: 1, stop: true }, undefined);
+  expect(stop.details).toEqual({ job: 1, running: true, stopRequested: true });
+  expect(text(stop)).toContain("exit not confirmed");
+  expect(jobs.snapshot()[0]?.stopped).toBe(false);
+  const lost = await tool.execute("lost", { id: 2 }, undefined);
+  expect(text(lost)).toContain("exit status unavailable");
+  expect(text(lost)).not.toContain("undefined");
+  jobs.stopAll();
+  expect(cleaned).toBe(true);
+});
+
+test("already cancelled and interrupted waits leave output for the next poll", async () => {
+  for (const before of [true, false]) {
+    const jobs = new Jobs();
+    const job = jobs.adopt({ command: "fixture", startedAt: Date.now(), exited: new Promise<number>(() => {}), kill() {} })!;
+    const tool = jobTool(jobs);
+    job.heard("keep this");
+    const controller = new AbortController();
+    if (before) controller.abort();
+    const wait = tool.execute("poll", { id: 1, wait: 60 }, controller.signal);
+    controller.abort();
+    await wait.catch(() => {});
+    expect(text(await tool.execute("poll", { id: 1 }, undefined))).toContain("keep this");
+  }
+}, 2000);

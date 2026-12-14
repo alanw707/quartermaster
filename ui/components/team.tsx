@@ -136,7 +136,7 @@ export function TeamMap({ id }: { id: string }) {
             {job.output && <pre class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</pre>}
           </details>
           {job.endedAt === undefined ? <span class="team-status">Running · <Elapsed start={job.startedAt}/></span>
-            : <small>{job.stopped ? "Stopped" : job.exitCode === 0 ? "Completed" : "Exit " + job.exitCode}</small>}
+            : <small>{job.stopped ? "Stopped" : job.exitCode === 0 ? "Completed" : job.exitCode === undefined ? "Exit unknown" : "Exit " + job.exitCode}</small>}
         </div>
       </li>)}
     </ul>

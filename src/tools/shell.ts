@@ -57,15 +57,14 @@ function commandLine(shell: ShellChoice, command: string): string[] {
 }
 
 /** Kill a process and everything it started. On Windows, killing the shell alone leaves its children running. */
-export function killProcessTree(pid: number): void {
+export function killProcessTree(pid: number): boolean {
   if (process.platform === "win32") {
-    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 2000, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    return;
+    return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 2000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
   }
   try {
-    process.kill(pid, "SIGKILL");
+    return process.kill(pid, "SIGKILL");
   } catch {
-    // Already gone.
+    return false;
   }
 }
 
@@ -102,7 +101,7 @@ function parametersFor(shell: ShellChoice) {
 /** What the tool waits on, replaceable in tests so none of them sleeps for minutes. */
 export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number; stopGraceMs?: number;
   spawn?: () => { pid: number; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; exited: Promise<number> };
-  stop?: (pid: number) => void;
+  stop?: (pid: number) => boolean | void;
 };
 
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
@@ -165,7 +164,9 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       }
       const pid = child.pid;
       const startedAt = Date.now();
-      const stop = () => (timing.stop ?? killProcessTree)(pid);
+      const stop = () => {
+        if ((timing.stop ?? killProcessTree)(pid) === false) throw new Error("Stop request failed.");
+      };
       let onAbort!: () => void;
       const aborted = new Promise<"abort">(resolve => { onAbort = () => resolve("abort"); });
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -204,6 +205,12 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
           job = jobs?.adopt({ command, startedAt, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
           if (job) {
+            // Descendants can inherit the output pipes. Bound the drain after shell exit.
+            const close = () => { stdout.stop(); stderr.stop(); };
+            void child.exited.then(() => {
+              const drain = setTimeout(close, maxSettleMs);
+              void Promise.all([stdout.done, stderr.done]).then(() => clearTimeout(drain));
+            }, close);
             // It outlives this call, and an interrupt of the turn: only `job` with `stop`, or the session's end, stops it.
             signal?.removeEventListener("abort", onAbort);
             const text = report(

@@ -235,6 +235,8 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (job && name === "shell") return `background job #${job.id}`;
   if (job && name === "job") {
     if (job.exitCode !== undefined) return `exit ${job.exitCode}`;
+    if (job.stopRequested) return "stop unconfirmed";
+    if (job.exitUnknown) return "exit unknown";
     if (job.stopped) return job.running ? "stopping" : "stopped";
     return job.running ? job.quietPoll ? "no new output" : "still running" : "ended";
   }

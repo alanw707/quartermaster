@@ -26,6 +26,8 @@ type Job = {
   exitCode: number | undefined;
   endedAt: number | undefined;
   stopped: boolean;
+  stopRequested: boolean;
+  stopFailed?: boolean;
   advice?: string;
   ended: Promise<void>;
   kill(): void;
@@ -115,12 +117,14 @@ export class Jobs {
       exitCode: undefined,
       endedAt: undefined,
       stopped: false,
+      stopRequested: false,
       ended: Promise.resolve(),
       kill: run.kill,
     };
     job.ended = run.exited.then(
       (code) => {
         job.exitCode = code;
+        job.stopped = job.stopRequested && !job.stopFailed;
         if (!job.stopped && run.onExit) {
           const advice = run.onExit(code);
           if (advice) job.advice = advice;
@@ -169,15 +173,28 @@ export class Jobs {
   /** Stop every running job: the session is ending. */
   stopAll(): void {
     for (const job of this.running()) {
-      job.stopped = true;
-      job.kill();
+      requestStop(job);
     }
+  }
+}
+
+function requestStop(job: Job) {
+  if (job.stopRequested && !job.stopFailed) return;
+  job.stopRequested = true;
+  try {
+    job.kill();
+    job.stopFailed = false;
+  } catch {
+    // One failed request must not prevent cleanup of the other jobs.
+    job.stopFailed = true;
   }
 }
 
 const seconds = (job: Job) => Math.round(((job.endedAt ?? Date.now()) - job.startedAt) / 1000);
 
 function statusOf(job: Job): string {
+  if (job.endedAt === undefined && job.stopRequested) return job.stopFailed ? "stop failed; exit not confirmed" : "stop requested; exit not confirmed";
+  if (job.endedAt !== undefined && job.exitCode === undefined) return "exit status unavailable; the command may still be running";
   if (job.endedAt === undefined) return `still running after ${seconds(job)} s`;
   if (job.stopped) return `stopped after ${seconds(job)} s`;
   return `exit code ${job.exitCode} after ${seconds(job)} s`;
@@ -201,9 +218,9 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
     async execute(_id, { id, wait, stop }, signal) {
       const job = jobs.get(id);
       if (!job) throw new Error(`There is no job ${id}. ${jobs.list()}`);
+      if (signal?.aborted) throw new Error("Job poll interrupted.");
       if (stop && job.endedAt === undefined) {
-        job.stopped = true;
-        job.kill();
+        requestStop(job);
         // Its processes are being stopped; the pipes close a moment later.
         await Promise.race([job.ended, Bun.sleep(timing.stopGraceMs ?? 5000)]);
       } else if (wait !== undefined && job.endedAt === undefined) {
@@ -221,6 +238,7 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
       }
       // The shell has ended: give its last output a moment to arrive.
       if (job.endedAt !== undefined && Date.now() - job.endedAt < 100) await Bun.sleep(100);
+      if (signal?.aborted) throw new Error("Job poll interrupted; unread output retained.");
       const output = job.unread;
       const dropped = job.dropped;
       job.unread = "";
@@ -232,10 +250,12 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
       const running = job.endedAt === undefined;
       // Presentation only: elapsed time is not a change, but output (even the
       // literal text "(no new output)"), discarded output and stop requests are.
-      const quiet = running && !signal?.aborted && !stop && !job.stopped && !job.advice && !dropped && !output;
+      const quiet = running && !signal?.aborted && !stop && !job.stopRequested && !job.advice && !dropped && !output;
       return { content: [{ type: "text", text }], details: {
         job: job.id, running,
         ...(job.exitCode !== undefined && !job.stopped ? { exitCode: job.exitCode } : {}),
+        ...(running && job.stopRequested ? { stopRequested: true } : {}),
+        ...(!running && job.exitCode === undefined ? { exitUnknown: true } : {}),
         ...(job.stopped ? { stopped: true } : {}),
         ...(quiet ? { quietPoll: true } : {}),
       } };
