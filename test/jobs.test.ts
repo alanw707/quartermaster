@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Jobs, jobTool, MAX_JOBS } from "../src/tools/job.ts";
+import { Jobs, jobPurpose, jobTool, MAX_JOBS } from "../src/tools/job.ts";
 import { chooseShell, shellTool } from "../src/tools/shell.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 import { sandbox } from "./harness.ts";
@@ -30,6 +30,13 @@ async function until(condition: () => boolean, ms: number): Promise<boolean> {
   }
   return condition();
 }
+
+test("activity summaries use the purpose of a whole script, even when its first line is not useful", () => {
+  expect(jobPurpose("$env:QM_CLI = 'qm.exe'\nbun run typecheck && bun test test/ui-composer.test.ts")).toBe("Typecheck and tests");
+  expect(jobPurpose("bun run build:app")).toBe("Desktop app build");
+  expect(jobPurpose("@'\nawait desktopFixtures(box).launch()\n'@ | bun -")).toBe("Desktop app smoke test");
+  expect(jobPurpose("echo arbitrary")).toBe("Shell task");
+});
 
 test("a command past its timeout keeps running as a job; job with wait returns its exit code and the output since", async () => {
   const jobs = new Jobs();

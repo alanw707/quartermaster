@@ -2,12 +2,14 @@
   "checks": [
     {
       "name": "typecheck",
-      "command": "bun run typecheck"
+      "command": "bun run typecheck",
+      "autoIgnore": ["ui/**/*.css", "README.md", "GLOSSARY.md", "docs/**/*.md"]
     },
     {
       "name": "tool budget",
       "command": "bun test --timeout 30000 test/tool-budget.test.ts",
-      "format": "bun"
+      "format": "bun",
+      "autoIgnore": ["ui/**/*.css", "ui/**/*.ts", "ui/**/*.tsx", "README.md", "GLOSSARY.md", "docs/**/*.md"]
     }
   ]
 }

@@ -2338,7 +2338,14 @@ export class Session {
     if (this.ended) throw new Error("the session has ended");
     if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
     // `names`: a workflow stage's checks alone (milestone thirteen).
-    const all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
+    let all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
+    // Explicit verification, baselines and workflow claims always run their checks.
+    if (afterTurn && !names && !baselineOnly && !this.baselineDue && all.some(check => check.autoIgnore?.length)) {
+      const current = this.verdict();
+      const reused = new Set(current.checks.filter(check => check.reused).map(check => check.name));
+      all = all.filter(check => !reused.has(check.name));
+      if (!all.length) return current;
+    }
     const baseline = this.baselineDue ? all.filter((check) => check.required) : [];
     this.baselineDue = false;
     const rest = baselineOnly ? [] : all.filter((check) => !baseline.includes(check));

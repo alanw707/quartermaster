@@ -208,8 +208,16 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(lastUserText(1)).toContain("change course");
   expect(lastUserText(1)).not.toContain("afterwards");
   expect(lastUserText(2)).toContain("afterwards");
-  await page.locator(".team-strip").click();
+  const activity = page.locator(".team-strip");
+  await page.setViewportSize({ width: 1100, height: 800 });
+  expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await activity.locator(".team-card-tasks").waitFor();
+  const composerBox = (await page.locator("#composer").boundingBox())!;
+  expect((await activity.boundingBox())!.x).toBeGreaterThanOrEqual(composerBox.x + composerBox.width);
+  await activity.click();
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
+  await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
 }, 30000);
 
 test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {
@@ -221,7 +229,7 @@ test("the chief responds before a delegated worker finishes and receives its rep
   );
   const id = await openLive();
   await enter("start review");
-  await page.locator(".team-strip").getByText("Writing").waitFor({ timeout: 6000 });
+  await page.locator(".team-strip").getByText(/Writing/).filter({ visible: true }).waitFor({ timeout: 6000 });
   await enter("prioritize search");
   await page.locator("#live").getByText("I changed direction.").waitFor({ timeout: 4500 });
   expect(lastUserText(2)).toContain("prioritize search");
@@ -243,7 +251,7 @@ test("repeated steering keeps workers alive until Stop and returns queued text",
   );
   await openLive();
   await enter("review");
-  await page.locator(".team-strip").getByText("Writing").waitFor({ timeout: 6000 });
+  await page.locator(".team-strip").getByText(/Writing/).filter({ visible: true }).waitFor({ timeout: 6000 });
   await enter("wait for approval", "Control+Enter");
   await enter("focus on search");
   await page.locator("#live").getByText("First redirect.").waitFor({ timeout: 5000 });

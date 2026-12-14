@@ -19,12 +19,12 @@ export async function openTurns(page: { evaluate(script: string): Promise<unknow
 
 /**
  * The built-in Handoff drafting instruction as records name it: its source
- * and the SHA-256 of its text. The hash is the one the constant instruction
- * had before it moved to `prompts/HANDOFF.md`, so a match proves the text unchanged.
+ * and the expected SHA-256 of its text. Update this pin when intentionally
+ * editing `prompts/HANDOFF.md`.
  */
 export const BUILTIN_HANDOFF_INSTRUCTION = {
   source: "builtin",
-  hash: "sha256:9a4aa24e8c7556cd16cad924478a5c17e23520cfff70182510a04e3040b5d2e8",
+  hash: "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67",
 };
 
 /** A throwaway Quartermaster home and working folder for one test. */

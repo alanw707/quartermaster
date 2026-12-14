@@ -44,6 +44,8 @@ export type CheckVerdict = {
   words: string;
   /** Its latest run, a baseline run included; absent when it never ran. */
   latest?: CheckRunEvent;
+  /** A passing result covering later changes declared irrelevant by this check. */
+  reused?: true;
   /** Its run on the starting state, if any. */
   baseline?: CheckRunEvent;
   /** Its failing tests by class (ticket 04), when it failed and its latest run named failing tests. */
@@ -118,12 +120,37 @@ export function failingTests(name: string, latest: CheckRunEvent, baseline: Chec
 /** An outcome in words, after the check's name. */
 export const outcomeWords = (outcome: CheckOutcome): string => WORDS[outcome];
 
+/** Reuse only a proven pass, never a stale failure or an older result behind a later run. */
+function coversChanges(events: readonly SessionEvent[], run: CheckRunEvent, check: CheckConfig, head: string | null): boolean {
+  const rules = check.autoIgnore;
+  if (!Array.isArray(rules) || !rules.length || !run.definitionHash || run.head !== head || run.exitCode !== 0 ||
+      run.skipped !== undefined || run.missing || run.timedOut) return false;
+  const at = events.lastIndexOf(run);
+  let changed = false;
+  for (let i = at + 1; i < events.length; i++) {
+    const event = events[i]!;
+    if (["workspace", "head_moved", "restored", "session_resumed"].includes(event.type)) return false;
+    if (event.type !== "file_changed") continue;
+    if (typeof event.path !== "string" || !(event.after === null || typeof event.after === "string" && event.after.length > 0)) return false;
+    const path = event.path.replaceAll("\\", "/");
+    if (path.includes(":") || /[\0\r\n]/.test(path) || path.split("/").some(part => !part || part === "." || part === "..")) return false;
+    if (!rules.some(rule => {
+      if (typeof rule !== "string") return false;
+      const marker = rule.indexOf("**/*.");
+      return marker < 0 ? path === rule : path.startsWith(rule.slice(0, marker)) && path.endsWith(rule.slice(marker + 4));
+    })) return false;
+    changed = true;
+  }
+  return changed && run.fileState === fileStateOf(events.slice(0, at), head);
+}
+
 /** The verdict on the record's events. */
 export function verdict(events: readonly SessionEvent[], options: VerdictOptions = {}): Verdict {
   const recorded = recordedChecks(events);
   const configured = options.checks ?? recorded.list;
   const known = new Set(options.knownFailures ?? recorded.knownFailures);
-  const fileState = fileStateOf(events, options.head !== undefined ? options.head : lastKnownHead(events));
+  const head = options.head !== undefined ? options.head : lastKnownHead(events);
+  const fileState = fileStateOf(events, head);
   const runs = events.filter(isCheckRun);
   const legacy = events.some(event => event.type === "session_resumed") ? [] : recorded.list;
   const checks = configured.map((check): CheckVerdict => {
@@ -135,13 +162,14 @@ export function verdict(events: readonly SessionEvent[], options: VerdictOptions
     const last = mine.at(-1);
     const latest = last && matches(last) ? last : undefined;
     const baseline = mine.findLast(run => run.baseline === true && matches(run));
+    const reused = latest && coversChanges(events, latest, check, head);
     let outcome: CheckOutcome =
       last && !latest ? "stale" :
       latest === undefined || latest.skipped !== undefined
         ? "skipped"
         : latest.missing
           ? "missing"
-          : latest.fileState !== fileState
+          : latest.fileState !== fileState && !reused
             ? "stale"
             : latest.timedOut
               ? "timeout"
@@ -161,6 +189,7 @@ export function verdict(events: readonly SessionEvent[], options: VerdictOptions
       required: check.required,
       outcome,
       words: `${check.name} ${WORDS[outcome]}`,
+      ...(reused ? { reused: true as const } : {}),
       ...(latest ? { latest } : {}),
       ...(baseline ? { baseline } : {}),
       ...(tests ? { tests } : {}),

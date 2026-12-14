@@ -1,3 +1,4 @@
+import type { JobStatus } from "../../src/tools/job.ts";
 import { useEffect, useState } from "preact/hooks";
 import { workerRows } from "../state/combined.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
@@ -23,6 +24,14 @@ function Elapsed({ start }: { start: number }) {
   return <span>{s >= 60 ? Math.floor(s / 60) + "m " : ""}{s % 60}s</span>;
 }
 
+const purpose = (job: JobStatus) => job.purpose || "Shell task";
+const outcome = (job: JobStatus) => job.stopped ? "stopped" : job.exitCode === 0 ? "completed" : "failed";
+function testResult(job: JobStatus) {
+  const plain = job.output?.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "") ?? "";
+  const summary = [...plain.matchAll(/^\s*(\d+)\s+(pass|fail)\s*$/gm)];
+  return summary.slice(-2).map(([, count, kind]) => count + (kind === "pass" ? " passed" : " failed")).join(" \u00B7 ");
+}
+
 export function TeamStrip({ session }: { session: LiveSession }) {
   const agents = [...session.workers.value.values()].filter(w => w.state === "running");
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
@@ -33,17 +42,22 @@ export function TeamStrip({ session }: { session: LiveSession }) {
     if (!latest || latest.id === dismissed || latest.endedAt === undefined) return null;
     return <div class="job-finished">
       <button type="button" onClick={() => { drawerTab.value = "workers"; drawerOpen.value = true; }}>
-        Job #{latest.id} {latest.stopped ? "stopped" : latest.exitCode === 0 ? "completed" : "failed"} · View details
+        <strong>{purpose(latest)} {outcome(latest)}</strong>{testResult(latest) && <> · {testResult(latest)}</>} · View details
       </button>
       <button type="button" aria-label="Dismiss job update" onClick={() => dismiss(latest.id)}>×</button>
     </div>;
   }
+  const tasks = [...agents.map(a => a.activity?.brief ? a.activity.brief + " · " + a.activity.action : a.activity?.action ?? a.model), ...jobs.map(purpose)];
   return <button type="button" class="team-strip" onClick={() => {
     drawerTab.value = "workers";
     drawerOpen.value = true;
   }}>
     <Beacon active /><strong>{total} active</strong>
-    <span>{[...agents.map(a => a.activity?.action ?? a.model), ...jobs.map(j => j.command)].join(" · ")}</span>
+    <span class="team-inline">{tasks.join(" · ")}</span>
+    <span class="team-card-tasks">
+      {tasks.slice(0, 3).map((task, i) => <span key={i} title={task}>{task}</span>)}
+      {tasks.length > 3 && <small>{tasks.length - 3} more</small>}
+    </span>
     <b>Combined view ›</b>
   </button>;
 }
@@ -81,9 +95,12 @@ export function TeamMap({ id }: { id: string }) {
       {jobs.map(job => <li key={"job-" + job.id}>
         <div class="team-member">
           <Beacon active={job.endedAt === undefined}/>
-          <strong>Background command #{job.id}</strong>
-          <span>{job.command}</span>
-          {job.output && <small class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</small>}
+          <strong>{purpose(job)}</strong>
+          <small>Background command #{job.id}{testResult(job) && <> · {testResult(job)}</>}</small>
+          <details class="job-command"><summary>Command and recent output</summary>
+            <code>{job.command}</code>
+            {job.output && <pre class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</pre>}
+          </details>
           {job.endedAt === undefined ? <span class="team-status">Running · <Elapsed start={job.startedAt}/></span>
             : <small>{job.stopped ? "Stopped" : job.exitCode === 0 ? "Completed" : "Exit " + job.exitCode}</small>}
         </div>

@@ -42,7 +42,25 @@ export type Adopted = {
   kill(): void;
 };
 
-export type JobStatus = { output?: string; id: number; command: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
+export type JobStatus = { output?: string; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
+
+/** Derive a short purpose from the whole script, not its truncated first line. No model call. */
+export function jobPurpose(command: string): string {
+  const test = /\b(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test\b|\b(?:pytest|cargo\s+test|go\s+test)\b/i.test(command);
+  const typecheck = /\b(?:typecheck|tsc)\b/i.test(command);
+  if (/\bqm(?:\.exe)?\s+eval\s+run\b/i.test(command)) return "Model evaluation";
+  if (/\b(?:check-desktop-studio|desktopFixtures|WebView2)\b/i.test(command)) return "Desktop app smoke test";
+  if (/\b(?:build:app|tauri\s+build|makensis)\b/i.test(command)) return "Desktop app build";
+  if (test && typecheck) return "Typecheck and tests";
+  if (test) return "Test run";
+  if (typecheck) return "Typecheck";
+  if (/\b(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?build\b|\bcargo\s+build\b/i.test(command)) return "Project build";
+  if (/\bgh\s+(?:pr\s+checks|run\s+watch)\b/i.test(command)) return "GitHub CI checks";
+  if (/\bgh\s+release\b/i.test(command)) return "GitHub release";
+  if (/\b(?:bun|npm|pnpm|yarn)\s+(?:ci|install)\b/i.test(command)) return "Dependency install";
+  if (/\bgit\s+(?:log|status|diff|show)\b/i.test(command)) return "Repository inspection";
+  return "Shell task";
+}
 
 /** One session's jobs. */
 export class Jobs {
@@ -58,7 +76,7 @@ export class Jobs {
   snapshot(): JobStatus[] {
     return [...this.jobs.values()].filter(job => !job.endedAt || job.id >= this.next - 8)
       .map(({ id, command, startedAt, endedAt, exitCode, stopped }) =>
-        ({ id, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), startedAt, endedAt, exitCode, stopped }));
+        ({ id, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
   }
 
   // An interrupt kills foreground processes. Steering only releases the wait.

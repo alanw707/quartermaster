@@ -260,3 +260,24 @@ test("a check with a format records its tests, and the verdict and the notice na
     ].join("\n"),
   );
 });
+
+test("automatic checks reuse independent passes, but explicit Verify and stage checks still run", async () => {
+  writeConfig([{ ...STATUS, autoIgnore: ["ui/**/*.css"] }, { ...FINE, autoIgnore: ["ui/**/*.css", "ui/**/*.tsx"] }]);
+  mkdirSync(join(work, "ui"));
+  fake.script(call("css", "write", { path: "ui/style.css", content: "body {}" }), { chunks: ["Styled."] },
+    call("tsx", "write", { path: "ui/test.tsx", content: "export {};" }), { chunks: ["Typed."] });
+  const { s, events, record } = await session();
+  const ran = () => record().filter(e => e.type === "check_run").map(e => e.name);
+  await s.turn("style");
+  expect(ran()).toEqual(["status", "fine"]);
+  expect(s.verdict().verified).toBe(true);
+  expect(events.filter(e => e.type === "checks_started")).toHaveLength(1);
+  await s.turn("edit component");
+  expect(record().some(e => e.type === "checks_reported")).toBe(false);
+  expect(ran()).toEqual(["status", "fine", "status"]);
+  expect(s.verdict().verified).toBe(true);
+  await s.runChecks({ afterTurn: true, names: ["fine"] });
+  await s.runChecks();
+  expect(ran()).toEqual(["status", "fine", "status", "fine", "status", "fine"]);
+  s.end("user_exit");
+});
