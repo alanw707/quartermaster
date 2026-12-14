@@ -432,6 +432,8 @@ td.warning { color: var(--warn); }
 .card > details > summary::before { content: "▸"; font-size: var(--text-xs); flex: none; }
 .card > details[open] > summary::before { content: "▾"; }
 .card > details > summary:hover { color: var(--text); }
+.job-polls { margin-inline-start: var(--s-3); }
+.job-polls > summary { cursor: pointer; width: fit-content; }
 .card .tool-name { color: var(--accent); font-weight: 600; flex: none; }
 .card .subject { font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .card .status, .card .more { font-size: var(--text-xs); flex: none; }

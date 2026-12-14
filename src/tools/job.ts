@@ -230,7 +230,15 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
       if (dropped > 0) text += `\n[${dropped} earlier characters of output were not kept.]`;
       text += output ? `\n${output}` : "\n(no new output)";
       const running = job.endedAt === undefined;
-      return { content: [{ type: "text", text }], details: { job: job.id, running, ...(job.exitCode !== undefined && !job.stopped ? { exitCode: job.exitCode } : {}) } };
+      // Presentation only: elapsed time is not a change, but output (even the
+      // literal text "(no new output)"), discarded output and stop requests are.
+      const quiet = running && !signal?.aborted && !stop && !job.stopped && !job.advice && !dropped && !output;
+      return { content: [{ type: "text", text }], details: {
+        job: job.id, running,
+        ...(job.exitCode !== undefined && !job.stopped ? { exitCode: job.exitCode } : {}),
+        ...(job.stopped ? { stopped: true } : {}),
+        ...(quiet ? { quietPoll: true } : {}),
+      } };
     },
   };
 }

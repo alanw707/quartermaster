@@ -46,11 +46,11 @@ afterEach(async () => {
 const post = (path: string, body: unknown = {}) =>
   core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-/** A yolo session, opened in the page. */
-async function open(): Promise<string> {
+/** A session opened in the page, yolo unless the test needs approval. */
+async function open(permissionLevel = "yolo"): Promise<string> {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
-  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await page.locator(`h2[data-conversation="${id}"]`).waitFor();
@@ -294,3 +294,54 @@ test("the head line, the Exchange and the footer share one column", async () => 
   // Within a scrollbar's half-width: the Exchange's column is centred in the scroll box, beside its scrollbar.
   for (const selector of [".session-head h2", ".foot-line", ".composer-box"]) expect(Math.abs((await left(selector)) - exchange)).toBeLessThan(10);
 }, 30_000);
+
+test("Chat nests only quiet polls under the shell activity and keeps failures and raw details", async () => {
+  const id = await open("allow-edits");
+  const command = "$jobLabel = 'test';\nwhile (!(Test-Path 'finish-job')) { Start-Sleep -Milliseconds 50 }; 'job output'; exit 7";
+  fake.script(
+    { chunks: [], toolUse: { name: "shell", input: { command, timeout: 1 } } },
+    { chunks: [], toolUse: { name: "job", input: { id: 1 } } },
+    { chunks: [], toolUse: { name: "job", input: { id: 1 } } },
+    { chunks: [], toolUse: { name: "job", input: { id: 99 } } },
+    { chunks: [], toolUse: { name: "job", input: { id: 1, wait: 25 } } },
+    { chunks: ["The job finished."] },
+  );
+  expect((await post(`/api/sessions/${id}/messages`, { text: "Run and check the job" })).status).toBe(202);
+  const live = page.locator("#live");
+  await live.getByText("Permission needed to run a command:").waitFor();
+  await live.getByRole("button", { name: "Allow", exact: true }).click();
+  const activity = live.locator(".job-activity");
+  const history = activity.locator(".job-polls");
+  await history.getByText("2 checks · no new output").waitFor({ timeout: 8000 });
+  expect(await activity.locator(".card[data-tool='shell'] > details > summary .status").textContent()).toBe("background job #1");
+  const error = live.locator(".card[data-tool='job'].failed", { hasText: "#99" });
+  await error.waitFor();
+  expect(await error.locator(".status").textContent()).toBe("error");
+  await live.locator(".card[data-tool='job'][data-running='true'] .subject", { hasText: `#1 · while (!(Test-Path 'finish-job'))` }).waitFor();
+  await Bun.write(`${box.work}/finish-job`, "done");
+  await live.getByText("The job finished.").waitFor();
+
+  const inspect = async (chat: typeof live) => {
+    await chat.locator("details.worked > summary").click();
+    expect(await chat.locator(".card[data-tool='job']").count()).toBe(2);
+    const history = chat.locator(".job-activity .job-polls");
+    const exit = chat.locator(".card[data-tool='job'].failed", { hasText: "exit 7" });
+    await exit.locator("summary").first().click();
+    await exit.locator(".result > summary").click();
+    expect(await exit.locator(".result pre").textContent()).toContain("job output");
+    await history.locator(":scope > summary").click();
+    await history.locator(".card[data-tool='job']").last().waitFor();
+    expect(await history.locator(".card[data-tool='job']").count()).toBe(2);
+    const poll = history.locator(".card[data-tool='job']").first();
+    await poll.locator("summary").first().click();
+    await poll.locator(".result > summary").click();
+    expect(await poll.locator(".result pre").textContent()).toContain("(no new output)");
+  };
+  await inspect(live);
+  // After the session ends, the same Chat is rendered from the record alone.
+  expect((await post(`/api/sessions/${id}/end`)).ok).toBe(true);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  const recorded = page.locator("#exchange");
+  await recorded.getByText("The job finished.").waitFor({ timeout: 8000 });
+  await inspect(recorded);
+}, 45_000);

@@ -12,6 +12,7 @@
  * - `read`, `grep`, `find`, `ls`: what they looked at.
  * - Any other tool (milestone five's): its arguments as formatted JSON.
  */
+import type { BackgroundJob } from "../../src/job-display.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
 import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
@@ -26,7 +27,7 @@ import { DelegateWorkers } from "./workers.tsx";
 export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
 
 /** A tool call's result, as the exchange's `tool_result` item has it. */
-export type ToolResult = { name: string; text: string; isError: boolean };
+export type ToolResult = { name: string; text: string; isError: boolean; backgroundJob?: BackgroundJob };
 
 type Args = Record<string, unknown>;
 
@@ -35,6 +36,11 @@ const argsOf = (args: unknown): Args => (typeof args === "object" && args !== nu
 
 /** Lines of a shell's output shown in its opened card before the full output. */
 const OUTPUT_LINES = 20;
+
+export function jobId(args: unknown): number | undefined {
+  const { id } = argsOf(args);
+  return typeof id === "number" && Number.isSafeInteger(id) ? id : undefined;
+}
 
 export { shellOutput };
 
@@ -120,6 +126,8 @@ function verb(name: string, previous: PreviousContent | undefined, done: boolean
       return pick("Listed", "Listing");
     case "tasks":
       return "Plan";
+    case "job":
+      return pick("Checked job", "Checking job");
     case "delegate":
       return pick("Delegated", "Delegating");
     default:
@@ -223,6 +231,13 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
 function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean): string | undefined {
   if (!result) return running ? "running" : "not run yet";
   if (result.isError) return "error";
+  const job = result.backgroundJob;
+  if (job && name === "shell") return `background job #${job.id}`;
+  if (job && name === "job") {
+    if (job.exitCode !== undefined) return `exit ${job.exitCode}`;
+    if (job.stopped) return job.running ? "stopping" : "stopped";
+    return job.running ? job.quietPoll ? "no new output" : "still running" : "ended";
+  }
   if (foundNothing(name, args, result)) return "no matches";
   if (name === "shell") {
     const { exitCode } = shellOutput(result.text);
@@ -284,6 +299,7 @@ export function ToolCard({
   running = false,
   live,
   callId,
+  jobSubject,
 }: {
   name: string;
   args: unknown;
@@ -292,13 +308,15 @@ export function ToolCard({
   running?: boolean;
   live?: string;
   callId?: string;
+  jobSubject?: string;
 }) {
   const a = argsOf(args);
-  const about = subject(name, a);
+  const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
+  const about = id === undefined ? subject(name, a) : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
   const command = name === "shell" ? str(a.command) : undefined;
   const more = command !== undefined ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running);
-  const failed = failedCall(name, a, result);
+  const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
   const dim = foundNothing(name, a, result);
   const [open, onToggle] = useOpen();
   // A command with no result that is running, or has printed something, shows its latest lines.
@@ -308,7 +326,7 @@ export function ToolCard({
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
       <details open={open} onToggle={onToggle}>
         <summary>
-          <span class="tool-name">{verb(name, previous, Boolean(result))}</span>
+          <span class="tool-name">{name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
           {about !== undefined && (
             <code class="subject" title={command ?? about}>
               {about}

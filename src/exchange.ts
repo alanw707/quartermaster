@@ -2,6 +2,7 @@ import { teamUpdate, type Progress } from "./studio.ts";
 import type { Tokens, TurnUsage } from "./cost.ts";
 import { readReason, type SwitchReason } from "./model-roles.ts";
 import type { SessionEvent } from "./record.ts";
+import { backgroundJobOf, type BackgroundJob } from "./job-display.ts";
 import { textOf } from "./message-text.ts";
 import { isChatImage, type ChatImage } from "./chat-image.ts";
 import { costRow } from "./sessions.ts";
@@ -56,7 +57,7 @@ export type ExchangeItem = { time: string } & (
   /** `how: "extension"` (ticket 03): an extension's `tool_call` handler blocked the call; `by` names it and `reason` is what the model was told. */
   | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; reason?: string; rules?: unknown; saved?: unknown }
   /** `changedBy` (ticket 03): the extensions whose `tool_result` handlers changed the result; `text` is what was sent. */
-  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[] }
+  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[]; backgroundJob?: BackgroundJob }
   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
   | ({ kind: "browser_action"; sessionId: string } & import("./browser/tool.ts").BrowserActionFields)
@@ -282,6 +283,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       case "tool_result": {
         // A `use_tool` result names the tool its call called, as the call's own item does.
         const inner = innerById.get(String(message.toolCallId));
+        const backgroundJob = backgroundJobOf(inner ?? String(message.toolName), message.details, Boolean(names(event.changedBy)));
         items.push({
           time,
           kind: "tool_result",
@@ -290,6 +292,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           ...(inner ? { inner } : {}),
           text: textOf(message.content),
           isError: Boolean(message.isError),
+          ...(backgroundJob ? { backgroundJob } : {}),
           ...(names(event.changedBy) ? { changedBy: names(event.changedBy) } : {}),
         });
         break;
