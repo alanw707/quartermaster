@@ -311,14 +311,20 @@ export class Session {
     }
   }
 
+  // Pick up completed batches at the same safe boundary as developer steering.
+  // Don't wait for outstanding workers until the loop would otherwise finish.
+  private takeSteering() {
+    const notes = this.workerNotes.splice(0).map(text => ({ text, kind: "steer" as const, by: "worker reports", id: "" }));
+    return this.deliver([...notes, ...this.queue.take(["steer"])]);
+  }
+
   private async nextMessages(signal: AbortSignal) {
     while (!signal.aborted && this.groups.size && !this.workerNotes.length && !this.queue.items.some(m => m.kind === "steer")) {
       await this.waitOrSteer(Promise.race(this.groups));
     }
     if (signal.aborted) return [];
-    const notes = this.workerNotes.splice(0).map(text => ({ text, kind: "steer" as const, by: "worker reports", id: "" }));
-    const steer = this.queue.take(["steer"]);
-    if (steer.length || notes.length) return this.deliver([...notes, ...steer]);
+    const ready = this.takeSteering();
+    if (ready.length) return ready;
     const follow = this.deliver(this.queue.take(["followUp"]));
     if (!follow.length) this.queue.close();
     return follow;
@@ -1666,7 +1672,7 @@ export class Session {
       shouldStopAfterTurn: () => controller.signal.aborted || this.stopAsked !== undefined,
       // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
       // tool calls, none skipped; follow-ups once the loop would stop, with any steer that came too late.
-      getSteeringMessages: async () => (controller.signal.aborted ? [] : this.deliver(this.queue.take(["steer"]))),
+      getSteeringMessages: async () => (controller.signal.aborted ? [] : this.takeSteering()),
       getFollowUpMessages: () => this.nextMessages(controller.signal),
     });
     let newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
