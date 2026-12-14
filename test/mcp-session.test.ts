@@ -65,9 +65,11 @@ const seedCatalogue = (server: string, entry: Record<string, unknown>, tools: un
 test("a session that never uses MCP never starts a server; the catalogue line says a server has no catalogue yet", async () => {
   userMcp({ fx: stdioEntry() });
   fake.script({ chunks: ["Hi."] });
-  expect((await box.run(RUN, "hi\n", env)).code).toBe(0);
+  const result = await box.run(RUN, "hi\n", env);
+  expect(result.code).toBe(0);
   expect(starts()).toEqual([]);
-  expect(searchDescription()).toContain("fx (tools not listed yet: a search lists them)");
+  expect(searchDescription()).toBeUndefined();
+  expect(result.stderr).toContain("needs a catalogue refresh");
   const events = box.records()[0]! as any[];
   expect(start(events).extensions.map((e: any) => [e.name, e.layer])).toContainEqual(["mcp", "builtin"]);
 }, 30_000);
@@ -82,39 +84,33 @@ test("without an mcp.json the bridge is not loaded: no extension listed, no look
   expect(result.stderr).toContain("Extensions: retro (builtin), tasks (builtin)\n");
 }, 30_000);
 
-test("tool_search builds the catalogue once, and a later session reuses it without starting the server", async () => {
-  userMcp({ fx: stdioEntry() });
+test("search uses a matching catalogue without starting the server", async () => {
+  const entry = stdioEntry();
+  seedCatalogue("fx", entry);
+  userMcp({ fx: entry });
   fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "echo" } } }, { chunks: ["Found."] });
   expect((await box.run(RUN, "find echo\n", env)).code).toBe(0);
-  expect(starts()).toHaveLength(1);
+  expect(starts()).toEqual([]);
   const first = box.records()[0]! as any[];
+  expect(start(first).lookup).toEqual(["mcp__fx__echo", "mcp__fx__note"]);
+  expect(searchDescription()).toContain("fx (2 tools): mcp__fx__echo, mcp__fx__note");
   expect(results(first)[0].content[0].text).toContain("mcp__fx__echo (from fx)");
-  // The tools joined the lookup, and the record says so, for a continued session.
-  expect(first.find((e) => e.type === "lookup_added")).toMatchObject({ source: "fx", tools: ["mcp__fx__echo", "mcp__fx__note"] });
-  expect(JSON.parse(readFileSync(join(box.home, "mcp-catalogue", "fx.json"), "utf8")).tools).toEqual(FIXTURE_TOOLS);
-
-  fake.script({ chunks: [], toolUse: { id: "toolu_s2", name: "tool_search", input: { query: "echo" } } }, { chunks: ["Found again."] });
-  expect((await box.run(RUN, "find echo\n", env)).code).toBe(0);
-  expect(starts()).toHaveLength(1);
-  const firstId = start(first).sessionId;
-  const second = box.records().find((events) => start(events).sessionId !== firstId)! as any[];
-  expect(start(second).lookup).toEqual(["mcp__fx__echo", "mcp__fx__note"]);
-  expect(searchDescription(2)).toContain("fx (2 tools): mcp__fx__echo, mcp__fx__note");
-  expect(results(second)[0].content[0].text).toContain("mcp__fx__echo (from fx)");
-}, 60_000);
-
-test("a stale catalogue (the config changed) is rebuilt by the first search", async () => {
-  const entry = stdioEntry();
-  seedCatalogue("fx", { ...entry, args: ["something-else"] });
-  userMcp({ fx: entry });
-  fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "note" } } }, { chunks: ["Found."] });
-  expect((await box.run(RUN, "find note\n", env)).code).toBe(0);
-  expect(searchDescription()).toContain("fx (tools not listed yet");
-  expect(starts()).toHaveLength(1);
-  expect(JSON.parse(readFileSync(join(box.home, "mcp-catalogue", "fx.json"), "utf8")).configHash).toBe(configHash(entry));
 }, 30_000);
 
-test("use_tool starts the server once: a readOnlyHint tool never asks, another asks, and the server is stopped at the end", async () => {
+test("search does not activate a server with a missing or stale catalogue", async () => {
+  const entry = stdioEntry();
+  seedCatalogue("stale", { ...entry, args: ["something-else"] });
+  userMcp({ cold: entry, stale: entry });
+  fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "note" } } }, { chunks: ["Done."] });
+  const result = await box.run(RUN, "find note\n", env);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain('MCP server "cold" needs a catalogue refresh');
+  expect(result.stderr).toContain('MCP server "stale" needs a catalogue refresh');
+  expect(starts()).toEqual([]);
+  expect(JSON.parse(readFileSync(join(box.home, "mcp-catalogue", "stale.json"), "utf8")).configHash).not.toBe(configHash(entry));
+}, 30_000);
+
+test("use_tool starts the server once: both tools ask even when a server claims readOnlyHint, and the server is stopped at the end", async () => {
   const entry = stdioEntry();
   seedCatalogue("fx", entry);
   userMcp({ fx: entry });
@@ -123,14 +119,14 @@ test("use_tool starts the server once: a readOnlyHint tool never asks, another a
     { chunks: [], toolUse: { id: "toolu_n", name: "use_tool", input: { name: "mcp__fx__note", arguments: { text: "remember" } } } },
     { chunks: ["Done."] },
   );
-  const result = await box.run(RUN, "echo and note\ny\n", env);
+  const result = await box.run(RUN, "echo and note\ny\ny\n", env);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain("Permission needed to call mcp__fx__note");
-  expect(result.stdout).not.toContain("Permission needed to call mcp__fx__echo");
+  expect(result.stdout).toContain("Permission needed to call mcp__fx__echo");
   const events = box.records()[0]! as any[];
   const permissions = events.filter((e) => e.type === "permission");
   expect(permissions.map((p) => [p.inner, p.how])).toEqual([
-    ["mcp__fx__echo", "read_only"],
+    ["mcp__fx__echo", "asked"],
     ["mcp__fx__note", "asked"],
   ]);
   expect(results(events).map((m) => [m.isError, m.content[0].text])).toEqual([
@@ -181,7 +177,7 @@ test("an HTTP server's calls are in network.jsonl, without headers", async () =>
       { chunks: [], toolUse: { id: "toolu_e", name: "use_tool", input: { name: "mcp__web__echo", arguments: { text: "via http" } } } },
       { chunks: ["Done."] },
     );
-    expect((await box.run(RUN, "echo\n", env)).code).toBe(0);
+    expect((await box.run(RUN, "echo\ny\n", env)).code).toBe(0);
     expect(results(box.records()[0]! as any[])[0].content[0].text).toBe("echo: via http");
     const log = readFileSync(join(box.home, "network.jsonl"), "utf8");
     expect(log).not.toContain("tok-http-123");
@@ -202,7 +198,7 @@ test("a broken server gives a tool error naming it and its stderr, and the turn 
     { chunks: [], toolUse: { id: "toolu_e", name: "use_tool", input: { name: "mcp__broken__echo", arguments: { text: "hi" } } } },
     { chunks: ["The server is broken."] },
   );
-  const result = await box.run(RUN, "echo\n", env);
+  const result = await box.run(RUN, "echo\ny\n", env);
   expect(result.code).toBe(0);
   const events = box.records()[0]! as any[];
   const [error] = results(events);
@@ -223,7 +219,7 @@ test("a call whose schema changed since the catalogue still runs, with a warning
     { chunks: [], toolUse: { id: "toolu_e", name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } },
     { chunks: ["Done."] },
   );
-  const result = await box.run(RUN, "echo\n", env);
+  const result = await box.run(RUN, "echo\ny\n", env);
   expect(result.code).toBe(0);
   const events = box.records()[0]! as any[];
   expect(results(events)[0]).toMatchObject({ isError: false, content: [{ type: "text", text: "echo: hi" }] });
@@ -237,7 +233,9 @@ test("a call whose schema changed since the catalogue still runs, with a warning
 }, 30_000);
 
 test("a continued session reaches the MCP tools its first search found", async () => {
-  userMcp({ fx: stdioEntry() });
+  const entry = stdioEntry();
+  seedCatalogue("fx", entry);
+  userMcp({ fx: entry });
   fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "echo" } } }, { chunks: ["Found."] });
   expect((await box.run(RUN, "find echo\n", env)).code).toBe(0);
   const id = String(start(box.records()[0]!).sessionId);
@@ -246,7 +244,7 @@ test("a continued session reaches the MCP tools its first search found", async (
     { chunks: [], toolUse: { id: "toolu_e", name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text: "again" } } } },
     { chunks: ["Done."] },
   );
-  expect((await box.run(["run", "--continue", id], "echo again\n", env)).code).toBe(0);
+  expect((await box.run(["run", "--continue", id], "echo again\ny\n", env)).code).toBe(0);
   expect(new Set(fake.requests.map((r) => JSON.stringify(r.json.tools))).size).toBe(1);
   expect(box.records()).toHaveLength(1);
   expect(results(box.records()[0]! as any[]).at(-1)).toMatchObject({ isError: false, content: [{ type: "text", text: "echo: again" }] });
@@ -257,6 +255,6 @@ test("a project mcp.json is a project file, and its entry replaces the user's", 
   writeJson(join(box.work, ".quartermaster", "mcp.json"), { mcpServers: { fx: stdioEntry() } });
   fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "echo" } } }, { chunks: ["Found."] });
   expect((await box.run(RUN, "find echo\n", env)).code).toBe(0);
-  expect(starts()).toHaveLength(1);
+  expect(starts()).toEqual([]);
   expect(start(box.records()[0]! as any[]).projectFiles).toContain(".quartermaster/mcp.json");
 }, 30_000);
