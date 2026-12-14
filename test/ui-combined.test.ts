@@ -210,3 +210,31 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect(chief.filter((e) => e.type === "file_changed" && e.by === "worker").map((e) => e.path)).toEqual(["a.txt", "app.txt", "b.txt"]);
   expect(chief.findIndex((e) => e.type === "check_run" && !e.baseline)).toBeGreaterThan(chief.findIndex((e) => e.type === "worker_accepted"));
 }, 90_000);
+
+test("reload while a worker runs retains its sibling report and the selected group through completion", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "progress", name: "delegate", input: { jobs: [{ brief: "Standards review" }, { brief: "Spec review" }] } } },
+    { chunks: ["Standards checked."], match: "Standards review" },
+    { chunks: ["Checking ", "scope."], match: "Spec review", holdLast: true },
+    { chunks: ["Both reviews done."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const id = (await (await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" })).json() as { id: string }).id;
+  await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
+  await post(`/api/sessions/${id}/messages`, { text: "review" });
+  const activity = page.locator(".team-strip");
+  await activity.filter({ hasText: /1 active.*Spec review/ }).waitFor({ timeout: 7000 });
+  await page.goto(core.open);
+  await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
+  await activity.click();
+  const picker = page.locator(".worker-group-picker select");
+  await picker.waitFor();
+  expect(await picker.textContent()).toContain("1/2 reported");
+  await page.getByText("Read report", { exact: true }).click({ timeout: 3500 });
+  await page.locator(".worker-detail-text", { hasText: "Standards checked." }).waitFor();
+  expect(await page.locator(".combined").getByRole("button", { name: "Accept" }).count()).toBe(0);
+  fake.release();
+  await page.locator(".combined-summary", { hasText: "2 of 2 workers reported" }).waitFor({ timeout: 6000 });
+  expect(await picker.inputValue()).toBe("progress");
+}, 30000);

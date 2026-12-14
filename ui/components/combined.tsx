@@ -39,6 +39,8 @@ export function CombinedPanel({ id }: { id: string }) {
 function Changes({ id }: { id: string }) {
   const session = openSessions.value.get(id);
   const reports = session?.reports.value;
+  // Refresh only on lifecycle changes, never on streamed output.
+  const lifecycle = [...session?.workers.value.values() ?? []].map(w => w.workerId + w.state).join(",");
   const [calls, setCalls] = useState<DelegateCall[]>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
@@ -50,7 +52,7 @@ function Changes({ id }: { id: string }) {
     return () => {
       current = false;
     };
-  }, [id, reports]);
+  }, [id, reports, lifecycle]);
   if (problem)
     return (
       <p class="error" role="alert">
@@ -58,19 +60,7 @@ function Changes({ id }: { id: string }) {
       </p>
     );
   if (!calls) return null;
-  const liveGroups = new Map<string, DelegateCall>();
-  for (const worker of session?.workers.value.values() ?? []) {
-    let group = liveGroups.get(worker.toolCallId);
-    if (!group) {
-      group = { toolCallId: worker.toolCallId, workers: 0, writing: 0, reported: 0 };
-      liveGroups.set(worker.toolCallId, group);
-    }
-    group.workers++;
-    if (worker.state === "reported") group.reported++;
-    group.title ||= worker.activity?.brief?.replace(/\s+/g, " ").slice(0, 88);
-  }
-  const activeIds = new Set([...session?.workers.value.values() ?? []].filter(worker => worker.state === "running" || worker.state === "cancelling").map(worker => worker.toolCallId));
-  const groups = [...calls, ...[...liveGroups.values()].filter(group => activeIds.has(group.toolCallId) && !calls.some(call => call.toolCallId === group.toolCallId))];
+  const groups = calls;
   if (!groups.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
   if (groups.length === 0) return <p class="muted">No worker activity yet. Use Run → Delegate to assign a task.</p>;
   const picked = combinedCall.value?.chief === id && groups.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : groups.at(-1)!.toolCallId;
@@ -81,12 +71,12 @@ function Changes({ id }: { id: string }) {
         <select value={picked} onChange={event => (combinedCall.value = { chief: id, toolCallId: event.currentTarget.value })}>
           {groups.map((call, n) => (
             <option key={call.toolCallId} value={call.toolCallId}>
-              {call.title ?? ("Assignment " + (n + 1))} · {activeIds.has(call.toolCallId) ? "Running · " : ""}{call.workers ? call.reported + "/" + call.workers + " reported" : "No reports"}
+              {call.title ?? ("Assignment " + (n + 1))} · {call.progress ? "Running · " : ""}{call.workers ? call.reported + "/" + call.workers + " reported" : "No reports"}
             </option>
           )).reverse()}
         </select>
       </label>
-      <CombinedCall key={picked + ":" + reports} id={id} callId={picked} />
+      <CombinedCall key={picked} id={id} callId={picked} progress={groups.find(g => g.toolCallId === picked)?.progress} />
     </div>
   );
 }
@@ -131,7 +121,7 @@ function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
   );
 }
 
-function CombinedCall({ id, callId }: { id: string; callId: string }) {
+function CombinedCall({ id, callId, progress }: { id: string; callId: string; progress?: string }) {
   const [view, setView] = useState<CombinedView>();
   const [loads, setLoads] = useState(0);
   const [problem, setProblem] = useState<string>();
@@ -158,7 +148,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
     return () => {
       current = false;
     };
-  }, [id, callId, loads]);
+  }, [id, callId, loads, progress]);
   const reload = () => setLoads((n) => n + 1);
   const reviewFailed = (error: unknown) => {
     setPreview(undefined);
@@ -192,7 +182,16 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
     }
   };
   if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
-  if (view.pending) return <p class="muted">Workers are still running. Changes will appear here when they finish.</p>;
+  if (view.pending) return <>
+    <p class="muted">Changes can be reviewed when the group finishes.</p>
+    {view.assignments?.map(a => <section class="combined-worker" key={a.job}>
+      <div class="combined-worker-head"><h3>{assignmentLabel(a.brief, a.job)}</h3>
+        <span class="state">{a.state === "running" ? "Running" : a.state === "waiting" ? "Waiting" : STATE_WORDS[a.state]}</span>
+      </div>
+      {a.brief && <details class="worker-disclosure"><summary>Assignment brief</summary><p class="worker-detail-text">{a.brief}</p></details>}
+      {a.report && <details class="worker-disclosure"><summary>Read report</summary><p class="worker-detail-text">{a.report}</p></details>}
+    </section>)}
+  </>;
   if (preview)
     return (
       <AcceptPreview

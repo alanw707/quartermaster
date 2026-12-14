@@ -1,3 +1,4 @@
+import { briefText } from "../workers/jobs.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { sha256 } from "../checkpoints/store.ts";
@@ -73,11 +74,12 @@ export type CombinedWorker = {
 };
 
 type Unstarted = { job: number; problem: string; worktree?: string; brief?: string };
-export type CombinedView = { problem?: string; unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
+type PendingAssignment = { job: number; brief?: string; state: CombinedWorker["state"] | "running" | "waiting"; report?: string };
+export type CombinedView = { assignments?: PendingAssignment[]; problem?: string; unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
 
 export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
 
-export type DelegateCall = { toolCallId: string; workers: number; writing: number; title?: string; reported: number };
+export type DelegateCall = { progress?: string; toolCallId: string; workers: number; writing: number; title?: string; reported: number };
 
 function assignmentBriefs(events: readonly SessionEvent[]) {
   const briefs = new Map<string, (string | undefined)[]>();
@@ -91,7 +93,7 @@ function assignmentBriefs(events: readonly SessionEvent[]) {
       const brief = typeof job?.brief === "string" ? job.brief.trim() : "";
       if (!brief) return undefined;
       const files = Array.isArray(job.files) ? job.files.filter((file: unknown): file is string => typeof file === "string") : [];
-      return files.length ? brief + "\n\nFiles in scope: " + files.join(", ") : brief;
+      return briefText({ brief, files });
     }));
   }
   return briefs;
@@ -304,12 +306,43 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
 
   router.get("/api/sessions/:id/combined", async ({ params }) => {
     const record = await openRecord(params.id!, live);
-    return json({ calls: delegateCalls(record.events) });
+    const calls = delegateCalls(record.events);
+    const progress = live.get(params.id!)?.workerProgress;
+    if (progress?.size) {
+      const briefs = assignmentBriefs(record.events);
+      for (const call of calls) progress.delete(call.toolCallId);
+      for (const [toolCallId, group] of progress) {
+        const jobs = briefs.get(toolCallId);
+        const rows = [...group.values()];
+        const title = jobs?.find(Boolean)?.replace(/\s+/g, " ").slice(0, 88);
+        calls.push({ toolCallId, title, workers: jobs?.length || group.size, writing: 0,
+          reported: rows.filter(row => row.type === "worker_ended" && row.outcome === "reported").length,
+          progress: rows.map(row => row.job + row.type).join(",") });
+      }
+    }
+    return json({ calls });
   });
 
   router.get("/api/sessions/:id/combined/:callId", async ({ params }) => {
     const record = await openRecord(params.id!, live);
-    return json((await combinedView(record.events, params.callId!)) satisfies CombinedView);
+    const view = await combinedView(record.events, params.callId!);
+    const group = live.get(params.id!)?.workerProgress.get(params.callId!);
+    if (view.pending && group) {
+      const briefs = assignmentBriefs(record.events).get(params.callId!) ?? [];
+      view.assignments = Array.from({ length: Math.max(briefs.length, ...group.keys()) }, (_, i): PendingAssignment => {
+        const job = i + 1;
+        const row = group.get(job);
+        const brief = briefs[i];
+        if (!row || row.type === "worker_started") return { job, brief, state: row ? "running" : "waiting" };
+        let report: string | undefined;
+        try {
+          const event = readEvents(findRecord(row.workerId)).find(e => e.type === "worker_report" && e.toolCallId === row.toolCallId && e.job === job);
+          if (typeof event?.text === "string") report = event.text;
+        } catch { /* The combined result can still provide a failure reason later. */ }
+        return { job, brief, state: row.outcome, report };
+      });
+    }
+    return json(view);
   });
 
   router.post("/api/sessions/:id/combined/:callId/accept/plan", async ({ params, request }) => {
