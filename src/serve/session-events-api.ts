@@ -73,19 +73,30 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         const send = (event: SessionListEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         const list = sessionList();
         send({ type: "snapshot", sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });
-        // The folders' git facts follow the snapshot, read once it is sent so the snapshot and the subscription stay one step.
+        // Let the snapshot reach the window before starting Git processes.
+        // Drain recent folders first, with at most four lookups in flight.
+        const waiting = new Set<string>();
+        let stopped = false;
+        let draining = false;
+        const drain = async () => {
+          try {
+            while (!stopped && waiting.size) {
+              const batch = Array.from(waiting).slice(0, 4);
+              for (const folder of batch) waiting.delete(folder);
+              const facts = await foldersGit(batch);
+              if (!stopped) send({ type: "folders", folders: facts });
+            }
+          } catch (error) {
+            if (!stopped) console.error("qm serve: could not read folder details", error);
+          } finally {
+            draining = false;
+          }
+        };
         const tellFolders = (folders: string[]) => {
-          if (folders.length === 0) return;
-          void foldersGit(folders).then(
-            (facts) => {
-              try {
-                send({ type: "folders", folders: facts });
-              } catch {
-                // The stream has closed meanwhile.
-              }
-            },
-            (error) => console.error(`qm serve: the session list stream could not read the folders' git facts: ${(error as Error).message ?? error}`),
-          );
+          for (const folder of folders) waiting.add(folder);
+          if (draining || stopped || !waiting.size) return;
+          draining = true;
+          setTimeout(() => void drain(), 0);
         };
         tellFolders(list.sessions.flatMap((entry) => (entry.cwd ? [entry.cwd] : [])));
         let stopUpdates = () => {};
@@ -151,6 +162,8 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           }
         });
         stop = () => {
+          stopped = true;
+          waiting.clear();
           stopSessions();
           stopWorkers();
           stopDeletions();

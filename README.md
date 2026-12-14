@@ -77,6 +77,16 @@ Every folder is trusted: a project's `.quartermaster/` files always apply, with 
 
 In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
 
+## Desktop workspace
+
+Open **Tools** beside the session tabs. With the panel open, press F1 or use the question mark to find a tool by task. Try “restore” or “cost” and press Enter. In Browser, Ctrl+L selects the location field while the app has focus. Escape cancels an address edit. Drag either divider to resize, or focus it and press the arrow keys. Hold Shift for larger steps. Double-click or press Enter to reset. Collapse the session list to give the conversation more room. Use the diagonal arrows to maximize or restore Browser or Terminal.
+
+- In chat, click a website or project file link to preview it beside the conversation. For websites, use **↗** beside a link or in the preview toolbar to open your default browser. Ctrl+click or Cmd+click also opens a website externally. In the web client, external links open in a separate tab.
+- **Browser** opens the project folder. Filter the current folder or enter a relative path. Preview Markdown and plain text up to 4 MiB, or images, audio and video up to 512 MiB. Playback depends on installed codecs. Choose **Files** to return to the project root.
+- For websites, enter a full HTTP or HTTPS address, or localhost with a port. Bare filenames stay local. The desktop preview blocks popups and downloads. Sites can refuse embedding in the web-only version.
+- **Terminal** starts a real shell in the project directory on your computer. Commands run with your permissions, independently of agent approvals. Switching tools keeps the shell running. The dot marks an open shell. Choose **End terminal** to stop it. This requires the desktop host.
+- **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals.
+
 ## Workflows, goals and workers in the desktop app
 
 During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
@@ -181,7 +191,7 @@ Every tool output's full text is kept in the session's outputs folder, `<home>/s
 
 ## Check work before accepting it
 
-Open **Details → Changes** to preview a turn or a single file. Restore leaves a conflicting file untouched by default. If some changes still match, inspect the proposed diff and select **Restore matching changes only** to undo those portions. **Open in editor** opens an existing conflicted file in Notepad on Windows or in the editor set by `QM_OPEN_COMMAND`. Preview again after saving. When the file has changed, Restore and worker acceptance require a unique match for the surrounding lines. Repeated blocks can cause a conflict even if one copy still looks unchanged.
+Open **Tools → Analysis → Changes** to preview a turn or a single file. Restore leaves a conflicting file untouched by default. If some changes still match, inspect the proposed diff and select **Restore matching changes only** to undo those portions. **Open in editor** opens an existing conflicted file in Notepad on Windows or in the editor set by `QM_OPEN_COMMAND`. Preview again after saving. When the file has changed, Restore and worker acceptance require a unique match for the surrounding lines. Repeated blocks can cause a conflict even if one copy still looks unchanged.
 
 For the same choice in a terminal, run `qm restore <session-id> --turn 1 --file src/main.ts --partial`. The command prints the diff before confirmation and exits with code 2 when conflicts remain.
 

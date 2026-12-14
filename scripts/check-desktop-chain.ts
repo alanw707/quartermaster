@@ -146,7 +146,7 @@ try {
     await page.locator("#live").getByText("Session ended by user").waitFor();
     const drawer = page.locator("#drawer");
     if (!await drawer.isVisible()) await page.locator("#drawer-toggle").click();
-    await drawer.getByRole("tab", { name: "Proposals" }).click();
+    await drawer.locator("#analysis-view").selectOption("proposals");
     const added = drawer.getByRole("listitem", { name: "Add memory " + add.memoryId });
     await added.waitFor();
     if (process.env.QM_CHECK_PREVIEW) await page.getByRole("button", { name: /^Dismiss: 1 Improvement/ }).waitFor({ state: "hidden" });

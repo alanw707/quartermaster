@@ -408,18 +408,18 @@ test("narrow session controls stay separate and navigation returns focus on Esca
   }
 });
 
-test("analysis tabs fit and support keyboard navigation across the drawer", async () => {
+test("analysis choices fit and support keyboard navigation across the drawer", async () => {
   await openLive();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
   const list = page.locator(".drawer-tabs");
-  const first = list.getByRole("tab", { name: "Usage" });
+  const first = list.getByRole("combobox", { name: "Analysis view" });
   await first.focus();
   await page.keyboard.press("ArrowRight");
-  expect(await list.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
+  expect(await first.inputValue()).toBe("changes");
   await page.keyboard.press("End");
-  expect(await list.getByRole("tab", { name: "Proposals" }).getAttribute("aria-selected")).toBe("true");
+  expect(await first.inputValue()).toBe("proposals");
   await page.keyboard.press("Home");
-  expect(await first.getAttribute("aria-selected")).toBe("true");
+  expect(await first.inputValue()).toBe("usage");
   for (const width of [1140, 720, 410]) {
     await page.setViewportSize({ width, height: 780 });
     expect(await list.evaluate((el: any) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -519,3 +519,117 @@ for (const action of ["Steer", "Queue"]) test(action + " delivers a screenshot d
   expect(content).toContainEqual(expect.objectContaining({ type: "image", source: expect.objectContaining({ data: screenshot.toString("base64") }) }));
   if (action === "Steer") expect(content).toContainEqual(expect.objectContaining({type:"text",text:"Check this"}));
 }, 25000);
+
+test("workspace dividers, collapse and maximize preserve the project preview and chat", async () => {
+  await page.setViewportSize({ width: 1520, height: 840 });
+  const id = await openLive();
+  const click = (name: string) => page.getByRole("button",{name,exact:true}).click();
+  await composer().fill("Keep my draft");
+  await click("Tools panel");
+  const size = (id:string) => page.locator(id).evaluate(el => el.getBoundingClientRect().width);
+  for(const [side,target] of [["sessions","#sidebar"],["tools","#drawer"]] as const) {
+    const grip=page.getByRole("separator",{name:"Resize "+side});
+    const initial=await size(target);
+    await grip.press(side==="tools"?"ArrowLeft":"ArrowRight");
+    expect(await size(target)).toBeGreaterThan(initial);
+    const rect=(await grip.boundingBox())!;
+    await page.mouse.move(rect.x+5,rect.y+180);
+    await page.mouse.down();
+    await page.mouse.move(rect.x+(side==="tools"?-33:43),rect.y+180,{steps:4});
+    await page.mouse.up();
+    expect(await size(target)).toBeGreaterThan(initial+32);
+  }
+  await click("Collapse sessions");
+  expect(await page.locator("#sidebar").isVisible()).toBe(false);
+  await click("Expand sessions");
+  const before=await size("#drawer");
+  mkdirSync(join(box.work,"docs"));
+  writeFileSync(join(box.work,"docs","Guide.md"),"# Local guide\n\n<script>alert(1)</script>");
+  writeFileSync(join(box.work,"shot.png"),screenshot);
+  writeFileSync(join(box.work,"credentials.env"),"hidden");
+  await page.keyboard.press("F1");
+  const finder = page.getByLabel("Search tools by task");
+  await finder.fill("shortcut");
+  await page.locator(".guide-tips").getByText(/finds tools/).waitFor();
+  await finder.fill("shell");
+  await finder.press("ArrowDown");
+  expect(await page.locator(".guide-list button:focus").innerText()).toContain("Terminal");
+  await page.keyboard.press("ArrowUp");
+  await finder.fill("restore");
+  await finder.press("Enter");
+  expect(await page.locator("#analysis-view").inputValue()).toBe("changes");
+  await click("Find a tool or shortcut");
+  await finder.fill("website");
+  await finder.press("Enter");
+  const filter = page.getByLabel("Filter files");
+  await filter.fill("no matches here");
+  await click("Clear filter");
+  expect(await filter.inputValue()).toBe("");
+  await page.locator(".file-list").getByText("docs").click();
+  await page.locator(".file-list").getByText("Guide.md").click();
+  const title = page.getByRole("heading",{name:"Local guide"});
+  await title.waitFor();
+  await click("Maximize panel");
+  expect(await size("#drawer")).toBeCloseTo(1520, 2);
+  expect(await title.isVisible()).toBe(true);
+  await click("Restore panel");
+  expect(await size("#drawer")).toBeCloseTo(before, 2);
+  const address = page.getByLabel("Web address or project path");
+  await page.keyboard.press("Control+l");
+  expect(await address.evaluate(el=>el.ownerDocument.activeElement===el)).toBe(true);
+  await address.fill("draft");
+  await address.press("Escape");
+  expect(await address.inputValue()).toBe("docs/Guide.md");
+  await address.fill("package.json");
+  await address.press("Enter");
+  await page.locator("#drawer [role=alert]").waitFor();
+  expect(await page.locator("#drawer iframe").count()).toBe(0);
+  await click("Project files");
+  await page.locator(".file-list").getByText("shot.png").click();
+  await page.getByAltText("shot.png").waitFor();
+  expect(await composer().inputValue()).toBe("Keep my draft");
+  for (const path of ["../outside.md","C:/outside.md","credentials.env","docs/../shot.png"]) {
+    const res = await core!.api("/api/sessions/"+id+"/preview?path="+encodeURIComponent(path));
+    expect([400,403,415]).toContain(res.status);
+  }
+}, 45000);
+
+test("chat opens project and web previews on demand and offers an external browser", async ()=>{
+  await page.setViewportSize({width:1440,height:850});
+  await openLive();
+  writeFileSync(join(box.work,"notes here.md"),"# Local notes");
+  const url="https://example.test/guide";
+  let hits=0;
+  await page.context().route("https://example.test/**",async route=>{
+    hits++;
+    await route.fulfill({contentType:"text/html",body:"<h1>Web fixture</h1>"});
+  });
+  fake.script({chunks:["[Read notes](notes%20here.md) and [Reference]("+url+") or "+url]});
+  await composer().fill("Look at "+url);
+  await composer().press("Enter");
+  await cleared();
+  const chat = page.locator("#main");
+  const notes = chat.getByRole("link",{name:"Read notes"});
+  await notes.waitFor();
+  expect(hits).toBe(0);
+  await composer().fill("Keep the draft");
+  await notes.click();
+  await page.getByRole("heading",{name:"Local notes"}).waitFor();
+  const check = async () => page.frameLocator("#drawer iframe").getByText("Web fixture").waitFor();
+  await chat.getByRole("link",{name:"Reference"}).click();
+  await check();
+  await notes.click();
+  await page.getByRole("heading",{name:"Local notes"}).waitFor();
+  await chat.locator(".user a").click();
+  await check();
+  expect(await chat.locator(".reply a").count()).toBe(3);
+  expect(await chat.locator(".reply .open-external").first().getAttribute("aria-label")).toContain(url);
+  for (const button of [chat.locator(".reply .open-external").first(),page.locator("#drawer").getByLabel("Open in external browser")]) {
+    const opened = page.context().waitForEvent("page");
+    await button.click();
+    const other=await opened;
+    await other.waitForURL(url);
+    await other.close();
+  }
+  expect(await composer().inputValue()).toBe("Keep the draft");
+},30000);

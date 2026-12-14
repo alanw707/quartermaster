@@ -69,9 +69,9 @@ test("the Proposals tab lists an ended session's proposals with their diffs; Acc
   core = await serve(box);
   await page.goto(core.open);
   // With no session open, the drawer opens on Proposals, which lists every ended session's proposals; no heading repeats the tab.
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
   const drawer = page.locator("#drawer");
-  await drawer.getByRole("tab", { name: "Proposals", selected: true }).waitFor();
+  await drawer.locator("#analysis-view:has(option[value=proposals]:checked)").waitFor();
   const proposals = drawer.locator("#proposals");
   await proposals.getByText("From every ended session, not only the one shown.").waitFor();
   expect(await proposals.getByRole("heading").count()).toBe(0);
@@ -127,8 +127,8 @@ test("a decision the core refuses is shown on the item, which stays", async () =
 
   core = await serve(box);
   await page.goto(core.open);
-  await page.getByRole("button", { name: "Details" }).click();
-  await page.locator("#drawer").getByRole("tab", { name: "Proposals" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
+  await page.locator("#drawer").locator("#analysis-view").selectOption("proposals");
   const item = page.getByRole("listitem", { name: "Edit AGENTS.md" });
   await item.getByRole("button", { name: "Accept", exact: true }).click();
   await item.getByRole("alert").getByText("has changed since the proposal was made").waitFor();

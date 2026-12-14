@@ -86,8 +86,8 @@ async function exercise(page: Page, [provider, model, server]: typeof providers[
     await reopened.locator('#sidebar [data-session="' + id + '"]').getByRole("link").click();
     await reopened.getByText(end, { exact: true }).first().waitFor();
     const drawer = reopened.locator("#drawer");
-    if (!await drawer.isVisible()) await button(reopened, "Details").click();
-    await drawer.getByRole("tab", { name: "Changes" }).click();
+    if (!await drawer.isVisible()) await button(reopened, "Tools panel").click();
+    await drawer.locator("#analysis-view").selectOption("changes");
     await button(drawer, "Restore turn 1").click();
     await button(drawer, "Restore 2 files").click();
     await drawer.getByText(/Restored turn 1: 2 files/).waitFor();

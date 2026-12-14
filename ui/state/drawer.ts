@@ -7,6 +7,8 @@
 import { effect, signal } from "@preact/signals";
 
 export const DRAWER_TABS = [
+  ["browser", "Browser"],
+  ["terminal", "Terminal"],
   ["usage", "Usage"],
   // The session's file changes, and restoring them (milestone eight, ticket 06).
   ["changes", "Changes"],
@@ -48,5 +50,5 @@ effect(() => store("qm.drawer.tab", drawerTab.value));
 
 /** The tab the drawer shows: the one picked, or Proposals, the only one that needs no session, when none is shown. */
 export function shownTab(picked: DrawerTab, session: string | undefined): DrawerTab {
-  return session === undefined ? "proposals" : picked;
+  return session === undefined && picked !== "browser" ? "proposals" : picked;
 }

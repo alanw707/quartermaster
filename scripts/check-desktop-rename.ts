@@ -125,8 +125,8 @@ try {
       await again.locator('#sidebar [data-session="' + id + '"]').getByRole("link").click();
       await again.getByText("Updated all three files.", { exact: true }).first().waitFor();
       const drawer = again.locator("#drawer");
-      if (!await drawer.isVisible()) await again.getByRole("button", { name: "Details", exact: true }).click();
-      await drawer.getByRole("tab", { name: "Changes" }).click();
+      if (!await drawer.isVisible()) await again.getByRole("button", { name: "Tools panel", exact: true }).click();
+      await drawer.locator("#analysis-view").selectOption("changes");
       await drawer.getByRole("button", { name: "Restore turn 3", exact: true }).click();
       const restore = drawer.getByRole("button", { name: "Restore 3 files", exact: true });
       await restore.waitFor();

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRuleFile } from "../src/permission-rules.ts";
 import { readRecord, readRecordAsync } from "../src/record.ts";
+import { cachedHistory, forgetHistory, readSession, recordRevision, summariseFile } from "../src/sessions.ts";
 import type { Session } from "../src/runner.ts";
 import { LiveSession, type StreamEvent } from "../src/serve/live-sessions.ts";
 
@@ -45,7 +46,7 @@ test("simultaneous processes preserve distinct permission rules", async () => {
 test("chunked record reads match strict reads across UTF-8 boundaries and damaged lines", async () => {
   const dir = mkdtempSync(join(tmpdir(), "qm-record-"));
   const file = join(dir, "record.jsonl");
-  const line = JSON.stringify({ type: "test", text: "🧪".repeat(40_000) });
+  const line = JSON.stringify({ type: "test", text: "🧪".repeat(550_000) });
   try {
     writeFileSync(file, `${line}\n\n{\n\n`);
     const sync: string[] = [];
@@ -57,5 +58,38 @@ test("chunked record reads match strict reads across UTF-8 boundaries and damage
     await expect(readRecordAsync(file, () => {})).rejects.toMatchObject({ line: 3 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("archive reuse excludes request captures, notices changes and never masks a damaged record", () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-history-"));
+  const path = join(dir, "sample.jsonl");
+  const history = () => cachedHistory(path, recordRevision(path));
+  try {
+    const lines = [
+      { type: "session_start", sessionId: "sample" },
+      { type: "user_message", message: { content: "Original title" } },
+      { type: "request", body: "private".repeat(200_000) },
+      { type: "assistant_message", message: { content: "Answer" } },
+    ].map(e => JSON.stringify(e)).join("\n");
+    writeFileSync(path, lines + "\n");
+    expect(summariseFile(path).title).toBe("Original title");
+    expect(history()?.events.map(e => e.type)).toEqual(["session_start", "user_message", "assistant_message"]);
+    expect(readSession(path).events[2]?.type).toBe("request");
+    appendFileSync(path, '{"type":"session_end","reason":"done"}\n');
+    expect(history()).toBeUndefined();
+    expect(summariseFile(path).endReason).toBe("done");
+    expect(history()?.events.at(-1)?.type).toBe("session_end");
+    appendFileSync(path, '{"type":"request",\n');
+    expect(summariseFile(path).unreadableLines).toBe(1);
+    expect(history()).toBeUndefined();
+    expect(readSession(path).notice).toBeDefined();
+    appendFileSync(path, '{"type":"session_end"}\n');
+    expect(() => readSession(path)).toThrow();
+    expect(summariseFile(path).unreadableLines).toBe(1);
+    expect(history()).toBeUndefined();
+  } finally {
+    forgetHistory(path);
+    rmSync(dir, {recursive:true, force:true});
   }
 });

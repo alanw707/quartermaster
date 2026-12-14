@@ -16,7 +16,12 @@
  * empty panel (sessions#6, inspector#7).
  */
 import { useSignal } from "@preact/signals";
-import { useState } from "preact/hooks";
+import { ToolGuide } from "./tool-guide.tsx";
+import { previewRevision } from "../state/preview.ts";
+import { BrowserPanel } from "./browser.tsx";
+import { TerminalPanel, activeShells } from "./terminal.tsx";
+import { expanded } from "./panes.tsx";
+import { useLayoutEffect, useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { DRAWER_TABS, drawerOpen, drawerTab, shownTab, type DrawerTab } from "../state/drawer.ts";
@@ -36,53 +41,78 @@ import { ProposalsPanel } from "./proposals.tsx";
 export function Drawer() {
   const id = currentSessionId.value;
   const tab = shownTab(drawerTab.value, id);
-  const version = id === undefined ? 0 : (changesOf.value.get(id) ?? 0);
+  const tools = tab === "browser" || tab === "terminal";
+  const full = expanded.value && tools;
+  useLayoutEffect(() => {
+    if (!tools) expanded.value = false;
+    const compact = matchMedia("(max-width: 60rem)");
+    const elements = ["sidebar","main"].map(name => document.getElementById(name)!);
+    const sync = () => {
+      const overlay = full || compact.matches;
+      elements.forEach(el => el.inert = overlay);
+      if (overlay && !document.activeElement?.closest("#drawer")) {
+        document.querySelector<HTMLElement>("#drawer .current")?.focus();
+      }
+    };
+    sync();
+    compact.addEventListener("change",sync);
+    return () => {
+      compact.removeEventListener("change",sync);
+      elements.forEach(el => el.inert = false);
+    };
+  }, [full,tools]);
+  useLayoutEffect(() => () => { expanded.value = false; }, []);
+  const closeTools = () => {
+    // Return focus in the same interaction, even on a throttled WebView.
+    const main = document.getElementById("main");
+    if (main) main.inert = false;
+    drawerOpen.value = false;
+    document.getElementById("drawer-toggle")?.focus();
+  };
+  const version = tools || id === undefined ? 0 : (changesOf.value.get(id) ?? 0);
   return (
-    <aside id="drawer" aria-label="Session analysis" onKeyDown={event => {
+    <aside id="drawer" class={full ? "maximized" : undefined} aria-label="Session tools" onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.stopPropagation();
-      drawerOpen.value = false;
-      document.getElementById("drawer-toggle")?.focus();
+      if (full) { expanded.value = false; return; }
+      closeTools();
     }}>
       <div class="analysis-nav">
-      <div role="tablist" class="drawer-tabs" aria-label="Session analysis" onKeyDown={event => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-        const at = tabs.findIndex(button => button === document.activeElement);
-        if (at === -1) return;
-        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
-          : (at + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-        event.preventDefault();
-        tabs[next]!.focus();
-        tabs[next]!.click();
-      }}>
-        {DRAWER_TABS.map(([key, label]) => {
-          const off = id === undefined && key !== "proposals";
-          return (
-            <button
-              type="button"
-              role="tab"
-              id={`drawer-tab-${key}`}
-              aria-selected={tab === key}
-              tabIndex={tab === key ? 0 : -1}
-              aria-controls="drawer-panel"
-              disabled={off}
-              title={off ? "Open a session to see this" : undefined}
-              class={tab === key ? "current" : undefined}
-              onClick={() => (drawerTab.value = key)}
-            >
-              {label}
-            </button>
-          );
-        })}
+        <div role="group" class="drawer-tabs" aria-label="Session tools">
+          {(["browser","terminal"] as const).map(key => <button type="button" key={key}
+            aria-label={key==="browser"?"Browser":"Terminal"}
+            aria-description={key==="terminal" && id && activeShells.value.has(id) ? "Shell running" : undefined}
+            aria-pressed={tab === key} class={tab === key ? "current" : undefined}
+            disabled={key==="terminal" && !id} aria-controls="drawer-panel"
+            title={key === "browser" ? "Browse websites and project files" : id ? "Project terminal" : "Open a session to start a terminal"}
+            onClick={() => { drawerTab.value = key; }}>
+            <svg viewBox="0 0 20 20" width="16" height="16" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true">
+              {key === "browser" ? <><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16"/></> :
+                <path d="m3 5 5 5-5 5m6 0h8"/>}
+            </svg>{key === "browser" ? "Browser" : "Terminal"}
+            {key==="terminal" && id && activeShells.value.has(id) && <span class="shell-dot" title="Terminal running" aria-label="Terminal running" role="status"/>}
+          </button>)}
+          <select id="analysis-view" aria-label="Analysis view" aria-controls="drawer-panel" class={!tools ? "current" : undefined}
+            value={tools ? "" : tab} onChange={e => {drawerTab.value = e.currentTarget.value as DrawerTab;}}>
+            {tools && <option disabled value="">Analysis</option>}
+            {[["Review this session",2,5],["Requests and context",5,7],["Team and feedback",7,9]].map(([label,start,end]) =>
+              <optgroup key={label} label={String(label)}>{DRAWER_TABS.slice(Number(start),Number(end)).map(([key,name]) =>
+                <option value={key} key={key} disabled={!id && key !== "proposals"}>{name}</option>)}</optgroup>)}
+          </select>
+        </div>
+        {tools && <button class="panel-expand" type="button" aria-label={full ? "Restore panel" : "Maximize panel"}
+          title={full ? "Restore panel" : "Maximize panel"} onClick={()=>expanded.value = !full}>
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d={full ? "M2 7h5V2m6 0v5h5M2 13h5v5m6 0v-5h5" : "M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"}/>
+          </svg>
+        </button>}
+        <ToolGuide session={!!id}/>
+      <button type="button" class="analysis-close" aria-label="Close tools" title="Close tools (Esc)" onClick={closeTools}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
       </div>
-      <button type="button" class="analysis-close" aria-label="Close analysis" title="Close analysis (Esc)" onClick={() => {
-        drawerOpen.value = false;
-        document.getElementById("drawer-toggle")?.focus();
-      }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
-      </div>
-      <div role="tabpanel" tabIndex={0} id="drawer-panel" class="drawer-panel" aria-labelledby={`drawer-tab-${tab}`}>
-        {tab === "proposals" || id === undefined ? <ProposalsPanel key={`proposals ${version}`} /> : <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />}
+      <div role="region" tabIndex={0} id="drawer-panel" class={tools ? "drawer-panel tools" : "drawer-panel"} aria-label={tab}>
+        {tab === "browser" ? <BrowserPanel key={(id ?? "web")+":"+previewRevision.value} id={id}/> :
+          tab === "terminal" && id ? <TerminalPanel key={id} id={id}/> :
+          tab === "proposals" || id === undefined ? <ProposalsPanel key={`proposals ${version}`} /> : <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />}
       </div>
     </aside>
   );

@@ -44,7 +44,7 @@ export function ChangesPanel({ id }: { id: string }) {
       ? turn?.querySelector<HTMLButtonElement>(".changes-turn-head button")
       : [...(turn?.querySelectorAll<HTMLElement>(".changes-file") ?? [])]
           .find(row => row.dataset.path === scope.file)?.querySelector("button");
-    (target ?? document.getElementById("drawer-tab-changes"))?.focus();
+    (target ?? document.getElementById("analysis-view"))?.focus();
   }, [preview]);
 
   useEffect(() => {
@@ -175,7 +175,7 @@ function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView
     setProblem(undefined);
     try {
       await post(path(id, "restore"), { planToken: plan.planToken, partialFiles });
-      if (heading.current?.parentElement?.contains(document.activeElement)) document.getElementById("drawer-tab-changes")?.focus();
+      if (heading.current?.parentElement?.contains(document.activeElement)) document.getElementById("analysis-view")?.focus();
       done();
     } catch (error) {
       setProblem(messageOf(error));

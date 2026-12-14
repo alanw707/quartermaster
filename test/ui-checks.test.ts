@@ -86,7 +86,7 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   // The line opens Checks: each check's verdict, command, duration and baseline, the output folded.
   await footLine().click();
   const drawer = page.locator("#drawer");
-  expect(await drawer.getByRole("tab", { name: "Checks" }).getAttribute("aria-selected")).toBe("true");
+  expect(await drawer.locator("#analysis-view").inputValue()).toBe("checks");
   const tests = drawer.locator('.check-row[data-check="tests"]');
   const typecheck = drawer.locator('.check-row[data-check="typecheck"]');
   await tests.waitFor();
@@ -138,7 +138,7 @@ test("a session with no checks shows no Verification line, and its changed turn 
   await page.locator("#live .turn p.not-verified", { hasText: "Not verified · no checks configured" }).waitFor();
   expect(await footLine().count()).toBe(0);
   await page.locator("#drawer-toggle").click();
-  await page.locator("#drawer").getByRole("tab", { name: "Checks" }).click();
+  await page.locator("#drawer").locator("#analysis-view").selectOption("checks");
   await page.locator("#drawer").getByText('No checks in this session. Name them under "checks" in .quartermaster/config.json').waitFor();
 }, 60_000);
 

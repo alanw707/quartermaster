@@ -1,6 +1,6 @@
 [package]
 name = "quartermaster"
-version = "0.4.14"
+version = "0.4.15"
 description = "Quartermaster desktop app: a window over qm serve"
 edition = "2021"
 
@@ -8,7 +8,8 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["unstable"] }
+portable-pty = "0.9"
 tauri-plugin-shell = "2"
 # The system folder dialog for the new-session form; the page may only open it (capabilities/folder-picker.json).
 tauri-plugin-dialog = "2"

@@ -81,7 +81,7 @@ export function SuggestionsView() {
     <>
       <h2>Suggestions</h2>
       <p>Review ways to reduce context use and cost across recent sessions.</p>
-      <p class="facts">Suggestions are read-only. To approve changes to memory or files, open Details and choose Proposals.</p>
+      <p class="facts">Suggestions are read-only. To approve changes to memory or files, open Tools and choose Proposals.</p>
       <form
         class="suggestions-recent"
         onSubmit={(event) => {

@@ -69,9 +69,9 @@ async function changesTab(before?: () => void, two = false, line = 3) {
   await page.goto(core.open);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await page.locator("#exchange").getByText("Done.").waitFor();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
   const drawer = page.locator("#drawer");
-  await drawer.getByRole("tab", { name: "Changes" }).click();
+  await drawer.locator("#analysis-view").selectOption("changes");
   return drawer;
 }
 
@@ -125,7 +125,7 @@ test("the tab lists the turn's files with their hunks; Restore file previews the
 
   await preview.getByRole("button", { name: "Restore 1 file" }).click();
   await drawer.getByText("Restored a.txt in turn 1: 1 file").waitFor();
-  expect(await drawer.getByRole("tab", { name: "Changes" }).evaluate(el => el.matches(":focus"))).toBe(true);
+  expect(await drawer.locator("#analysis-view").evaluate(el => el.matches(":focus"))).toBe(true);
   expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe(numbered(20));
   expect(existsSync(join(box.work, "new.txt"))).toBe(true);
   // The list is back, refreshed.
@@ -197,8 +197,8 @@ test("a session that changed no files says so", async () => {
   core = await serve(box);
   await page.goto(core.open);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.getByRole("button", { name: "Details" }).click();
-  await page.locator("#drawer").getByRole("tab", { name: "Changes" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
+  await page.locator("#drawer").locator("#analysis-view").selectOption("changes");
   await page.locator("#drawer").getByText("No file changes in this session yet.").waitFor();
 }, 60_000);
 
@@ -283,9 +283,9 @@ test("after reopening a shell session, Restore keeps earlier ignored files and r
   await page.goto(core.open);
   await page.locator('#sidebar [data-session="' + id + '"]').getByRole("link").click();
   await page.locator("#exchange").getByText("Updated the files.").waitFor();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
   const drawer = page.locator("#drawer");
-  await drawer.getByRole("tab", { name: "Changes" }).click();
+  await drawer.locator("#analysis-view").selectOption("changes");
   await drawer.locator('[data-path="notes.log"]').waitFor();
   await page.setViewportSize({ width: 410, height: 1060 });
   if (process.env.QM_GUARD_SHOT) await drawer.screenshot({ path: process.env.QM_GUARD_SHOT });

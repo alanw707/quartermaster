@@ -103,7 +103,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   // Combined view: the drawer's Workers tab on this call.
   await first.locator(".worker-combined").click();
   const drawer = page.locator("#drawer");
-  await drawer.getByRole("tab", { name: "Workers", selected: true }).waitFor();
+  await drawer.locator("#analysis-view:has(option[value=workers]:checked)").waitFor();
   const jobs = drawer.locator(".combined-worker");
   await jobs.nth(1).waitFor();
   expect(await jobs.locator("h3").allTextContents()).toEqual(["Job 1", "Job 2"]);

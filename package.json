@@ -1,6 +1,6 @@
 {
   "name": "quartermaster",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "private": true,
   "type": "module",
   "bin": {
@@ -23,6 +23,9 @@
     "@mariozechner/pi-ai": "0.73.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@preact/signals": "2.11.4",
+    "@tauri-apps/api": "^2.13.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "diff": "9.0.0",
     "gpt-tokenizer": "4.1.2",
     "highlight.js": "11.12.0",

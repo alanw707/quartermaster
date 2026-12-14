@@ -237,10 +237,10 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await page.goto(core.open);
 
   // With no session shown, the drawer shows Proposals, the one tab that needs no session; the others wait for one.
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
   const drawer = page.locator("#drawer");
-  await drawer.getByRole("tab", { name: "Proposals", selected: true }).waitFor();
-  expect(await drawer.getByRole("tab", { name: "Usage" }).isDisabled()).toBe(true);
+  await drawer.locator("#analysis-view:has(option[value=proposals]:checked)").waitFor();
+  expect(await drawer.locator("#analysis-view option[value=usage]").isDisabled()).toBe(true);
   await drawer.locator("#proposals").waitFor();
 
   await item(id).getByRole("link").click();
@@ -294,7 +294,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   expect(await drawer.locator(".legend").textContent()).toContain("tool results");
   expect(await drawer.getByText("Back to the session").count()).toBe(0);
 
-  await drawer.getByRole("tab", { name: "Inspector" }).click();
+  await drawer.locator("#analysis-view").selectOption("inspector");
   await drawer.locator("#requests tbody tr").nth(1).waitFor();
   // The page leaves its own Requests to the drawer while the drawer shows them.
   await page.locator("#requests-in-drawer").waitFor();
@@ -306,12 +306,12 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await drawer.getByRole("link", { name: "All requests" }).click();
   await drawer.locator("#requests").waitFor();
 
-  await drawer.getByRole("tab", { name: "Handoff" }).click();
+  await drawer.locator("#analysis-view").selectOption("handoff");
   // An ended session cannot hand off as it stands: the panel says how to.
   await drawer.getByText("No Handoff in this session. A Handoff is drafted from a running session").waitFor();
 
   // Toggled away, and the middle pane is untouched.
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
   expect(await page.locator("#drawer").count()).toBe(0);
   expect(await page.locator("#exchange").textContent()).toContain("Read it.");
 }, 30_000);
@@ -660,7 +660,7 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   expect(await figure.getAttribute("title")).toMatch(/ of 200,000\. Opens Usage\.$/);
   // A click opens the drawer on Usage, where the turns and their parts are.
   await figure.click();
-  await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
+  await page.locator(".drawer-tabs").locator("#analysis-view:has(option[value=usage]:checked)").waitFor();
 }, 60_000);
 
 test("a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked", async () => {
@@ -871,8 +871,8 @@ test("Usage distinguishes retry attempts from replies and preserves missing usag
   core = await serve(box);
   await page.goto(core.open);
   await item(id).getByRole("link").click();
-  await page.getByRole("button", { name: "Details" }).click();
-  await page.getByRole("tab", { name: "Usage" }).click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
+  await page.locator("#analysis-view").selectOption("usage");
   await page.setViewportSize({ width: 410, height: 800 });
   const coverage = page.locator("#drawer .price-coverage.partial");
   await coverage.locator("summary").click();

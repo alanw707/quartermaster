@@ -1,5 +1,5 @@
 import { priceCoverage, type PriceCoverage } from "./coverage.ts";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { textOf } from "./message-text.ts";
 import { unknownCostText, unknownTurnsWords, withUnknown, type UnknownTurns } from "./cost-words.ts";
@@ -77,19 +77,34 @@ export function titleOf(events: readonly SessionEvent[]): string | undefined {
   return undefined;
 }
 
-/** Read a record, skipping lines that are not valid JSON instead of failing on them. */
-function readRecordTolerant(path: string): { events: SessionEvent[]; unreadableLines: number } {
+// Only the history views use this projection. Parse every line, including
+// request captures, so corrupt records still take the strict diagnostics path.
+// Decoding one line at a time avoids widening an entire UTF-8 log to UTF-16.
+function readRecordTolerant(path: string) {
   const events: SessionEvent[] = [];
   let unreadableLines = 0;
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    if (line.trim().length === 0) continue;
+  let bytes = 0;
+  let strict = true;
+  const data = readFileSync(path);
+  for (let start = 0; start < data.length;) {
+    const newline = data.indexOf(10, start);
+    const end = newline < 0 ? data.length : newline;
+    const size = end - start;
+    const line = data.toString("utf8", start, end);
+    start = end + 1;
+    if (!size) continue;
     try {
-      events.push(JSON.parse(line) as SessionEvent);
+      const event = JSON.parse(line) as SessionEvent;
+      if (event.type !== "request") {
+        events.push(event);
+        bytes += size;
+      }
     } catch {
-      unreadableLines += 1;
+      strict = false;
+      if (line.trim()) unreadableLines++;
     }
   }
-  return { events, unreadableLines };
+  return { events, unreadableLines, strict, bytes };
 }
 
 /** A session's summary from its events (however they were read). */
@@ -150,10 +165,43 @@ export function workerLink(startedFrom: SessionEvent | undefined): WorkerLink | 
 
 const withTitle = (title: string | undefined) => (title !== undefined ? { title } : {});
 
+// Bound retained transcript data by serialized size and count. A list scan
+// runs newest first, so older entries must not evict the newest conversations.
+const maxHistoryBytes = 24 * 1024 * 1024;
+let historyBytes = 0;
+type Cached = { revision: string; summary: SessionSummary; events?: SessionEvent[]; bytes: number };
+const summaries = new Map<string, Cached>();
+
+export function recordRevision(path: string): string {
+  const stat = statSync(path);
+  return [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+}
+
+export function forgetHistory(path: string) {
+  historyBytes -= summaries.get(path)?.bytes ?? 0;
+  summaries.delete(path);
+}
+
+/** Never use this for inspector, context, replay or resume. Request events are omitted. */
+export function cachedHistory(path: string, revision: string): ReadSession | undefined {
+  const saved = summaries.get(path);
+  if (saved?.revision === revision && saved.events) return { events: saved.events, summary: saved.summary };
+}
+
 /** A session's summary from its record file, read tolerantly (as the session list reads it). */
 export function summariseFile(path: string): SessionSummary {
-  const { events, unreadableLines } = readRecordTolerant(path);
-  return summarise(path, events, unreadableLines);
+  const revision = recordRevision(path);
+  const saved = summaries.get(path);
+  if (saved?.revision === revision) return saved.summary;
+  forgetHistory(path);
+  const { events, unreadableLines, strict, bytes } = readRecordTolerant(path);
+  const summary = summarise(path, events, unreadableLines);
+  if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
+  const retain = strict && bytes + historyBytes <= maxHistoryBytes;
+  const entry = { revision, summary, bytes: retain ? bytes : 0, events: retain ? events : undefined };
+  summaries.set(path, entry);
+  historyBytes += entry.bytes;
+  return summary;
 }
 
 // ---------------------------------------------------------------------------
@@ -352,7 +400,10 @@ export async function readSessionAsync(path: string): Promise<ReadSession> {
 
 /** Every past session, newest first, with totals per provider and unit. */
 export function sessionList(): SessionList {
-  const sessions = recordPaths().map(summariseFile);
+  const paths = recordPaths();
+  const current = new Set(paths);
+  for (const path of summaries.keys()) if (!current.has(path)) forgetHistory(path);
+  const sessions = paths.map(summariseFile);
   // A Handoff is started when some record's `started_from` names its session.
   const started = new Set(sessions.flatMap((s) => (s.from ? [s.from] : [])));
   return {
