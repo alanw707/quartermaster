@@ -45,15 +45,17 @@ type Piece =
   | { kind: "result"; text: string };
 
 /** A piece of the record, with the event it came from. */
-type RecordPiece = Piece & { seq: number; type: string };
+type RecordPiece = Piece & { seq: number; type: string; toolCallId?: string; masked?: true };
 /** A piece of the request, with the position of its message among the request's messages (from 0, system messages not counted). */
-type SentPiece = Piece & { message: number };
+type SentPiece = Piece & { message: number; toolSlot?: number };
 
 /** One of the request's messages, with the record events it was rebuilt from (their `seq`), in order. */
 export type ExplainedMessage = {
   /** Position in the body's `messages` (or `input`) array, from 0, system messages included. */
   position: number;
   events: number[];
+  /** When requested, the matched record identity at each tool block/item, in wire order. `masked` means it sent a recorded reference instead. */
+  tools?: ({ seq: number; toolCallId: string; masked?: true } | undefined)[];
 };
 
 export type MessageCheck = { ok: true; messages: ExplainedMessage[] } | { ok: false; reason: string };
@@ -103,7 +105,7 @@ const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "
 type Target = { provider: string; api: string; model: string } | undefined;
 
 /** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
-function recordPieces(events: readonly SessionEvent[], before: number, target: Target): RecordPiece[] {
+function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean): RecordPiece[] {
   const pieces: RecordPiece[] = [];
   // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
   const masks = masksInForce(events, before);
@@ -151,7 +153,8 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
         else if (part?.type === "thinking" && typeof part.thinking === "string" && !blank(part.thinking)) {
           own.push({ kind: sameModel ? "thinking" : "reply", text: part.thinking, ...at });
         } else if (part?.type === "toolCall") {
-          own.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at });
+          own.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at,
+            ...(alignTools && typeof part.id === "string" ? { toolCallId: part.id } : {}) });
           pending.push({ id: String(part.id), seq: event.seq });
         }
       }
@@ -165,7 +168,10 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
       }
     } else if (event.type === "tool_result") {
       answered.add(String(message.toolCallId));
-      pieces.push({ kind: "result", text: masks.get(String(message.toolCallId)) ?? textOf(message.content), ...at });
+      const mask = masks.get(String(message.toolCallId));
+      pieces.push({ kind: "result", text: mask ?? textOf(message.content), ...at,
+        ...(alignTools && typeof message.toolCallId === "string"
+          ? { toolCallId: message.toolCallId, ...(mask !== undefined ? { masked: true } : {}) } : {}) });
     }
   }
   settle();
@@ -247,16 +253,29 @@ export function checkMessages(events: readonly SessionEvent[], index: number): M
     return { ok: false, reason: "the request body is not JSON, so its messages cannot be checked" };
   }
 
+  return checkMessagesInBody(events, request.seq, body);
+}
+
+/** Compare the messages of an already hash-verified body. */
+export function checkMessagesInBody(events: readonly SessionEvent[], before: number, body: unknown, alignTools = false): MessageCheck {
   // The model in effect when the request was sent (ADR-0018).
-  const inEffect = modelInEffect(events, request.seq);
+  const inEffect = modelInEffect(events, before);
   const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
-  const recorded = recordPieces(events, request.seq, target);
+  const recorded = recordPieces(events, before, target, alignTools);
   const messages = sentMessages(body);
-  const sent: SentPiece[] = messages.flatMap(({ item }, message) => piecesOfItem(item).map((piece) => ({ ...piece, message })));
-  const explained = messages.map(({ position }) => ({ position, events: [] as number[] }));
+  const sent: SentPiece[] = messages.flatMap(({ item }, message) => {
+    let slot = 0;
+    return piecesOfItem(item).map(piece => ({ ...piece, message,
+      ...(alignTools && (piece.kind === "call" || piece.kind === "result") ? { toolSlot: slot++ } : {}),
+    }));
+  });
+  const explained: ExplainedMessage[] = messages.map(({ position }) => ({ position, events: [] }));
   const explain = (piece: SentPiece, by: RecordPiece) => {
-    const seqs = explained[piece.message]!.events;
-    if (!seqs.includes(by.seq)) seqs.push(by.seq);
+    const item = explained[piece.message]!;
+    if (!item.events.includes(by.seq)) item.events.push(by.seq);
+    if (piece.toolSlot !== undefined && by.toolCallId !== undefined) {
+      (item.tools ??= [])[piece.toolSlot] = { seq: by.seq, toolCallId: by.toolCallId, ...(by.masked ? { masked: true } : {}) };
+    }
   };
   const name = (piece: RecordPiece) => `the record's ${piece.type} (seq ${piece.seq})`;
   const where = (piece: SentPiece) => `request message ${piece.message + 1}`;

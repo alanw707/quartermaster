@@ -146,7 +146,7 @@ test("the inspector opens on a request from the session's request list, with its
   const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
   await request.getByRole("link").click();
 
-  const parts = page.locator("#parts tbody tr");
+  const parts = page.locator("#parts tbody tr:not(.part-breakdown)");
   await parts.first().waitFor();
   expect(await parts.count()).toBe(5);
   expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
@@ -178,6 +178,9 @@ test("the inspector's system-prompt part names its prompt file and each instruct
   await page.locator("#requests tbody tr").first().getByRole("link").click();
   const parts = page.locator("#parts tbody tr");
 
+  const sections = page.locator("#parts .part-breakdown");
+  await sections.getByText("Base instructions", { exact: false }).first().waitFor({ state: "visible" });
+  expect(await sections.filter({ hasText: "AGENTS.md" }).textContent()).toContain(join(box.work, "AGENTS.md"));
   await parts.filter({ hasText: "system prompt" }).getByRole("link").click();
   await page.locator("#part").getByText("Use tabs.").waitFor();
   expect(await page.locator("#part").textContent()).toContain("JSON characters");
@@ -206,7 +209,7 @@ test("the inspector shows a part the cache ended inside as partly cached, with i
   await page.locator(".archive-requests > summary").click();
   await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
 
-  const row = page.locator("#parts tbody tr").nth(2);
+  const row = page.locator("#parts tbody tr:not(.part-breakdown)").nth(2);
   await row.waitFor();
   const cached = message.cachedTokens.toLocaleString("en-US");
   expect(await row.textContent()).toContain(`partly, ≈ ${cached}`);
@@ -399,6 +402,8 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await turn.locator(".context").getAttribute("title")).toContain("2,000 tokens sent by request 2");
   expect(await turn.textContent()).toContain("read the notes");
   expect(await page.locator(".legend").textContent()).toContain("tool results");
+  expect(await page.locator(".legend").textContent()).toContain("Base instructions");
+  expect(await page.locator(".legend").textContent()).not.toContain("system prompt (unattributed)");
   // The latest context large, and one bar per turn.
   expect(await page.locator("#context-now .context-bar.big").count()).toBe(1);
   expect(await page.locator("#context-now").textContent()).toContain("Context now: 2k of 200k (1.0%)");

@@ -1,3 +1,4 @@
+import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
 import { recoverRun } from "./studio.ts";
@@ -995,6 +996,13 @@ export class Session {
         ...(options.role !== undefined ? { role: options.role } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
+        promptProvenance: {
+          version: 1,
+          system: this.prompts!.systemSpans,
+          mcp: options.extensions.sources.some(source => source.name === "mcp" && source.layer === "builtin")
+            ? options.extensions.tools.filter(tool => tool.by === "mcp").map(tool => ({ name: tool.name, server: tool.source }))
+            : [],
+        } satisfies PromptProvenance,
         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
         ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
         toolOutputCap: this.toolOutputCap,

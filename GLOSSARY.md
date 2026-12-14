@@ -120,7 +120,7 @@ Replacing older turns of a live session with a summary so the session can contin
 _Avoid_: Auto-compact, summarisation
 
 **Inspector**:
-The view of one request of a session: the request split into its parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash.
+The view of one request of a session: the request split into its wire parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash. Where the record explains the sources, the view subdivides the same estimates into Base instructions, instruction files, the skills catalogue, sent slash-skill expansions, and sent MCP definitions, calls and results. These subdivisions are not additional tokens.
 _Avoid_: Debugger, request viewer
 
 **Rebuild Check**:
