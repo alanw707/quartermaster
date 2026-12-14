@@ -130,7 +130,7 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   expect(await scrollTop()).toBe(400);
 }, 40_000);
 
-test("finishing a turn leaves inspected work open, focused and in place", async () => {
+for (const deep of [false, true]) test(`finishing a turn leaves inspected work open, focused and in place (${deep ? "inside output" : "summary"})`, async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
@@ -151,6 +151,14 @@ test("finishing a turn leaves inspected work open, focused and in place", async 
   await summary.focus();
   await summary.press("Enter");
   await card.getByText("inspect this output", { exact: true }).first().waitFor();
+  if (deep) {
+    // Emulate tall output without depending on the shell's line limit.
+    await card.evaluate(el => {
+      el.style.minHeight = "1600px";
+      el.scrollIntoView({ block: "center" });
+    });
+    expect((await summary.boundingBox())!.y).toBeLessThan(0);
+  }
   const y = (await summary.boundingBox())!.y;
 
   fake.release();

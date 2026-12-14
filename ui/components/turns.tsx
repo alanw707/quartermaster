@@ -156,14 +156,15 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
   const workNode = finished && wasRunning.current ? work.current : null;
   const active = workNode?.ownerDocument.activeElement;
   const selection = workNode?.ownerDocument.getSelection();
-  const selectedNode = selection && !selection.isCollapsed ? selection.anchorNode : null;
+  const selectedNode = selection && !selection.isCollapsed
+    ? [selection.anchorNode, selection.focusNode].find(node => workNode?.contains(node)) : null;
   const selected = selectedNode instanceof HTMLElement ? selectedNode : selectedNode?.parentElement;
   const anchor = !workNode ? null
     : active instanceof HTMLElement && workNode.contains(active) ? active
     : selected && workNode.contains(selected) ? selected
-    : workNode.querySelector<HTMLElement>("details[open] > summary");
+    : workNode.querySelector<HTMLElement>("details[open]");
   const restore = workNode && workPosition && (anchor && workPosition(anchor) ||
-    Array.from(workNode.querySelectorAll<HTMLElement>("details[open] > summary"), workPosition).find(Boolean));
+    Array.from(workNode.querySelectorAll<HTMLElement>("details[open]"), workPosition).find(Boolean));
   useLayoutEffect(() => {
     wasRunning.current = !finished;
     if (anchor) {
