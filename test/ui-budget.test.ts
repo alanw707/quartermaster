@@ -78,6 +78,18 @@ test("a reached budget asks in the app: raise by an amount and the request goes 
   expect(await prompt.locator("pre").textContent()).toContain("Budget reached: the session's budget of $0.0040 is reached: $0.0045 spent.");
   await item.locator(".status", { hasText: "budget paused" }).waitFor();
   expect(fake.requests).toHaveLength(1);
+  const message = page.getByRole("textbox", { name: "Message" });
+  await message.fill("unsent budget draft");
+  const review = page.getByRole("button", { name: "Review request", exact: true });
+  expect(await page.getByRole("button", { name: /^(Send|Steer|Queue)$/ }).count()).toBe(0);
+  for (const key of [undefined, "Enter", "Control+Enter"]) {
+    if (key) await message.press(key);
+    else await review.click({ timeout: 3000 });
+    expect(await prompt.locator(".budget-raise").evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+    expect(await message.inputValue()).toBe("unsent budget draft");
+    expect(await page.locator("#queue .chip").count()).toBe(0);
+    expect(fake.requests).toHaveLength(1);
+  }
   // The raise starts at the budget once more; set it, in page code, and raise.
   expect(await prompt.locator("input.budget-raise").inputValue()).toBe("0.004");
   await prompt.locator("input.budget-raise").fill("0.001");
