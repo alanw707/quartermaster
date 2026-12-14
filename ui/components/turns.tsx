@@ -124,11 +124,17 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
   const inspected = useRef(false);
   // Snapshot before the DOM diff inserts the Worked line. Leaving the same
   // work subtree in place preserves nested disclosures, focus and local scroll.
-  const active = work.current?.ownerDocument.activeElement;
-  const anchor = finished && wasRunning.current && work.current
-    ? active instanceof HTMLElement && work.current.contains(active) ? active : work.current.querySelector<HTMLElement>("details[open] > summary")
-    : null;
-  const restore = anchor && workPosition?.(anchor);
+  const workNode = finished && wasRunning.current ? work.current : null;
+  const active = workNode?.ownerDocument.activeElement;
+  const selection = workNode?.ownerDocument.getSelection();
+  const selectedNode = selection && !selection.isCollapsed ? selection.anchorNode : null;
+  const selected = selectedNode instanceof HTMLElement ? selectedNode : selectedNode?.parentElement;
+  const anchor = !workNode ? null
+    : active instanceof HTMLElement && workNode.contains(active) ? active
+    : selected && workNode.contains(selected) ? selected
+    : workNode.querySelector<HTMLElement>("details[open] > summary");
+  const restore = workNode && workPosition && (anchor && workPosition(anchor) ||
+    Array.from(workNode.querySelectorAll<HTMLElement>("details[open] > summary"), workPosition).find(Boolean));
   useLayoutEffect(() => {
     wasRunning.current = !finished;
     if (anchor) {

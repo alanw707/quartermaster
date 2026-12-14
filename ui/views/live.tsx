@@ -325,7 +325,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const viewport = element.getBoundingClientRect();
     const bounds = anchor.getBoundingClientRect();
     const visible = bounds.bottom > viewport.top && bounds.top < viewport.bottom;
-    if (!visible && session.followLatest) return;
+    if (!visible) return;
     return () => {
       if (!anchor.isConnected) return;
       position(element, element.scrollTop + anchor.getBoundingClientRect().top - bounds.top);
