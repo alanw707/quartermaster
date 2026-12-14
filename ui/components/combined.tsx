@@ -11,7 +11,7 @@ import { listed } from "../state/session-list.ts";
 import { TeamMap } from "./team.tsx";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { acceptedWords, reviewSummary } from "../state/worker-review.ts";
+import { acceptedWords, assignmentLabel, reviewSummary } from "../state/worker-review.ts";
 import { hunkRows } from "../state/changes.ts";
 import {
   combinedCall,
@@ -183,7 +183,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
     setPending(true);
     try {
       const done = (await post(path(id, `combined/${encodeURIComponent(callId)}/discard`), { workerId: worker.workerId, revision: worker.revision })) as { branchRemoved: boolean };
-      setTold(`Discarded job ${worker.job}. Removed the worktree and ${done.branchRemoved ? "deleted" : "kept"} branch ${worker.worktree?.branch}.`);
+      setTold(`Discarded worker ${worker.job}. Removed the worktree and ${done.branchRemoved ? "deleted" : "kept"} branch ${worker.worktree?.branch}.`);
       reload();
     } catch (error) {
       reviewFailed(error);
@@ -223,12 +223,12 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
         </p>
       )}
       {view.unstarted?.map((job) => (
-        <p class="error combined-note" role="alert" key={job.job}>
-          <strong>{`Job ${job.job} did not start. `}</strong>
+        <div class="error combined-note" key={job.job}>
+          <strong>{assignmentLabel(job.brief, job.job)} · Did not start</strong>{" "}
           {job.problem}
           {job.brief && <details class="worker-disclosure"><summary>Assignment brief</summary><span class="worker-detail-text">{job.brief}</span></details>}
           {job.worktree && <> Check the remaining worktree at <code>{job.worktree}</code>.</>}
-        </p>
+        </div>
       ))}
       {!view.workers.length && !view.unstarted?.length && <p class="muted">{view.problem ?? "No worker reports. Check the delegate result for details."}</p>}
       {view.conflicts.length > 0 && <Conflicts conflicts={view.conflicts} workers={view.workers} />}
@@ -239,7 +239,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
   );
 }
 
-const jobOf = (workers: readonly CombinedWorker[], id: string) => `Job ${workers.find((w) => w.workerId === id)?.job ?? "?"}`;
+const workerNumber = (workers: readonly CombinedWorker[], id: string) => `Worker ${workers.find((w) => w.workerId === id)?.job ?? "?"}`;
 
 function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; workers: CombinedWorker[] }) {
   return (
@@ -249,7 +249,7 @@ function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; worker
         {conflicts.map((conflict) => (
           <li data-path={conflict.path}>
             <code>{conflict.path}</code>
-            {`: ${jobOf(workers, conflict.workers[0])} and ${jobOf(workers, conflict.workers[1])} ${conflict.reason}`}
+            {`: ${workerNumber(workers, conflict.workers[0])} and ${workerNumber(workers, conflict.workers[1])} ${conflict.reason}`}
             {conflict.lines && ` (${conflict.lines.map(({ a, b }) => range(a) === range(b) ? `${a[0] === a[1] ? "line" : "lines"} ${range(a)}` : `lines ${range(a)} and ${range(b)}`).join("; ")})`}
           </li>
         ))}
@@ -274,16 +274,17 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
   const line = worker.verdict && verificationLine(worker.verdict);
   const open = worker.worktree?.exists === true && !!worker.revision;
   const brief = worker.brief ?? listed.value.find(e => e.id === worker.workerId)?.title;
+  const label = assignmentLabel(brief, worker.job);
   const files = [...worker.files].sort((a,b) => Number(b.conflict) - Number(a.conflict));
   return (
-    <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={`Job ${worker.job}`}>
+    <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={label}>
       <div class="combined-worker-head">
-        <h3>{`Job ${worker.job}`}</h3>
+        <h3>{label}</h3>
         <span class="muted state">{STATE_WORDS[worker.state]}</span>
         {files.length > 0 && <span class="muted">{files.length} {files.length === 1 ? "file" : "files"}</span>}
       </div>
       {brief && <details class="worker-disclosure">
-        <summary>{brief.length > 110 ? brief.replace(/\s+/g, " ").slice(0, 109).trimEnd() + "…" : brief}</summary>
+        <summary>Assignment brief</summary>
         <p class="worker-detail-text">{brief}</p>
       </details>}
       <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only assignment" : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
@@ -335,8 +336,8 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
             event.preventDefault();
             setAsking(false);
           }
-        }} aria-label={`Discard job ${worker.job}?`}>
-          <p>{`Discard job ${worker.job}? This removes branch ${worker.worktree!.branch} and its worktree, including ignored files. This cannot be undone.`}</p>
+        }} aria-label={`Discard worker ${worker.job}?`}>
+          <p>{`Discard worker ${worker.job}? This removes branch ${worker.worktree!.branch} and its worktree, including ignored files. This cannot be undone.`}</p>
           <button
             type="button"
             class="danger"
@@ -378,14 +379,14 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
     try {
       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
       const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. Verify the combined files before continuing." : "";
-      done(`Job ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
+      done(`Worker ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
     } catch (error) {
       failed(error);
     }
   };
   return (
     <section class="accept-preview" aria-label="Accept preview">
-      <h3 ref={heading} tabIndex={-1}>{`Accept job ${plan.job}`}</h3>
+      <h3 ref={heading} tabIndex={-1}>{`Accept changes from worker ${plan.job}`}</h3>
       <p class="muted">{applying} of {plan.files.length} files ready to apply. Nothing is written until you confirm. Files in conflict are left as they are.</p>
       {plan.files.map((file) => (
         <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
