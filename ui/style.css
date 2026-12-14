@@ -1279,6 +1279,10 @@ details.largest { overflow-x: auto; }
 .studio h3 {font-size:var(--text-xs);letter-spacing:.075em;text-transform:uppercase;color:var(--muted);padding-bottom:var(--s-2)}
 .studio nav,.studio footer,.studio-between,.studio-search,.run-actions { display:flex; align-items:center; gap:var(--s-2); }
 .studio-between,.studio footer { justify-content:space-between; }
+.run-actions { flex-wrap: wrap; }
+.run-limits { min-width: 0; margin-top: var(--s-3); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-3); }
+.run-limits .run-actions { align-items: end; }
+.run-limits input { width: 7rem; max-width: 100%; }
 .studio-between > span,.studio small,.studio p,.studio summary {color:var(--muted);font-size:var(--text-sm);line-height:1.45}
 .studio nav { margin-top:var(--s-2); flex-wrap:wrap; gap:0 var(--s-4); }
 .studio nav button,.studio-between button,.studio .back,.stage-list button {background:transparent;border:0;min-height:2rem;padding:.3rem .45rem;}

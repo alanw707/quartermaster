@@ -50,12 +50,19 @@ test("a goal evaluates its outcome, repairs and audits again", async () => {
   expect(fake.requests.length).toBe(4);
 });
 test("a goal respects request limits even inside tool use", async () => {
-  fake.script({ chunks: [], toolUse: { name: "read", id: "r", input: { path: "missing" } } }, met);
-  expect((await run({ ...goal(), requests: 1 })).status).toBe(202);
+  fake.script({ chunks: [], toolUse: { name: "read", id: "r", input: { path: "missing" } } });
+  expect((await run({ ...goal(), requests: 1, rounds: 1 })).status).toBe(202);
   const r = await wait("blocked");
   expect(fake.requests).toHaveLength(1);
   expect((await control(r.id, "resume")).ok).toBe(false);
-  expect((await control(r.id, "stop")).ok).toBe(true);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 1, minutes: 60 } })).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 150, minutes: 10 } })).ok).toBe(false);
+  expect((await wait("blocked")).plan.minutes).toBe(30);
+  fake.script({ chunks: ["Complete the interrupted round"] }, met);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 150, minutes: 60 } })).status).toBe(202);
+  const finished = await wait("complete");
+  expect(finished).toMatchObject({ id: r.id, attempt: r.attempt, used: 3, plan: { requests: 150, minutes: 60 } });
+  expect(finished.elapsed).toBeGreaterThanOrEqual(r.elapsed);
 });
 test("pause and resume preserve the goal and reject duplicate starts and stale controls", async () => {
   fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Resume"] }, met);

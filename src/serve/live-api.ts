@@ -288,7 +288,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     try {
       if (data.action === "start") live.startPlan(data.plan as Plan);
       else if (data.action === "stop" || data.action === "pause" || data.action === "resume")
-        live.controlPlan(data.action, String(data.id));
+        live.controlPlan(data.action, String(data.id), data.limits);
       else throw new Error("Choose a valid action.");
     } catch (e) {
       throw new ApiError(e instanceof TurnRunning ? 409 : 400, (e as Error).message);
