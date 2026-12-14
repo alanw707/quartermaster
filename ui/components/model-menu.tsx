@@ -38,6 +38,8 @@ export function ModelMenu({ session }: { session: LiveSession }) {
   useLayoutEffect(() => {
     if (!open || !menu.current) return;
     const items = [...menu.current.querySelectorAll<HTMLElement>(ITEMS)];
+    // A catalogue response must not steal focus from an item the user already chose.
+    if (items.some(item => item === document.activeElement)) return;
     const current = items.find(item => item.dataset.current === "true");
     // While loading or empty, the menu itself must still receive Escape and Tab.
     const target = choice?.auto === null ? items[0] : current ?? items[0];
@@ -216,7 +218,7 @@ function Models({ choice, pick }: RowProps) {
                 checked={current}
                 label={model.name}
                 id={model.id}
-                detail={top ? shortTokens(top.tokens) : undefined}
+                detail={model.contextWindows.length === 1 && top ? shortTokens(top.tokens) : undefined}
                 // Thinking and context are the server's to fit to the new model: the level as near as it allows, its default window.
                 onPick={() => (current ? undefined : pick({ provider: group.provider, model: model.id }))}
               />

@@ -22,4 +22,4 @@ What to do next, in order.
 ## Open questions
 What is still unknown or waiting on the developer.
 
-Write "None." under a section with nothing in it. Be concise: the Handoff is the whole of what the next session starts from.
+Write "None." under a section with nothing in it. Link to existing specs, diffs, issues and artifacts instead of copying them. Flag facts that may have changed (such as branch, PR, and check status) and say what to recheck. Name a relevant skill under Next steps only when it clearly helps. Omit secrets and sensitive personal information. Be concise: the Handoff is the whole of what the next session starts from.

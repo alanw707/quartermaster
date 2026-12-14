@@ -2338,7 +2338,14 @@ export class Session {
     if (this.ended) throw new Error("the session has ended");
     if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
     // `names`: a workflow stage's checks alone (milestone thirteen).
-    const all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
+    let all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
+    // Explicit verification, baselines and workflow claims always run their checks.
+    if (afterTurn && !names && !baselineOnly && !this.baselineDue && all.some(check => check.autoIgnore?.length)) {
+      const current = this.verdict();
+      const reused = new Set(current.checks.filter(check => check.reused).map(check => check.name));
+      all = all.filter(check => !reused.has(check.name));
+      if (!all.length) return current;
+    }
     const baseline = this.baselineDue ? all.filter((check) => check.required) : [];
     this.baselineDue = false;
     const rest = baselineOnly ? [] : all.filter((check) => !baseline.includes(check));
@@ -2419,10 +2426,12 @@ export class Session {
     const fileState = fileStateOf(readRecord(this.record.path, () => {}), head);
     const dir = outputsDir(this.record.sessionId);
     this.outputStore ??= new FileOutputStore(dir);
+    const concurrentJob = this.backgroundJobs.some(job => job.endedAt === undefined);
     const fields = await executeCheck(check, this.cwd, {
       started, shell: this.shell, store: this.outputStore, dir, origins: this.browserOrigins,
       signal, head, fileState, baseline, permission,
     });
+    if (concurrentJob) fields.concurrentJob = true;
     this.record.append("check_run", fields);
     this.emit({ type: "check_run", ...fields });
     return fields.skipped || fields.missing ? undefined : fields.durationMs;

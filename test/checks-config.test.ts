@@ -119,3 +119,9 @@ test("the pure helpers: a right list has no problem, and merging keeps order", (
   const b = { ...a, name: "b" };
   expect(mergeChecks([a, b], [{ ...a, command: "2" }]).map((c) => c.command)).toEqual(["2", "1"]);
 });
+
+test("automatic exclusions accept only relative paths and recursive extension patterns", () => {
+  const problem = (autoIgnore: unknown) => checkListProblem([{ name: "types", command: "tsc", autoIgnore }]);
+  expect(problem(["ui/**/*.css", "docs/**/*.md", "README.md"])).toBeUndefined();
+  for (const invalid of ["README.md", ["*"], ["../other.ts"], ["/src"], [3], ["ui/**"]]) expect(problem(invalid)).toContain("autoIgnore");
+});

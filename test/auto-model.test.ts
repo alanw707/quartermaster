@@ -116,10 +116,22 @@ test("the desktop chooses locally by keyboard, preserves a draft and lets a manu
     const { id } = await reply.json() as { id: string };
     await page.locator('#sidebar [data-session="' + id + '"]').getByRole("link").click();
     const draft = page.getByLabel("Message", { exact: true });
+    let releaseCatalogue!: () => void;
+    const catalogueGate = new Promise<void>(resolve => { releaseCatalogue = resolve; });
+    await page.route("**/api/providers/anthropic/models", async route => {
+      await catalogueGate;
+      await route.continue();
+    });
     await draft.fill("preserve this draft");
     const button = page.locator(".model-button");
     await button.press("Enter");
-    await page.getByRole("menuitemradio", { name: /Economy/ }).press("Enter");
+    await page.keyboard.press("ArrowDown");
+    const economy = page.getByRole("menuitemradio", { name: /Economy/ });
+    expect(await economy.evaluate(item => item === item.ownerDocument.activeElement)).toBe(true);
+    releaseCatalogue();
+    await page.locator('[role="menuitemradio"][data-model="claude-sonnet-4-5"]').waitFor();
+    expect(await economy.evaluate(item => item === item.ownerDocument.activeElement)).toBe(true);
+    await page.keyboard.press("Enter");
     await page.locator(".model-button", { hasText: "Auto · claude-haiku" }).waitFor();
     expect(await draft.inputValue()).toBe("preserve this draft");
     expect(fake.requests).toHaveLength(0);

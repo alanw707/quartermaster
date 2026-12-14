@@ -20,6 +20,7 @@ export type { FailingTests };
 
 /** One check as `checks_reported` records it: its outcome, and for one that did not pass, the end of its output. */
 export type ReportedCheck = {
+  reused?: true;
   name: string;
   required: boolean;
   outcome: CheckOutcome;
@@ -53,6 +54,7 @@ export function reportedVerdict(found: Pick<Verdict, "verified" | "whyNot" | "ch
         required: check.required,
         outcome: check.outcome,
         words: check.words,
+        ...(check.reused ? { reused: true as const } : {}),
         ...(tail ? { tail } : {}),
         ...(check.outcome !== "pass" && anyFailing(tests) ? { tests } : {}),
       };
@@ -89,7 +91,9 @@ export function checksNoticeText(reported: ReportedVerdict): string {
   const rest = reported.checks.filter((check) => check.outcome !== "pass");
   const count = rest.length === 0 ? `all ${passing.length} pass` : `${passing.length} of ${reported.checks.length} pass`;
   const which = passing.length > 0 && rest.length > 0 ? ` (${passing.map((check) => check.name).join(", ")})` : "";
-  const first = `Quartermaster ran the project's checks on the files as they are now: ${count}${which}; ${reported.verified ? "verified" : "not verified"}.`;
+  const reused = passing.filter(check => check.reused).map(check => check.name);
+  const intro = reused.length ? "Quartermaster checks (previous pass reused: " + reused.join(", ") + ")" : "Quartermaster ran the project's checks on the files as they are now";
+  const first = `${intro}: ${count}${which}; ${reported.verified ? "verified" : "not verified"}.`;
   if (rest.length === 0) return first;
   const lines = [first, ...rest.flatMap(checkLines)];
   if (rest.some((check) => check.outcome === "fail-preexisting" || (check.tests?.preexisting.length ?? 0) > 0)) {

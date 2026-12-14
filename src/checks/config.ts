@@ -19,6 +19,8 @@ export type CheckFormat = (typeof CHECK_FORMATS)[number];
 
 /** One check, as the settings hold it: every field filled in. */
 export type CheckConfig = {
+  /** Paths known not to affect this check. Only used for automatic verification. */
+  autoIgnore?: string[];
   visual?: Visual;
   /** How the check is named in the record, the verdict and the app: unique in the list. */
   name: string;
@@ -50,7 +52,7 @@ export const MAX_CHECK_TIMEOUT_SECONDS = 3600;
 
 export const DEFAULT_CHECK_SETTINGS: CheckSettings = { list: [], baseline: true, tellModel: true, knownFailures: [] };
 
-const FIELDS = ["name", "command", "required", "timeoutSeconds", "format"];
+const FIELDS = ["name", "command", "required", "timeoutSeconds", "format", "autoIgnore"];
 
 /** Which entry is wrong: by its name when it has one, else by its place. */
 const entryName = (entry: unknown, index: number) => {
@@ -80,6 +82,10 @@ export function checkListProblem(value: unknown): string | undefined {
       const issue = visualProblem(e);
       if (issue) return which + " that " + issue;
     } else if (typeof e.command !== "string" || !e.command.trim()) return `${which} whose "command" is not a command line`;
+    if (e.autoIgnore !== undefined && (!Array.isArray(e.autoIgnore) || !e.autoIgnore.every(path =>
+      typeof path === "string" && /^(?:[\w.-]+\/)*(?:[\w.-]+|\*\*\/\*\.\w+)$/.test(path) && !path.split("/").some(part => part === "." || part === "..")))) {
+      return `${which} whose "autoIgnore" must list relative file names or patterns like ui/**/*.css`;
+    }
     if (e.required !== undefined && typeof e.required !== "boolean") return `${which} whose "required" is not true or false`;
     if (
       e.timeoutSeconds !== undefined &&
@@ -98,6 +104,7 @@ export function checkListProblem(value: unknown): string | undefined {
 export function filledCheck(entry: Record<string, unknown>): CheckConfig {
   return {
     name: String(entry.name),
+    ...(Array.isArray(entry.autoIgnore) && entry.autoIgnore.length ? { autoIgnore: entry.autoIgnore as string[] } : {}),
     ...(entry.kind === "visual" ? {visual: entry as Visual} : {}),
     command: entry.kind === "visual" ? "Visual check " + entry.url : String(entry.command),
     required: entry.required === undefined ? true : Boolean(entry.required),

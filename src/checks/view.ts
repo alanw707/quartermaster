@@ -102,7 +102,7 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
       command: check.command,
       required: check.required,
       outcome: check.outcome,
-      outcomeWords: outcomeWords(check.outcome),
+      outcomeWords: check.reused ? "previous pass reused" : outcomeWords(check.outcome),
       ...(check.latest ? { latest: runView(check.latest) } : {}),
       ...(check.baseline ? { baseline: runView(check.baseline) } : {}),
     })),

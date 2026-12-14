@@ -14,6 +14,8 @@ export type CheckRun = {
   name: string;
   command: string;
   definitionHash?: string;
+  /** A background command could still change inputs after this check. */
+  concurrentJob?: true;
   /** The command's exit code; absent when it did not run, timed out or was stopped. */
   exitCode?: number;
   /** It ran past its `timeoutSeconds`, and it and everything it started were stopped. */
@@ -42,7 +44,7 @@ export type CheckRun = {
 /** Stable across key order changes, including nested browser steps. */
 export function definitionHash(check: CheckConfig): string {
   const { name, command, required = true, timeoutSeconds = 600, format = "none", visual } = check;
-  const json = JSON.stringify({ name, command, required, timeoutSeconds, format, visual }, (_, value) =>
+  const json = JSON.stringify({ name, command, required, timeoutSeconds, format, visual, autoIgnore: check.autoIgnore }, (_, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
   return createHash("sha256").update(json).digest("hex");

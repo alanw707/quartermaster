@@ -59,7 +59,7 @@ export function Live({ session }: { session: LiveSession }) {
   /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). A signal, so only the button redraws. */
   const jump = useSignal<(() => void) | undefined>(undefined);
   return (
-    <div class="live-layout">
+    <div class={`live-layout${drawerOpen.value ? " details-open" : ""}`}>
       <SessionHead session={session} ended={ended} />
       <RunBar session={session} />
       <Log session={session} jump={jump} />

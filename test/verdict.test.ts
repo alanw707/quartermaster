@@ -218,3 +218,37 @@ test("verification and baseline evidence belong to their effective definition, a
   legacy.run("lint", { exitCode: 0 });
   expect(verdict(legacy.events, { checks: [original] }).verified).toBe(false);
 });
+
+test("only a matching pass covers ignored files; global approval state still changes", () => {
+  const config = { ...check("types"), autoIgnore: ["ui/**/*.css", "README.md"] };
+  const passed = { definitionHash: definitionHash(config), exitCode: 0 };
+  const r = record([config]);
+  r.run("types", passed);
+  const initial = verdict(r.events);
+  r.change("ui/nested/card.css", "a".repeat(64));
+  r.change("README.md", null);
+  expect(verdict(r.events).fileState).not.toBe(initial.fileState);
+  expect(verdict(r.events).checks[0]).toMatchObject({ outcome: "pass", reused: true });
+  expect(verdict(r.events, { head: "different" }).verified).toBe(false);
+  expect(verdict(r.events, { checks: [{ ...config, autoIgnore: ["README.md"] }] }).verified).toBe(false);
+  for (const event of [{ type: "restored" }, { type: "session_resumed" }, { type: "file_changed", path: "ui/../other.css", after: null },
+    { type: "file_changed", path: "ui/card.css" }, { type: "file_changed", path: "src/file.ts", after: null }]) {
+    expect(verdict([...r.events, { seq: r.events.length, time: "", ...event }]).verified).toBe(false);
+  }
+  r.run("types", { ...passed, exitCode: 1 });
+  r.change("ui/style.css", null);
+  expect(verdict(r.events).checks[0]?.outcome).toBe("stale");
+});
+
+test("automatic reuse fails closed across tracking gaps even if the final file hash matches", () => {
+  const config = { ...check("types"), autoIgnore: ["ui/**/*.css"] };
+  for (const barrier of ["restored", "session_resumed", "head_moved", "tool_call", "concurrentJob"]) {
+    const r = record([config]);
+    r.change("ui/style.css", "original");
+    r.run("types", { definitionHash: definitionHash(config), exitCode: 0, concurrentJob: barrier === "concurrentJob" });
+    if (barrier !== "concurrentJob") r.add(barrier, { name: "use_tool", inner: "shell" });
+    r.change("ui/style.css", "temporary");
+    r.change("ui/style.css", "original");
+    expect(verdict(r.events).verified).toBe(false);
+  }
+});

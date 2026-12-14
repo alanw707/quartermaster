@@ -2,6 +2,8 @@ Look back on this session: a retrospective. Propose what should be remembered an
 
 If a Handoff was asked for above, write the Handoff first, exactly as asked, and put the proposals block after it. The block is taken out of the Handoff before the Handoff is saved. The Handoff may refer to a memory by its id instead of repeating it.
 
+Prioritise the few changes that would have prevented the most rework. Use evidence from this session. Before proposing a new check or rule, look at the guardrails already in use: if a check exists but did not run or missed the issue, propose fixing that gap rather than adding another rule. Prefer an automated check for a mechanical rule and a short navigation pointer when the problem was finding the right file.
+
 What to propose:
 - A memory worth keeping: a fact, preference or lesson a later session would need and could not see otherwise. Reconcile each one with the nearest memories listed above: add a new memory, update one (its new text), supersede one (it is kept, marked as replaced), or propose nothing when it is already known.
 - Save each mistake made in this session as the rule that avoids it, with type "mistake": "Run the tests with `bun test`, not `npm test`", not "I ran the wrong test command".
