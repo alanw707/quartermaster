@@ -41,15 +41,15 @@ export const grouped = (rows: readonly Row[]): Row[] =>
 
 /** Only attach to an origin in this visible group of work, never in an earlier turn. */
 function withJobPolls(rows: Row[]): Row[] {
-  if (!rows.some(row => row.jobActivity)) return rows;
+  if (!rows.some(row => row.toolName === "shell" && row.callId)) return rows;
   const polls = new Map<string, Row[]>();
   const out: Row[] = [];
   for (const row of rows) {
     const history = row.quietPollFor === undefined ? undefined : polls.get(row.quietPollFor);
     if (history) history.push(row);
-    else if (row.jobActivity && row.callId) {
+    else if (row.toolName === "shell" && row.callId) {
       const history: Row[] = [];
-      polls.set(row.callId, history);
+      if (row.jobActivity) polls.set(row.callId, history);
       out.push({ ...row, node: <JobActivity key={row.key} origin={row.node} polls={history} /> });
     } else out.push(row);
   }
