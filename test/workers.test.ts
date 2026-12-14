@@ -228,7 +228,7 @@ test("three workers at once: two finish independent parts and are accepted into 
 
   // ---------------------------------------------------------------- 2. the Combined view and the tree's cost
 
-  expect(await core.json(`/api/sessions/${id}/combined`)).toEqual({ calls: [{ toolCallId: "call_w", workers: 3, writing: 3 }] });
+  expect(await core.json(`/api/sessions/${id}/combined`)).toEqual({ calls: [{ toolCallId: "call_w", workers: 3, writing: 3, reported: 2, title: expect.stringContaining("JOB-ALPHA:") }] });
   const view = await core.json(`/api/sessions/${id}/combined/call_w`);
   expect(view.pending).toBe(false);
   expect(view.workers.map((w: any) => [w.job, w.workerId, w.state, w.access, w.worktree.exists, w.files.map((f: any) => f.path)])).toEqual([
