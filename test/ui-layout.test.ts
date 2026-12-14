@@ -245,11 +245,13 @@ test("Activity is a left-hand card in wide Chat and hands off to Workers without
   const team = page.getByRole("region", { name: "Team activity" });
   const bounds = async (selector: string) => (await page.locator(selector).boundingBox())!;
   const checkCard = async (beside: boolean) => {
-    const position = (await card.boundingBox())!;
-    const body = await bounds(".live-body");
-    const header = await bounds(".session-head");
-    const exchange = await bounds(".exchange-pane");
-    const footer = await bounds(".live-foot");
+    // Sample all positions in the same layout pass after a viewport resize.
+    const [position, body, header, exchange, footer] = await card.evaluate(async node => {
+      const doc = node.ownerDocument;
+      await new Promise<void>(resolve => doc.defaultView!.requestAnimationFrame(() => resolve()));
+      const rect = (selector: string) => doc.querySelector(selector)!.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number };
+      return [rect(".activity-card"), rect(".live-body"), rect(".session-head"), rect(".exchange-pane"), rect(".live-foot")] as const;
+    });
     expect(await card.count()).toBe(1);
     expect(position.width).toBeLessThan(body.width);
     expect(position.x).toBeGreaterThanOrEqual(body.x);
