@@ -8,7 +8,7 @@ import { endStatus } from "../state/session-words.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
 import { fail } from "../state/route.ts";
-import { TeamStrip } from "../components/team.tsx";
+import { ActivityCard } from "../components/team.tsx";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
@@ -59,11 +59,13 @@ export function Live({ session }: { session: LiveSession }) {
   /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). A signal, so only the button redraws. */
   const jump = useSignal<(() => void) | undefined>(undefined);
   return (
-    <div class="live-layout">
+    <div class="live-layout" data-tools-open={drawerOpen.value ? "" : undefined}>
       <SessionHead session={session} ended={ended} />
-      <TeamStrip session={session} />
       <RunBar session={session} />
-      <Log session={session} jump={jump} />
+      <div class="live-body">
+        <ActivityCard key={session.id} session={session} />
+        <Log session={session} jump={jump} />
+      </div>
       <div class="live-foot">
         <div class="foot-line">
           {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}

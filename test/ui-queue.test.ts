@@ -208,22 +208,13 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(lastUserText(1)).toContain("change course");
   expect(lastUserText(1)).not.toContain("afterwards");
   expect(lastUserText(2)).toContain("afterwards");
-  const activity = page.locator(".team-strip");
-  const expectHeaderActivity = async () => {
-    const header = (await page.locator(".session-head").boundingBox())!;
-    const exchange = (await page.locator(".exchange-pane").boundingBox())!;
-    const row = (await activity.boundingBox())!;
-    expect(row.y).toBeGreaterThanOrEqual(header.y + header.height);
-    expect(row.y + row.height).toBeLessThanOrEqual(exchange.y);
-    expect(await activity.count()).toBe(1);
-  };
-  for (const width of [640, 1100, 2200]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expectHeaderActivity();
-  }
+  const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
+  expect(await activity.innerText()).toContain("0 workers · 1 command");
+  expect(await activity.innerText()).toContain("echo watching");
   await activity.press("Enter");
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
-  await expectHeaderActivity();
+  expect(await page.locator(".activity-card").count()).toBe(0);
+  expect(fake.requests).toHaveLength(3);
 }, 30000);
 
 test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {
@@ -239,7 +230,10 @@ test("the chief responds before a delegated worker finishes and receives its rep
   await enter("prioritize search");
   await page.locator("#live").getByText("I changed direction.").waitFor({ timeout: 4500 });
   expect(lastUserText(2)).toContain("prioritize search");
-  expect(await page.locator(".team-strip").count()).toBe(1);
+  const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
+  expect(await activity.count()).toBe(1);
+  expect(await activity.innerText()).toContain("1 worker · 0 commands");
+  expect(await activity.innerText()).toContain("Review the index");
   fake.release();
   await page.locator("#live").getByText("I have the report.").waitFor({ timeout: 6000 });
   expect(lastUserText(3)).toContain("index complete.");
