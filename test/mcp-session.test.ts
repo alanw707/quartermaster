@@ -100,12 +100,17 @@ test("search uses a matching catalogue without starting the server", async () =>
 test("search does not activate a server with a missing or stale catalogue", async () => {
   const entry = stdioEntry();
   seedCatalogue("stale", { ...entry, args: ["something-else"] });
-  userMcp({ cold: entry, stale: entry });
+  seedCatalogue("ready", entry);
+  userMcp({ cold: entry, stale: entry, ready: entry });
   fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "note" } } }, { chunks: ["Done."] });
   const result = await box.run(RUN, "find note\n", env);
   expect(result.code).toBe(0);
   expect(result.stderr).toContain('MCP server "cold" needs a catalogue refresh');
   expect(result.stderr).toContain('MCP server "stale" needs a catalogue refresh');
+  const found = results(box.records()[0]!)[0];
+  expect(found).toMatchObject({ isError: false });
+  expect(found.content[0].text).toContain("mcp__ready__note");
+  expect(found.content[0].text).not.toMatch(/mcp__(cold|stale)__/);
   expect(starts()).toEqual([]);
   expect(JSON.parse(readFileSync(join(box.home, "mcp-catalogue", "stale.json"), "utf8")).configHash).not.toBe(configHash(entry));
 }, 30_000);

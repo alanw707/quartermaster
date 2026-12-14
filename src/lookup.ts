@@ -55,8 +55,8 @@ const NAMES_SHOWN = 5;
 const MATCHES = 5;
 
 /**
- * A source of tools behind the lookup not known when the session starts (an
- * MCP server with no catalogue yet, ticket 08): the first `tool_search` lists
+ * A source of tools behind the lookup not known when the session starts:
+ * the first `tool_search` lists
  * its tools, which join the lookup for the rest of the session.
  */
 export type LateSource = { name: string; list(): Promise<HiddenTool[]> };
