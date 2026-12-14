@@ -162,19 +162,34 @@ export class DesktopRun {
     this.state = { id: crypto.randomUUID(), plan, stage: 0, attempt: 0, used: 0, elapsed: 0, note: "Starting", status: "running" };
     return this.run();
   }
-  control(action: "stop" | "pause" | "resume") {
+  control(action: "stop" | "pause" | "resume", limits?: unknown) {
     const r = this.state;
     requireValue(r && active(r), "No active run.");
+    requireValue(action === "resume" || limits === undefined, "Limits can only be adjusted when resuming.");
     if (action === "resume") {
-      requireValue(!this.abort && !this.session.pendingGate, "Wait for the current action or approval.");
-      requireValue(
-        r.used < r.plan.requests && r.elapsed < r.plan.minutes * 60000,
-        "Run limit reached. Start a new run with a new limit.",
-      );
-      if (r.status === "blocked") {
+      requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
+        "Wait for the current action or approval.");
+      let { requests, minutes } = r.plan;
+      if (limits !== undefined) {
+        const proposed = limits as Partial<Pick<Plan, "requests" | "minutes">> | null;
+        requireValue(proposed && typeof proposed === "object", "Set valid request and time limits.");
+        const nextRequests = proposed.requests === undefined ? requests : proposed.requests;
+        const nextMinutes = proposed.minutes === undefined ? minutes : proposed.minutes;
+        requireValue(count(nextRequests, requests, 1000) && count(nextMinutes, minutes, 1440),
+          "Limits cannot decrease or exceed 1,000 requests and 1,440 minutes.");
+        requests = nextRequests;
+        minutes = nextMinutes;
+      }
+      requireValue(r.used < requests && r.elapsed < minutes * 60000,
+        "Run limit reached. Raise the exhausted limits in Progress → Adjust limits.");
+      const budgetBlocked = r.limitReached || r.note.startsWith("Request or time limit reached.");
+      if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
         r.attempt = 0;
         r.review = false;
+        delete r.continueAttempt;
       }
+      r.plan = { ...r.plan, requests, minutes };
+      delete r.limitReached;
       return this.run();
     }
     if (action === "pause") requireValue(!!this.abort, "Only a running task can be paused.");
@@ -243,6 +258,7 @@ export class DesktopRun {
           r.report = undefined;
           r.call = undefined;
           r.assigned = undefined;
+          delete r.continueAttempt;
         }
         const step = p.steps[r.stage]!;
         if (r.used >= p.requests || Date.now() >= until) {
@@ -284,9 +300,9 @@ export class DesktopRun {
           : "";
         let prompt: string;
         if (flow) {
-          if (r.attempt > step.retries)
+          if (!r.continueAttempt && r.attempt > step.retries)
             return this.update("blocked", "Stage needs attention. Review the last result before retrying.");
-          r.attempt++;
+          if (!r.continueAttempt) r.attempt++;
           // stageMessage includes the user request only on the first stage.
           // Worker evidence belongs to the current stage, never to the user request.
           prompt = stageMessage(flow.definition, r.stage, objective) + evidence;
@@ -297,9 +313,11 @@ export class DesktopRun {
             objective;
           this.update("running", "Reviewing evidence · round " + r.attempt);
         } else {
-          if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. Review the evidence before retrying.");
-          r.attempt++;
-          r.evidence = undefined;
+          if (!r.continueAttempt) {
+            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. Review the evidence before retrying.");
+            r.attempt++;
+            r.evidence = undefined;
+          }
           prompt =
             "Pursue this goal within the stated scope. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: and explain.\n" +
             objective +
@@ -307,7 +325,11 @@ export class DesktopRun {
           this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
         }
         const ok = await session.desktopTurn(prompt);
-        if (!alive()) break;
+        if (!alive()) {
+          if (exhausted && !r.review) r.continueAttempt = true;
+          break;
+        }
+        delete r.continueAttempt;
         if (!ok || session.lastTurnInterrupted)
           return this.update("blocked", "Turn interrupted or provider unavailable. Check the session.");
         const reply = session.lastReply()?.trim() ?? "";
@@ -316,7 +338,10 @@ export class DesktopRun {
         if (!r.review) {
           if (session.checks.length) {
             const verdict = await session.runChecks();
-            if (!alive()) break;
+            if (!alive()) {
+              if (exhausted) r.continueAttempt = true;
+              break;
+            }
             if (!verdict.verified) {
               r.note = verdict.whyNot.join(", ");
               continue;
@@ -351,7 +376,10 @@ export class DesktopRun {
       clearTimeout(timeout);
       this.abort = undefined;
       session.desktopPermit = undefined;
-      if (exhausted) this.update("blocked", "Request or time limit reached. Stop this run to start another with new limits.");
+      if (exhausted) {
+        r.limitReached = true;
+        this.update("blocked", "Request or time limit reached. Adjust limits to resume this run.");
+      }
       else if (controller.signal.aborted) this.finishStop();
       this.since = 0;
     }

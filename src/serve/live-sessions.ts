@@ -226,10 +226,10 @@ export class LiveSession {
     this.refuseUnlessIdle();
     this.track(this.studio.start(plan));
   }
-  controlPlan(action: "resume" | "pause" | "stop", id: string) {
+  controlPlan(action: "resume" | "pause" | "stop", id: string, limits?: unknown) {
     if (this.studio.state?.id !== id) throw new Error("This run has changed. Refresh the session.");
     if (action === "resume" || this.studio.state.status !== "running") this.refuseUnlessIdle();
-    const work = this.studio.control(action);
+    const work = this.studio.control(action, limits);
     if (work) this.track(work);
   }
   private readonly listeners = new Set<StreamListener>();

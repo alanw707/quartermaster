@@ -429,11 +429,13 @@ export function GoalReview({ text }: { text: string }) {
 
 function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; error: (s: string) => void }) {
   const [waiting, setWaiting] = useState(false);
-  const act = async (action: string) => {
+  const [limits, setLimits] = useState<Pick<Plan, "requests" | "minutes">>();
+  const act = async (action: string, nextLimits?: typeof limits) => {
     setWaiting(true);
     error("");
     try {
-      await post(endpoint(session.id) + "/run", { action, id: r.id });
+      await post(endpoint(session.id) + "/run", { action, id: r.id, limits: nextLimits });
+      setLimits(undefined);
     } catch (e) {
       error(messageOf(e));
     } finally {
@@ -441,6 +443,11 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
     }
   };
   const p = r.plan;
+  const canAdjust = r.status === "paused" || r.status === "blocked";
+  const minRequests = Math.max(p.requests, r.used + 1);
+  const minMinutes = Math.max(p.minutes, Math.floor(r.elapsed / 60000) + 1);
+  const validLimits = limits && Number.isInteger(limits.requests) && limits.requests >= minRequests && limits.requests <= 1000
+    && Number.isInteger(limits.minutes) && limits.minutes >= minMinutes && limits.minutes <= 1440;
   const workers = [...session.workers.value.values()].filter((w) => w.state === "running" || w.state === "cancelling");
   return (
     <>
@@ -528,10 +535,25 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
               {r.status === "running" ? "Pause" : r.status === "blocked" ? "Retry" : "Resume"}
             </button>
           )}
+          {canAdjust && <button type="button" disabled={waiting} aria-expanded={!!limits}
+            onClick={() => setLimits(limits ? undefined : { requests: Math.min(1000, minRequests), minutes: Math.min(1440, minMinutes) })}>
+            Adjust limits
+          </button>}
           <button type="button" disabled={waiting} onClick={() => act("stop")}>
             Stop run
           </button>
         </div>
+      )}
+      {canAdjust && limits && (
+        <fieldset class="run-limits" disabled={waiting}>
+          <legend>Adjust limits</legend>
+          <p>These are totals. Requests and time already used still count.</p>
+          <div class="run-actions">
+            <Count name="Request limit" value={limits.requests} min={Math.min(1000, minRequests)} max={1000} onPick={(requests) => setLimits({ ...limits, requests })} />
+            <Count name="Time limit (minutes)" value={limits.minutes} min={Math.min(1440, minMinutes)} max={1440} onPick={(minutes) => setLimits({ ...limits, minutes })} />
+            <button type="button" class="primary" disabled={!validLimits} onClick={() => act("resume", limits)}>Resume with limits</button>
+          </div>
+        </fieldset>
       )}
     </>
   );

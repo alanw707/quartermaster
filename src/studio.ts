@@ -42,6 +42,8 @@ export type Progress = {
   call?: string;
   evidence?: string[];
   review?: boolean;
+  limitReached?: true;
+  continueAttempt?: true;
 };
 /** Recover the last reservation too, even if the app exited during a request. */
 export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {

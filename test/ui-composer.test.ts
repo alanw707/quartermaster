@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { blankPlan } from "../src/studio.ts";
 import { screenshot } from "./chat-image-fixture.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -337,6 +338,27 @@ test("/refresh-skills makes a newly installed skill usable in the same chat", as
   await page.getByText("Skill ran.").waitFor({ timeout: 5000 });
   expect(JSON.stringify(fake.requests[0]!.json.messages)).toContain("Run the refreshed skill.");
   expect(JSON.stringify(fake.requests[0]!.json.system)).not.toContain("newly-installed");
+}, 30_000);
+
+test("Progress raises exhausted goal limits and resumes the same run", async () => {
+  const id = await openLive();
+  fake.script({ chunks: ["Completed initial work."] });
+  const path = "/api/sessions/" + id + "/run";
+  const started = await core!.api(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "start", plan: { ...blankPlan("goal"), request: "Finish work", criteria: "Show evidence", requests: 1 } }),
+  });
+  expect(started.status).toBe(202);
+  const runId = ((await started.json()) as any).progress.id;
+  await page.locator('.run-bar[data-status="blocked"]').getByRole("button", { name: "Progress" }).click();
+  await page.getByRole("button", { name: "Adjust limits" }).click();
+  await page.getByLabel("Request limit", { exact: true }).fill("150");
+  await page.getByLabel("Time limit (minutes)", { exact: true }).fill("60");
+  fake.script({ chunks: [JSON.stringify({ verdict: "met", evidence: ["Confirmed result."] })] });
+  await page.getByRole("button", { name: "Resume with limits" }).click();
+  await page.locator('.run-bar[data-status="complete"]').getByText("2/150 requests").waitFor();
+  expect((await core!.json(path)).desktopRun).toMatchObject({ id: runId, used: 2, attempt: 1, plan: { minutes: 60, requests: 150 } });
 }, 30_000);
 
 test("double submission and a late acknowledgement cannot duplicate a message or erase the next draft", async () => {

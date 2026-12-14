@@ -81,6 +81,8 @@ In the app, **Settings** (at the foot of the sidebar) edits the same files. It s
 
 During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
 
+For a paused or blocked run, open **Progress → Adjust limits** and resume with higher request or time limits. These are totals; existing usage, progress, and permissions stay with the run.
+
 Choose **Workflows** in the sidebar or **Run** beside the paperclip in a live session. Pick the destination session at the bottom. **Use message draft** copies the text and leaves your draft in place. Starting a run can consume provider quota.
 
 - **Workflows** is for repeatable work. Pick Feature, Bugfix, Review, Polish, Optimize, Release or Pursue, open a project workflow, or create your own. Drag stages or use the arrows. For each stage, set its instructions, model, skill, checks, workers, retries and approval. A model switch carries forward until another switch. **Save as template** stores a local copy, including the request and worker briefs, under `desktop-templates` in the Quartermaster folder. In the desktop composer, try `/workflow bugfix Reproduce the missing preview`. A project workflow with the same name takes priority.
