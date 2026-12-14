@@ -140,7 +140,14 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
       reserved += jobs.length;
       const gate = host.gate ?? promptGate();
       const reports = await Promise.all(
-        jobs.map((job, i) => runJob(host, { toolCallId, job, number: i + 1, of: jobs.length, spec: specs[i]!, framing, gate, ...(signal ? { signal } : {}) })),
+        jobs.map(async (job, i): Promise<JobReport> => {
+          const spec = specs[i]!;
+          try {
+            return await runJob(host, { toolCallId, job, number: i + 1, of: jobs.length, spec, framing, gate, ...(signal ? { signal } : {}) });
+          } catch (error) {
+            return { job: i + 1, provider: spec.provider, model: spec.model, access: job.access, problem: "Worker failed: " + String(error) };
+          }
+        }),
       );
       return {
         content: [{ type: "text", text: combineReports(reports) }],
@@ -321,77 +328,88 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
     cancelled = true;
     worker.interrupt();
   });
-  host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access, ...kept });
-  progress({ action: "Working" });
+  let report: JobReport;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const interrupt = () => worker.interrupt();
-  run.signal?.addEventListener("abort", interrupt);
-  const timer = setTimeout(() => stopAt("time"), job.timeLimitMinutes * 60_000);
-  let ok = false;
   try {
-    if (!cancelled && !run.signal?.aborted) ok = await worker.turn(text);
+    host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access, ...kept });
+    progress({ action: "Working" });
+    run.signal?.addEventListener("abort", interrupt);
+    timer = setTimeout(() => stopAt("time"), job.timeLimitMinutes * 60_000);
+    let ok = false;
+    try {
+      if (!cancelled && !run.signal?.aborted) ok = await worker.turn(text);
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    const reply = worker.lastReply();
+    // A writing job's evidence (ticket 04): its checks, run on its last state unless they already were, then its diff.
+    let checks: string | undefined;
+    let diff: string | undefined;
+    if (worktree) {
+      try {
+        if (!cancelled && !run.signal?.aborted && !stop && worker.checks.length > 0) {
+          let found = worker.verdict();
+          if (found.checks.some((check) => !check.latest || check.outcome === "stale")) found = await worker.runChecks();
+          checks = checksNoticeText(reportedVerdict(found));
+        } else if (worker.checks.length > 0) {
+          checks = "Not run: the worker was " + (cancelled ? "cancelled." : "interrupted.");
+        }
+      } catch (error) {
+        checks = `The checks could not run: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      try {
+        diff = await worktreeDiff(worktree.path, worktree.startHead);
+      } catch (error) {
+        diff = undefined;
+        failure ??= `its diff could not be read: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    const interrupted = run.signal?.aborted === true;
+    const problem = cancelled
+      ? "Cancelled by the developer; this is what the worker had."
+      : interrupted
+        ? "The chief's turn was interrupted; this is what the worker had."
+        : stop
+          ? stopWords(stop, job, share)
+          : !ok || failure
+            ? `The worker's turn failed: ${failure ?? "unknown error"}`
+            : undefined;
+    report = {
+      ...base,
+      sessionId,
+      ...(reply !== undefined ? { reply } : {}),
+      ...(problem ? { problem } : {}),
+      ...kept,
+      ...(diff !== undefined ? { diff } : {}),
+      ...(checks !== undefined ? { checks } : {}),
+      ...(stop && !cancelled && !interrupted ? { stopped: stop } : {}),
+      ...(cancelled ? { cancelled: true } : {}),
+    };
+    // The report as the chief gets it, in the worker's record before its end: the chief's result can be checked against it.
+    worker.record.append("worker_report", {
+      toolCallId: run.toolCallId,
+      job: number,
+      text: reportText(report),
+      ...(report.stopped ? { stopped: report.stopped } : {}),
+      ...(cancelled ? { cancelled: true } : {}),
+      ...kept,
+    });
+    progress({ action: "Finishing" });
   } catch (error) {
-    failure = error instanceof Error ? error.message : String(error);
+    report = { ...base, ...kept, sessionId, problem: "Worker reporting failed: " + String(error) };
   } finally {
     clearTimeout(timer);
+    clearTimeout(pending);
     run.signal?.removeEventListener("abort", interrupt);
+    host.workers.remove(sessionId);
   }
-  const interrupted = run.signal?.aborted === true;
-  const reply = worker.lastReply();
-  // A writing job's evidence (ticket 04): its checks, run on its last state unless they already were, then its diff.
-  let checks: string | undefined;
-  let diff: string | undefined;
-  if (worktree) {
-    try {
-      if (!cancelled && !interrupted && !stop && worker.checks.length > 0) {
-        let found = worker.verdict();
-        if (found.checks.some((check) => !check.latest || check.outcome === "stale")) found = await worker.runChecks();
-        checks = checksNoticeText(reportedVerdict(found));
-      } else if (worker.checks.length > 0) {
-        checks = "Not run: the worker was " + (cancelled ? "cancelled." : "interrupted.");
-      }
-    } catch (error) {
-      checks = `The checks could not run: ${error instanceof Error ? error.message : String(error)}`;
-    }
-    try {
-      diff = await worktreeDiff(worktree.path, worktree.startHead);
-    } catch (error) {
-      diff = undefined;
-      failure ??= `its diff could not be read: ${error instanceof Error ? error.message : String(error)}`;
-    }
+  try {
+    worker.end(cancelled ? "cancelled" : run.signal?.aborted ? "interrupt" : "reported");
+  } catch (error) {
+    report.problem = [report.problem, "Worker cleanup failed: " + String(error)].filter(Boolean).join(" ");
   }
-  const problem = cancelled
-    ? "Cancelled by the developer; this is what the worker had."
-    : interrupted
-      ? "The chief's turn was interrupted; this is what the worker had."
-      : stop
-        ? stopWords(stop, job, share)
-        : !ok
-          ? `The worker's turn failed: ${failure ?? "unknown error"}`
-          : undefined;
-  const report: JobReport = {
-    ...base,
-    sessionId,
-    ...(reply !== undefined ? { reply } : {}),
-    ...(problem ? { problem } : {}),
-    ...kept,
-    ...(worktree ? { diff: diff ?? "" } : {}),
-    ...(checks !== undefined ? { checks } : {}),
-    ...(stop && !cancelled && !interrupted ? { stopped: stop } : {}),
-    ...(cancelled ? { cancelled: true } : {}),
-  };
-  // The report as the chief gets it, in the worker's record before its end: the chief's result can be checked against it.
-  worker.record.append("worker_report", {
-    toolCallId: run.toolCallId,
-    job: number,
-    text: reportText(report),
-    ...(report.stopped ? { stopped: report.stopped } : {}),
-    ...(cancelled ? { cancelled: true } : {}),
-    ...kept,
-  });
-  progress({ action: "Finishing" });
-  worker.end(cancelled ? "cancelled" : interrupted ? "interrupt" : "reported");
-  host.workers.remove(sessionId);
-  const outcome = cancelled ? "cancelled" : report.stopped ? "stopped" : problem ? "failed" : "reported";
+  const outcome = cancelled ? "cancelled" : report.stopped ? "stopped" : report.problem ? "failed" : "reported";
   host.emit({ type: "worker_ended", toolCallId: run.toolCallId, job: number, workerId: sessionId, outcome, ...(report.stopped ? { stopped: report.stopped } : {}) });
   return report;
 }

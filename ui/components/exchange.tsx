@@ -124,8 +124,9 @@ export function itemRow(item: any, key: string | number, node: preact.ComponentC
 export const quietDecision = (how: string | undefined) => how === "read_only" || how === "yolo";
 
 /** A tool call's row facts: the tool it shows and what it worked on. */
-export function callRow(call: { name: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
+export function callRow(call: { name: string; skillName?: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
   const { name, args } = shownCall(call);
+  if (call.skillName) return { tool: true, toolName: "skill", subject: call.skillName };
   return { tool: true, toolName: name, subject: callSubject(name, args) };
 }
 
@@ -165,7 +166,7 @@ export function ExchangeItem({ item, results, live, running, jobSubject }: { ite
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
+      return <ToolCard {...shownCall(item)} skillName={item.skillName} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
     case "permission":
       if (quietDecision(item.how)) return null;
       return (

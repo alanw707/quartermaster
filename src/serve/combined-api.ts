@@ -146,10 +146,17 @@ const text = (bytes: Uint8Array | null) => (bytes === null ? null : Buffer.from(
 /** The Combined view of one call: each worker's files, verdict and cost, what the chief did with it, and the conflicts between them. */
 export async function combinedView(events: readonly SessionEvent[], toolCallId: string): Promise<CombinedView> {
   const listed = delegateWorkers(events, toolCallId);
-  if (!listed) return { toolCallId, pending: true, workers: [], conflicts: [] };
+  if (!listed) {
+    const at = events.findLastIndex(e => (e.type === "desktop_assignment" && e.toolCallId === toolCallId) ||
+      (e.type === "tool_result" && (e.message as { toolCallId?: string })?.toolCallId === toolCallId));
+    if (at >= 0 && events.slice(at + 1).some(e => e.type === "session_end" || e.type === "session_resumed")) {
+      return { toolCallId, pending: false, workers: [], conflicts: [], problem: "Assignment interrupted before reports were collected. Check worker sessions before retrying." };
+    }
+    return { toolCallId, pending: true, workers: [], conflicts: [] };
+  }
   const briefs = assignmentBriefs(events).get(toolCallId);
   if (!listed.length) {
-    const failed = events.find(event => event.type === "tool_result" && (event.message as { toolCallId?: string; isError?: boolean } | undefined)?.toolCallId === toolCallId && (event.message as { isError?: boolean }).isError);
+    const failed = events.find(event => (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as { toolCallId?: string; isError?: boolean } | undefined)?.toolCallId === toolCallId && (event.message as { isError?: boolean }).isError);
     const problem = textOf((failed?.message as { content?: unknown } | undefined)?.content).trim();
     if (problem) return { toolCallId, pending: false, workers: [], conflicts: [], problem };
   }

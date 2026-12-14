@@ -123,7 +123,7 @@ test("a fifth timeout stops the command and says why; ending the session kills e
 
   const fifth = await run.execute("call", { command, timeout: 2 }, undefined).catch((error) => error);
   expect(fifth).toBeInstanceOf(Error);
-  expect(fifth.message).toContain("so it and everything it started were stopped.");
+  expect(fifth.message).toContain("Shell exited; descendant status unknown.");
   expect(fifth.message).toContain(`It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end.`);
   const fifthPid = Number(fifth.message.replaceAll("\r", "").match(/\n(\d+)\n?/)![1]);
   expect(await until(() => !alive(fifthPid), 5000)).toBe(true);
@@ -137,7 +137,7 @@ test("a fifth timeout stops the command and says why; ending the session kills e
 test("without jobs, as in a session from before them, a timed-out command is stopped as it always was", async () => {
   const run = shellTool({ cwd: process.cwd() }, shell);
   const failure = await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined).catch((error) => error);
-  expect(failure.message).toContain("so it and everything it started were stopped. If it needs longer");
+  expect(failure.message).toContain("Shell exited; descendant status unknown. If it needs longer");
   expect(failure.message).not.toContain("job");
 }, 30_000);
 
@@ -224,3 +224,64 @@ test("a slow foreground command moves to a tracked job without a steer", async (
   await jobTool(jobs).execute("finish", { id: 1, wait: 30 }, undefined);
   expect(seen).toEqual([false, true]);
 });
+
+test("foreground stop is bounded and never promises an unobserved exit", async () => {
+  for (const abort of [true, false]) {
+    const controller = new AbortController();
+    let stops = 0;
+    const run = shellTool({ cwd: process.cwd() }, shell, {
+      defaultTimeoutMs: 10, stopGraceMs: 5,
+      spawn: () => ({ pid: 1, stdout: new Response("partial").body!, stderr: new Response("").body!, exited: new Promise<number>(() => {}) }),
+      stop: () => { stops++; throw new Error("could not stop"); },
+    });
+    const result = run.execute("call", { command: "fixture" }, controller.signal);
+    if (abort) controller.abort();
+    const failure = await result.catch(error => error);
+    expect(stops).toBe(1);
+    expect(failure.message).toContain("exit not confirmed");
+    expect(failure.message).toContain("partial");
+  }
+});
+
+test("lost foreground exit keeps partial output", async () => {
+  const run = shellTool({ cwd: process.cwd() }, shell, {
+    spawn: () => ({ pid: 1, stdout: new Response("partial").body!, stderr: new Response("").body!, exited: Promise.reject(new Error("lost exit")) }),
+  });
+  const failure = await run.execute("call", { command: "fixture" }, undefined).catch(error => error);
+  expect(failure.message).toContain("partial");
+  expect(failure.message).toContain("lost exit");
+});
+
+test("unconfirmed stop and failed exit observation never claim a stopped job", async () => {
+  const jobs = new Jobs();
+  const fixture = { command: "fixture", startedAt: Date.now(), kill() { throw new Error("denied"); } };
+  jobs.adopt({ ...fixture, exited: new Promise<number>(() => {}) });
+  jobs.adopt({ ...fixture, exited: Promise.reject(new Error("missing")) });
+  let cleaned = false;
+  jobs.adopt({ ...fixture, exited: new Promise<number>(() => {}), kill() { cleaned = true; } });
+  const tool = jobTool(jobs, { stopGraceMs: 1 });
+  const stop = await tool.execute("stop", { id: 1, stop: true }, undefined);
+  expect(stop.details).toEqual({ job: 1, running: true, stopRequested: true });
+  expect(text(stop)).toContain("exit not confirmed");
+  expect(jobs.snapshot()[0]?.stopped).toBe(false);
+  const lost = await tool.execute("lost", { id: 2 }, undefined);
+  expect(text(lost)).toContain("exit status unavailable");
+  expect(text(lost)).not.toContain("undefined");
+  jobs.stopAll();
+  expect(cleaned).toBe(true);
+});
+
+test("already cancelled and interrupted waits leave output for the next poll", async () => {
+  for (const before of [true, false]) {
+    const jobs = new Jobs();
+    const job = jobs.adopt({ command: "fixture", startedAt: Date.now(), exited: new Promise<number>(() => {}), kill() {} })!;
+    const tool = jobTool(jobs);
+    job.heard("keep this");
+    const controller = new AbortController();
+    if (before) controller.abort();
+    const wait = tool.execute("poll", { id: 1, wait: 60 }, controller.signal);
+    controller.abort();
+    await wait.catch(() => {});
+    expect(text(await tool.execute("poll", { id: 1 }, undefined))).toContain("keep this");
+  }
+}, 2000);

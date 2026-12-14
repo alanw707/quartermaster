@@ -235,6 +235,8 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (job && name === "shell") return `background job #${job.id}`;
   if (job && name === "job") {
     if (job.exitCode !== undefined) return `exit ${job.exitCode}`;
+    if (job.stopRequested) return "stop unconfirmed";
+    if (job.exitUnknown) return "exit unknown";
     if (job.stopped) return job.running ? "stopping" : "stopped";
     return job.running ? job.quietPoll ? "no new output" : "still running" : "ended";
   }
@@ -292,6 +294,7 @@ function LiveTail({ command, live }: { command: string; live?: string }) {
  * `callId`: the call's id, by which a `delegate` card finds its workers (milestone ten, ticket 07).
  */
 export function ToolCard({
+  skillName,
   name,
   args,
   previous,
@@ -309,6 +312,7 @@ export function ToolCard({
   live?: string;
   callId?: string;
   jobSubject?: string;
+  skillName?: string;
 }) {
   const a = argsOf(args);
   const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
@@ -317,6 +321,7 @@ export function ToolCard({
   const more = command !== undefined ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running);
   const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
+  const skillVerb = failed ? "Failed to load skill" : result ? "Used skill" : "Using skill";
   const dim = foundNothing(name, a, result);
   const [open, onToggle] = useOpen();
   // A command with no result that is running, or has printed something, shows its latest lines.
@@ -326,10 +331,10 @@ export function ToolCard({
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
       <details open={open} onToggle={onToggle}>
         <summary>
-          <span class="tool-name">{name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
+          <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
           {about !== undefined && (
             <code class="subject" title={command ?? about}>
-              {about}
+              {skillName ?? about}
             </code>
           )}
           {more > 0 && <span class="more">{`+${more} more`}</span>}

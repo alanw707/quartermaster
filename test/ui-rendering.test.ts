@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -510,3 +510,22 @@ test("'always allow' on a prompt saves a rule, shown after it, and the next such
   await page.keyboard.press("Control+o");
   expect(await live.locator(".card[data-tool='shell'] pre.output").allTextContents()).toEqual(["one", "two"]);
 }, 60_000);
+
+test("a registered skill read shows its declared name outside exploration and keeps the path on hover", async () => {
+  const folder = join(box.home, "skills", "other-folder");
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, "SKILL.md");
+  writeFileSync(path, "---\nname: review\ndescription: Check edits\n---\nCheck the diff.");
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_skill", name: "read", input: { path } } },
+    { chunks: [], toolUse: { id: "toolu_files", name: "ls", input: {} } },
+    { chunks: ["Done."] },
+  );
+  await openPast(await session("review\n"));
+  await page.locator("#exchange details.worked > summary").click();
+  const card = page.locator("#exchange .card[data-tool='read']");
+  expect(await card.isVisible()).toBe(true);
+  expect(await card.locator(".tool-name").textContent()).toBe("Used skill");
+  expect(await card.locator(".subject").textContent()).toBe("review");
+  expect(await card.locator(".subject").getAttribute("title")).toBe(path);
+});

@@ -477,7 +477,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
     case "reply":
       return { key, role: "reply", node, ...time };
     case "tool":
-      return { key, role: "work", ...callRow({ name: entry.name, arguments: entry.arguments }), callId: entry.toolCallId, node, ...time };
+      return { key, role: "work", ...callRow(entry), callId: entry.toolCallId, node, ...time };
     case "thinking":
       return { key, role: "work", thought: true, node, ...time };
     case "line":
@@ -515,7 +515,7 @@ function Entry({ session, entry, results, running, jobSubject }: { session: Live
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
+      return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
     case "line":
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
