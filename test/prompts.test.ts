@@ -109,7 +109,7 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [`You are Quartermaster. Be concise.\n${version()} (${release()}) · PowerShell · ${localDate()}\nFolder: ${box.work}`, instructions].filter(Boolean).join("\n");
+  const expected = [`You are a senior software engineer. Be concise.\n${version()} (${release()}) · PowerShell · ${localDate()}\nFolder: ${box.work}`, instructions].filter(Boolean).join("\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
@@ -360,21 +360,31 @@ test("editing prompt files during a running session changes none of its requests
   expectEveryRequestVerifies(events);
 });
 
-test("a continued session sends its recorded system prompt and tool descriptions, whatever the prompt files say now", async () => {
-  write(projectPrompt("SYSTEM.md"), "System as started.");
+test("a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now", async () => {
+  write(userPrompt("PERSONA.md"), "User role.");
+  write(projectPrompt("PERSONA.md"), "Project role as started. 🧰 {{cwd}}");
+  write(join(box.work, "AGENTS.md"), "Rules as started.");
   write(projectPrompt("tools/shell.md"), "Shell as started, in {{shell}}.");
   fake.script({ chunks: ["One."] }, { chunks: ["Two."] });
   expect((await box.run(RUN, "one\n", env)).code).toBe(0);
-  const id = String(start(box.records()[0]!).sessionId);
+  const beginning = start(box.records()[0]!);
+  const id = String(beginning.sessionId);
+  const role = "Project role as started. 🧰 {{cwd}}";
+  expect(beginning.prompts["PERSONA.md"]).toBe(projectPrompt("PERSONA.md"));
+  expect(beginning.systemPrompt).toStartWith(`${role}\n`);
+  expect(beginning.systemPrompt).toContain("Rules as started.");
+  expect(beginning.promptProvenance.system[0]).toEqual({ start: 0, end: role.length, kind: "persona", source: projectPrompt("PERSONA.md") });
 
   write(projectPrompt("SYSTEM.md"), "System changed.");
+  write(projectPrompt("PERSONA.md"), "Role changed.");
   write(projectPrompt("tools/shell.md"), "Shell changed.");
   write(join(box.work, "AGENTS.md"), "New instructions.");
   expect((await box.run(["run", "--continue", id], "two\n", env)).code).toBe(0);
 
   expect(fake.requests).toHaveLength(2);
   for (const request of fake.requests) {
-    expect(systemOf(request)).toBe("System as started.");
+    expect(request.json.system).toEqual(fake.requests[0]!.json.system);
+    expect(systemOf(request)).toBe(beginning.systemPrompt);
     expect(descriptionOf(request, "shell")).toBe("Shell as started, in PowerShell.");
   }
   expect(JSON.stringify(fake.requests[1]!.json.tools)).toBe(JSON.stringify(fake.requests[0]!.json.tools));

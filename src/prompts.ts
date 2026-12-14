@@ -7,6 +7,8 @@ import { PROJECT_FOLDER, projectFileName } from "./settings.ts";
 import { discoverSkills, skillsText, type FoundSkills, type Skill } from "./skills.ts";
 // The built-in texts, embedded in the executable as text (as prices/ is), so `qm.exe` needs no file beside it.
 import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
+import builtinPersona from "../prompts/PERSONA.md" with { type: "text" };
+import builtinSkillsHeading from "../prompts/SKILLS-HEADING.md" with { type: "text" };
 import builtinHandoff from "../prompts/HANDOFF.md" with { type: "text" };
 import builtinHandoffRules from "../prompts/HANDOFF-RULES.md" with { type: "text" };
 import builtinRetro from "../prompts/RETRO.md" with { type: "text" };
@@ -79,6 +81,8 @@ import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
 /** Every built-in prompt file, by name. A tool's description is `tools/<tool name>.md`. */
 export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "SYSTEM.md": builtinSystem,
+  "PERSONA.md": builtinPersona,
+  "SKILLS-HEADING.md": builtinSkillsHeading,
   "HANDOFF.md": builtinHandoff,
   "HANDOFF-RULES.md": builtinHandoffRules,
   // The retrospective's instruction (ticket 10), resolved by the built-in retro extension when a session starts.
@@ -393,6 +397,7 @@ export function unknownPlaceholders(text: string, names: readonly string[]): str
 }
 
 const describeSource = (prompt: PromptText) => (prompt.layer === "builtin" ? `the built-in ${prompt.name}` : `the prompt file ${prompt.source}`);
+const spanSource = (prompt: PromptText) => prompt.layer === "builtin" ? `${prompt.name}: builtin` : prompt.source;
 
 function placeholderNotice(prompt: PromptText, names: readonly string[]): string | undefined {
   const strangers = unknownPlaceholders(prompt.text, names);
@@ -407,11 +412,15 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
 
 /** Everything a session reads from prompt files, resolved once at its start. */
 export type SessionPrompts = {
-  /** The system prompt as sent: `SYSTEM.md` filled, then each `APPEND_SYSTEM.md`. */
+  /** One system string as sent: built-in composition or a custom base, then appends. */
   systemPrompt: string;
   systemSpans: SystemSpan[];
   /** `SYSTEM.md` as resolved, before its placeholders were filled. */
   system: PromptText;
+  /** The resolved persona, only if its text is sent. */
+  persona?: PromptText;
+  /** The resolved skills heading, only if its text is sent. */
+  skillsHeading?: PromptText;
   /** The `APPEND_SYSTEM.md` files added, user then project. */
   appendSystem: PromptText[];
   /** The instruction files `{{instructions}}` stood for, in order. */
@@ -463,53 +472,98 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const handoff = resolvePrompt("HANDOFF.md", cwd);
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
   const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd)]));
-  const appendSystem = appendSystemFiles(cwd);
-  const instructions = findInstructionFiles(cwd);
+  const appends = appendSystemFiles(cwd);
+  const builtin = system.layer === "builtin";
+  const persona = builtin ? resolvePrompt("PERSONA.md", cwd) : undefined;
+  const instructionFiles = findInstructionFiles(cwd);
   const environment = environmentOf(cwd, options.shell, options.now);
   const found = options.skills ?? discoverSkills(cwd);
 
-  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions), skills: skillsText(found.skills), memory: options.memory ?? "" };
-  // Only abbreviate a single local heading. Keep the full provenance in the record and custom templates.
-  const local = instructions.length === 1 && instructions[0]?.layer === "folder" && dirname(instructions[0].path) === resolve(cwd)
-    ? instructions[0] : undefined;
-  // Track substitutions as they happen, rather than looking for their text afterwards.
+  const skills = skillsText(found.skills);
+  const skillsHeading = builtin && skills ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
+  const memory = options.memory ?? "";
+  const values = { ...environment, instructions: instructionsText(instructionFiles), skills, memory };
   const systemSpans: SystemSpan[] = [];
   let systemPrompt = "";
-  for (const prompt of [system, ...appendSystem]) {
-    const abbreviated = local && prompt === system && system.layer === "builtin";
-    const sections = abbreviated ? [relative(cwd, local.path) + "\n" + local.text] : instructions.map(instructionSection);
-    const fields = abbreviated ? { ...values, instructions: sections[0]! } : values;
-    const spans: SystemSpan[] = [];
-    const baseSource = prompt.source === "builtin" ? prompt.name + ": builtin" : prompt.source;
-    const text = renderPlaceholders(prompt.text, fields, undefined, (name, offset) => {
-      if (name === "skills") spans.push({ start: offset, end: offset + fields.skills!.length, kind: "skills_catalogue", source: baseSource });
-      if (name === "instructions") sections.forEach((section, i) => {
-        spans.push({ start: offset, end: offset + section.length, kind: "instruction_file", source: instructions[i]!.path });
-        offset += section.length + 2;
-      });
-    }).trimEnd();
-    if (!text) continue;
-    const offset = systemPrompt.length;
-    const separator = systemPrompt ? "\n\n" : "";
-    systemPrompt += separator + text;
-    let end = offset;
-    const addBase = (until: number) => {
-      if (end < until) systemSpans.push({ start: end, end: until, kind: "base_instructions", source: baseSource });
+  const add = (text: string, kind: SystemSpan["kind"], source: string) => {
+    if (!text) return;
+    const start = systemPrompt.length;
+    systemPrompt += text;
+    systemSpans.push({ start, end: systemPrompt.length, kind, source });
+  };
+  const memorySource = "Memory index";
+  const skillsSource = "Discovered skills";
+
+  // The default has independently composed fragments, joined at the same
+  // boundaries as the former built-in template. Custom files opt in instead.
+  if (builtin) {
+    const addLine = (text: string, kind: SystemSpan["kind"], source: string, gap = "\n") => {
+      if (text) add((systemPrompt ? gap : "") + text, kind, source);
     };
+    if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona));
+    addLine(fillPlaceholders(system.text, environment), "base_instructions", spanSource(system));
+    if (skillsHeading) {
+      const heading = skillsHeading.text;
+      if (heading.trim()) {
+        addLine(heading, "skills_heading", spanSource(skillsHeading));
+        add(skills, "skills_catalogue", skillsSource);
+      } else {
+        addLine(skills.slice(1), "skills_catalogue", skillsSource);
+      }
+    }
+    // Only abbreviate a single local heading. Retain the full path in its span.
+    for (const [i, file] of instructionFiles.entries()) {
+      const local = instructionFiles.length === 1 && file.layer === "folder" && dirname(file.path) === resolve(cwd);
+      addLine(local ? relative(cwd, file.path) + "\n" + file.text : instructionSection(file), "instruction_file", file.path, i ? "\n\n" : "\n");
+    }
+    addLine(memory.trimEnd(), "startup_memory", memorySource);
+    // As before, trim the complete built-in portion before joining an append.
+    systemPrompt = systemPrompt.trimEnd();
+    while (systemSpans.at(-1) && systemSpans.at(-1)!.start >= systemPrompt.length) systemSpans.pop();
+    if (systemSpans.length) systemSpans.at(-1)!.end = systemPrompt.length;
+  }
+
+  // Preserve custom inline, repeated and omitted placeholders, recording
+  // each actual substitution rather than searching the finished text.
+  const render = (prompt: PromptText) => {
+    const source = spanSource(prompt);
+    const spans: SystemSpan[] = [];
+    const track = (start: number, text: string, kind: SystemSpan["kind"], source: string) => {
+      spans.push({ start, end: start + text.length, kind, source });
+    };
+    const text = renderPlaceholders(prompt.text, values, undefined, (name, offset) => {
+      if (name === "skills") track(offset, skills, "skills_catalogue", skillsSource);
+      if (name === "memory") track(offset, memory, "startup_memory", memorySource);
+      if (name === "instructions") for (const file of instructionFiles) {
+        const section = instructionSection(file);
+        track(offset, section, "instruction_file", file.path);
+        offset += section.length + 2;
+      }
+    }).trimEnd();
+    if (!text) return false;
+    let separator = systemPrompt ? "\n\n" : "";
+    let end = 0;
     for (const span of spans) {
       if (span.start >= text.length) break;
-      const start = offset + separator.length + span.start;
-      addBase(start);
-      end = offset + separator.length + Math.min(span.end, text.length);
-      systemSpans.push({ ...span, start, end });
+      add(separator + text.slice(end, span.start), "base_instructions", source);
+      separator = "";
+      end = Math.min(span.end, text.length);
+      add(text.slice(span.start, end), span.kind, span.source);
     }
-    addBase(systemPrompt.length);
-  }
+    add(separator + text.slice(end), "base_instructions", source);
+    return true;
+  };
+  if (!builtin) render(system);
+  const appendSystem = appends.filter(render);
+  const hasSpan = (kind: SystemSpan["kind"]) => systemSpans.some(span => span.kind === kind);
+  const appliedPersona = hasSpan("persona") ? persona : undefined;
+  const appliedSkillsHeading = hasSpan("skills_heading") ? skillsHeading : undefined;
+  const instructions = hasSpan("instruction_file") ? instructionFiles : [];
   const toolDescriptions = Object.fromEntries(
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
 
-  const used = [system, handoff, handoffRules, ...Object.values(tools)];
+  const used = [system, ...(appliedPersona ? [appliedPersona] : []), ...(appliedSkillsHeading ? [appliedSkillsHeading] : []), handoff, handoffRules, ...Object.values(tools)];
   const sources = Object.fromEntries(used.map((prompt) => [prompt.name, prompt.source]));
   const projectFiles = [
     ...used.filter((prompt) => prompt.layer === "project").map((prompt) => projectFileName("prompts", ...prompt.name.split("/"))),
@@ -518,11 +572,11 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     ...found.skills.filter((skill) => skill.layer === "project").map((skill) => relative(cwd, skill.path).split(sep).join("/")),
   ];
   const notices = [
-    ...[system, ...appendSystem].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
+    ...[system, ...appends].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
     placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
     ...Object.values(tools).map((prompt) => placeholderNotice(prompt, TOOL_PLACEHOLDERS)),
     ...found.notices,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { systemPrompt, systemSpans, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

@@ -208,10 +208,12 @@ test("the context limit the provider stated at session start wins over the price
 test("Inspector and Context Usage separate the instructions and skills actually rendered by a custom prompt", async () => {
   const prompts = join(box.work, ".quartermaster", "prompts");
   mkdirSync(prompts, { recursive: true });
-  writeFileSync(join(prompts, "SYSTEM.md"), "Base: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
+  writeFileSync(join(prompts, "SYSTEM.md"), "Role: [{{persona}}] / [{{persona}}]\nBase: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
+  writeFileSync(join(prompts, "PERSONA.md"), "Fixture role 🧰 {{instructions}}");
+  writeFileSync(join(prompts, "SKILLS-HEADING.md"), "Unused heading for a custom system");
   writeFileSync(join(box.work, "CLAUDE.md"), "Project rules with {{skills}} left literal.");
   writeFileSync(join(box.home, "AGENTS.md"), "Personal rules.");
-  writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}!");
+  writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}! Literal: {{persona}}");
   const skill = join(box.home, "skills", "diagnosing-bugs");
   mkdirSync(skill, { recursive: true });
   writeFileSync(join(skill, "SKILL.md"), "---\nname: diagnosing-bugs\ndescription: Diagnose a fixture bug.\n---\nFixture skill body.\n");
@@ -233,10 +235,19 @@ test("Inspector and Context Usage separate the instructions and skills actually 
   expect(system.breakdown.map((part: any) => part.text).join("")).toBe(payloadSystem);
   expect(payloadSystem).not.toContain("Branch:");
   expect(payloadSystem).toContain("Unknown: {{custom}}");
+  expect(payloadSystem).toContain("Role: [{{persona}}] / [{{persona}}]");
   expect(payloadSystem).toContain("Added:");
+  expect(payloadSystem).toContain("Literal: {{persona}}");
+  expect(payloadSystem).not.toContain("Fixture role");
+  expect(payloadSystem).not.toContain("Unused heading for a custom system");
+  const recorded = events.find(e => e.type === "session_start")!;
+  expect(Object.hasOwn(recorded.prompts ?? {}, "SKILLS-HEADING.md")).toBe(false);
+  expect(recorded.projectFiles).not.toContain(".quartermaster/prompts/SKILLS-HEADING.md");
+  expect(system.breakdown.some((part: any) => part.category === "skills_heading")).toBe(false);
   expect(system.breakdown.filter((part: any) => part.category === "instruction_file").map((part: any) => part.source)).toEqual([
     join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"), join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"),
   ]);
+  expect(system.breakdown.some((part: any) => part.category === "persona")).toBe(false);
   expect(system.breakdown.filter((part: any) => part.category === "skills_catalogue")).toHaveLength(2);
   const tally: Record<string, number> = {};
   for (const part of inspected.parts) {

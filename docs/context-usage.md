@@ -6,8 +6,12 @@
 
 | Specific category | What it counts |
 | --- | --- |
-| `base_instructions` | Rendered system and append-system text not separately attributed to an instruction file or skills catalogue. |
+| `base_instructions` | Rendered system and append-system text not separately attributed to another fragment. |
+| `persona` | Sent text from `PERSONA.md`. |
+| `startup_memory` | Selected memory index and pinned bodies rendered into the system prompt. |
+| `recalled_memory` | A sent user message aligned to a recorded `user_message` with `by: "memory"`. History summaries and memory tool results are not recall messages. |
 | `instruction_file` | Rendered instruction file sections, including headings. |
+| `skills_heading` | Sent text from `SKILLS-HEADING.md`. |
 | `skills_catalogue` | Rendered skill listings in the system prompt, not the skills' bodies. |
 | `invoked_skill` | A sent slash-skill expansion, including its invocation arguments. |
 | `mcp_definitions` | Verified resident MCP definitions or actual schema-bearing matches in a recorded `tool_search` result. Registered names alone do not count. |

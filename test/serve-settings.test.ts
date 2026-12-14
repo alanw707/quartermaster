@@ -137,6 +137,7 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
 
   const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
+  expect(preview.persona).toBeNull();
   expect(preview.system).toEqual({ name: "SYSTEM.md", source: join(box.work, ".quartermaster", "prompts", "SYSTEM.md"), layer: "project" });
   expect(preview.toolSources.read).toEqual({ name: "tools/read.md", source: join(box.home, "prompts", "tools", "read.md"), layer: "user" });
   expect(preview.toolSources.write.layer).toBe("builtin");
@@ -171,6 +172,60 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
 
   expect((await core.api("/api/prompts/preview")).status).toBe(400);
 }, 30_000);
+
+test("a custom base with no placeholders sends none of the discovered fragments", async () => {
+  write(join(box.work, ".quartermaster", "prompts", "SYSTEM.md"), "My whole system prompt.");
+  const persona = join(box.work, ".quartermaster", "prompts", "PERSONA.md");
+  write(persona, "An unused role.");
+  write(join(box.work, "AGENTS.md"), "Unused rules.");
+  write(join(box.home, "skills", "testing", "SKILL.md"), "---\nname: testing\ndescription: Unused catalogue entry\n---\nBody.");
+  write(join(box.home, "memory", "pinned-123456.md"), "---\ndescription: Unused pin\ntype: feedback\ncreated: 2026-12-11\npinned: true\n---\nBody.");
+  write(join(box.home, "APPEND_SYSTEM.md"), " ");
+  core = await serve(box);
+  const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
+  expect(preview.systemPrompt).toBe("My whole system prompt.");
+  expect(preview.systemSpans.map((span: any) => span.kind)).toEqual(["base_instructions"]);
+  expect(preview.persona).toBeNull();
+  expect(preview.files.find((f: any) => f.name === "PERSONA.md").source).toBe(persona);
+  expect(preview.projectFiles).not.toContain(".quartermaster/prompts/PERSONA.md");
+  expect(preview.appendSystem).toEqual([]);
+  expect(preview.instructions).toEqual([]);
+  expect(preview.skills).toEqual([expect.objectContaining({ name: "testing", sent: false })]);
+  expect(preview.memory).toEqual({ text: "", index: [], pinned: [] });
+  expect(preview.tools.some((t: any) => t.name === "memory_search")).toBe(true);
+});
+
+test("Settings lists and copies the skills heading, resolving project over user over built-in", async () => {
+  const name = "SKILLS-HEADING.md";
+  const user = join(box.home, "prompts", name);
+  const project = join(box.work, ".quartermaster", "prompts", name);
+  const projectFile = `.quartermaster/prompts/${name}`;
+  const skill = join(box.home, "skills", "testing", "SKILL.md");
+  write(skill, "---\nname: testing\ndescription: Check a fixture.\ndisable-model-invocation: true\n---\nBody.");
+  core = await serve(box);
+  const preview = () => core!.json(`/api/prompts/preview${q(box.work)}`);
+  const copy = (layer: string) => send("/api/prompts/copy", "POST", { name, layer, cwd: box.work });
+  expect((await preview()).skillsHeading).toBeNull();
+  write(skill, "---\nname: testing\ndescription: Check a fixture.\n---\nBody.");
+
+  expect((await preview()).skillsHeading).toEqual({ name, source: "builtin", layer: "builtin" });
+  expect((await copy("user")).status).toBe(201);
+  expect(readFileSync(user, "utf8")).toBe(BUILTIN_PROMPTS[name]!);
+  expect((await preview()).skillsHeading).toEqual({ name, source: user, layer: "user" });
+  expect((await copy("project")).status).toBe(201);
+  const layered = await preview();
+  expect(layered.skillsHeading).toEqual({ name, source: project, layer: "project" });
+  expect(layered.projectFiles).toContain(projectFile);
+  expect(layered.files.find((file: any) => file.name === name)).toMatchObject({ source: project, user: { path: user, exists: true }, project: { path: project, exists: true } });
+
+  write(project, "\n");
+  const blank = await preview();
+  expect(blank.skillsHeading).toBeNull();
+  expect(blank.projectFiles).not.toContain(projectFile);
+  expect(blank.files.find((file: any) => file.name === name).source).toBe(project);
+  expect(blank.systemPrompt).toContain("\n- testing: Check a fixture.");
+  expect(blank.systemPrompt).not.toContain("Skills (read and follow");
+});
 
 test("a built-in prompt file is copied to the user's or the project's folder, never over a file already there", async () => {
   core = await serve(box);

@@ -205,7 +205,7 @@ test("{{memory}} and a recall note mark unapproved, stale and conflicting memori
     index.close();
   }
   const memory = new SessionMemory({ cwd: work, home, recall: true, recallCount: 5 });
-  const start = memory.start(now);
+  const start = memory.selectStartup(now);
   const lines = start.text.split("\n");
   expect(lines[1]).toBe(MARKS_NOTE);
   expect(lines.slice(2)).toEqual([

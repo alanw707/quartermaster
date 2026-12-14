@@ -4,6 +4,7 @@ import { startFakeCodex, loginToFakeCodex } from "./fake-codex.ts";
 import { startFakeCopilot } from "./fake-copilot.ts";
 import type { Script } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { sha256 } from "../src/requests.ts";
 
 /**
  * The Inspector on the wire formats other than the Anthropic API's: chat
@@ -37,6 +38,15 @@ async function inspectBoth(run: (box: Sandbox) => Promise<void>) {
 }
 
 const shape = (inspection: any) => inspection.parts.map((p: any) => [p.category, p.change]);
+
+function expectSystemParity(inspection: any, bytes: Uint8Array, text: unknown) {
+  const part = inspection.parts[0];
+  expect(inspection.hash).toBe(sha256(bytes));
+  expect(part.text).toBe(text);
+  expect(part.breakdown[0]).toMatchObject({ category: "persona", text: "You are a senior software engineer. Be concise." });
+  expect(part.breakdown.reduce((sum: number, section: any) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
+  expect(part.breakdown.reduce((sum: number, section: any) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
+}
 const TOOL_LOOP_SHAPE = [
   ["system_prompt", "same"],
   ["tool_definitions", "same"],
@@ -57,7 +67,11 @@ test("chat completions (Copilot's GPT models): the system message is the system 
 
   expect(first).toMatchObject({ verified: true, wire: "openai-completions" });
   expect(shape(second)).toEqual(TOOL_LOOP_SHAPE);
-  expect(second.parts[0].text).toContain("You are Quartermaster");
+  const captured = fake.chat.requests[1]!;
+  expect(captured.json.messages.filter((m: any) => m.role === "system" || m.role === "developer")).toEqual([
+    { role: "system", content: second.parts[0].text },
+  ]);
+  expectSystemParity(second, captured.bytes, captured.json.messages[0].content);
   expect(second.parts[2].text).toBe("read the notes");
   expect(second.parts[4].text).toBe("first line\nsecond line\n");
   expect(second.split).toMatchObject({ basis: "reported", total: 1100 });
@@ -110,7 +124,9 @@ test("responses (Codex): instructions are the system prompt, a function call is 
   expect(second.parts.slice(0, 2).map((p: any) => p.hash)).toEqual(first.parts.slice(0, 2).map((p: any) => p.hash));
   // The reply's text and its function call are two input items.
   expect(shape(second)).toEqual([...TOOL_LOOP_SHAPE.slice(0, 4), ["model_reply", "new"], ["tool_result", "new"]]);
-  expect(second.parts[0].text).toContain("You are Quartermaster");
+  const captured = fake.chat.requests[1]!;
+  expect(captured.json.input.some((item: any) => item.role === "system" || item.role === "developer")).toBe(false);
+  expectSystemParity(second, captured.bytes, captured.json.instructions);
   expect(second.parts[3].text).toBe("Reading.");
   expect(second.parts[4].text).toContain('"name": "read"');
   expect(second.parts[5].text).toBe("first line\nsecond line\n");

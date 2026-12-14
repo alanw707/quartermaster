@@ -106,7 +106,7 @@ The **Verified** indicator opens evidence for configured project checks. The cir
 
 A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.
 
-- The model sees each skill as `- name: description (path)` in its system prompt (`{{skills}}` in `SYSTEM.md`) and reads the file when a task calls for it; `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
+- The built-in system prompt lists each available skill as `- name: description (path)`; the model reads the file when a task calls for it. Custom system templates can include the list using `{{skills}}`. `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
 - Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
 - `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
 
@@ -332,9 +332,11 @@ The installer installs for the current user (no administrator rights), under `%L
 
 ## System prompt and memory
 
-New sessions assemble the prompt once. Continuing a session reuses its recorded prompt. The default template includes the shell, OS, working folder, date, branch, matching instruction files and available skills. A single local instruction file uses its filename in the prompt. Its full path stays in the record.
+A new session assembles one system prompt: `PERSONA.md`, `SYSTEM.md` (environment), the generated skill catalogue, matching `AGENTS.md` or `CLAUDE.md` sections, and startup memory. User and project `APPEND_SYSTEM.md` files follow, in that order. A single local instruction file uses its filename in the built-in prompt; its full path stays in the record. Continuing a session reuses its recorded prompt.
 
-With automatic recall enabled, the built-in template lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom SYSTEM.md with {{memory}}, an explicit {{memory}} in APPEND_SYSTEM.md, or disabling recall retains the full bounded index. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector token shares are estimates. Compare the content hashes to check whether a prompt or tool definition changed.
+To change only the role statement, edit a copy of `PERSONA.md` in `~/.quartermaster/prompts/` or the project's `.quartermaster/prompts/`. To change only the heading above the built-in skill catalogue, edit a copy of `SKILLS-HEADING.md` in either folder. A custom `SYSTEM.md` replaces the complete built-in composition, so include `{{skills}}`, `{{instructions}}`, or `{{memory}}` where you want those fragments. Appends can use the same placeholders. `PERSONA.md` is only used by the built-in composition; `{{persona}}` stays literal in custom files. Settings → Prompts shows the assembled text for a new session.
+
+With automatic recall enabled, the built-in composition lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom `SYSTEM.md` with `{{memory}}`, an explicit `{{memory}}` in `APPEND_SYSTEM.md`, or disabling recall retains the full bounded index where memory is included. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector and Context Usage report estimated shares for sent fragments, distinguishing startup memory from recall messages. Compare content hashes to check whether the system prompt or tool definitions changed.
 
 ## Tests
 
