@@ -9,13 +9,12 @@
  * saved comes back on the stream's `permission_decided` and shows as a line
  * after the prompt.
  *
- * Answered from the keyboard too (milestone six critique): a prompt that
- * arrives takes the focus on Allow, unless the developer is typing a
- * message, so Enter answers it; Escape denies while the focus is in it.
+ * Answered from the keyboard too (milestone six critique): a prompt arrives without
+ * moving the focus. Enter answers a focused button; Escape denies while the focus is in it.
  * While a prompt waits, Enter in the composer brings the focus here instead
  * of steering (composer.tsx, `focusWaitingPrompt`).
  */
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useState } from "preact/hooks";
 import { renamePreview } from "../state/changes.ts";
 import { ChangeDiff, type PreviousContent } from "./tool-card.tsx";
 
@@ -41,13 +40,6 @@ export function focusWaitingPrompt(): boolean {
   const control = document.querySelector<HTMLElement>(".item.prompt .answer input, .item.prompt .answer button");
   control?.focus();
   return control !== null;
-}
-
-/** The focus is where the developer is writing something: a prompt arriving leaves it there. */
-function typing(): boolean {
-  const at = document.activeElement;
-  if (at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && at.type === "text")) return at.value.trim() !== "";
-  return false;
 }
 
 /** Answers the prompt; resolves to why the core refused, if it did. */
@@ -103,10 +95,8 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
   const [prefix, setPrefix] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const shell = prompt.name === "shell";
-  const box = useRef<HTMLDivElement>(null);
-  // Arrived: Allow takes the focus, so the keyboard answers at once. Gone (answered): the focus goes back to the composer.
+  // When the answer removes the controls, return lost focus to the composer.
   useLayoutEffect(() => {
-    if (!typing()) box.current?.querySelector<HTMLElement>("button")?.focus();
     return () => {
       setTimeout(() => {
         if (document.activeElement === document.body || document.activeElement === null) document.querySelector<HTMLElement>("#composer textarea")?.focus();
@@ -159,7 +149,6 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
     <div
       class="answer"
       aria-busy={sending}
-      ref={box}
       onKeyDown={(event) => {
         // Enter answers with the button that has the focus, as a button does; Escape denies.
         if (event.key !== "Escape" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
