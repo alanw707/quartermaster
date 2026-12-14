@@ -62,14 +62,20 @@ export function Drawer() {
     };
   }, [full,tools]);
   useLayoutEffect(() => () => { expanded.value = false; }, []);
+  const closeTools = () => {
+    // Return focus in the same interaction, even on a throttled WebView.
+    const main = document.getElementById("main");
+    if (main) main.inert = false;
+    drawerOpen.value = false;
+    document.getElementById("drawer-toggle")?.focus();
+  };
   const version = tools || id === undefined ? 0 : (changesOf.value.get(id) ?? 0);
   return (
     <aside id="drawer" class={full ? "maximized" : undefined} aria-label="Session tools" onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.stopPropagation();
       if (full) { expanded.value = false; return; }
-      drawerOpen.value = false;
-      requestAnimationFrame(() => document.getElementById("drawer-toggle")?.focus());
+      closeTools();
     }}>
       <div class="analysis-nav">
         <div role="group" class="drawer-tabs" aria-label="Session tools">
@@ -101,10 +107,7 @@ export function Drawer() {
           </svg>
         </button>}
         <ToolGuide session={!!id}/>
-      <button type="button" class="analysis-close" aria-label="Close tools" title="Close tools (Esc)" onClick={() => {
-        drawerOpen.value = false;
-        requestAnimationFrame(() => document.getElementById("drawer-toggle")?.focus());
-      }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
+      <button type="button" class="analysis-close" aria-label="Close tools" title="Close tools (Esc)" onClick={closeTools}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
       </div>
       <div role="region" tabIndex={0} id="drawer-panel" class={tools ? "drawer-panel tools" : "drawer-panel"} aria-label={tab}>
         {tab === "browser" ? <BrowserPanel key={(id ?? "web")+":"+previewRevision.value} id={id}/> :

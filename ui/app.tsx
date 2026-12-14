@@ -69,7 +69,8 @@ export function App() {
   useLayoutEffect(() => { setNav(false); }, [seq]);
   useLayoutEffect(() => {
     const compact = matchMedia("(max-width: 60rem)");
-    const resize = () => setNav(false);
+    // A queued media-query change may arrive after Ctrl+K opened the compact sidebar.
+    const resize = () => { if (!compact.matches) setNav(false); };
     const find = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
           event.altKey || event.shiftKey || event.isComposing || document.querySelector("dialog[open]")) return;
