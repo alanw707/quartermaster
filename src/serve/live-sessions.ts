@@ -213,6 +213,8 @@ type Hooks = {
 type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
 
 export class LiveSession {
+  /** Keep terminal outcomes for reconnects until the combined record supersedes them. */
+  readonly workerProgress = new Map<string, Map<number, Extract<RunnerEvent, { type: "worker_started" | "worker_ended" }>>>();
   readonly id: string;
   readonly record: string;
   readonly cwd: string;
@@ -322,6 +324,11 @@ export class LiveSession {
           this.budgetAsk = asked;
         }
         if (event.type === "budget_decided") this.budgetAsk = undefined;
+        if (event.type === "worker_started" || event.type === "worker_ended") {
+          let group = this.workerProgress.get(event.toolCallId);
+          if (!group) this.workerProgress.set(event.toolCallId, group = new Map());
+          group.set(event.job, event);
+        }
         if (event.type === "worker_ended") this.owner.workersReported?.(this.id, event.workerId);
         this.broadcast(event);
         if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "budget_asked", "budget_decided", "workflow_stage", "workflow_gate"].includes(event.type)) this.owner.changed(this);

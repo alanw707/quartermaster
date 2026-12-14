@@ -76,7 +76,7 @@ export function countFiles(files: readonly RestoredFile[]): { applied: number; c
 
 /** A worker's state as the Workers tab says it. */
 export const STATE_WORDS: Record<"reported" | "stopped" | "cancelled" | "failed", string> = {
-  reported: "reported",
+  reported: "Report ready",
   stopped: "stopped at a limit",
   cancelled: "cancelled",
   failed: "ended without a full report",

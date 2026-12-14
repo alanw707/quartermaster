@@ -1019,8 +1019,11 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .delegate-workers .worker .worker-status { color: var(--muted); }
 .delegate-workers .worker.running .worker-status { color: var(--accent); }
 .delegate-workers .worker.cancelled .worker-status, .delegate-workers .worker.failed .worker-status { color: var(--warn, var(--muted)); }
-.combined-calls { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-3); }
-.combined-calls button.current { font-weight: 600; }
+.worker-group-picker { display: grid; gap: var(--s-1); margin-bottom: var(--s-3); font-size: var(--text-sm); }
+.worker-group-picker > span { font-weight: 600; }
+.worker-group-picker select { min-width: 0; max-width: 100%; width: 100%; }
+.worker-disclosure { margin-block: var(--s-2); overflow-wrap: anywhere; }
+.worker-disclosure .worker-detail-text { white-space: pre-wrap; }
 .combined-summary { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--s-1); font-variant-numeric: tabular-nums; }
 .combined-chief-verdict { margin: 0 0 var(--s-3); font-size: var(--text-sm); }
 .combined-chief-verdict.verified, .combined-verdict.verified { color: var(--ok, var(--accent)); }
@@ -1581,7 +1584,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .activity-history summary, .review-details { font-size: var(--text-sm); }
 .combined-worker { border-color: var(--line); padding-top: var(--s-4); }
 .combined-worker-head .state { color: var(--text); }
-.review-brief { margin: var(--s-2) 0; line-height: 1.45; }
+.worker-detail-text { margin: var(--s-2) 0; line-height: 1.45; }
 .review-details { margin-block-end: var(--s-2); }
 .combined .combined-file { margin-block: var(--s-1); border: 0; }
 .combined-file > summary { min-height: 2.2rem; padding: .25rem .5rem; align-items: center; flex-wrap: wrap; gap: .45rem; border-radius: var(--radius); }

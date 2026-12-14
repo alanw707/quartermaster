@@ -1,3 +1,4 @@
+import { briefText } from "../workers/jobs.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { sha256 } from "../checkpoints/store.ts";
@@ -5,6 +6,7 @@ import { sessionStore } from "../checkpoints/session-store.ts";
 import type { RestoredFile } from "../checkpoints/restore.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
 import { appendAllToIdleRecord, readEvents, RecordBusy, type NewEvent, type SessionEvent } from "../record.ts";
+import { textOf } from "../message-text.ts";
 import { findRecord } from "../reprint.ts";
 import { costReport, summariseFile } from "../sessions.ts";
 import { GitFailed, isInside, removeWorktree } from "../workspace.ts";
@@ -55,6 +57,8 @@ export type CombinedWorker = {
   provider: string;
   model: string;
   access: "read" | "write";
+  brief?: string;
+  report?: string;
   state: "reported" | "stopped" | "cancelled" | "failed";
   worktree?: { path: string; branch: string; startHead: string; exists: boolean };
   files: CombinedFile[];
@@ -69,12 +73,31 @@ export type CombinedWorker = {
   discarded?: boolean;
 };
 
-type Unstarted = { job: number; problem: string; worktree?: string };
-export type CombinedView = { unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
+type Unstarted = { job: number; problem: string; worktree?: string; brief?: string };
+type PendingAssignment = { job: number; brief?: string; state: CombinedWorker["state"] | "running" | "waiting"; report?: string };
+export type CombinedView = { assignments?: PendingAssignment[]; problem?: string; unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
 
 export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
 
-export type DelegateCall = { toolCallId: string; workers: number; writing: number };
+export type DelegateCall = { progress?: string; toolCallId: string; workers: number; writing: number; title?: string; reported: number };
+
+function assignmentBriefs(events: readonly SessionEvent[]) {
+  const briefs = new Map<string, (string | undefined)[]>();
+  for (const event of events) {
+    if (event.type !== "desktop_assignment" && !(event.type === "tool_call" && (event.inner ?? event.name) === "delegate")) continue;
+    const outer = event.arguments as { jobs?: unknown; arguments?: { jobs?: unknown } } | undefined;
+    const args = event.inner === "delegate" ? outer?.arguments : outer;
+    const jobs = event.type === "desktop_assignment" ? event.jobs : args?.jobs;
+    if (typeof event.toolCallId !== "string" || !Array.isArray(jobs)) continue;
+    briefs.set(event.toolCallId, jobs.map(job => {
+      const brief = typeof job?.brief === "string" ? job.brief.trim() : "";
+      if (!brief) return undefined;
+      const files = Array.isArray(job.files) ? job.files.filter((file: unknown): file is string => typeof file === "string") : [];
+      return briefText({ brief, files });
+    }));
+  }
+  return briefs;
+}
 
 type DetailsWorker = {
   job: number;
@@ -104,11 +127,15 @@ export function delegateWorkers(events: readonly SessionEvent[], toolCallId: str
 
 /** The session's `delegate` calls that have a result, in order. */
 export function delegateCalls(events: readonly SessionEvent[]): DelegateCall[] {
+  const assignments = assignmentBriefs(events);
   return events
     .filter((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolName === "delegate")
     .map((event) => {
       const workers = ((event.message as any)?.details?.workers ?? []) as DetailsWorker[];
-      return { toolCallId: String((event.message as any).toolCallId), workers: workers.length, writing: workers.filter((w) => w.worktree).length };
+      const toolCallId = String((event.message as any).toolCallId);
+      const title = assignments.get(toolCallId)?.find(Boolean)?.replace(/\s+/g, " ");
+      return { toolCallId, workers: workers.length, writing: workers.filter(w => w.worktree).length,
+        reported: workers.filter(w => stateOf(w) === "reported").length, ...(title ? { title: title.length > 88 ? title.slice(0, 87) + "…" : title } : {}) };
     });
 }
 
@@ -120,12 +147,19 @@ const text = (bytes: Uint8Array | null) => (bytes === null ? null : Buffer.from(
 export async function combinedView(events: readonly SessionEvent[], toolCallId: string): Promise<CombinedView> {
   const listed = delegateWorkers(events, toolCallId);
   if (!listed) return { toolCallId, pending: true, workers: [], conflicts: [] };
+  const briefs = assignmentBriefs(events).get(toolCallId);
+  if (!listed.length) {
+    const failed = events.find(event => event.type === "tool_result" && (event.message as { toolCallId?: string; isError?: boolean } | undefined)?.toolCallId === toolCallId && (event.message as { isError?: boolean }).isError);
+    const problem = textOf((failed?.message as { content?: unknown } | undefined)?.content).trim();
+    if (problem) return { toolCallId, pending: false, workers: [], conflicts: [], problem };
+  }
   const filesOf = new Map<string, WorkerFile[]>();
   const workers: CombinedWorker[] = [];
   const unstarted: Unstarted[] = [];
   for (const w of listed) {
+    const brief = briefs?.[w.job - 1];
     if (!w.sessionId) {
-      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path });
+      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path, ...(brief ? { brief } : {}) });
       continue;
     }
     const id = w.sessionId;
@@ -141,6 +175,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     const accepts = events.filter((event) => event.type === "worker_accepted" && event.workerId === id);
     const discarded = events.some((event) => event.type === "worker_discarded" && event.workerId === id);
     const exists = w.worktree && !discarded ? existsSync(w.worktree.path) : false;
+    const recorded = workerEvents.find(event => event.type === "worker_report" && event.toolCallId === toolCallId && event.job === w.job);
+    const report = typeof recorded?.text === "string" ? recorded.text : w.problem?.trim();
     const worker: CombinedWorker = {
       workerId: id,
       job: w.job,
@@ -148,6 +184,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       model: w.model,
       access: w.access ?? (w.worktree ? "write" : "read"),
       state: stateOf(w),
+      ...(brief ? { brief } : {}),
+      ...(report ? { report } : {}),
       ...(w.worktree ? { worktree: { ...w.worktree, exists } } : {}),
       files: [],
       ...(workerEvents.length > 0 ? { verdict: verdictView(workerEvents) } : {}),
@@ -268,12 +306,43 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
 
   router.get("/api/sessions/:id/combined", async ({ params }) => {
     const record = await openRecord(params.id!, live);
-    return json({ calls: delegateCalls(record.events) });
+    const calls = delegateCalls(record.events);
+    const progress = live.get(params.id!)?.workerProgress;
+    if (progress?.size) {
+      const briefs = assignmentBriefs(record.events);
+      for (const call of calls) progress.delete(call.toolCallId);
+      for (const [toolCallId, group] of progress) {
+        const jobs = briefs.get(toolCallId);
+        const rows = [...group.values()];
+        const title = jobs?.find(Boolean)?.replace(/\s+/g, " ").slice(0, 88);
+        calls.push({ toolCallId, title, workers: jobs?.length || group.size, writing: 0,
+          reported: rows.filter(row => row.type === "worker_ended" && row.outcome === "reported").length,
+          progress: rows.map(row => row.job + row.type).join(",") });
+      }
+    }
+    return json({ calls });
   });
 
   router.get("/api/sessions/:id/combined/:callId", async ({ params }) => {
     const record = await openRecord(params.id!, live);
-    return json((await combinedView(record.events, params.callId!)) satisfies CombinedView);
+    const view = await combinedView(record.events, params.callId!);
+    const group = live.get(params.id!)?.workerProgress.get(params.callId!);
+    if (view.pending && group) {
+      const briefs = assignmentBriefs(record.events).get(params.callId!) ?? [];
+      view.assignments = Array.from({ length: Math.max(briefs.length, ...group.keys()) }, (_, i): PendingAssignment => {
+        const job = i + 1;
+        const row = group.get(job);
+        const brief = briefs[i];
+        if (!row || row.type === "worker_started") return { job, brief, state: row ? "running" : "waiting" };
+        let report: string | undefined;
+        try {
+          const event = readEvents(findRecord(row.workerId)).find(e => e.type === "worker_report" && e.toolCallId === row.toolCallId && e.job === job);
+          if (typeof event?.text === "string") report = event.text;
+        } catch { /* The combined result can still provide a failure reason later. */ }
+        return { job, brief, state: row.outcome, report };
+      });
+    }
+    return json(view);
   });
 
   router.post("/api/sessions/:id/combined/:callId/accept/plan", async ({ params, request }) => {

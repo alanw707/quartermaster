@@ -23,7 +23,7 @@ export function reviewSummary({ workers, unstarted = [] }: Review): string {
       if (file.conflict) conflicts.add(key);
     }
   }
-  const parts = [`${reported} of ${jobs} reported`, `${paths.size} ${unavailable ? "visible " : ""}file${paths.size === 1 ? "" : "s"}`];
+  const parts = [`${reported} of ${jobs} workers reported`, `${paths.size} ${unavailable ? "visible " : ""}file${paths.size === 1 ? "" : "s"}`];
   if (conflicts.size) parts.push(`${conflicts.size} in conflict`);
   if (unavailable) parts.push("Some changes unavailable");
   return parts.join(" · ");
@@ -39,4 +39,14 @@ export function acceptedWords(counts: { applied: number; conflict: number; skipp
   if (counts.changed > 0) parts.push(`${counts.changed} changed meanwhile and left as ${counts.changed === 1 ? "it is" : "they are"}`);
   if (counts.applied) return `Accepted: ${parts.join(", ")}`;
   return parts.length === 1 ? "Nothing to apply" : `Nothing applied. ${parts.slice(1).join(", ")}`;
+}
+
+/** Use the assignment's own words, without asking another model to invent a title. */
+export function assignmentLabel(brief: string | undefined, number: number): string {
+  const first = brief?.trim().split(/\r?\n/, 1)[0]?.replace(/^#{1,6}\s+/, "").replace(/\s+/g, " ");
+  if (!first) return "Worker " + number;
+  if (first.length <= 100) return first;
+  const prefix = first.slice(0, 99);
+  const space = prefix.lastIndexOf(" ");
+  return (space >= 70 ? prefix.slice(0, space) : prefix) + "…";
 }
