@@ -1,3 +1,4 @@
+import type { SystemSpan } from "./prompt-provenance.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { release, version } from "node:os";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
@@ -262,8 +263,10 @@ export function pinsOnly(cwd: string, memory: { recall: boolean; recallCount: nu
 
 /** The text `{{instructions}}` stands for: each file headed by its path. */
 export function instructionsText(files: InstructionFile[]): string {
-  return files.map((file) => `# Instructions from ${file.path}\n\n${file.text}`).join("\n\n");
+  return files.map(instructionSection).join("\n\n");
 }
+
+const instructionSection = (file: InstructionFile) => `# Instructions from ${file.path}\n\n${file.text}`;
 
 // ------------------------------------------------------------- environment
 
@@ -336,7 +339,15 @@ const PLACEHOLDER = /\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g;
  * left out, so `- Git branch: {{gitBranch}}` disappears outside a repository.
  */
 export function fillPlaceholders(template: string, values: Readonly<Record<string, string>>, unknown?: (placeholder: string) => void): string {
+  return renderPlaceholders(template, values, unknown);
+}
+
+function renderPlaceholders(
+  template: string, values: Readonly<Record<string, string>>, unknown?: (placeholder: string) => void,
+  substitution?: (name: string, offset: number) => void,
+): string {
   const lines: string[] = [];
+  let length = 0;
   // A line left out between two blank lines takes one of them with it, so no double gap is left.
   let gapOpen = false;
   for (const line of template.split("\n")) {
@@ -348,7 +359,9 @@ export function fillPlaceholders(template: string, values: Readonly<Record<strin
     let known = 0;
     let empty = 0;
     let strangers = 0;
-    const filled = line.replace(PLACEHOLDER, (whole, name: string) => {
+    let shift = 0;
+    const substitutions: { name: string; offset: number }[] = [];
+    const filled = line.replace(PLACEHOLDER, (whole, name: string, offset: number) => {
       if (!Object.hasOwn(values, name)) {
         strangers++;
         unknown?.(whole);
@@ -356,13 +369,18 @@ export function fillPlaceholders(template: string, values: Readonly<Record<strin
       }
       known++;
       if (values[name] === "") empty++;
-      return values[name]!;
+      const value = values[name]!;
+      if (value && substitution) substitutions.push({ name, offset: length + offset + shift });
+      shift += value.length - whole.length;
+      return value;
     });
     if (known > 0 && empty === known && strangers === 0) {
       gapOpen = lines.length > 0 && lines.at(-1) === "";
       continue;
     }
+    for (const { name, offset } of substitutions) substitution?.(name, offset);
     lines.push(filled);
+    length += filled.length + 1;
   }
   return lines.join("\n");
 }
@@ -391,6 +409,7 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
 export type SessionPrompts = {
   /** The system prompt as sent: `SYSTEM.md` filled, then each `APPEND_SYSTEM.md`. */
   systemPrompt: string;
+  systemSpans: SystemSpan[];
   /** `SYSTEM.md` as resolved, before its placeholders were filled. */
   system: PromptText;
   /** The `APPEND_SYSTEM.md` files added, user then project. */
@@ -453,13 +472,39 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   // Only abbreviate a single local heading. Keep the full provenance in the record and custom templates.
   const local = instructions.length === 1 && instructions[0]?.layer === "folder" && dirname(instructions[0].path) === resolve(cwd)
     ? instructions[0] : undefined;
-  const filled = [system, ...appendSystem].map((prompt) => {
-    const fields = local && prompt === system && system.layer === "builtin"
-      ? { ...values, instructions: relative(cwd, local.path) + "\n" + local.text }
-      : values;
-    return fillPlaceholders(prompt.text, fields).trimEnd();
-  }).filter(Boolean);
-  const systemPrompt = filled.join("\n\n");
+  // Track substitutions as they happen, rather than looking for their text afterwards.
+  const systemSpans: SystemSpan[] = [];
+  let systemPrompt = "";
+  for (const prompt of [system, ...appendSystem]) {
+    const abbreviated = local && prompt === system && system.layer === "builtin";
+    const sections = abbreviated ? [relative(cwd, local.path) + "\n" + local.text] : instructions.map(instructionSection);
+    const fields = abbreviated ? { ...values, instructions: sections[0]! } : values;
+    const spans: SystemSpan[] = [];
+    const baseSource = prompt.source === "builtin" ? prompt.name + ": builtin" : prompt.source;
+    const text = renderPlaceholders(prompt.text, fields, undefined, (name, offset) => {
+      if (name === "skills") spans.push({ start: offset, end: offset + fields.skills!.length, kind: "skills_catalogue", source: baseSource });
+      if (name === "instructions") sections.forEach((section, i) => {
+        spans.push({ start: offset, end: offset + section.length, kind: "instruction_file", source: instructions[i]!.path });
+        offset += section.length + 2;
+      });
+    }).trimEnd();
+    if (!text) continue;
+    const offset = systemPrompt.length;
+    const separator = systemPrompt ? "\n\n" : "";
+    systemPrompt += separator + text;
+    let end = offset;
+    const addBase = (until: number) => {
+      if (end < until) systemSpans.push({ start: end, end: until, kind: "base_instructions", source: baseSource });
+    };
+    for (const span of spans) {
+      if (span.start >= text.length) break;
+      const start = offset + separator.length + span.start;
+      addBase(start);
+      end = offset + separator.length + Math.min(span.end, text.length);
+      systemSpans.push({ ...span, start, end });
+    }
+    addBase(systemPrompt.length);
+  }
   const toolDescriptions = Object.fromEntries(
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
@@ -479,5 +524,5 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     ...found.notices,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { systemPrompt, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { systemPrompt, systemSpans, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

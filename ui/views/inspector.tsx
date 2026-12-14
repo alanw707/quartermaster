@@ -19,6 +19,13 @@ export type RequestList = { requests: any[]; turns: { turn: number; message: str
 
 const PART_LABELS: Record<string, string> = {
   system_prompt: "system prompt",
+  base_instructions: "Base instructions",
+  instruction_file: "Instruction files",
+  skills_catalogue: "Skills catalogue",
+  invoked_skill: "Invoked skill (sent expansion)",
+  mcp_definitions: "MCP tool definitions",
+  mcp_call: "MCP calls",
+  mcp_result: "MCP results",
   tool_definitions: "tool definitions",
   user_message: "user message",
   model_reply: "model reply",
@@ -464,7 +471,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
         {cacheLine(r.cache, r.parts)}
       </p>
       <table id="parts">
-        <caption>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Local estimates stay stable for unchanged content.`}</caption>
+        <caption>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Local estimates stay stable for unchanged content.`} {r.parts.some((p: any) => p.breakdown) && "Indented rows divide the parent estimate; they are not additional tokens."}</caption>
         <thead>
           <tr>
             <th class="num">#</th>
@@ -483,6 +490,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                 <td class="part-name">
                   <Link action={() => setPart(part === p.position ? undefined : p.position)}>
                     <PartName p={p} />
+                    {p.category === "system_prompt" && !p.breakdown && " (unattributed)"}
                   </Link>
                   {p.change !== "same" && <span class="tag" title={p.change === "new" ? "No previous part at this position" : "Content differs from the previous request"}>{p.change}</span>}
                   {/* A message part an extension, a skill or memory put there is labelled with its source (ADR-0013). */}
@@ -494,7 +502,19 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                 <td>{p.cached ? "cached" : p.partlyCached ? `partly, ≈ ${count(p.cachedTokens)}` : ""}</td>
               </tr>
             );
-            if (part !== p.position || !shown) return [row];
+            const sections = p.breakdown?.map((section: any) => (
+              <tr class="part-breakdown">
+                <td />
+                <td colSpan={2} class="part-name">
+                  {section.category === "instruction_file" ? section.source.split(/[\\/]/).at(-1) : partLabel(section.category)}
+                  {section.source && <span class="source" title={section.source}>{" \u00B7 " + section.source}</span>}
+                </td>
+                <td class="num">{count(section.estimatedTokens)}</td>
+                <td class="num">{total > 0 ? percent(section.estimatedTokens / total) : "-"}</td>
+                <td>{section.cached ? "cached" : section.partlyCached ? "partly, \u2248 " + count(section.cachedTokens) : ""}</td>
+              </tr>
+            )) ?? [];
+            if (part !== p.position || !shown) return [row, ...sections];
             // The part in full, under its own row.
             return [
               row,
@@ -510,11 +530,14 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                         {` · ${count(shown.characters)} JSON characters · `}<code title={shown.hash}>{shown.hash.replace(/^sha256:/, "").slice(0, 12)}</code>
                       </p>
                     )}
+                    {r.promptSources && (shown.category === "system_prompt" || shown.category === "tool_definitions") &&
+                      <p class="muted">Files recorded at session start (not necessarily sent in this part).</p>}
                     <Sources category={shown.category} sources={r.promptSources} />
                     <pre>{shown.text}</pre>
                   </div>
                 </td>
               </tr>,
+              ...sections,
             ];
           })}
         </tbody>

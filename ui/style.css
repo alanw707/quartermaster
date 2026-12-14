@@ -1756,3 +1756,11 @@ button.open-external:hover {background:var(--accent-soft)}
 #sidebar .pinned-sessions a { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #sidebar .sidebar-rename { max-width:min(24rem,90vw); }
 #sidebar .sidebar-rename input { width:100%; box-sizing:border-box; }
+.part-breakdown .part-name { padding-left: var(--s-4); font-size: var(--text-sm); }
+.base_instructions { background: var(--cat-1); }
+.instruction_file { background: color-mix(in srgb, var(--cat-1) 70%, var(--cat-4)); }
+.skills_catalogue { background: color-mix(in srgb, var(--cat-1) 50%, var(--cat-3)); }
+.invoked_skill { background: color-mix(in srgb, var(--cat-3) 60%, var(--cat-1)); }
+.mcp_definitions { background: color-mix(in srgb, var(--cat-2) 60%, var(--cat-4)); }
+.mcp_call { background: color-mix(in srgb, var(--cat-4) 60%, var(--cat-2)); }
+.mcp_result { background: color-mix(in srgb, var(--cat-5) 60%, var(--cat-2)); }
