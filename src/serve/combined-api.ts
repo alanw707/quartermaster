@@ -72,8 +72,8 @@ export type CombinedWorker = {
   discarded?: boolean;
 };
 
-type Unstarted = { job: number; problem: string; worktree?: string };
-export type CombinedView = { unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
+type Unstarted = { job: number; problem: string; worktree?: string; brief?: string };
+export type CombinedView = { problem?: string; unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
 
 export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
 
@@ -87,7 +87,12 @@ function assignmentBriefs(events: readonly SessionEvent[]) {
     const args = event.inner === "delegate" ? outer?.arguments : outer;
     const jobs = event.type === "desktop_assignment" ? event.jobs : args?.jobs;
     if (typeof event.toolCallId !== "string" || !Array.isArray(jobs)) continue;
-    briefs.set(event.toolCallId, jobs.map(job => typeof job?.brief === "string" ? job.brief.trim() || undefined : undefined));
+    briefs.set(event.toolCallId, jobs.map(job => {
+      const brief = typeof job?.brief === "string" ? job.brief.trim() : "";
+      if (!brief) return undefined;
+      const files = Array.isArray(job.files) ? job.files.filter((file: unknown): file is string => typeof file === "string") : [];
+      return files.length ? brief + "\n\nFiles in scope: " + files.join(", ") : brief;
+    }));
   }
   return briefs;
 }
@@ -141,12 +146,18 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
   const listed = delegateWorkers(events, toolCallId);
   if (!listed) return { toolCallId, pending: true, workers: [], conflicts: [] };
   const briefs = assignmentBriefs(events).get(toolCallId);
+  if (!listed.length) {
+    const failed = events.find(event => event.type === "tool_result" && (event.message as { toolCallId?: string; isError?: boolean } | undefined)?.toolCallId === toolCallId && (event.message as { isError?: boolean }).isError);
+    const problem = textOf((failed?.message as { content?: unknown } | undefined)?.content).trim();
+    if (problem) return { toolCallId, pending: false, workers: [], conflicts: [], problem };
+  }
   const filesOf = new Map<string, WorkerFile[]>();
   const workers: CombinedWorker[] = [];
   const unstarted: Unstarted[] = [];
   for (const w of listed) {
+    const brief = briefs?.[w.job - 1];
     if (!w.sessionId) {
-      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path });
+      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path, ...(brief ? { brief } : {}) });
       continue;
     }
     const id = w.sessionId;
@@ -162,9 +173,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     const accepts = events.filter((event) => event.type === "worker_accepted" && event.workerId === id);
     const discarded = events.some((event) => event.type === "worker_discarded" && event.workerId === id);
     const exists = w.worktree && !discarded ? existsSync(w.worktree.path) : false;
-    const brief = briefs?.[w.job - 1];
-    const reply = workerEvents.findLast(event => event.type === "assistant_message")?.message as { content?: unknown } | undefined;
-    const report = w.ok ? textOf(reply?.content).trim() : w.problem?.trim();
+    const recorded = workerEvents.find(event => event.type === "worker_report" && event.toolCallId === toolCallId && event.job === w.job);
+    const report = typeof recorded?.text === "string" ? recorded.text : w.problem?.trim();
     const worker: CombinedWorker = {
       workerId: id,
       job: w.job,
@@ -173,7 +183,7 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       access: w.access ?? (w.worktree ? "write" : "read"),
       state: stateOf(w),
       ...(brief ? { brief } : {}),
-      ...(report ? { report: report.length > 4000 ? report.slice(0, 3999) + "…" : report } : {}),
+      ...(report ? { report } : {}),
       ...(w.worktree ? { worktree: { ...w.worktree, exists } } : {}),
       files: [],
       ...(workerEvents.length > 0 ? { verdict: verdictView(workerEvents) } : {}),

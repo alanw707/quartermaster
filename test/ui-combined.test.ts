@@ -110,7 +110,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect(await drawer.getByLabel("Worker groups").locator("option:checked").textContent()).toContain("CV-ONE: edit one. · 2/2 reported");
   await jobs.first().getByText("CV-ONE: edit one.", { exact: true }).filter({ visible: true }).click();
   await jobs.first().getByText("Read report").click();
-  await jobs.first().getByText("Done one.", { exact: true }).waitFor();
+  await jobs.first().getByText("Done one.").waitFor();
   expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 reported · 3 files · 1 in conflict");
   for (const width of [410, 768, 1400]) {
     await page.setViewportSize({ width, height: 900 });

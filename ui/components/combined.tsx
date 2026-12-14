@@ -58,17 +58,30 @@ function Changes({ id }: { id: string }) {
       </p>
     );
   if (!calls) return null;
-  if (!calls.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
-  if (calls.length === 0) return <p class="muted">No worker activity yet. Use Run → Delegate to assign a task.</p>;
-  const picked = combinedCall.value?.chief === id && calls.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : calls.at(-1)!.toolCallId;
+  const liveGroups = new Map<string, DelegateCall>();
+  for (const worker of session?.workers.value.values() ?? []) {
+    let group = liveGroups.get(worker.toolCallId);
+    if (!group) {
+      group = { toolCallId: worker.toolCallId, workers: 0, writing: 0, reported: 0 };
+      liveGroups.set(worker.toolCallId, group);
+    }
+    group.workers++;
+    if (worker.state === "reported") group.reported++;
+    group.title ||= worker.activity?.brief?.replace(/\s+/g, " ").slice(0, 88);
+  }
+  const activeIds = new Set([...session?.workers.value.values() ?? []].filter(worker => worker.state === "running" || worker.state === "cancelling").map(worker => worker.toolCallId));
+  const groups = [...calls, ...[...liveGroups.values()].filter(group => activeIds.has(group.toolCallId) && !calls.some(call => call.toolCallId === group.toolCallId))];
+  if (!groups.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
+  if (groups.length === 0) return <p class="muted">No worker activity yet. Use Run → Delegate to assign a task.</p>;
+  const picked = combinedCall.value?.chief === id && groups.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : groups.at(-1)!.toolCallId;
   return (
     <div class="combined">
       <label class="worker-group-picker">
         <span>Worker groups</span>
         <select value={picked} onChange={event => (combinedCall.value = { chief: id, toolCallId: event.currentTarget.value })}>
-          {calls.map((call, n) => (
+          {groups.map((call, n) => (
             <option key={call.toolCallId} value={call.toolCallId}>
-              {call.title ?? ("Assignment " + (n + 1))} · {call.reported}/{call.workers} reported
+              {call.title ?? ("Assignment " + (n + 1))} · {activeIds.has(call.toolCallId) ? "Running · " : ""}{call.workers ? call.reported + "/" + call.workers + " reported" : "No reports"}
             </option>
           )).reverse()}
         </select>
@@ -213,10 +226,11 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
         <p class="error combined-note" role="alert" key={job.job}>
           <strong>{`Job ${job.job} did not start. `}</strong>
           {job.problem}
+          {job.brief && <details class="worker-disclosure"><summary>Assignment brief</summary><span class="worker-detail-text">{job.brief}</span></details>}
           {job.worktree && <> Check the remaining worktree at <code>{job.worktree}</code>.</>}
         </p>
       ))}
-      {!view.workers.length && !view.unstarted?.length && <p class="muted">No worker reports. Check the delegate result for details.</p>}
+      {!view.workers.length && !view.unstarted?.length && <p class="muted">{view.problem ?? "No worker reports. Check the delegate result for details."}</p>}
       {view.conflicts.length > 0 && <Conflicts conflicts={view.conflicts} workers={view.workers} />}
       {view.workers.map((worker) => (
         <WorkerSection key={worker.workerId + (worker.revision ?? "")} pending={pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
@@ -268,14 +282,14 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
         <span class="muted state">{STATE_WORDS[worker.state]}</span>
         {files.length > 0 && <span class="muted">{files.length} {files.length === 1 ? "file" : "files"}</span>}
       </div>
-      {brief && <details class="worker-brief">
+      {brief && <details class="worker-disclosure">
         <summary>{brief.length > 110 ? brief.replace(/\s+/g, " ").slice(0, 109).trimEnd() + "…" : brief}</summary>
-        <p class="review-brief">{brief}</p>
+        <p class="worker-detail-text">{brief}</p>
       </details>}
       <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only assignment" : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
-      {worker.report && <details class="worker-brief">
+      {worker.report && <details class="worker-disclosure">
         <summary>{worker.state === "reported" ? "Read report" : "What happened"}</summary>
-        <p class="review-brief">{worker.report}</p>
+        <p class="worker-detail-text">{worker.report}</p>
       </details>}
       <details class="review-details">
         <summary>Model, cost{worker.worktree ? " and branch" : ""}</summary>
