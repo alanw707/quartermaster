@@ -8,7 +8,7 @@
  * The views say what each entry is (`Row.role`); this file only groups them.
  */
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { thoughtLine } from "../format.ts";
 import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
@@ -91,8 +91,10 @@ export function elapsed(ms: number): string {
  */
 export type TurnMark = (rows: readonly Row[]) => ComponentChildren;
 
+type WorkPosition = (anchor: HTMLElement) => (() => void) | undefined;
+
 /** The log: finished turns folded, the last one open while `running`. */
-export function Turns({ rows, running, mark }: { rows: readonly Row[]; running: boolean; mark?: TurnMark }) {
+export function Turns({ rows, running, mark, workPosition }: { rows: readonly Row[]; running: boolean; mark?: TurnMark; workPosition?: WorkPosition }) {
   const turns = groupTurns(rows);
   // Keep the two latest turns ready for immediate inspection. Older summaries
   // and replies still participate in layout, so scrolling needs no height estimates.
@@ -108,44 +110,66 @@ export function Turns({ rows, running, mark }: { rows: readonly Row[]; running: 
         if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
         const last = n === turns.length - 1;
         const finished = !last || !running || turn.rows.some((row) => row.ends);
-        return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} />;
+        return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} workPosition={workPosition} />;
       })}
     </>
   );
 }
 
-function TurnView({ rows, finished, mark, recent }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean }) {
-  // Keep mounted after first expansion so nested cards and selections survive a fold.
+function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean; workPosition?: WorkPosition }) {
   const [mounted, setMounted] = useState(recent);
-  // Keep the section and keyed reply mounted when work folds. Replacing the
-  // entire running turn discards selections and resets wide code blocks.
-  if (!finished) return <section class="turn running">{grouped(rows).map((row) => row.node)}</section>;
+  const [expanded, setExpanded] = useState(false);
+  const work = useRef<HTMLDivElement>(null);
+  const wasRunning = useRef(false);
+  const inspected = useRef(false);
+  // Snapshot before the DOM diff inserts the Worked line. Leaving the same
+  // work subtree in place preserves nested disclosures, focus and local scroll.
+  const active = work.current?.ownerDocument.activeElement;
+  const anchor = finished && wasRunning.current && work.current
+    ? active instanceof HTMLElement && work.current.contains(active) ? active : work.current.querySelector<HTMLElement>("details[open] > summary")
+    : null;
+  const restore = anchor && workPosition?.(anchor);
+  useLayoutEffect(() => {
+    wasRunning.current = !finished;
+    if (anchor) {
+      inspected.current = true;
+      setExpanded(true);
+      restore?.();
+    }
+  });
+
   const finalReply = rows.findLast((row) => row.role === "reply");
-  const shown = (row: Row) => row.role === "developer" || row.role === "keep" || row === finalReply;
-  const folded = rows.filter((row) => !shown(row));
+  const developers = rows.filter((row) => row.role === "developer");
+  // Keep the trailing reply outside the work subtree while it streams. If more
+  // work follows, that reply was intermediate and belongs with the work.
+  const lastWork = finished ? -1 : rows.findLastIndex(row => row.role === "work" && !row.silent && !row.ends);
+  const inTail = (row: Row, n: number) => n > lastWork && (row.role === "keep" || row === finalReply);
+  const tail = finished ? [...rows.filter(row => row.role === "keep"), ...(finalReply ? [finalReply] : [])] : rows.filter(inTail);
+  const folded = rows.filter((row, n) => row.role !== "developer" && !inTail(row, n));
   const start = rows.find((row) => row.time !== undefined)?.time;
   const end = (rows.find((row) => row.ends) ?? rows.findLast((row) => row.time !== undefined))?.time;
   const tools = folded.filter((row) => row.tool).length;
   const thoughts = folded.filter((row) => row.thought).length;
   const took = start !== undefined && end !== undefined && end > start ? `Worked for ${elapsed(end - start)}` : "Worked";
   return (
-    <section class="turn">
-      {rows.filter((row) => row.role === "developer").map((row) => row.node)}
+    <section class={`turn${!finished ? " running" : anchor || inspected.current ? " inspected" : ""}`}>
+      {developers.map(row => row.node)}
       {folded.length > 0 && (
-        <details class="worked" onToggle={mounted ? undefined : event => {
+        <details class={finished ? "worked" : "working-items"} open={!finished || !!anchor || expanded} onToggle={event => {
+          if (!finished) return;
+          setExpanded(event.currentTarget.open);
           if (event.currentTarget.open) setMounted(true);
         }}>
-          <summary>
+          <summary hidden={!finished}>
             {took}
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
-          {mounted && <div class="worked-items">{grouped(folded).map((row) => row.node)}</div>}
+          {(!finished || mounted || recent || anchor || inspected.current) && <div class="worked-items" ref={work}>{grouped(folded).map(row => row.node)}</div>}
         </details>
       )}
-      {rows.filter((row) => row.role === "keep").map((row) => row.node)}
-      {finalReply?.node}
-      {mark?.(rows)}
+      {tail.map(row => row.node)}
+      {finished && mark?.(rows)}
     </section>
   );
 }

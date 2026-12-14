@@ -645,6 +645,9 @@ details.worked > summary::after { content: "›"; display: inline-block; margin-
 details.worked[open] > summary::after { transform: rotate(90deg); }
 details.worked > summary:hover { color: var(--text); }
 .worked-items { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-2) 0 var(--s-1); padding-left: var(--s-3); border-left: 1px solid var(--line); }
+/* An inspected turn keeps its reading width and row spacing when it finishes. */
+.turn:is(.running, .inspected) .worked-items { gap: var(--s-3); margin: 0; padding: 0; border: 0; }
+.turn.inspected .worked-items { margin-top: var(--s-3); }
 .item.thinking { border-color: var(--line); color: var(--muted); font-size: var(--text-sm); }
 /* Separate thoughts from actions without spreading out consecutive commands. */
 :is(.turn.running, .worked-items) > :is(.item.thinking + .item.tool, .item.tool + .item.thinking) { margin-block-start: var(--s-1); }
