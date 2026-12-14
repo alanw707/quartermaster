@@ -33,11 +33,13 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 
   router.get("/api/sessions/:id", async ({ params }) => {
     const record = await openRecord(params.id!, live);
+    const pendingHandoff = live?.get(record.session.id)?.pendingHandoff;
     return json({
       session: record.session,
       ...(record.session.brief ? { activity: live?.get(record.session.brief.chief)?.workers.find(w => w.workerId === record.session.id)?.activity } : {}),
       start: startFacts(record.events),
       ...(record.notice ? { notice: record.notice } : {}),
+      ...(pendingHandoff ? { pendingHandoff } : {}),
       exchange: exchange(record.events),
     });
   });
@@ -88,7 +90,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  */
 export type StartFacts = { permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
-export type SessionDetail = { session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
+export type SessionDetail = { pendingHandoff?: import("./live-sessions.ts").PendingHandoff; session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
 export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");

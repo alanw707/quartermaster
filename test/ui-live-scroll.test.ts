@@ -4,8 +4,7 @@ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
- * A running session's Exchange moves only when the developer moves it (milestone six),
- * bottom: a long reply streaming in is followed, and a developer who scrolled
+ * A running session's Exchange follows the bottom: a long reply streaming in is followed, and a developer who scrolled
  * up to read is left where they are. Driven in the installed Edge through
  * Playwright against the real `qm serve` and the fake provider.
  */
@@ -53,21 +52,15 @@ const lines = (name: string, n = 60) => Array.from({ length: n }, (_, i) => `${n
 const scrollTop = () => page.locator("#live").evaluate((live: any) => live.scrollTop as number);
 /** Scroll the Exchange to `top`. */
 const scrollTo = (top: number) => page.locator("#live").evaluate((live: any, top) => void (live.scrollTop = top), top);
-/** Where an element's top is, in px below the Exchange's visible top. */
-const topInExchange = (selector: string) =>
-  page.evaluate((selector) => {
-    const live = (globalThis as any).document.querySelector("#live")!.getBoundingClientRect();
-    const all = (globalThis as any).document.querySelectorAll(selector);
-    return all[all.length - 1]!.getBoundingClientRect().top - live.top;
-  }, selector);
+const bottomGap = () => page.locator("#live").evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
 
-test("only the Exchange scrolls; a message sent moves to the top once, and the reply streaming under it never moves the view", async () => {
+test("the Exchange follows streaming answers, pauses while reading and resumes at the bottom", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const live = page.locator("#live");
   const head = page.locator(".session-head");
   const composer = page.getByLabel("Message");
@@ -79,30 +72,36 @@ test("only the Exchange scrolls; a message sent moves to the top once, and the r
   await live.getByText("First 59.").waitFor();
   await page.locator(".working-line.last").waitFor();
 
-  // Sent from the page: the message's turn starts at the Exchange's top, and stays there while the reply streams.
+  // Follow both partial output and completion.
   const headAt = await head.boundingBox();
   const composerAt = await composer.boundingBox();
   fake.script({ chunks: [lines("Second", 20), lines("More", 30)], holdLast: true });
   await composer.fill("again");
   await composer.press("Enter");
   await live.getByText("Second 19.").waitFor();
+  // The new text may already be in the DOM one frame before ResizeObserver runs.
+  await page.waitForFunction(() => {
+    const log = (globalThis as any).document.querySelector("#live");
+    return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
+  }, undefined, { timeout: 2500 });
   const at = await scrollTop();
-  expect(Math.abs(await topInExchange(".turn"))).toBeLessThanOrEqual(13);
+  expect(await bottomGap()).toBeLessThanOrEqual(2);
   fake.release();
   await live.getByText("More 29.").waitFor();
   await Bun.sleep(300);
-  expect(await scrollTop()).toBe(at);
+  expect(await scrollTop()).toBeGreaterThan(at);
+  expect(await bottomGap()).toBeLessThanOrEqual(2);
   // The head and the composer never moved: only the Exchange scrolls.
   expect(await head.boundingBox()).toEqual(headAt);
   expect((await composer.boundingBox())!.y).toBe(composerAt!.y);
   expect(await page.locator("#view").evaluate((view: any) => view.scrollHeight - view.clientHeight)).toBe(0);
 
-  // The reply ran past the bottom edge: Jump to latest says so, and takes the view to the end.
+  await scrollTo(0);
   const jump = page.getByRole("button", { name: /Jump to latest/ });
   await jump.waitFor();
   await jump.click();
-  await jump.waitFor({ state: "detached" });
-  expect(await live.getByText("More 29.").isVisible()).toBe(true);
+  await jump.waitFor({ state: "hidden" });
+  expect(await bottomGap()).toBeLessThanOrEqual(2);
 
   // Scrolled up to read: a turn started elsewhere does not move the view.
   await scrollTo(0);
@@ -113,12 +112,21 @@ test("only the Exchange scrolls; a message sent moves to the top once, and the r
   await Bun.sleep(300);
   expect(await scrollTop()).toBe(0);
 
+  // Manually reaching the bottom resumes following even for externally started turns.
+  await scrollTo(1e7);
+  await jump.waitFor({ state: "hidden" });
+  fake.script({ chunks: [lines("Fourth")] });
+  expect((await post(`/api/sessions/${id}/messages`, { text: "continue" })).status).toBe(202);
+  await live.getByText("Fourth 59.").waitFor();
+  await Bun.sleep(300);
+  expect(await bottomGap()).toBeLessThanOrEqual(2);
+
   // Switching away and back keeps where the Exchange was.
   await scrollTo(400);
   await Bun.sleep(100);
   await page.getByRole("link", { name: "Settings" }).click();
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await live.getByText("Third 59.").waitFor();
+  await live.getByText("Fourth 59.").waitFor();
   expect(await scrollTop()).toBe(400);
 }, 40_000);
 
@@ -128,7 +136,7 @@ test("a turn started outside the page's composer shows as working there too", as
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const live = page.locator("#live");
 
   fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "Start-Sleep 3; 'slept'" } } }, { chunks: ["Done."] });
@@ -145,7 +153,7 @@ test("a running command's card shows what it has printed so far, and its result 
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const card = page.locator("#live .card[data-tool='shell']");
 
   fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "'first line'; ('wrapped ' * 60); 1..10; Start-Sleep 2; 'more output'; Start-Sleep 2; 'second line'" } } }, { chunks: ["Done."] });
@@ -174,7 +182,7 @@ test("a running command that sends its output to a file says so, since it shows 
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const card = page.locator("#live .card[data-tool='shell']");
 
   fake.script({ chunks: [], toolUse: { id: "toolu_quiet", name: "shell", input: { command: "'hidden' *> quiet.log; Start-Sleep 3" } } }, { chunks: ["Done."] });
@@ -193,7 +201,7 @@ test("a permission answer pressed twice is sent once: the call is allowed and no
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
 
   fake.script({ chunks: [], toolUse: { id: "toolu_twice", name: "shell", input: { command: "Start-Sleep 2; 'ran'" } } }, { chunks: ["Done."] });
   await page.getByLabel("Message").fill("go");
@@ -211,7 +219,7 @@ test("while a command runs, its card says running and the turn's line says what 
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
-  await page.locator("h2", { hasText: `Session ${id}` }).waitFor();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const live = page.locator("#live");
   const card = live.locator(".card[data-tool='shell']");
 

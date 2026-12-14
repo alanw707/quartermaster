@@ -97,6 +97,9 @@ test("direct read workers have reports in the combined review without a chief re
   expect((await run(plan)).status).toBe(202);
   const r = await wait("complete");
   expect(r.report).toContain("Report A");
+  const update = (await app.json(base)).exchange.find((item: any) => item.kind === "team_update");
+  expect(update.reports.map((report: any) => report.brief)).toEqual(["Review A", "Review B"]);
+  expect(JSON.stringify(update)).not.toContain("claude-sonnet");
   expect(fake.requests.length).toBe(2);
   expect((await app.json(base + "/combined/" + r.call)).workers).toHaveLength(2);
 });
@@ -201,3 +204,27 @@ test("same-folder handoff carries the goal, without auto-resuming the loop", asy
   expect(r.used).toBe(old.used);
   expect(fake.requests).toHaveLength(3);
 });
+
+test("a manual worker assignment can be steered from its chief before the worker finishes", async () => {
+  const plan = blankPlan("workers");
+  plan.steps[0]!.jobs = [{ brief: "Review A", access: "read" }];
+  fake.script(
+    { chunks: ["Checking ", "the data."], holdLast: true },
+    { chunks: ["Changing focus."] },
+    { chunks: ["The data is ready."] },
+  );
+  expect((await run(plan)).status).toBe(202);
+  const until = async (count: number) => {
+    for (let n = 0; n < 150 && fake.requests.length < count; n++) await Bun.sleep(20);
+    expect(fake.requests.length).toBe(count);
+  };
+  await until(1);
+  expect((await post(base + "/queue", { kind: "steer", text: "Focus on data quality", immediate: true })).status).toBe(201);
+  await until(2);
+  expect(JSON.stringify(fake.requests[1]!.json.messages)).toContain("Focus on data quality");
+  fake.release();
+  const result = await wait("complete");
+  expect(result.report).toContain("Checking the data.");
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Checking the data.");
+  expect((await app.json(base + "/combined")).calls).toHaveLength(1);
+}, 15000);

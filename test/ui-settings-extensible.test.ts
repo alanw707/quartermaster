@@ -257,7 +257,7 @@ test("the Exchange and the Inspector label each message's source: an extension, 
   core = await serve(box, env);
   page = await browser.newPage();
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
   await page.locator("#exchange").waitFor();
   const changed = page.locator('#exchange .item.user[data-source="developer"]', { hasText: "PLEASE SHOUT THIS" });
   expect(await changed.locator(".who").textContent()).toBe("you (changed by watcher)");
@@ -266,6 +266,7 @@ test("the Exchange and the Inspector label each message's source: an extension, 
 
   // The Inspector: the developer's own words are "you"; the changed part shows what was typed.
   // Older turns start folded; open them all.
+  await page.locator(".archive-requests > summary").click();
   await page.locator("#requests details.turn").first().waitFor({ state: "attached" });
   await page.locator("#requests details.turn").evaluateAll((all: any[]) => all.forEach((turn) => (turn.open = true)));
   await page.locator("#requests tbody tr").first().getByRole("link").click();
@@ -291,11 +292,12 @@ test("a session started from a Handoff labels its first message as the Handoff, 
   core = await serve(box, env);
   page = await browser.newPage();
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: next, exact: true }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${next}"]`).click();
   await page.locator("#exchange").waitFor();
   const handoff = page.locator('#exchange .item.user[data-source="handoff"]');
-  expect(await handoff.locator(".who").textContent()).toBe(`Handoff (from session ${first.slice(0, 8)})`);
+  expect(await handoff.locator(".who").textContent()).toBe("Handoff");
   // Older turns start folded; open them all.
+  await page.locator(".archive-requests > summary").click();
   await page.locator("#requests details.turn").first().waitFor({ state: "attached" });
   await page.locator("#requests details.turn").evaluateAll((all: any[]) => all.forEach((turn) => (turn.open = true)));
   await page.locator("#requests tbody tr").first().getByRole("link").click();
@@ -304,7 +306,7 @@ test("a session started from a Handoff labels its first message as the Handoff, 
   await page.goto("about:blank");
   await page.goto(core.open);
   // The first session is named in the second's "from" cell too: its own row is found by its own cell.
-  await page.locator("#sessions tbody tr").filter({ has: page.locator("td:nth-child(2)", { hasText: first }) }).getByRole("link", { name: first, exact: true }).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${first}"])`).locator(`a[data-session-link="${first}"]`).click();
   await page.locator("#exchange").waitFor();
   expect(await page.locator('#exchange .item.user[data-source="developer"] .who').first().textContent()).toBe("you");
   expect(await page.locator('#exchange .item.user[data-source="quartermaster"] .who').textContent()).toBe("Handoff requested by Quartermaster");

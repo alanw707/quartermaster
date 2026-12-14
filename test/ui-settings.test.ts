@@ -73,6 +73,8 @@ const row = (key: string) => page.locator(`#settings-table tr[data-key="${key}"]
 test("changing a setting writes its file and shows its new source", async () => {
   write(userConfig(), JSON.stringify({ zebra: "kept" }));
   await openSettings("General");
+  expect(await page.locator("#settings-table tr[data-key]:visible").count()).toBeLessThanOrEqual(8);
+  await page.getByRole("button", { name: "All", exact: true }).click();
   expect(await row("handoff.autoContinue").locator(".source").textContent()).toBe("default");
 
   // Yours: the user's file, its other keys kept.
@@ -103,6 +105,7 @@ test("changing a setting writes its file and shows its new source", async () => 
   // A hand edit shows when the screen is next loaded.
   write(userConfig(), JSON.stringify({ shell: "powershell" }));
   await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
   await row("shell").locator(".source", { hasText: "user" }).waitFor();
 }, 30_000);
 
@@ -113,6 +116,7 @@ test("values, prompts and rules from the project are marked as the project's", a
   write(join(box.home, "permissions.json"), JSON.stringify({ rules: [{ tool: "write" }] }));
   await openSettings("General");
 
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await row("tools.ls").locator(".source.project", { hasText: "project" }).waitFor();
   expect(await row("tools.ls").getAttribute("class")).toBe("from-project");
   expect(await row("tools.read").getAttribute("class")).toBeNull();
@@ -209,14 +213,17 @@ test("the network log lists a login's calls, newest first", async () => {
 test("General fits narrow and wide panes, keeps edits through search and shows the next graphics mode", async () => {
   write(projectConfig(), JSON.stringify({ tools: { ls: false }, desktop: { graphics: "system" } }));
   await openSettings("General", { QM_APP_PID: String(process.pid), QM_WINDOW_GRAPHICS: "smooth" });
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await row("tools.ls").locator(".source.project").waitFor();
   const search = page.getByRole("searchbox", { name: "Search settings" });
+  await page.getByText("Configuration files", { exact: true }).click();
   const paths = await page.locator(".file-path").all();
   expect(paths.length).toBeGreaterThanOrEqual(2);
   for (const file of paths) {
     const path = await file.locator("code").textContent();
     expect(await file.getByRole("button", { name: "Copy path" }).getAttribute("aria-label")).toBe(`Copy path for ${path}`);
   }
+  await page.getByRole("button", { name: "Everyday" }).click();
   const graphics = row("desktop.graphics");
   const select = graphics.getByLabel("Value for desktop.graphics");
   expect(await select.inputValue()).toBe('"smooth"');

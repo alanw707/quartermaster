@@ -28,6 +28,7 @@ export function TreeTotal({ id }: { id: string }) {
   return (
     <section id="tree-total">
       <h3>{`Session Tree: the chief and ${tree.sessions.length - 1} worker${tree.sessions.length === 2 ? "" : "s"}`}</h3>
+      <details class="worker-cost-detail"><summary>Cost by worker</summary>
       <table class="tree-sessions">
         <thead>
           <tr>
@@ -54,6 +55,7 @@ export function TreeTotal({ id }: { id: string }) {
           ))}
         </tbody>
       </table>
+      </details>
       <Coverage value={tree.coverage} />
       <p class="key muted">Totals group costs by provider, unit and billing basis.</p>
       <ul class="tree-totals">

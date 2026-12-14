@@ -61,15 +61,43 @@ export function App() {
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { setNav(false); }, [seq]);
   useLayoutEffect(() => {
+    const compact = matchMedia("(max-width: 60rem)");
+    const resize = () => setNav(false);
+    const find = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
+          event.altKey || event.shiftKey || event.isComposing || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      if (compact.matches) setNav(true);
+      requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLInputElement>("#find-session");
+        input?.focus();
+        input?.select();
+      });
+    };
+    compact.addEventListener("change", resize);
+    document.addEventListener("keydown", find);
+    return () => {
+      compact.removeEventListener("change", resize);
+      document.removeEventListener("keydown", find);
+    };
+  }, []);
+  useLayoutEffect(() => {
     if (!nav) return;
-    const close = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setNav(false); trigger.current?.focus(); } };
+    const main = document.getElementById("main")!;
+    const drawer = document.getElementById("drawer");
+    main.inert = true;
+    if (drawer) drawer.inert = true;
+    const close = (e: KeyboardEvent) => {
+      if (e.isComposing || document.querySelector("dialog[open]")) return;
+      if (e.target instanceof HTMLInputElement && e.target.value) return;
+      if (e.key === "Escape") { e.stopPropagation(); main.inert = false; setNav(false); trigger.current?.focus(); } };
     document.addEventListener("keydown", close, true);
     document.querySelector<HTMLElement>("#sidebar a")?.focus();
-    return () => document.removeEventListener("keydown", close, true);
+    return () => { main.inert = false; if (drawer) drawer.inert = false; document.removeEventListener("keydown", close, true); };
   }, [nav]);
   return (
     <>
-      {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); trigger.current?.focus(); }} />}
+      {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
       <Sidebar />
       <main id="main">
         <div class="window-bar">

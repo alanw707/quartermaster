@@ -4,6 +4,7 @@ import { blankPlan, step, templates, type Assignment, type Plan, type Progress, 
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { catalogue, loadCatalogue } from "../state/model-menu.ts";
+import { sessionName } from "../state/session-list.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
 import { openSessions, type LiveSession } from "../state/sessions.ts";
 import { openCombined } from "./workers.tsx";
@@ -50,6 +51,27 @@ export function Icon({ name }: { name: keyof typeof glyphs }) {
       <path d={glyphs[name]} />
     </svg>
   );
+}
+
+export function SessionStart({ session }: { session: LiveSession }) {
+  const options = [
+    ["workflow", "Run a workflow", "Follow a sequence of steps"],
+    ["goal", "Set a goal", "Repeat until checks pass or limits are reached"],
+    ["workers", "Delegate", "Split independent tasks between workers"],
+  ] as const;
+  return <section class="session-start" aria-label="Ways to start">
+    <h3>What would you like to work on?</h3>
+    <p>Send a message below, or choose how to organize the work.</p>
+    {options.map(([kind, title, hint]) => (
+      <button type="button" onClick={() => {
+        dialog.value = { id: session.id, mode: kind, ...(kind === "workflow" ? {} : { plan: blankPlan(kind) }) };
+      }}>
+        <Icon name={kind} />
+        <span><strong>{title}</strong><small>{hint}</small></span>
+        <Icon name="down" />
+      </button>
+    ))}
+  </section>;
 }
 
 export function LibraryButton() {
@@ -533,6 +555,11 @@ function Planner({ initial }: { initial: NonNullable<typeof dialog.value> }) {
   const [working, setWorking] = useState(false);
   const [label, setLabel] = useState("");
   const [selected, select] = useState(initial.id || "");
+  const destination = (s: LiveSession) => {
+    const title = sessionName(s.id, s.session);
+    const folder = s.session.cwd?.split(/[\\/]/).pop();
+    return [title, folder && !title.includes(folder) && folder, s.session.model].filter(Boolean).join(" · ");
+  };
   const sessions = [...openSessions.value.values()].filter((s) => s.running);
   const session = sessions.find((s) => s.id === selected);
   const run = session?.run.value;
@@ -668,6 +695,7 @@ function Planner({ initial }: { initial: NonNullable<typeof dialog.value> }) {
           {mode === "progress" && session && run && <Dashboard session={session} r={run} error={setError} />}
           {library && (
             <>
+              <p class="studio-guide">Choose a workflow for repeatable steps, set a goal for multiple rounds, or delegate independent tasks.</p>
               <div class="studio-search">
                 <input
                   type="search"
@@ -689,7 +717,7 @@ function Planner({ initial }: { initial: NonNullable<typeof dialog.value> }) {
               {section("Built in", templates)}
               {![...templates, ...data.saved, ...data.project].some((t) =>
                 (t.name + " " + t.description).toLowerCase().includes(search.trim().toLowerCase()),
-              ) && <p>No templates match your search.</p>}
+              ) && <p role="status">No templates match your search. <button class="back" type="button" onClick={() => setSearch("")}>Clear search</button></p>}
             </>
           )}
           {plan && (
@@ -810,11 +838,12 @@ function Planner({ initial }: { initial: NonNullable<typeof dialog.value> }) {
                 <option value="">New session…</option>
                 {sessions.map((s) => (
                   <option value={s.id}>
-                    {s.session.cwd?.split(/[\\/]/).pop()} · {s.session.model} · {s.id.slice(-6)}
+                    {destination(s)}
                   </option>
                 ))}
               </select>
             </label>
+            {plan && !saving && session && <span class="run-cost">Uses provider quota</span>}
             {plan && (
               <button
                 type="button"

@@ -14,9 +14,10 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
  * it streams, tool calls and their results, permission prompts and decisions,
  * the usage lines, warnings and failure lines in the command line's words.
  */
+import { teamUpdate } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
-import { api, post, stream } from "../api.ts";
+import { api, ApiProblem, post, stream } from "../api.ts";
 import { messageOf, shownCall, type Money } from "../format.ts";
 import { asOp } from "../../src/tools/file-op.ts";
 import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
@@ -71,7 +72,7 @@ export type LiveEntry =
 export const addedAt = new WeakMap<LiveEntry, number>();
 
 /** A message queued for the running turn (`QueuedMessage` in src/queue.ts; milestone five, ticket 05). */
-export type QueuedMessage = { id: string; text: string; kind: "steer" | "followUp" };
+export type QueuedMessage = import("../../src/queue.ts").QueuedMessage;
 /** The key a budget's question waits under, beside the permission prompts' tool call ids. */
 const BUDGET_KEY = "budget:";
 
@@ -145,6 +146,13 @@ function reconcileExchange(previous: LiveEntry[], items: readonly unknown[]): Li
   return entries;
 }
 
+/** Apply the same privacy boundary on initial load and stream reconnect. */
+function visibleExchange(items: SessionDetail["exchange"], continued: boolean, drafting: boolean) {
+  const start = drafting ? items.findLastIndex(item => item.kind === "user" && item.requestedBy === "quartermaster") : -1;
+  const visible = start < 0 ? items : items.slice(0, start);
+  return continued ? visible.filter(item => item.kind !== "user" || item.source !== "handoff") : visible;
+}
+
 export class LiveSession {
   /** The record's facts as the session was opened (provider, model, cwd, status), the model kept up to date as it switches (ADR-0018). */
   private readonly facts: Signal<any>;
@@ -158,6 +166,7 @@ export class LiveSession {
   readonly entries: Signal<LiveEntry[]>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
+  readonly refreshing = signal(false);
   /** Wait for the opening snapshot before fetching reports that depend on it. */
   readonly awaitingSnapshot = signal(false);
   /** What each tool call still running has printed lately, by call id; gone once its result is in. */
@@ -220,6 +229,7 @@ export class LiveSession {
   readonly lastTurnMs = signal<number | undefined>(undefined);
   /** Where the Exchange was scrolled when its tab was last shown; undefined until it has been shown. */
   scrollTop: number | undefined;
+  followLatest = true;
 
   private readonly stop = new AbortController();
   /** The reply being streamed, if any. */
@@ -236,10 +246,12 @@ export class LiveSession {
   ) {
     this.facts = signal(body.session);
     this.start = body.start;
-    this.entries = signal(body.exchange.map((item): LiveEntry => ({ kind: "exchange", item })));
+    this.refreshing.value = body.pendingHandoff?.state === "drafting" && !!body.pendingHandoff.automatic;
+    const visible = visibleExchange(body.exchange, !!body.session.autoFrom, this.refreshing.peek());
+    this.entries = signal(visible.map((item): LiveEntry => ({ kind: "exchange", item })));
     // The developer's own messages so far; not those Quartermaster wrote in their place.
     this.history = signal(
-      body.exchange
+      visible
         .filter((item: any) => item.kind === "user" && item.requestedBy === undefined && typeof item.text === "string")
         .map((item: any) => item.text as string),
     );
@@ -267,9 +279,18 @@ export class LiveSession {
     this.awaitingSnapshot.value = true;
     stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).then(() => {
       if (this.awaitingSnapshot.peek()) throw new Error("The session stream closed before its first update.");
-    }).catch((error) => {
+    }).catch(async (error) => {
       if (this.stop.signal.aborted) return;
       if (this.awaitingSnapshot.peek()) {
+        // The previous GET can still say running when the event stream is already gone.
+        if (error instanceof ApiProblem && error.status === 404) {
+          try {
+            await advanceConversation(this, this.id);
+            if (this.stop.signal.aborted) return;
+          } catch (recoveryError) {
+            error = recoveryError;
+          }
+        }
         this.awaitingSnapshot.value = false;
         this.loadVerdict(0);
       }
@@ -394,7 +415,8 @@ export class LiveSession {
   }
 
   private applyNow(event: LiveWireEvent): void {
-    if (event.type !== "text_delta" && !event.type.startsWith("thinking_")) this.endReply();
+    if (this.refreshing.peek() && (event.type === "text_delta" || event.type.startsWith("thinking_"))) return;
+    if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) this.endReply();
     if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
     if (event.type === "tool_call") this.streamed(JSON.stringify(event.arguments ?? {}).length);
     if (event.type === "permission_decided") {
@@ -404,10 +426,16 @@ export class LiveSession {
       this.asking.value = this.waiting.size > 0;
     }
     switch (event.type) {
-      case "desktop_progress":
+      case "desktop_progress": {
+        const item = teamUpdate(event.progress);
+        if (item && event.progress.call !== this.run.peek()?.call) {
+          this.add({ kind: "exchange", item });
+          this.reports.value++;
+        }
         this.run.value = event.progress;
         this.busy.value = event.progress.status === "running";
         break;
+      }
       case "stream_opened":
         this.run.value = event.session.desktopRun;
         this.awaitingSnapshot.value = false;
@@ -415,12 +443,13 @@ export class LiveSession {
         this.waiting.clear();
         this.asking.value = false;
         this.budgetWaiting.value = false;
-        const items = event.exchange;
+        this.refreshing.value = event.session.pendingHandoff?.state === "drafting" && !!event.session.pendingHandoff.automatic;
+        const items = visibleExchange(event.exchange, !!this.session.autoFrom, this.refreshing.peek());
         const held = event.session.budget?.session === this.id
           ? items.findLastIndex(item => item.kind === "warning" && item.warning === "budget_reached") : -1;
         this.entries.value = reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
-        if (event.replying) this.streamReply(event.replying);
+        if (event.replying && !this.refreshing.peek()) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) this.ask(event.session.permission);
         // So is a budget's question (milestone twelve, ticket 03).
@@ -556,12 +585,16 @@ export class LiveSession {
         this.queue.value = event.items;
         return;
       case "message_delivered":
+        if (event.by === "worker reports") {
+          this.reports.value++;
+          return this.line("meta", "Worker reports received");
+        }
         // The developer's follow-up starts a turn of its own and moves the view to it, as Send does; a steer joins the running turn.
         if (!event.by && event.delivery !== "steer") this.sent.value++;
         // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
         return this.add({
           kind: "exchange",
-          item: { kind: "user", text: event.text, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
+          item: { kind: "user", text: event.text, image: event.image, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
         });
       case "message_waiting":
       case "input_handled":
@@ -579,25 +612,33 @@ export class LiveSession {
         return;
       case "turn_ended":
         this.stopping.value = false;
-        this.busy.value = this.run.value?.status === "running";
+        this.busy.value = this.refreshing.peek() || this.run.value?.status === "running";
         this.loadVerdict();
         if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
         this.turnStartedAt = undefined;
         // Messages a failed turn never took come back too.
         if (event.returned) this.giveBack(event.returned);
         return;
+      case "handoff_returned":
+        this.giveBack(event.queue);
+        return;
       case "handoff_drafting":
         this.busy.value = true;
+        if (event.automatic) {
+          this.refreshing.value = true;
+          return;
+        }
         if (event.trigger) this.line("meta", `${event.trigger}: drafting a Handoff.`);
         // The drafting message, Quartermaster's and not the developer's.
         return this.add({ kind: "exchange", item: { kind: "user", text: event.text, requestedBy: "quartermaster", label: event.label } });
       case "handoff_not_drafted":
+        this.refreshing.value = false;
+        this.busy.value = false;
         if (event.reason === "interrupted") return this.line("warning", `no Handoff was drafted (${NO_HANDOFF.interrupted}); the session carries on.`);
         return this.offerChoices(event);
       case "handoff_ready":
         this.remove((entry) => entry.kind === "choices");
-        // As `qm run` says it.
-        this.line(
+        if (!this.refreshing.peek()) this.line(
           "meta",
           event.handoff.drafted === "rules"
             ? `Handoff built by fixed rules from the record${event.contextLimit ? " (the drafting request failed at the context limit)" : ""}.`
@@ -609,12 +650,8 @@ export class LiveSession {
         );
         return;
       case "handoff_started": {
-        // Follow the event once. Revisiting this tab should show the original exchange.
         this.continuedIn.value = { id: event.startedSessionId, auto: true };
-        const current = route.peek().route;
-        if (current.view === "live" && current.id === this.id) {
-          go({ view: "live", id: event.startedSessionId });
-        }
+        void advanceConversation(this, event.startedSessionId).catch(error => this.say(error));
         return;
       }
       case "auto_continue_stopped":
@@ -680,6 +717,7 @@ export class LiveSession {
         this.gate.value = undefined;
         return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name: event.name, stage: event.stage, decision: event.decision } });
       case "session_ended":
+        this.refreshing.value = false;
         this.dialogs.value = [];
         this.gate.value = undefined;
         this.ended.value = event.reason;
@@ -708,6 +746,8 @@ export class LiveSession {
   private giveBack(items: QueuedMessage[]): void {
     if (items.length === 0) return;
     this.queue.value = [];
+    const image = items.find(item => item.image)?.image;
+    if (image) this.draftImage.value = image;
     this.draft.value = [this.draft.value.trim(), ...items.map((item) => item.text)].filter(Boolean).join("\n\n");
   }
 
@@ -729,6 +769,10 @@ export class LiveSession {
 
   async attachImage(files: FileList): Promise<void> {
     if (this.readingImage.peek() || this.submitting.peek()) return;
+    if (this.queue.peek().some(item => item.image)) {
+      this.problem.value = "One screenshot is already queued. Wait for delivery or remove it first.";
+      return;
+    }
     const file = files[0];
     if (!file) return;
     if (files.length !== 1 || !CHAT_IMAGE_TYPES.some(type => type === file.type) || file.size > MAX_CHAT_IMAGE_BYTES) {
@@ -769,10 +813,7 @@ export class LiveSession {
     this.commandNotice.value = undefined;
     const text = this.draft.value.trim();
     if (this.draftImage.peek()) {
-      if (this.busy.peek()) {
-        this.problem.value = "Screenshots can't be queued. Send your draft when the current turn ends.";
-        return;
-      }
+      if (this.busy.peek()) return this.enqueue(followUp ? "followUp" : "steer");
       // With an attachment, the text is a caption, not a slash command.
       return this.send();
     }
@@ -814,18 +855,21 @@ export class LiveSession {
    */
   async enqueue(kind: QueuedMessage["kind"]): Promise<void> {
     const text = this.draft.value.trim();
-    if (!text) return;
+    const image = this.draftImage.peek();
+    if (!text && !image) return;
     this.problem.value = undefined;
     const original = this.takeDraft();
+    this.draftImage.value = undefined;
     try {
-      await post(`${this.base}/queue`, { text, kind });
-      this.remember(text);
+      await post(`${this.base}/queue`, { text, kind, image, immediate: kind === "steer" });
+      if (text) this.remember(text);
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.
       if (messageOf(error).startsWith("no turn is running")) {
         if (this.busy.value) await this.turnOver();
-        return this.send(original);
+        return this.send(original, image);
       }
+      if (image) this.draftImage.value = image;
       this.returnDraft(original);
       this.say(error);
     }
@@ -898,9 +942,8 @@ export class LiveSession {
   }
 
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
-  private async send(original = this.takeDraft()): Promise<void> {
+  private async send(original = this.takeDraft(), image = this.draftImage.peek()): Promise<void> {
     const text = original.trim();
-    const image = this.draftImage.peek();
     if (!text && !image) return;
     const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text, image } };
     batch(() => {
@@ -1112,6 +1155,44 @@ export async function openSession(id: string): Promise<LiveSession> {
   if (session.session.status === "running") session.follow();
   else session.loadVerdict(0);
   return recoverDraft(session);
+}
+
+/** Replace the tab in place, including when another conversation is foregrounded. */
+async function advanceConversation(source: LiveSession, id: string) {
+  let body = await api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
+  // A slow desktop can miss an entire session before it subscribes. Only
+  // cross verified automatic links, never a manually chosen continuation.
+  const seen = new Set([source.id, id]);
+  while (body.session.endReason === "handoff") {
+    const { handoff } = await api<{ handoff: { startedSessionId: string | null } | null }>(`/api/sessions/${encodeURIComponent(id)}/handoff`);
+    const child = handoff?.startedSessionId;
+    if (!child || seen.has(child)) break;
+    const later = await api<SessionDetail>(`/api/sessions/${encodeURIComponent(child)}`);
+    if (later.session.autoFrom !== id) break;
+    seen.add(child);
+    id = child;
+    body = later;
+  }
+  const tabs = openSessions.peek();
+  if (id === source.id || tabs.get(source.id) !== source) return;
+  const existing = tabs.get(id);
+  const next = existing ?? new LiveSession(id, body);
+  batch(() => {
+    source.continuedIn.value = { id, auto: true };
+    recoverDraft(next);
+    if (!next.draftImage.peek()) next.draftImage.value = source.draftImage.peek();
+    next.history.value = [...source.history.peek(), ...next.history.peek()];
+    const replaced = new Map<string, LiveSession>();
+    for (const [key, session] of tabs) {
+      if (key === source.id) replaced.set(id, next);
+      else if (key !== id) replaced.set(key, session);
+    }
+    source.close();
+    openSessions.value = replaced;
+    if (!existing && next.running) next.follow();
+    const current = route.peek().route;
+    if (current.view === "live" && current.id === source.id) go({ view: "live", id });
+  });
 }
 
 /** Only an automatic Handoff carries unsent text. Never overwrite a draft in the destination. */

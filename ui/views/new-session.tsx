@@ -9,6 +9,7 @@ import { ProblemLine, useLoad } from "../components/common.tsx";
 import { StartFields } from "../components/start-fields.tsx";
 
 export function NewSessionView() {
+  const starting = useSignal(false);
   const problem = useSignal<string | undefined>(undefined);
   const form = useLoad(() => startForm(problem));
   const cwd = form?.cwd.value;
@@ -27,24 +28,27 @@ export function NewSessionView() {
   return (
     <>
       <h2>New session</h2>
-      <p class="facts">The model and its settings can be switched later, from the composer.</p>
+      <p class="facts">Choose a project and the access to give Quartermaster. You can switch models while you work.</p>
       <form
         id="new-session-form"
         onSubmit={async (event) => {
           event.preventDefault();
+          if (starting.peek() || missing.length) return;
+          starting.value = true;
           problem.value = undefined;
           try {
             const started = await post("/api/sessions", form.values());
             go({ view: "live", id: started.id });
           } catch (error) {
             problem.value = messageOf(error);
+            starting.value = false;
           }
         }}
       >
         <StartFields form={form} workIn />
         <p class="start-row">
-          <button type="submit" disabled={missing.length > 0} aria-describedby={missing.length > 0 ? "start-missing" : undefined}>
-            Start
+          <button type="submit" aria-busy={starting.value} disabled={starting.value || missing.length > 0} aria-describedby={missing.length > 0 ? "start-missing" : undefined}>
+            {starting.value ? "Starting…" : "Start"}
           </button>
           {missing.length > 0 && (
             <span id="start-missing" class="muted">

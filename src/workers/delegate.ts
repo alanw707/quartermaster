@@ -72,6 +72,7 @@ export type Chief = {
   readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** The chief's running workers, to list and cancel (ticket 05). */
   workers: RunningWorkers;
+  gate?: ReturnType<typeof promptGate>;
   /** The tree's budgets (milestone twelve, ticket 03), shared with every worker; absent when none is set. */
   budget?: TreeBudget;
 };
@@ -137,7 +138,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
         throw new Error("No worker was started. Worker limit for this run reached or exceeded (workers.maxPerRun).");
       }
       reserved += jobs.length;
-      const gate = promptGate();
+      const gate = host.gate ?? promptGate();
       const reports = await Promise.all(
         jobs.map((job, i) => runJob(host, { toolCallId, job, number: i + 1, of: jobs.length, spec: specs[i]!, framing, gate, ...(signal ? { signal } : {}) })),
       );

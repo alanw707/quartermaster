@@ -96,7 +96,7 @@ type HeldPlan = { sessionId: string; toolCallId: string; workerId: string; job: 
 
 /** The workers a `delegate` call's result names (`details.workers`); undefined while the call has no result. */
 export function delegateWorkers(events: readonly SessionEvent[], toolCallId: string): DetailsWorker[] | undefined {
-  const result = events.find((event) => (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolCallId === toolCallId && (event.message as any)?.toolName === "delegate");
+  const result = events.find((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolCallId === toolCallId && (event.message as any)?.toolName === "delegate");
   if (!result) return undefined;
   const workers = (result.message as any)?.details?.workers;
   return Array.isArray(workers) ? (workers as DetailsWorker[]) : [];
@@ -105,7 +105,7 @@ export function delegateWorkers(events: readonly SessionEvent[], toolCallId: str
 /** The session's `delegate` calls that have a result, in order. */
 export function delegateCalls(events: readonly SessionEvent[]): DelegateCall[] {
   return events
-    .filter((event) => (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolName === "delegate")
+    .filter((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolName === "delegate")
     .map((event) => {
       const workers = ((event.message as any)?.details?.workers ?? []) as DetailsWorker[];
       return { toolCallId: String((event.message as any).toolCallId), workers: workers.length, writing: workers.filter((w) => w.worktree).length };

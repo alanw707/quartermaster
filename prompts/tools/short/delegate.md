@@ -1,1 +1,1 @@
-Hand 1 to 4 separable jobs to workers, run at once; returns their reports. A worker sees nothing of this conversation: each brief stands alone (objective, criteria, files, limits). A read job changes nothing; a write job works in its own worktree and reaches your folder only if the developer accepts it.
+Coordinate 1–4 independent workers. Each needs a standalone brief with objective, criteria, files and limits. Read jobs change nothing. Writes require developer acceptance from isolated worktrees. Verify and combine reports for the user.

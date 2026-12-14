@@ -76,7 +76,7 @@ test("runs are listed with label, model, date and outcomes; one opens its trials
   expect(await summary.textContent()).toContain(runs.baseline.path);
   const claim = runs.baseline.run.trials[1]!;
   expect(await summary.locator(".eval-trials li").nth(1).textContent()).toContain("2-claims #1: false claim (the model ended its turn, not verified");
-  await summary.getByRole("link", { name: claim.sessionId! }).waitFor();
+  await summary.locator(`a[data-session-link="${claim.sessionId!}"]`).waitFor();
 
   // Compare waits for two runs chosen.
   const compare = section.getByRole("button", { name: "Compare", exact: true });
@@ -95,7 +95,9 @@ test("runs are listed with label, model, date and outcomes; one opens its trials
   expect(await shown.locator("h3", { hasText: "3-changes" }).textContent()).toBe("3-changes (task changed)");
 
   // A trial's link opens its session in this window.
-  await shown.getByRole("link", { name: claim.sessionId! }).click();
-  await page.getByRole("heading", { name: `Session ${claim.sessionId}` }).waitFor();
+  const link = shown.locator(`a[href="#session/${claim.sessionId!}"]`);
+  expect(await link.textContent()).toBe("Open conversation");
+  await link.click();
+  await page.locator(`h2[data-conversation="${claim.sessionId}"]`).waitFor();
   expect(page.url()).not.toContain("#session/");
 }, 120_000);

@@ -8,7 +8,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { endStatus } from "../state/session-words.ts";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
-import { entryOf, statusWords } from "../state/session-list.ts";
+import { sessionName, entryOf, statusWords } from "../state/session-list.ts";
 import { closeTab, openSessions, type LiveSession } from "../state/sessions.ts";
 
 export function TabBar() {
@@ -29,7 +29,7 @@ export function TabBar() {
     const reveal = () => {
       // Fit whole tabs at roughly 11rem each, including after a text size change.
       const unit = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const slots = Math.max(1, Math.floor(row.clientWidth / (11 * unit)));
+      const slots = Math.max(1, Math.floor(row.clientWidth / (14 * unit)));
       row.style.setProperty("--slot", 100 / slots + "%");
       if (!active) return;
       const bounds = row.getBoundingClientRect();
@@ -68,7 +68,7 @@ export function TabBar() {
             <option value="" disabled>Open sessions</option>
             {sessions.map(session => (
               <option key={session.id} value={session.id}>
-                {entryOf(session.id)?.title || "Session"} · {session.session.model ?? "?"} · {session.id.slice(-6)}
+                {sessionName(session.id, session.session)} · {session.session.model ?? "?"}
               </option>
             ))}
           </select>
@@ -109,7 +109,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
   const s = session.session;
   const entry = entryOf(session.id);
   const ended = session.endReason;
-  const title = entry?.title || `Session ${session.id.slice(-6)}`;
+  const title = sessionName(session.id, s);
   const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.
   const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : session.busy.value ? "busy" : "idle";
@@ -119,15 +119,14 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
         type="button"
         aria-pressed={selected}
         tabIndex={focusable ? 0 : -1}
-        aria-description={session.id}
-        title={`${title}\n${s.model ?? "Session"} · ${state}\n${session.id}\n${s.cwd ?? "?"}`}
+        title={`${title}\n${s.model ?? "Session"} · ${state}\n${s.cwd ?? "?"}`}
         onClick={() => { if (!selected) go({ view: "live", id: session.id }); }}
       >
         <span class="tab-title">{title}</span>{" "}
         <span class="status">{state} <span class="model">· {s.model ?? "?"}</span></span>
       </button>
-      <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${session.id}`} title="Close this tab (the session keeps running)" onClick={() => {
-        if (session.draft.peek().length) discard.current?.showModal();
+      <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${title}`} title="Close this tab (the session keeps running)" onClick={() => {
+        if (session.draft.peek().length || session.draftImage.peek()) discard.current?.showModal();
         else close();
       }}>
         ×
@@ -137,7 +136,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
         <p>Closing this tab will discard your draft in {title}.</p>
         <div class="answer">
           <button type="button" onClick={() => discard.current?.close()}>Keep editing</button>
-          <button type="button" onClick={() => { discard.current?.close(); close(); }}>Discard and close</button>
+          <button type="button" class="danger" onClick={() => { discard.current?.close(); close(); }}>Discard and close</button>
         </div>
       </dialog>
     </span>

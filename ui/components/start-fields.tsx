@@ -184,7 +184,7 @@ function WorkInChoice({ form }: { form: StartForm }) {
         { value: "worktree", label: "a new worktree" },
       ]}
       value={form.workIn.value}
-      hint={`${where} ${offer.reason}`}
+      hint={`${where} ${offer.reason.replace(/^Session [\w-]+ is running here/, "Another session is running here")}`}
       onPick={(value) => {
         form.touched.workIn = true;
         form.workIn.value = value as "folder" | "worktree";

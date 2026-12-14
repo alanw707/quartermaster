@@ -79,6 +79,8 @@ In the app, **Settings** (at the foot of the sidebar) edits the same files. It s
 
 ## Workflows, goals and workers in the desktop app
 
+During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
+
 Choose **Workflows** in the sidebar or **Run** beside the paperclip in a live session. Pick the destination session at the bottom. **Use message draft** copies the text and leaves your draft in place. Starting a run can consume provider quota.
 
 - **Workflows** is for repeatable work. Pick Feature, Bugfix, Review, Polish, Optimize, Release or Pursue, open a project workflow, or create your own. Drag stages or use the arrows. For each stage, set its instructions, model, skill, checks, workers, retries and approval. A model switch carries forward until another switch. **Save as template** stores a local copy, including the request and worker briefs, under `desktop-templates` in the Quartermaster folder. In the desktop composer, try `/workflow bugfix Reproduce the missing preview`. A project workflow with the same name takes priority.
@@ -106,6 +108,7 @@ Quartermaster never compacts a session's context (ADR-0002). When a session gets
 - `qm run --from <session>` starts a Handoff left unstarted. A Handoff starts at most one session; a second start is refused, naming the session it already started.
 - If drafting fails, you can retry or take a Handoff built by fixed rules from the record. At the context limit, the rule-built Handoff is used without asking.
 - Sessions linked by Handoffs form a Session Chain. `qm cost <session> --chain` shows every session of the chain with totals per provider and unit, and the app shows the chain on each session's view.
+- Automatic continuation keeps the same desktop tab, title and draft. The app reads older messages from local records for display. A fresh model session starts from the Handoff and any new directions, without replaying the transcript.
 - In the app, the live view's **Hand off** button does the same, and the Handoff's panel lets you edit it, choose the settings, and start the new session or leave it.
 
 The automatic trigger and auto-continue are set under `handoff` in the settings (see Settings):

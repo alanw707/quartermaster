@@ -5,8 +5,9 @@
  * permission, busy), each end, and each session deleted. Nothing is polled. A lost stream is
  * reconnected after a moment, and its snapshot replaces the list.
  */
-import { batch, signal } from "@preact/signals";
-import { api, serverEvents } from "../api.ts";
+import { localTime } from "../format.ts";
+import { batch, computed, signal } from "@preact/signals";
+import { api, post, serverEvents } from "../api.ts";
 import { currentSessionId, go, openSessionView } from "./route.ts";
 import { closeTab, openSessions } from "./sessions.ts";
 import { update, type UpdateState } from "./update.ts";
@@ -30,6 +31,7 @@ export type ListEntry = {
   endReason?: string;
   costText: string;
   from?: string;
+  autoFrom?: string;
   continued?: number;
   handoffNotStarted?: boolean;
   /** A Worker's chief, `delegate` call and job (milestone ten, ticket 07); absent for any other session. */
@@ -59,6 +61,37 @@ export function gitWords(facts: FolderGit | null | undefined): { branch?: string
 
 /** Every session, newest first. */
 export const listed = signal<ListEntry[]>([]);
+const byId = computed(() => new Map(listed.value.map(e => [e.id, e])));
+
+/** Keep manual forks separate. Collapse only confirmed automatic continuations. */
+export function conversations(entries: readonly ListEntry[]) {
+  const all = new Map(entries.map(e => [e.id, e]));
+  const replaced = new Map<string, string>();
+  for (const e of entries) if (e.autoFrom && all.has(e.autoFrom)) replaced.set(e.autoFrom, e.id);
+  return entries.filter(e => !replaced.has(e.id)).map(e => {
+    if (e.brief) {
+      let chief = e.brief.chief;
+      for (let i = 0; i < replaced.size && replaced.has(chief); i++) chief = replaced.get(chief)!;
+      return chief === e.brief.chief ? e : { ...e, brief: { ...e.brief, chief } };
+    }
+    if (!e.autoFrom) return e;
+    const title = conversationTitle(e, all);
+    return title ? { ...e, title } : e;
+  });
+}
+
+export function conversationTitle(entry: ListEntry, all = byId.value) {
+  let title = entry.title;
+  let previous = entry.autoFrom;
+  const visited = new Set<string>();
+  while (previous && !visited.has(previous)) {
+    visited.add(previous);
+    const parent = all.get(previous);
+    title = parent?.title || title;
+    previous = parent?.autoFrom;
+  }
+  return title;
+}
 
 /** Whether the list's stream is connected: until its snapshot arrives, the list is not known. */
 export const listKnown = signal(false);
@@ -131,8 +164,9 @@ export function dropSession(id: string): void {
   });
 }
 
-/** Delete a session that is not running (`DELETE /api/sessions/:id`). Throws with the core's refusal. */
-export async function deleteSession(id: string): Promise<void> {
+/** Only a confirmed live deletion may end a session. DELETE still enforces ownership. */
+export async function deleteSession(id: string, stopFirst = false): Promise<void> {
+  if (stopFirst) await post(`/api/sessions/${encodeURIComponent(id)}/end`, {});
   await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   dropSession(id);
 }
@@ -159,8 +193,19 @@ export function followSessionList(): void {
 }
 
 /** The list's entry for a session, if listed. */
+/** A stable name across automatic continuations. IDs remain internal routing keys. */
+export function sessionName(id: string, fallback?: ListEntry) {
+  const entry = entryOf(id) ?? fallback;
+  if (!entry) return "Conversation";
+  const name = conversationTitle(entry)?.trim();
+  if (name && name !== id) return name;
+  if (entry.brief) return "Worker " + entry.brief.job;
+  const folder = entry.cwd?.split(/[\\/]/).filter(Boolean).pop();
+  return [folder || "New conversation", entry.started && localTime(entry.started)].filter(Boolean).join(" · ");
+}
+
 export function entryOf(id: string): ListEntry | undefined {
-  return listed.value.find((e) => e.id === id);
+  return byId.value.get(id);
 }
 
 /** What a waiting session waits for, in words: a permission prompt, or an extension's dialog (ticket 11). */

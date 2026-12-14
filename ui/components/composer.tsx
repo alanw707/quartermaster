@@ -247,7 +247,6 @@ export function Composer({ session }: { session: LiveSession }) {
         {image && <div class="draft-screenshot">
           <img src={chatImageSrc(image)} alt="Screenshot preview" />
           <button type="button" disabled={attaching} onClick={() => { session.draftImage.value = undefined; }}>Remove screenshot</button>
-          {busy && <span class="meta">Send after the current turn</span>}
         </div>}
         <Field label="Message">
           <textarea
@@ -319,15 +318,15 @@ export function Composer({ session }: { session: LiveSession }) {
                 {session.stopping.value && "Stopping…"}
               </button>
             )}
-            {busy && !image && (
-              <button type="button" disabled={session.submitting.value} title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => void session.submit(true)}>
+            {busy && (
+              <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter" title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => void session.submit(true)}>
                 Queue
               </button>
             )}
-            <button type="submit" disabled={session.switching.value || attaching || (busy && !!image)} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Send at the next model step. Running commands continue in the background." : undefined} onClick={event => {
+            <button type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Redirect the current reply now. Running commands and workers continue in the background." : undefined} onClick={event => {
               // A second pointer click at Stop must not send a draft as the controls move.
               if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
-            }}>{busy && !image ? "Steer" : "Send"}</button>
+            }}>{busy ? "Steer" : "Send"}</button>
           </span>
         </div>
       </div>
@@ -353,6 +352,7 @@ function QueueChips({ session }: { session: LiveSession }) {
 function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessage }) {
   const [editing, setEditing] = useState<string | undefined>(undefined);
   const kind = DELIVERY[item.kind];
+  const noun = item.kind === "steer" ? "steer" : "message";
   const save = () => {
     const text = editing?.trim();
     setEditing(undefined);
@@ -361,13 +361,14 @@ function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessag
   return (
     <li class={`chip ${item.kind}`}>
       <span class="kind">{kind}</span>{" "}
+      {item.image && <img src={chatImageSrc(item.image)} alt="Queued screenshot" />}
       {editing === undefined ? (
         <button type="button" class="chip-text" title={item.text} onClick={() => setEditing(item.text)}>
-          {item.text}
+          {item.text || "Screenshot"}
         </button>
       ) : (
         <input
-          aria-label={`Edit queued ${kind}`}
+          aria-label={`Edit queued ${noun}`}
           value={editing}
           ref={(input) => input?.focus()}
           onInput={(event) => setEditing(event.currentTarget.value)}
@@ -383,7 +384,7 @@ function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessag
           onBlur={save}
         />
       )}{" "}
-      <button type="button" class="chip-remove" aria-label={`Remove queued ${kind}: ${item.text}`} onClick={() => void session.removeQueued(item.id)}>
+      <button type="button" class="chip-remove" aria-label={`Remove queued ${noun}: ${item.text}`} onClick={() => void session.removeQueued(item.id)}>
         ×
       </button>
     </li>

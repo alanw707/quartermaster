@@ -87,35 +87,32 @@ async function chipsRead(texts: string[]) {
   }
 }
 
-test("while a turn runs, Enter queues a steer and Ctrl+Enter a follow-up as chips, which can be edited and removed before delivery", async () => {
-  fake.script({ chunks: ["First ", "reply."], holdLast: true }, { chunks: ["Steered reply."] }, { chunks: ["Follow-up reply."] });
+test("Steer interrupts an unfinished reply immediately and Queue stays editable", async () => {
+  fake.script({ chunks: ["First ", "obsolete."], holdLast: true }, { chunks: ["Steered ", "reply."], holdLast: true }, { chunks: ["Follow-up reply."] });
   await openLive();
-
   await enter("start");
   await page.locator("#live").getByText("First").waitFor();
-
-  await enter("look in src");
-  await chipsRead(["look in src"]);
+  await enter("look in lib");
+  await page.locator("#live").getByText("Steered", { exact: true }).waitFor({ timeout: 4500 });
+  expect(fake.requests).toHaveLength(2);
   expect(await composer().inputValue()).toBe("");
   await enter("then write tests", "Control+Enter");
-  await enter("drop this");
-  await chipsRead(["look in src", "then write tests", "drop this"]);
-  expect(await chips().locator(".kind").allTextContents()).toEqual(["steer", "queued", "steer"]);
-
-  // Click to edit: Enter saves the new text.
-  await chips().getByRole("button", { name: "look in src", exact: true }).click();
-  const edit = page.getByLabel("Edit queued steer");
-  await edit.fill("look in lib");
+  await enter("drop this", "Control+Enter");
+  await chipsRead(["then write tests", "drop this"]);
+  expect(await chips().locator(".kind").allTextContents()).toEqual(["queued", "queued"]);
+  await chips().getByRole("button", { name: "drop this", exact: true }).click();
+  const edit = page.getByLabel("Edit queued message");
+  await edit.fill("remove this");
   await edit.press("Enter");
-  await chipsRead(["look in lib", "then write tests", "drop this"]);
+  await chipsRead(["then write tests", "remove this"]);
   // × removes one.
-  await page.getByRole("button", { name: "Remove queued steer: drop this" }).click();
-  await chipsRead(["look in lib", "then write tests"]);
-  expect(fake.requests).toHaveLength(1);
+  await page.getByRole("button", { name: "Remove queued message: remove this" }).click();
+  await chipsRead(["then write tests"]);
+  expect(fake.requests).toHaveLength(2);
 
   fake.release();
   await page.locator("#live").getByText("Follow-up reply.").waitFor();
-  // The steer went in the request after the first reply; the follow-up once the loop would stop.
+  expect(await page.locator("#live").innerText()).not.toContain("obsolete.");
   expect(fake.requests).toHaveLength(3);
   expect(lastUserText(1)).toBe("look in lib");
   expect(lastUserText(2)).toBe("then write tests");
@@ -132,7 +129,7 @@ test("Stop hands the queued messages back to the composer, after what is written
 
   await enter("start");
   await page.locator("#live").getByText("Working").waitFor();
-  await enter("first steer");
+  await enter("first steer", "Control+Enter");
   await enter("a follow-up", "Control+Enter");
   await chipsRead(["first steer", "a follow-up"]);
   await composer().click();
@@ -213,4 +210,53 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(lastUserText(2)).toContain("afterwards");
   await page.locator(".team-strip").click();
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
+}, 30000);
+
+test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the index" }] } } },
+    { chunks: ["Reviewing ", "index complete."], holdLast: true },
+    { chunks: ["I changed direction."] },
+    { chunks: ["I have the report."] },
+  );
+  const id = await openLive();
+  await enter("start review");
+  await page.locator(".team-strip").getByText("Writing").waitFor({ timeout: 6000 });
+  await enter("prioritize search");
+  await page.locator("#live").getByText("I changed direction.").waitFor({ timeout: 4500 });
+  expect(lastUserText(2)).toContain("prioritize search");
+  expect(await page.locator(".team-strip").count()).toBe(1);
+  fake.release();
+  await page.locator("#live").getByText("I have the report.").waitFor({ timeout: 6000 });
+  expect(lastUserText(3)).toContain("index complete.");
+  expect(fake.requests).toHaveLength(4);
+  expect((await core!.json(`/api/sessions/${id}/combined`)).calls).toHaveLength(1);
+}, 30000);
+
+test("repeated steering keeps workers alive until Stop and returns queued text", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the menu" }] } } },
+    { chunks: ["Inspecting ", "menu."], holdLast: true },
+    { chunks: ["First redirect."] },
+    { chunks: ["Second redirect."] },
+    { chunks: ["Ready again."] },
+  );
+  await openLive();
+  await enter("review");
+  await page.locator(".team-strip").getByText("Writing").waitFor({ timeout: 6000 });
+  await enter("wait for approval", "Control+Enter");
+  await enter("focus on search");
+  await page.locator("#live").getByText("First redirect.").waitFor({ timeout: 5000 });
+  await enter("focus on accessibility");
+  await page.locator("#live").getByText("Second redirect.").waitFor({ timeout: 5000 });
+  await chipsRead(["wait for approval"]);
+  await page.getByRole("button", { name: "Interrupt" }).click();
+  await chipsRead([]);
+  expect(await composer().inputValue()).toBe("wait for approval");
+  fake.release();
+  await composer().fill("try again");
+  await composer().press("Enter");
+  await page.locator("#live").getByText("Ready again.").waitFor({ timeout: 5000 });
+  expect(fake.requests).toHaveLength(5);
+  expect(lastUserText(4)).toBe("try again");
 }, 30000);

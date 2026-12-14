@@ -7,8 +7,7 @@
 import { useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { go } from "../state/route.ts";
-import { Link, useLoad } from "../components/common.tsx";
+import { SessionLink, useLoad } from "../components/common.tsx";
 import { EvalRuns } from "./eval-runs.tsx";
 
 /** Ratios and shares are shown as percentages; whole numbers with separators; text as it is. */
@@ -45,7 +44,7 @@ function SuggestionItem({ s }: { s: any }) {
           <>
             {i > 0 && ", "}
             {/* A suggestion's sessions open in the past-session view. */}
-            <Link action={() => go({ view: "session", id })}>{id}</Link>
+            <SessionLink id={id} />
           </>
         ))}
       </p>
@@ -81,8 +80,8 @@ export function SuggestionsView() {
   return (
     <>
       <h2>Suggestions</h2>
-      <p>Advice from fixed rules over your session records. Nothing is changed by it.</p>
-      <p class="facts">Not the same as Proposals, in the drawer: those are changes to memory or files that a retrospective proposes after a session, for you to accept or reject.</p>
+      <p>Review ways to reduce context use and cost across recent sessions.</p>
+      <p class="facts">Suggestions are read-only. To approve changes to memory or files, open Details and choose Proposals.</p>
       <form
         class="suggestions-recent"
         onSubmit={(event) => {
@@ -123,21 +122,20 @@ function Suggestions({ body }: { body: any }) {
   return (
     <>
       {body.skipped.map((s: any) => (
-        <p class="notice">{`skipped ${s.id}: ${s.reason}`}</p>
+        <p class="notice">{`Skipped a conversation. ${s.reason}`}</p>
       ))}
       {body.suggestions.length === 0 ? (
         <>
           <p role="status">{body.message}</p>
           {/* What was checked, so that nothing found means something. */}
           {body.rules?.length > 0 && (
-            <div class="rules-checked">
-              <p class="muted">The rules looked for:</p>
+            <details class="rules-checked"><summary>What was checked</summary>
               <ul>
                 {body.rules.map((r: any) => (
                   <li data-rule={r.rule}>{r.checks}</li>
                 ))}
               </ul>
-            </div>
+            </details>
           )}
         </>
       ) : (

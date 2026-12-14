@@ -263,7 +263,7 @@ export class DesktopRun {
         if (step.jobs.length && r.assigned !== r.stage) {
           this.update("running", "Running " + step.jobs.length + " worker" + (step.jobs.length === 1 ? "" : "s"));
           const jobs = step.jobs.map((job) => ({ ...job, brief: [p.request, p.criteria, job.brief].filter(Boolean).join("\n\n") }));
-          const result = await session.assignWorkers(jobs, controller.signal).finally(this.hooks.workersEnded);
+          const result = await session.assignWorkers(jobs, controller.signal, p.kind === "workers").finally(this.hooks.workersEnded);
           r.call = result.toolCallId;
           r.report = result.report;
           if (result.ok) r.assigned = r.stage;

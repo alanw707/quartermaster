@@ -21,7 +21,7 @@ import type { ThinkingSetting } from "../settings.ts";
 import type { ModelsSettings, SwitchReason } from "../model-roles.ts";
 import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
-import type { QueuedMessage, QueueKind } from "../queue.ts";
+import { MessageQueue, type QueuedMessage, type QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { DesktopRun } from "./studio.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
@@ -52,8 +52,9 @@ export type HandoffView = Handoff & { startedSessionId: string | null };
 
 /** What a live session says about its Handoff on its stream. */
 export type HandoffEvent =
+  | { type: "handoff_returned"; queue: QueuedMessage[] }
   /** A drafting turn starts, its message written by Quartermaster; `trigger` says why when the automatic trigger asked. */
-  | { type: "handoff_drafting"; label: string; text: string; trigger?: string }
+  | { type: "handoff_drafting"; automatic?: true; label: string; text: string; trigger?: string }
   /** No Handoff came of the drafting turn; the session is still open. After `failed` or `no_text` a choice waits (`pendingHandoff`). */
   | { type: "handoff_not_drafted"; reason: "failed"; error: string }
   | { type: "handoff_not_drafted"; reason: "no_text" | "interrupted" }
@@ -153,7 +154,7 @@ export type PendingBudget = Omit<Extract<RunnerEvent, { type: "budget_asked" }>,
 export class NoBudgetQuestion extends Error {}
 
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
-export type PendingHandoff = { state: "drafting" } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
+export type PendingHandoff = { state: "drafting"; automatic?: true } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
 
 /**
  * Where a running session stands, for the app's session list (ticket 08):
@@ -245,6 +246,8 @@ export class LiveSession {
   /** A reached budget's question waiting for an answer (milestone twelve, ticket 03), and how to give it. */
   private budgetAsk: (PendingBudget & { give?: (answer: string | undefined) => void }) | undefined;
   private handoff: PendingHandoff | undefined;
+  // User input during automatic compaction must never enter the summarizer.
+  private readonly carrying = new MessageQueue(items => this.broadcast({ type: "queue_changed", items }));
   /** Whether the current turn (or the last, until the next starts) has recorded a `file_changed` event. */
   private wrote = false;
 
@@ -687,19 +690,22 @@ export class LiveSession {
 
   /** The drafting turn (`requestHandoff`, the core operation), told to the streams as it goes. */
   private async draft(trigger?: HandoffTrigger): Promise<void> {
-    this.handoff = { state: "drafting" };
-    this.broadcast({ type: "handoff_drafting", label: HANDOFF_REQUESTED, text: this.session.handoffPrompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
-    // Read before drafting, as `qm run` does; the drafting turn does not change the count.
     const decision = trigger ? this.session.autoContinueDecision : undefined;
+    const automatic = decision?.do === "start" ? { automatic: true as const } : {};
+    if (automatic.automatic) this.carrying.openForTurn();
+    this.handoff = { state: "drafting", ...automatic };
+    this.broadcast({ type: "handoff_drafting", ...automatic, label: HANDOFF_REQUESTED, text: this.session.handoffPrompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
     let result;
     try {
       result = await requestHandoff(this.session);
     } catch (error) {
       // Not a provider failure (those come back as results): nothing is being drafted any more.
       this.handoff = undefined;
+      this.returnCarried();
       throw error;
     }
     if (!result.ok) {
+      this.returnCarried();
       if (result.reason === "failed") {
         this.handoff = { state: "failed", reason: "failed", error: result.error };
         this.broadcast({ type: "handoff_not_drafted", reason: "failed", error: result.error });
@@ -716,11 +722,24 @@ export class LiveSession {
       if (decision.do === "limit") {
         this.broadcast({ type: "auto_continue_stopped", limit: decision.limit, text: describeAutoContinueStop(decision.limit) });
       } else {
-        const started = await this.owner.continueFrom(result.handoff, trigger, decision);
+        const started = await this.owner.continueFrom(result.handoff, trigger, decision, session => {
+          if (!this.carrying.open) return;
+          const carried = this.carrying.close();
+          if (carried.length) {
+            session.queue.openForTurn();
+            for (const item of carried) session.queue.add(item.text, item.kind, item.by, item.image);
+          }
+        });
         if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
       }
     }
+    this.returnCarried();
     this.close("handoff");
+  }
+
+  private returnCarried() {
+    const queue = this.carrying.close();
+    if (queue.length) this.broadcast({ type: "handoff_returned", queue });
   }
 
   /**
@@ -747,7 +766,7 @@ export class LiveSession {
 
   /** The messages queued for the running turn (ticket 05), oldest first. */
   get queued(): QueuedMessage[] {
-    return this.session.queue.items;
+    return this.carrying.open ? this.carrying.items : this.session.queue.items;
   }
 
   /**
@@ -755,19 +774,24 @@ export class LiveSession {
    * streams hear `queue_changed`. Refused with `SessionEnded`, or `QueueClosed`
    * while no turn of the developer's runs to take it.
    */
-  enqueue(text: string, kind: QueueKind): QueuedMessage {
+  enqueue(text: string, kind: QueueKind, immediate = false, image?: ChatImage): QueuedMessage {
+    if (image && !this.session.acceptsChatImages) throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
+    if (image && this.queued.some(item => item.image)) throw new SwitchRefused("One screenshot is already queued. Wait for delivery or remove it first.");
+    if (this.carrying.open) return this.carrying.add(text, kind, undefined, image);
     if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
-    return this.session.queue.add(text, kind);
+    const queued = this.session.queue.add(text, kind, undefined, image);
+    if (kind === "steer" && immediate) this.session.steerNow();
+    return queued;
   }
 
   /** Change a queued message's text; false when none waits with this id. */
   editQueued(id: string, text: string): boolean {
-    return this.session.queue.edit(id, text);
+    return (this.carrying.open ? this.carrying : this.session.queue).edit(id, text);
   }
 
   /** Take a queued message out; false when none waits with this id. */
   removeQueued(id: string): boolean {
-    return this.session.queue.remove(id);
+    return (this.carrying.open ? this.carrying : this.session.queue).remove(id);
   }
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
@@ -1017,11 +1041,11 @@ export class LiveSessions {
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
-  async continueFrom(handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision): Promise<LiveSession | undefined> {
+  async continueFrom(handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision, beforeFirstTurn: (session: Session) => void): Promise<LiveSession | undefined> {
     const choices = (this.options.autoContinue ?? followDecision)(handoff, trigger, decision);
     if (!choices) return undefined;
     try {
-      return await this.startFromHandoff(handoff, choices);
+      return await this.startFromHandoff(handoff, { ...choices, beforeFirstTurn });
     } catch (error) {
       // The Handoff stays unstarted; the developer can start it from the session's view.
       console.error(`qm serve: auto-continue from session ${handoff.sessionId} failed: ${(error as Error).message ?? error}`);

@@ -26,7 +26,7 @@ export function RepriceView({ id }: { id: string }) {
   return (
     <>
       <BackToSession id={id} />
-      <h2>{`Reprice session ${id}`}</h2>
+      <h2>Compare model costs</h2>
       <p>
         <label for="reprice-model">Model</label>{" "}
         <select id="reprice-model" ref={picker}>

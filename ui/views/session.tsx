@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { openSessions } from "../state/sessions.ts";
-import { listed } from "../state/session-list.ts";
+import { listed, sessionName } from "../state/session-list.ts";
 import { Beacon } from "../components/team.tsx";
+import { EarlierMessages } from "../components/history.tsx";
 import { endStatus } from "../state/session-words.ts";
 import { Coverage } from "../components/coverage.tsx";
 /**
@@ -26,11 +27,11 @@ import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { useDetailsKey } from "../components/tool-card.tsx";
 import { totalWords } from "../state/working-line.ts";
 
-type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; requests: RequestList; verdict?: VerdictView };
+type Loaded = { body: any; cost: any; chain: any; handoff: { started: any } | { ready: ReadyHandoff } | null; verdict?: VerdictView };
 
 async function load(id: string): Promise<Loaded> {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
-  const [body, cost, chain, handoff, requests, verdict] = await Promise.all([
+  const [body, cost, chain, handoff, verdict] = await Promise.all([
     api(base),
     api(`${base}/cost`),
     api(`${base}/chain`),
@@ -38,11 +39,10 @@ async function load(id: string): Promise<Loaded> {
     api(`${base}/handoff`).then(async ({ handoff }) =>
       !handoff ? null : handoff.startedSessionId ? { started: handoff } : { ready: await readyHandoff(handoff) },
     ),
-    api(requestsPath(id)) as Promise<RequestList>,
     // For the "Not verified" mark (milestone nine): a verdict that cannot be had leaves the replies unmarked.
     api<VerdictView>(`${base}/verdict`).catch(() => undefined),
   ]);
-  return { body, cost, chain, handoff, requests, ...(verdict ? { verdict } : {}) };
+  return { body, cost, chain, handoff, ...(verdict ? { verdict } : {}) };
 }
 
 /**
@@ -54,6 +54,7 @@ async function load(id: string): Promise<Loaded> {
  */
 export function SessionView({ id }: { id: string }) {
   useDetailsKey();
+  const [inspect, setInspect] = useState(false);
   const initial = useLoad(() => load(id));
   const [fresh, setFresh] = useState<Loaded>();
   const entry = listed.value.find(e => e.id === id);
@@ -99,7 +100,7 @@ export function SessionView({ id }: { id: string }) {
     return () => view.removeEventListener("scroll", track);
   }, [chief, loaded, activity, running]);
   if (!loaded) return null;
-  const { body, cost, chain, handoff, requests } = loaded;
+  const { body, cost, chain, handoff } = loaded;
   const s = body.session;
   const inDrawer = drawerOpen.value && drawerTab.value === "inspector";
   return (
@@ -114,24 +115,25 @@ export function SessionView({ id }: { id: string }) {
       {s.status === "ended" && body.start?.worktree && <WorktreeOffer id={s.id} />}
       {s.status === "interrupted" && (s.recoverable ? <ContinueOffer id={s.id} endReason={undefined} recover /> : <p class="continue-offer">Another qm is still running this session, so it cannot be continued here.</p>)}
       <section id="exchange" aria-label="Exchange">
-        <ExchangeList items={body.exchange} mark={notVerifiedMark(loaded.verdict)} />
+        <EarlierMessages from={s.autoFrom}/>
+        <ExchangeList items={s.autoFrom ? body.exchange.filter((item: any) => item.source !== "handoff") : body.exchange} mark={notVerifiedMark(loaded.verdict)} />
         {chief && running && <div class="worker-now">
           <strong class="team-status"><Beacon active />{activity?.action ?? "Working"}</strong>
           {activity?.action === "Writing" && <p>{activity.reply}</p>}
           {activity?.output && <pre>{activity.output}</pre>}
         </div>}
       </section>
-      {chief ? <details class="worker-details">
+      {chief ? <details class="worker-details" onToggle={event => setInspect(event.currentTarget.open)}>
         <summary>Cost, session history and requests</summary>
         <CostTable cost={cost} id="cost" />
         <ChainSection chain={chain} />
-        {!inDrawer && <RequestsSection id={s.id} list={requests} />}
+        {!inDrawer && inspect && <ArchiveRequests key={s.status} id={s.id} />}
       </details> : <>
       {/* After the Exchange, as in the live view: the session's Handoff, with a start when none has started from it. */}
       {handoff && ("started" in handoff ? <HandoffStarted handoff={handoff.started} /> : <HandoffPanel ready={handoff.ready} />)}
       <Notes notes={cost.notes} />
       <div class="section-head">
-        <h3>Cost</h3>
+        <strong class="archive-total">{cost.total.costText}</strong>
         <Link action={() => go({ view: "reprice", id: s.id })}>Reprice on another model</Link>
         <button
           type="button"
@@ -145,14 +147,16 @@ export function SessionView({ id }: { id: string }) {
           Usage by turn
         </button>
       </div>
-      <CostTable cost={cost} id="cost" />
       <ChainSection chain={chain} />
       {inDrawer ? (
         <p class="muted" id="requests-in-drawer">
           This session's requests are in the drawer, on Inspector.
         </p>
       ) : (
-        <RequestsSection id={s.id} list={requests} />
+        <details class="archive-requests" onToggle={event => setInspect(event.currentTarget.open)}>
+          <summary>Inspect requests and tool results</summary>
+          {inspect && <ArchiveRequests id={s.id} />}
+        </details>
       )}
       </>}
     </div>
@@ -170,7 +174,7 @@ function PastHead({ session: s, start, total }: { session: any; start?: StartFac
   return (
     <div class="session-head past-head">
       <div class="head-line">
-        <h2>{`Session ${s.id}`}</h2>
+        <h2 data-conversation={s.id} title={sessionName(s.id, s)}>{sessionName(s.id, s)}</h2>
         <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
           {` · ${s.model ?? "?"} · `}
           <span class="folder">{shortFolder(folder)}</span>
@@ -189,6 +193,16 @@ function PastHead({ session: s, start, total }: { session: any; start?: StartFac
       </div>
     </div>
   );
+}
+
+/** Only load provider diagnostics when someone opens the disclosure. */
+function ArchiveRequests({ id }: { id: string }) {
+  const result = useLoad(() => api<RequestList>(requestsPath(id)).then(
+    list => ({ list }), error => ({ error: String(error) }),
+  ));
+  if (!result) return <p role="status">Loading requests…</p>;
+  if ("error" in result) return <p role="alert" class="error">{result.error}</p>;
+  return <RequestsSection id={id} list={result.list} />;
 }
 
 /** A session's cost per turn and its total (`cost` as `GET .../cost` gives it). */

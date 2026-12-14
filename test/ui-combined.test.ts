@@ -126,8 +126,12 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect((await one.locator(".cost").textContent())!.length).toBeGreaterThan(0);
 
   // Accept job 1: previewed, nothing written yet; confirmed, both files are in, the chief's checks run and verify.
+  expect(await one.locator(".combined-where").isVisible()).toBe(false);
+  expect(await one.locator(".combined-file .diff").first().isVisible()).toBe(false);
+  await one.locator(".combined-file summary").first().click();
+  expect(await one.locator(".combined-file .diff").first().isVisible()).toBe(true);
   const firstFile = join((await one.locator(".combined-where code").textContent())!, "a.txt");
-  await one.getByRole("button", { name: "Accept" }).click();
+  await one.getByRole("button", { name: "Review changes" }).click();
   const preview = drawer.locator(".accept-preview");
   await preview.waitFor();
   await preview.locator("h3:focus").waitFor();
@@ -138,7 +142,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   await one.locator(".combined-file", { hasText: "updated by hand" }).waitFor();
   expect(await drawer.locator('[role="alert"]:focus').count()).toBe(1);
   expect(existsSync(join(box.work, "a.txt"))).toBe(false);
-  await one.getByRole("button", { name: "Accept" }).click();
+  await one.getByRole("button", { name: "Review changes" }).click();
   await preview.getByText("updated by hand", { exact: true }).first().waitFor();
   const planned = preview.locator(".changes-file");
   expect(await Promise.all([0, 1].map(async (n) => `${await planned.nth(n).getAttribute("data-path")} ${await planned.nth(n).getAttribute("data-result")}`))).toEqual([
@@ -158,7 +162,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect((await post(`/api/sessions/${id}/end`)).ok).toBe(true);
   await drawer.getByRole("button", { name: "Continue and verify" }).waitFor();
   // Accept job 2: app.txt stops as a conflict and is left; b.txt is applied.
-  await jobs.nth(1).getByRole("button", { name: "Accept" }).click();
+  await jobs.nth(1).getByRole("button", { name: "Review changes" }).click();
   await preview.locator('.changes-file[data-path="app.txt"][data-result="conflict"]').waitFor();
   expect(await preview.locator('.changes-file[data-path="app.txt"] .conflict-hunk .diff').textContent()).toContain("uno");
   await preview.getByRole("button", { name: "Accept 1 file" }).click();

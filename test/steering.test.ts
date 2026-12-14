@@ -202,3 +202,18 @@ test("nothing can be queued while no turn runs", async () => {
   const { s } = await session();
   expect(() => s.queue.add("too early", "steer")).toThrow(/no turn is running/);
 });
+
+test("redirecting a partial reply keeps a replayable record and leaves the turn running", async () => {
+  fake.script({ chunks: ["Starting", " obsolete"], holdLast: true }, { chunks: ["Redirected"] });
+  const { s, events } = await session();
+  const turn = s.turn("start");
+  while (!events.some(e => e.type === "text_delta")) await Bun.sleep(5);
+  s.queue.add("redirect", "steer");
+  s.steerNow();
+  expect(await turn).toBe(true);
+  expect(fake.requests).toHaveLength(2);
+  expect(userTexts(fake.requests[1])).toEqual(["start", "redirect"]);
+  expect(events.filter(e => e.type === "failure" || e.type === "interrupted")).toEqual([]);
+  fake.release();
+  s.end("user_exit");
+});

@@ -112,7 +112,7 @@ export function SettingsView() {
           ))}
         </datalist>{" "}
         <button type="submit">Load</button>
-        <span class="muted"> {cwd ? "Project loaded" : "User settings only"}</span>
+        <span class="muted" role="status"> {typed.trim() !== cwd ? "Load to switch folders" : cwd ? "Project loaded" : "User settings only"}</span>
       </form>
       <p class="facts">
         Values marked <Source layer="project" /> override your settings for new sessions in this folder.
@@ -146,8 +146,35 @@ type SettingRow = {
   input: { kind: "choice"; choices: unknown[] } | { kind: "text" } | { kind: "json" };
 };
 
+const settingNames: Record<string, string> = {
+  "desktop.graphics": "Reply rendering", "models.auto": "Automatic model selection",
+  "contextPolicy": "Tool output detail", "contextCap": "Usable context",
+  "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
+  "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level",
+  "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
+  "workers.enabled": "Allow delegation", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
+  "history.keep": "Recent turns to keep", "history.summarise": "Summarize older turns", "masking.on": "Shorten older tool results",
+  "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
+  "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",
+};
+function settingName(key: string) {
+  if (settingNames[key]) return settingNames[key]!;
+  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll(".", " · ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const everyday = new Set(["desktop.graphics", "provider", "model", "thinking", "permissionLevel", "contextPolicy", "handoff.autoContinue", "updates.check"]);
+function settingGroup(key: string) {
+  if (/^(provider$|model$|models\.|thinking$|desktop\.|permissionLevel$|shell$|updates\.)/.test(key)) return "Defaults";
+  if (/^(context|handoff\.|history\.|memory\.|masking\.|summarisers)/.test(key)) return "Context";
+  if (/^(tools\.|code\.|browser\.|search\.|extensions\.|skills\.|mcp\.)/.test(key)) return "Tools";
+  if (/^(budgets\.|warnings\.)/.test(key)) return "Limits";
+  return "Automation";
+}
+
 function General({ cwd }: { cwd: string }) {
   const [search, setSearch] = useState("");
+  const [group, setGroup] = useState("Everyday");
   const config = useFresh<any>(`/api/config${query(cwd)}`);
   if (config.error) return <ErrorLine message={config.error} />;
   if (!config.data) return <p class="muted">Loading…</p>;
@@ -156,12 +183,18 @@ function General({ cwd }: { cwd: string }) {
   const words = search.toLowerCase().trim().split(/\s+/);
   // Keep hidden rows mounted so filtering never drops an unfinished edit.
   const matches = new Set(rows.filter(row => {
-    const name = (row.key + (row.key === "desktop.graphics" ? " rendering smooth streaming system default" : "")).toLowerCase();
+    if (!search.trim()) {
+      if (group === "Everyday") return everyday.has(row.key);
+      if (group === "Custom") return row.source !== "default";
+      if (group !== "All") return settingGroup(row.key) === group;
+    }
+    const name = (settingGroup(row.key) + " " + settingName(row.key) + " " + row.key + (row.key === "desktop.graphics" ? " rendering smooth streaming system default" : "")).toLowerCase();
     return words.every(word => name.includes(word));
   }));
   const count = matches.size;
   return (
     <section id="settings-general" aria-label="General">
+      <details class="config-paths"><summary>Configuration files</summary>
       <p class="settings-file">
         Your file: <FilePath path={view.files.user} exists={view.exists.user} />
       </p>
@@ -170,16 +203,23 @@ function General({ cwd }: { cwd: string }) {
           The project's file: <FilePath path={view.files.project} exists={view.exists.project} />
         </p>
       )}
+      </details>
       {view.notices.map((notice: string) => (
         <p class="notice">{notice}</p>
       ))}
       <div class="settings-search">
-        <input type="search" aria-label="Search settings" placeholder="Search settings" value={search}
+        <input type="search" aria-label="Search settings" placeholder="Search all settings" value={search}
           onInput={event => setSearch(event.currentTarget.value)}
           onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
+        {search && <button type="button" onClick={() => setSearch("")}>Clear search</button>}
         <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}</span>
       </div>
-      {count === 0 && <p>No matching settings. Try “graphics” or “budget”.</p>}
+      <div role="group" class="setting-groups" aria-label="Filter settings">
+        {["Everyday", "Defaults", "Context", "Tools", "Automation", "Limits", "Custom", "All"].map(label =>
+          <button type="button" aria-pressed={search.trim() ? label === "All" : group === label}
+            onClick={() => { setGroup(label); setSearch(""); }}>{label}</button>)}
+      </div>
+      {count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
       <table id="settings-table" aria-label="General settings" hidden={count === 0}>
         <thead>
           <tr>
@@ -255,7 +295,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
   return (
     <tr hidden={hidden} data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
       <td>
-        <code>{row.key}</code>
+        <strong class="setting-name" title={row.key}>{settingName(row.key)}</strong>
       </td>
       <td class="value">{optionName(row.key, row.value)}</td>
       <td>
@@ -280,7 +320,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
               <option value="project">in the project's file</option>
             </select>
           )}
-          <button type="button" aria-disabled={saving} onClick={set}>Set</button>
+          <button type="button" aria-disabled={saving} aria-description={settingName(row.key)} class={draft !== draftOf(row) ? "changed-value" : undefined} onClick={set}>{saving ? "Saving…" : "Set"}</button>
         </div>
         <div class="setting-actions">
           {row.layers.user !== undefined && (

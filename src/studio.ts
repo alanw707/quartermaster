@@ -124,3 +124,15 @@ export const templates: Plan[] = [
     step("Audit", "Verify every criterion against the actual result. Report evidence and unresolved items.", "all"),
   ),
 ];
+
+/** A human-readable summary in the conversation. The Reports view keeps the full diff. */
+export function teamUpdate(run: Progress | undefined) {
+  if (!run?.report || run.plan?.kind !== "workers" || !["complete", "blocked"].includes(run.status)) return;
+  const briefs = run.plan.steps[run.stage]?.jobs ?? [];
+  const parts = run.report.split(/^## Job \d+ of \d+ \([^\n]+\)\s*$/gm).filter(s => s.trim());
+  const reports = parts.slice(0, briefs.length).map((part, i) => {
+    const text = part.split(/^### Changes\s*$/m)[0]!.trim();
+    return { brief: briefs[i]!.brief, text: text.length > 1600 ? text.slice(0, 1600) + "…" : text };
+  });
+  if (reports.length) return { kind: "team_update" as const, reports, blocked: run.status === "blocked" };
+}

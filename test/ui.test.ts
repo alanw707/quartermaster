@@ -60,7 +60,7 @@ test("the page opened with the token lists a past session, and opens its exchang
 
   await page.goto(core.open);
 
-  const row = page.locator("#sessions tbody tr", { hasText: id });
+  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`);
   await row.waitFor();
   // The provider and unit every cost shares are said once, in the heading.
   expect(await row.textContent()).toContain("$0.008655");
@@ -69,10 +69,10 @@ test("the page opened with the token lists a past session, and opens its exchang
   // The token does not stay in the address bar.
   expect(page.url()).not.toContain(core.token);
 
-  await row.getByRole("link", { name: id }).click();
+  await row.locator(`a[data-session-link="${id}"]`).click();
   await page.locator("#exchange").getByText("Hello from the fake.").waitFor();
   expect(await page.locator("#exchange").textContent()).toContain("say hello");
-  const total = page.locator("#cost tbody tr", { hasText: "total" });
+  const total = page.locator(".archive-total");
   expect(await total.textContent()).toContain("$0.008655 (anthropic, USD)");
 }, 30_000);
 
@@ -93,25 +93,26 @@ test("sessions linked by a Handoff show where each came from, and a past session
   core = await serve(box);
 
   await page.goto(core.open);
-  const row = page.locator("#sessions tbody tr", { hasText: `${next}` }).filter({ has: page.getByRole("link", { name: next, exact: true }) });
+  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${next}"])`);
   await row.waitFor();
-  expect(await row.textContent()).toContain(first);
+  expect(await row.locator(`[data-session-link="${first}"]`).count()).toBe(1);
+  expect(await row.innerText()).not.toContain(first);
   expect(await row.textContent()).toContain("Handoff drafted, not started");
   // The first session is named in the second's "from" cell too, so its row is found by its own cell.
-  const firstRow = page.locator("#sessions tbody tr").filter({ has: page.locator("td:nth-child(2)", { hasText: first }) });
+  const firstRow = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${first}"])`);
   expect(await firstRow.textContent()).toContain("handed off");
   expect(await firstRow.textContent()).not.toContain("not started");
 
-  await row.getByRole("link", { name: next, exact: true }).click();
+  await row.locator(`a[data-session-link="${next}"]`).click();
   const links = page.locator("#chain-links");
   await links.waitFor();
   expect(await links.textContent()).toContain("next: none");
   // Four turns of 1,000 input and 100 output at $3 and $15 per million: $0.018, one total.
   expect(await page.locator("#chain-totals").textContent()).toContain("total: $0.018000 (anthropic, USD) over 2 sessions");
 
-  await links.getByRole("link", { name: first }).click();
-  await page.locator("h2", { hasText: `Session ${first}` }).waitFor();
-  expect(await page.locator("#chain-links").getByRole("link", { name: next }).count()).toBe(1);
+  await links.locator(`a[data-session-link="${first}"]`).click();
+  await page.locator(`h2[data-conversation="${first}"]`).waitFor();
+  expect(await page.locator("#chain-links").locator(`a[data-session-link="${next}"]`).count()).toBe(1);
 }, 30_000);
 
 test("the inspector says why a request read less from cache than the one before it", async () => {
@@ -120,7 +121,8 @@ test("the inspector says why a request read less from cache than the one before 
   core = await serve(box);
 
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(".archive-requests > summary").click();
   await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
 
   await page.locator("#parts tbody tr").first().waitFor();
@@ -139,7 +141,8 @@ test("the inspector opens on a request from the session's request list, with its
   core = await serve(box);
 
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(".archive-requests > summary").click();
   const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
   await request.getByRole("link").click();
 
@@ -170,7 +173,8 @@ test("the inspector's system-prompt part names its prompt file and each instruct
   core = await serve(box);
 
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(".archive-requests > summary").click();
   await page.locator("#requests tbody tr").first().getByRole("link").click();
   const parts = page.locator("#parts tbody tr");
 
@@ -198,7 +202,8 @@ test("the inspector shows a part the cache ended inside as partly cached, with i
   const message = inspected.parts[2];
 
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(".archive-requests > summary").click();
   await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
 
   const row = page.locator("#parts tbody tr").nth(2);
@@ -218,7 +223,8 @@ test("the session view ranks its tool results by cost, opens a tool to list its 
   core = await serve(box);
 
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(".archive-requests > summary").click();
   // Uncached input, cache reads and cache writes apart, as reported; nothing reported is said so in every token cell.
   const first = page.locator("#requests tbody tr").first();
   await first.waitFor();
@@ -249,7 +255,8 @@ test("a long session's requests are paged, the latest page first, and a page hol
   core = await serve(box);
 
   await page.goto(core.open);
-  await page.locator("#sessions").getByRole("link", { name: id }).click();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(".archive-requests > summary").click();
   const pager = page.locator("#requests-pager");
   await pager.waitFor();
   expect(await pager.textContent()).toContain("Requests 51–52 of 52");
@@ -289,10 +296,10 @@ test("a session started from the form streams its reply and shows the turn's usa
   // Back to the list: the session is there, idle between turns, as the sidebar says; and it opens live again.
   await page.getByRole("link", { name: "Quartermaster" }).click();
   const id = basename(box.recordFiles()[0]!, ".jsonl");
-  const row = page.locator("#sessions tbody tr", { hasText: id });
+  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`);
   await row.waitFor();
   expect(await row.textContent()).toContain("idle");
-  await row.getByRole("link", { name: id }).click();
+  await row.locator(`a[data-session-link="${id}"]`).click();
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
   // End session asks in place first (critique live#7): No keeps the session, and nothing was ended.
@@ -351,7 +358,7 @@ test("a past session repriced against a model picked from another provider's tab
   const id = await session("say hello\n");
   core = await serve(box);
   await page.goto(core.open);
-  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
 
   await page.getByRole("link", { name: "Reprice" }).click();
   await page.getByLabel("Model").selectOption({ label: "copilot / claude-haiku-4.5" });
@@ -377,13 +384,15 @@ test("a past session's context usage report: per-turn table and bars by category
   const id = await session("read the notes\n");
   core = await serve(box);
   await page.goto(core.open);
-  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
 
   // Usage by turn opens the drawer's Usage tab.
   await page.getByRole("button", { name: "Usage by turn" }).click();
   await page.locator(".drawer-tabs").getByRole("tab", { name: "Usage", selected: true }).waitFor();
 
   const turn = page.locator("#drawer #context-turns tbody tr").first();
+  expect(await page.locator(".usage-turns").getAttribute("open")).toBeNull();
+  await page.locator(".usage-turns > summary").click();
   await turn.waitFor();
   // 1,100 input + 900 cached-read, against claude-sonnet-4-5's 200,000; the exact figure on hover.
   expect(await turn.textContent()).toContain("2k · 1.0%");
@@ -413,7 +422,7 @@ test("suggestions are shown with their figures and a link to the session they ca
   expect(await suggestion.textContent()).toContain("hand off to claude-3-haiku-20240307");
   expect(await suggestion.locator(".figures").textContent()).toContain("$0.027500 (anthropic, USD)");
   expect(await suggestion.getByRole("note").textContent()).toContain("cannot tell whether");
-  await suggestion.getByRole("link", { name: id }).click();
+  await suggestion.locator(`a[data-session-link="${id}"]`).click();
   await page.locator("#exchange").waitFor();
 
   // A later session on the cheapest model trips nothing: over the one most recent session, nothing to suggest.
@@ -500,14 +509,14 @@ test("a Handoff drafted from the app is edited, started on another model, and th
 
   await page.locator("#live").getByText("Renaming it to gadget.").waitFor();
   const second = box.recordFiles().map((f) => basename(f, ".jsonl")).find((id) => id !== first)!;
-  expect(await page.getByRole("heading", { name: `Session ${second}` }).count()).toBe(1);
+  expect(await page.locator(`h2[data-conversation="${second}"]`).count()).toBe(1);
   expect(await page.locator(".facts").textContent()).toContain("claude-haiku-4-5");
   // Its first message was the edited Handoff, on the model chosen.
   expect(fake.requests[2]!.json.model).toBe("claude-haiku-4-5");
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Rename it to gadget.");
   expect(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()).toBe("");
   await page.locator(`#tabs [data-session="${first}"] [aria-pressed]`).click();
-  await page.locator("#handoff-started").getByRole("link", { name: second }).waitFor();
+  await page.locator("#handoff-started").locator(`a[data-session-link="${second}"]`).waitFor();
   expect(await page.getByRole("textbox", { name: "Unsent draft", exact: true }).inputValue()).toBe("Private draft for the original model.");
   expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
   expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Private draft");
@@ -541,7 +550,7 @@ test("a past session whose Handoff was never started shows it, and starts it fro
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
 
-  await page.locator("#sessions tbody tr", { hasText: id }).getByRole("link", { name: id }).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
   const text = page.getByLabel("Handoff text");
   await text.waitFor();
   expect(await text.inputValue()).toBe(HANDOFF);
@@ -553,7 +562,7 @@ test("a past session whose Handoff was never started shows it, and starts it fro
   // Back on the old session: started, and the start is not offered again.
   await page.getByRole("link", { name: "Quartermaster" }).click();
   // Both the old session's row and the new one's "from" link open the old session.
-  await page.locator("#sessions").getByRole("link", { name: id, exact: true }).first().click();
-  await page.getByText("This Handoff started session").waitFor();
+  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).first().click();
+  await page.getByText("Continued in").waitFor();
   expect(await page.getByRole("button", { name: "Start new session" }).count()).toBe(0);
 }, 30_000);
