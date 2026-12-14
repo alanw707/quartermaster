@@ -123,7 +123,7 @@ test("a fifth timeout stops the command and says why; ending the session kills e
 
   const fifth = await run.execute("call", { command, timeout: 2 }, undefined).catch((error) => error);
   expect(fifth).toBeInstanceOf(Error);
-  expect(fifth.message).toContain("so it and everything it started were stopped.");
+  expect(fifth.message).toContain("Shell exited; descendant status unknown.");
   expect(fifth.message).toContain(`It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end.`);
   const fifthPid = Number(fifth.message.replaceAll("\r", "").match(/\n(\d+)\n?/)![1]);
   expect(await until(() => !alive(fifthPid), 5000)).toBe(true);
@@ -137,7 +137,7 @@ test("a fifth timeout stops the command and says why; ending the session kills e
 test("without jobs, as in a session from before them, a timed-out command is stopped as it always was", async () => {
   const run = shellTool({ cwd: process.cwd() }, shell);
   const failure = await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined).catch((error) => error);
-  expect(failure.message).toContain("so it and everything it started were stopped. If it needs longer");
+  expect(failure.message).toContain("Shell exited; descendant status unknown. If it needs longer");
   expect(failure.message).not.toContain("job");
 }, 30_000);
 
@@ -223,4 +223,31 @@ test("a slow foreground command moves to a tracked job without a steer", async (
   expect(result.details).toEqual({ job: 1 });
   await jobTool(jobs).execute("finish", { id: 1, wait: 30 }, undefined);
   expect(seen).toEqual([false, true]);
+});
+
+test("foreground stop is bounded and never promises an unobserved exit", async () => {
+  for (const abort of [true, false]) {
+    const controller = new AbortController();
+    let stops = 0;
+    const run = shellTool({ cwd: process.cwd() }, shell, {
+      defaultTimeoutMs: 10, stopGraceMs: 5,
+      spawn: () => ({ pid: 1, stdout: new Response("partial").body!, stderr: new Response("").body!, exited: new Promise<number>(() => {}) }),
+      stop: () => { stops++; throw new Error("could not stop"); },
+    });
+    const result = run.execute("call", { command: "fixture" }, controller.signal);
+    if (abort) controller.abort();
+    const failure = await result.catch(error => error);
+    expect(stops).toBe(1);
+    expect(failure.message).toContain("exit not confirmed");
+    expect(failure.message).toContain("partial");
+  }
+});
+
+test("lost foreground exit keeps partial output", async () => {
+  const run = shellTool({ cwd: process.cwd() }, shell, {
+    spawn: () => ({ pid: 1, stdout: new Response("partial").body!, stderr: new Response("").body!, exited: Promise.reject(new Error("lost exit")) }),
+  });
+  const failure = await run.execute("call", { command: "fixture" }, undefined).catch(error => error);
+  expect(failure.message).toContain("partial");
+  expect(failure.message).toContain("lost exit");
 });
