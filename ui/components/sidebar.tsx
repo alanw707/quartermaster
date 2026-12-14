@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { localTime, messageOf } from "../format.ts";
 import { signal } from "@preact/signals";
 import {
+  sidebar, saveSidebar, conversationKey,
   deleteSession,
   openListed,
   foldersGit,
@@ -55,13 +56,16 @@ export function Sidebar() {
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const entries = conversations(listed.value);
-  const matches = (entry: ListEntry) => [entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
+  const prefs = sidebar.value;
+  const matches = (entry: ListEntry) => [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
     .some(value => value?.toLowerCase().includes(query));
   // Keep workers with their parent even when the title filter hides other projects.
   const ids = new Set(query ? entries.filter(matches).map(e => e.brief?.chief ?? e.id) : []);
   const groups = treeByFolder(query ? entries.filter(e => ids.has(e.brief?.chief ?? e.id)) : entries);
   const labels = folderLabels(groups.map((group) => group.folder));
   const current = currentSessionId.value;
+  const byKey = new Map(entries.filter(e => !query || matches(e)).map(e => [conversationKey(e), e]));
+  const pinned = prefs.pins.map(key => byKey.get(key)).filter((e): e is ListEntry => !!e);
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
       <h1 class="brand">
@@ -112,10 +116,18 @@ export function Sidebar() {
       <div class="sidebar-sessions">
         {route.value.route.view !== "error" && !listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
         {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
+        {pinned.length > 0 && <section class="pinned-sessions" aria-label="Pinned sessions">
+          <strong>Pinned</strong>
+          {pinned.map(entry => <div key={entry.id}>
+            <a href="#" title={entry.cwd} aria-current={current === entry.id ? "page" : undefined}
+              onClick={event => { event.preventDefault(); openListed(entry); }}>{sessionName(entry.id)}</a>
+            <Pin entry={entry} />
+          </div>)}
+        </section>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, nodes }) => (
           <details open class="folder" key={(query ? "filter:" : "") + folder.toLowerCase()}>
-            <FolderHeading folder={folder} label={labels.get(folder) ?? folder} />
+            <FolderHeading folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
             <ul>
               {nodes.map((node) => (
                 <Node key={node.session.id} node={node} current={current} />
@@ -124,6 +136,7 @@ export function Sidebar() {
           </details>
         ))}
       </div>
+      <RenameDialog />
       <UpdateBanner />
       <footer class="sidebar-footer">
         <Place view="suggestions" id="suggestions-link" label="Suggestions" />
@@ -140,6 +153,7 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
   const git = gitWords(foldersGit.value.get(folder.toLowerCase()));
   return (
     <summary title={folder}>
+      {folder && <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />}
       <svg class="folder-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
         <path d="M2 16V4a1 1 0 0 1 1-1h5l2 2h6a1 1 0 0 1 1 1v2" />
         <path class="folder-closed" d="M17 8v8H2" />
@@ -227,6 +241,8 @@ function Node({ node, current }: { node: ListNode; current: string | undefined }
 
 function Item({ entry, current, worker = false }: { entry: ListEntry; current: boolean; worker?: boolean }) {
   const words = statusWords(entry);
+  const key = conversationKey(entry);
+  const label = sidebar.value.sessions[key] ?? entry.title ?? entry.model ?? "?";
   const stamp = localTime(entry.started);
   const compact = stamp.startsWith(localTime(new Date().toISOString()).slice(0, 10))
     ? stamp.slice(11) : stamp.slice(0, 4) === String(new Date().getFullYear()) ? stamp.slice(5, 10) : stamp.split(" ")[0];
@@ -248,7 +264,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
         }}
       >
         {/* Titled by its first message; until one is sent, by its model. */}
-        <span class="title">{entry.title ?? entry.model ?? "?"}</span>
+        <span class="title">{label}</span>
         <span class="when" title={stamp}><span class="stamp-full">{stamp}</span><span aria-hidden="true">{compact}</span></span>
       </a>
       <div class="item-foot">
@@ -257,6 +273,8 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
           <span class="status">{words}</span>
           {entry.title && entry.model && <span class="item-model">{` · ${entry.model}`}</span>}
         </span>
+        <Pin entry={entry} />
+        <RenameButton kind="session" id={key} name={label} />
         {entry.status === "running"
           ? !worker && entry.live && <LiveDelete entry={entry} onProblem={setProblem} />
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
@@ -290,7 +308,7 @@ function LiveDelete({ entry, onProblem }: { entry: ListEntry; onProblem: (messag
       title="Stop and move this session to Trash" onClick={() => { onProblem(undefined); setAsking(true); }}><TrashIcon /></button>
     {asking && <dialog onClose={() => setAsking(false)} class="dialog delete-live" ref={modal} aria-label="Delete session?" onCancel={event => { if (deleting.current) event.preventDefault(); }}>
       <h3>Delete session?</h3>
-      <p><strong>{entry.title || entry.model}</strong></p>
+      <p><strong>{sessionName(entry.id)}</strong></p>
       <p>This stops the session and any running work, then moves its record to Trash. Project files stay as they are.</p>
       {!!hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
       {entry.autoFrom && <p>Earlier sessions from automatic handoffs will remain in your history.</p>}
@@ -374,4 +392,54 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
       </button>
     </span>
   );
+}
+
+function Pin({ entry }: { entry: ListEntry }) {
+  const key = conversationKey(entry);
+  const pinned = sidebar.value.pins.includes(key);
+  const action = pinned ? "Unpin session" : "Pin session";
+  const [error, setError] = useState<string>();
+  return <><button type="button" class="sidebar-edit" aria-pressed={pinned} aria-label={action + ": " + sessionName(entry.id)} title={action}
+    onClick={() => { setError(undefined); saveSidebar("pin", key, !pinned).catch(e => setError(messageOf(e))); }}>
+    <svg width="15" height="15" viewBox="0 0 20 20" fill={pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3h9v9l-3-1-4 4-5-5 4-4zM7.5 12.5 2 18"/></svg>
+  </button>{error && <span role="alert">{error}</span>}</>;
+}
+
+type RenameTarget = { kind: "session" | "folder"; id: string; name: string };
+const renaming = signal<RenameTarget | undefined>(undefined);
+function RenameButton(target: RenameTarget) {
+  const action = "Rename " + target.kind;
+  return <button type="button" class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
+    e.preventDefault();
+    renaming.value = target;
+  }}><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true"><path d="m3 13 10-10 4 4-10 10H3zM11 5l4 4"/></svg></button>;
+}
+
+function RenameDialog() {
+  const target = renaming.value;
+  const modal = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (target) { modal.current?.showModal(); input.current?.select(); }
+  }, [target]);
+  if (!target) return null;
+  const heading = "Rename " + target.kind;
+  return <dialog ref={modal} class="dialog sidebar-rename" aria-label={heading} onCancel={e => { if (saving) e.preventDefault(); }} onClose={() => { renaming.value = undefined; setError(undefined); }}>
+    <form onSubmit={async e => {
+      e.preventDefault();
+      if (saving) return;
+      setSaving(true);
+      try { await saveSidebar(target.kind, target.id, input.current!.value); modal.current?.close(); }
+      catch (err) { setError(messageOf(err)); }
+      finally { setSaving(false); }
+    }}>
+      <h3>{heading}</h3>
+      <input ref={input} aria-label="Display name" defaultValue={target.name} maxLength={120} />
+      <p>Leave blank to restore the original name. {target.kind === "folder" && "This only changes the sidebar label, not the folder or Git repository."}</p>
+      {error && <p role="alert">{error}</p>}
+      <div class="answer"><button type="button" disabled={saving} onClick={() => modal.current?.close()}>Cancel</button><button type="submit" disabled={saving}>Save</button></div>
+    </form>
+  </dialog>;
 }

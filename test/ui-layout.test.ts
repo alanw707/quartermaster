@@ -1058,3 +1058,39 @@ for (const stale of [false, true]) test("consecutive automatic handoffs preserve
   expect(await page.locator("#live").innerText()).not.toContain("summary");
   expect(fake.requests).toHaveLength(5);
 }, 20000);
+
+test("pin and rename sidebar sessions and folders without touching a live draft", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const id = await startByApi();
+  await startByApi();
+  const row = item(id);
+  await row.getByRole("link").click();
+  const draft = page.locator("#composer textarea");
+  await draft.fill("unsent note");
+  const edit = async (kind: string, name: string) => {
+    await (kind === "session" ? row : page.locator("#sidebar")).getByRole("button", { name: `Rename ${kind}` }).click();
+    const input = page.getByRole("dialog").getByRole("textbox");
+    await input.fill(name);
+    await input.press("Enter");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+  };
+  await edit("session", "Release checklist");
+  await edit("folder", "Desktop app");
+  await row.getByRole("button", { name: "Pin session" }).click();
+  const pinned = page.locator("#sidebar .pinned-sessions");
+  await pinned.getByText("Release checklist").waitFor();
+  expect(await draft.inputValue()).toBe("unsent note");
+  expect(await tab(id).textContent()).toContain("Release checklist");
+  expect(await row.count()).toBe(1);
+  await page.goto(core.open);
+  await pinned.getByText("Release checklist").waitFor();
+  await page.getByRole("searchbox").fill("Desktop app");
+  await row.getByRole("button", { name: "Unpin session" }).click();
+  await page.locator("#sidebar details.folder").getByText("Release checklist").waitFor();
+  await page.getByRole("searchbox").fill("");
+  await edit("session", "");
+  await edit("folder", "");
+  expect(await row.textContent()).not.toContain("Release checklist");
+  expect(await page.locator("#sidebar .folder-name").textContent()).not.toBe("Desktop app");
+}, 30000);

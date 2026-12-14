@@ -1,3 +1,4 @@
+import { addSidebarRoutes } from "./sidebar.ts";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { recentFolders } from "../recent-folders.ts";
@@ -18,6 +19,7 @@ import { json, type Router } from "./router.ts";
  *                                     `{ error, file }`.
  */
 export function addStartRoutes(router: Router): void {
+  addSidebarRoutes(router);
   router.get("/api/folders/recent", () => json({ folders: recentFolders() }));
 
   router.get("/api/start-defaults", ({ url }) => {
