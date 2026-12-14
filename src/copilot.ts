@@ -243,7 +243,28 @@ export type CopilotModel = {
   policy?: string;
   /** `supported_endpoints` as Copilot lists them (`/chat/completions`, `/v1/messages`, `/responses`, `ws:/responses`); undefined when it names none. */
   endpoints?: string[];
+  /** Whether the model reasons (`reasoning_effort`, `adaptive_thinking` or a thinking budget); undefined when the listing says nothing. */
+  reasoning?: boolean;
 };
+
+/** Image input as the listing states it: `supports.vision` or a `limits.vision` block. Undefined when neither is there. */
+function listedImages(capabilities: Record<string, any> | undefined): boolean | undefined {
+  const vision = capabilities?.supports?.vision;
+  if (typeof vision === "boolean") return vision;
+  const block = capabilities?.limits?.vision;
+  return block && typeof block === "object" ? true : undefined;
+}
+
+/** Reasoning as the listing states it. Undefined when it names none of the signals, so Pi's table can decide. */
+function listedReasoning(capabilities: Record<string, any> | undefined): boolean | undefined {
+  const supports = capabilities?.supports;
+  if (!supports || typeof supports !== "object") return undefined;
+  const efforts = supports.reasoning_effort;
+  if (Array.isArray(efforts)) return efforts.length > 0;
+  if (typeof supports.adaptive_thinking === "boolean" && supports.adaptive_thinking) return true;
+  if (typeof supports.max_thinking_budget === "number") return supports.max_thinking_budget > 0;
+  return undefined;
+}
 
 /** The chat models Copilot offers this account, read from its listing now. */
 export async function listCopilotModels(): Promise<CopilotModel[]> {
@@ -271,7 +292,8 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
       contextWindow: limit(m.capabilities?.limits?.max_context_window_tokens),
       maxPromptTokens: limit(m.capabilities?.limits?.max_prompt_tokens),
       maxOutputTokens: limit(m.capabilities?.limits?.max_output_tokens),
-      acceptsImages: typeof m.capabilities?.supports?.vision === "boolean" ? m.capabilities.supports.vision : undefined,
+      acceptsImages: listedImages(m.capabilities),
+      reasoning: listedReasoning(m.capabilities),
     }));
 }
 

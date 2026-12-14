@@ -34,6 +34,7 @@ test("the providers are listed, each with the command that logs in to it", async
 });
 
 test("Copilot's models come from its listing, with the context limit a session would use, as qm models lists them", async () => {
+  fake.models.push({ id: "claude-sonnet-5.5", contextWindow: 328000, maxPrompt: 200000, maxOutput: 128000, endpoints: ["/v1/messages"] });
   await box.run(["login", "copilot"], "", fake.env);
   const printed = await box.run(["models", "copilot"], "", fake.env);
   core = await serve(box, fake.env);
@@ -42,15 +43,20 @@ test("Copilot's models come from its listing, with the context limit a session w
 
   expect(body.provider).toBe("copilot");
   // Chat models only, in the listing's order.
-  expect(body.models.map((m: any) => m.id)).toEqual(["claude-sonnet-4.5", "gpt-5", "gpt-4.1", "claude-sonnet-4.6"]);
+  expect(body.models.map((m: any) => m.id)).toEqual(["claude-sonnet-4.5", "gpt-5", "gpt-4.1", "claude-sonnet-4.6", "claude-sonnet-5.5"]);
   expect(body.models[0]).toEqual({
     id: "claude-sonnet-4.5",
     name: "claude-sonnet-4.5",
-    contextLimit: { tokens: 128000, source: "Copilot model listing: max_prompt_tokens" },
-    // What a switch can choose (ADR-0018): Copilot enforces the prompt limit, so it is the one window.
-    contextWindows: [{ tokens: 128000, source: "Copilot model listing: max_prompt_tokens" }],
+    contextLimit: { tokens: 128000, source: "Copilot model listing: max_prompt_tokens", tier: "default" },
+    contextWindows: [
+      { tokens: 128000, source: "Copilot model listing: max_prompt_tokens", tier: "default" },
+    ],
     thinkingLevels: ["off", "minimal", "low", "medium", "high"],
   });
+  expect(body.models.find((model: any) => model.id === "claude-sonnet-5.5").contextWindows).toEqual([
+    { tokens: 200000, source: "Copilot model listing: max_prompt_tokens", tier: "default" },
+    { tokens: 936000, source: "Copilot long_context tier", tier: "long_context" },
+  ]);
   for (const model of body.models) expect(printed.stdout).toContain(model.id);
 });
 

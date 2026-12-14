@@ -32,7 +32,7 @@ export function isApiKeyProvider(name: string): name is (typeof API_KEY_PROVIDER
 export class GatewayError extends Error {}
 
 /** A context limit the provider stated at runtime, and where it came from. */
-export type ContextLimit = { tokens: number; source: string };
+export type ContextLimit = { tokens: number; source: string; /** Provider tier behind the numeric limit, when a window changes request routing. */ tier?: "default" | "long_context" };
 
 /**
  * The context limit a session on a model of the account's listing measures
@@ -80,9 +80,19 @@ export function anthropicWindows(modelId: string): ContextLimit[] {
 }
 
 /** A Copilot model's context windows: none past its prompt limit, which Copilot enforces (ADR-0004). */
-export function copilotWindows(listed: { maxPromptTokens?: number; contextWindow?: number | null }): ContextLimit[] {
-  const limit = listedContextLimit(COPILOT, listed);
-  return contextWindows(limit?.tokens, limit);
+export function copilotWindows(listed: { id?: string; maxPromptTokens?: number; contextWindow?: number | null }): ContextLimit[] {
+  const base = listedContextLimit(COPILOT, listed);
+  if (!base) return [];
+  const normal = { ...base, tier: "default" as const };
+  // Current Copilot models use a catalog-wide 936K long-context tier. The
+  // model listing has no per-model tier declaration, so stay conservative for
+  // legacy models while covering the current generation observed in Copilot.
+  const longCapable = listed.id && /^(?:claude-(?:haiku|sonnet|opus)-5\.|gemini-[34]|gpt-5|gpt-6|grok-4|mai-code-)/.test(listed.id);
+  // MAI 2's default listing already exposes its effective 922K prompt ceiling;
+  // Copilot's long_context routing flag does not increase that model to 936K.
+  const alreadyLong = listed.id?.startsWith("mai-code-2") && normal.tokens >= 922_000;
+  const long: ContextLimit = { tokens: 936_000, source: "Copilot long_context tier", tier: "long_context" };
+  return contextWindows(undefined, normal, longCapable && !alreadyLong && normal.tokens !== long.tokens ? long : undefined);
 }
 
 /**
@@ -110,6 +120,8 @@ export type Connection = {
   contextWindows: ContextLimit[];
   /** The thinking levels Pi sends this model (`thinkingLevelsOf`). */
   thinkingLevels: string[];
+  /** Apply a chosen context tier to provider request routing. */
+  withContext?(limit: ContextLimit): Connection;
   /**
    * For Pi's agent loop: gets current credentials before every request, then
    * streams. The loop's `sessionId` option (the qm session id) is passed on
@@ -215,10 +227,12 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
           maxTokens: listed.maxOutputTokens ?? known?.maxTokens ?? 8192,
           ...(WIRE_COMPAT[api] ? { compat: WIRE_COMPAT[api] } : {}),
         };
+  // The listing's own capabilities win over Pi's table, which lags behind new models
+  // (an unlisted one would be text-only and unable to reason). Silence keeps Pi's answer.
+  const images = listed.acceptsImages ?? model.input.includes("image");
+  const reasoning = listed.reasoning ?? model.reasoning;
   // `provider: "github-copilot"` makes Pi add Copilot's per-request headers (X-Initiator, Openai-Intent).
-  // The account listing is authoritative even when it explicitly disables vision.
-  const input: Model<Api>["input"] = listed.acceptsImages === undefined ? model.input : listed.acceptsImages ? ["text", "image"] : ["text"];
-  return { ...model, input, baseUrl, headers: { ...COPILOT_HEADERS } };
+  return { ...model, reasoning, input: images ? ["text", "image"] : ["text"], baseUrl, headers: { ...COPILOT_HEADERS } };
 }
 
 /**
@@ -334,7 +348,7 @@ type Access = {
 
 function connection(provider: ProviderName, model: Model<Api>, access: Access, contextLimit: ContextLimit | undefined, windows: ContextLimit[]): Connection {
   let attemptLog: { refused?(reason: string): void } | undefined;
-  return {
+  const made: Connection = {
     provider,
     model,
     contextLimit,
@@ -371,6 +385,7 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
       return { settled: scanned.settled, within: (work) => withSessionFetch(scanned.fetch, work) };
     },
   };
+  return made;
 }
 
 /**
@@ -397,22 +412,26 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
       throw new GatewayError(`Copilot does not offer the model "${modelId}" to this account. Run: qm models`);
     }
     const contextLimit = listedContextLimit(COPILOT, listed);
-    return connection(
-      provider,
-      copilotModel(modelId, first.baseUrl, listed),
-      {
-        // Called before every request: the short-lived token is renewed near its expiry.
-        key: async (signal) => (await copilotAccess({ signal })).token,
-        secrets: () => {
-          const credential = getCredential(COPILOT);
-          return credential?.kind === "copilot" ? [credential.githubToken, credential.copilotToken] : [];
-        },
-        // Copilot can drop a token before its stated expiry.
-        renew: async (signal) => ({ authorization: `Bearer ${(await copilotAccess({ forceRenew: true, signal })).token}` }),
+    const access: Access = {
+      // Called before every request: the short-lived token is renewed near its expiry.
+      key: async (signal) => (await copilotAccess({ signal })).token,
+      secrets: () => {
+        const credential = getCredential(COPILOT);
+        return credential?.kind === "copilot" ? [credential.githubToken, credential.copilotToken] : [];
       },
-      contextLimit,
-      copilotWindows(listed),
-    );
+      // Copilot can drop a token before its stated expiry.
+      renew: async (signal) => ({ authorization: `Bearer ${(await copilotAccess({ forceRenew: true, signal })).token}` }),
+    };
+    const windows = copilotWindows(listed);
+    const defaultLimit = windows.find((window) => window.tier === "default") ?? contextLimit;
+    const reached = connection(provider, copilotModel(modelId, first.baseUrl, listed), access, defaultLimit, windows);
+    reached.withContext = (limit) => {
+      const boundAccess = limit.tier === "long_context"
+        ? { ...access, streamOptions: () => ({ headers: { "X-Copilot-Client-Exp-Assignment-Context": "long_context" } }) }
+        : access;
+      return { ...connection(provider, reached.model, boundAccess, limit, windows), withContext: reached.withContext };
+    };
+    return reached;
   } catch (error) {
     if (error instanceof CopilotError) throw new GatewayError(error.message);
     throw error;

@@ -627,7 +627,8 @@ export class Session {
         throw new SwitchRefused(`${connection.model.id} has no context window of ${choice.contextTokens} tokens${offered ? ` (it has ${offered})` : ""}`);
       }
     }
-    this.applySwitch(connection, contextLimit, choice.thinking, reason);
+    const bound = contextLimit && connection.withContext ? connection.withContext(contextLimit) : connection;
+    this.applySwitch(bound, contextLimit, choice.thinking, reason);
     return this.modelChoice;
   }
 
