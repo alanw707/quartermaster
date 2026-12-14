@@ -81,7 +81,7 @@ test("the first request's system prompt lists the skills the model may use, in o
   const system = systemOf(fake.requests[0]!);
   expect(system).toContain(
     [
-      "Skills (read and follow the matching SKILL.md):",
+      "Skills (announce the skill by name, then use the read tool, not shell, to load and follow its SKILL.md):",
       `- review: Review a change for bugs (${paths.review})`,
       `- deploy: Deploy: the steps, in order (${paths.deploy})`,
       `- end: Clashes with the built-in /end (${paths.end})`,
@@ -127,7 +127,7 @@ test("the composed preview matches the first request without duplicating role, s
   expect(preview.memory.pinned.map((entry: any) => entry.id)).toEqual(["note-123456"]);
   expect(preview.systemPrompt).toBe([
     role, `${os} · ${shell} · ${date}`, `Folder: ${cwd}`,
-    "Skills (read and follow the matching SKILL.md):",
+    "Skills (announce the skill by name, then use the read tool, not shell, to load and follow its SKILL.md):",
     `- review: Review a change for bugs (${paths.review})`,
     `- deploy: Deploy: the steps, in order (${paths.deploy})`,
     `- end: Clashes with the built-in /end (${paths.end})`,

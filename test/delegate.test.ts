@@ -52,7 +52,7 @@ afterEach(async () => {
 });
 
 /** A chief as `qm serve` runs one: the folder's extensions loaded, so its tool set is a real session's. */
-async function chief(options: { permissionLevel?: "ask" | "allow-edits" | "yolo" } = {}) {
+async function chief(options: { desktop?: boolean; permissionLevel?: "ask" | "allow-edits" | "yolo" } = {}) {
   const events: RunnerEvent[] = [];
   const sessionId = newSessionId();
   const settings = loadSettings(work);
@@ -61,6 +61,7 @@ async function chief(options: { permissionLevel?: "ask" | "allow-edits" | "yolo"
     cwd: work,
     settings,
     onEvent: (event) => events.push(event),
+    ...(options.desktop ? { onWorker: () => {} } : {}),
     extensions: await loadExtensions({ cwd: work, settings, model: "claude-sonnet-4-5", sessionId }),
     ...(options.permissionLevel ? { permissionLevel: options.permissionLevel } : {}),
   });
@@ -313,3 +314,66 @@ test("a chief enforces allowed worker models and reserves whole batches across c
   expect(results[0]!.text).toContain("workers.allowedModels");
   expect(results[4]!.text).toContain("workers.maxPerRun");
 });
+
+import { delegateTool } from "../src/workers/delegate.ts";
+import { RunningWorkers } from "../src/workers/running.ts";
+import { combinedView } from "../src/serve/combined-api.ts";
+
+test("one worker's report or shutdown failure preserves sibling reports and cleans the registry", async () => {
+  const running = new RunningWorkers();
+  const events: RunnerEvent[] = [];
+  let ended = 0;
+  const delegate = delegateTool(() => ({
+    sessionId: newSessionId(), cwd: work, settings: loadSettings(work), permissionLevel: "ask",
+    model: { provider: "anthropic", model: "claude-sonnet-4-5" }, workers: running, emit: event => events.push(event),
+    newSession(options) {
+      const job = options.startedFrom?.kind === "brief" ? options.startedFrom.job : 0;
+      return {
+        turn: async () => true, lastReply: () => `reply ${job}`, interrupt() {}, stopAfterStep() {}, checks: [],
+        verdict() { throw new Error(); }, async runChecks() { throw new Error(); },
+        record: { sessionId: newSessionId(), append() { if (job === 1) throw new Error("disk full"); } },
+        end() { ended++; if (job === 2) throw new Error("shutdown failed"); },
+      };
+    },
+  }), {});
+  const result = await delegate.execute("batch", { jobs: [1, 2, 3].map(i => ({ brief: `task ${i}` })) }, undefined);
+  expect(result.details).toMatchObject({ workers: [{ ok: false }, { ok: false }, { ok: true }] });
+  expect(JSON.stringify(result.content)).toContain("reply 3");
+  expect(ended).toBe(3);
+  expect(events.filter(e => e.type === "worker_ended")).toHaveLength(3);
+  expect(running.list()).toEqual([]);
+});
+
+test("an interrupted detached assignment no longer stays pending after recovery", async () => {
+  const events: SessionEvent[] = [
+    { seq: 0, time: "", type: "tool_result", message: { toolCallId: "batch", toolName: "delegate", details: { pending: true } } },
+    { seq: 1, time: "", type: "session_resumed", recovered: { unanswered: 0 } },
+  ];
+  expect(await combinedView(events, "batch")).toMatchObject({ pending: false, problem: expect.stringContaining("interrupted") });
+});
+
+test("a detached worker's report reaches the next request after a tool, not after the chief finishes", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "batch", name: "delegate", input: { jobs: [{ brief: "Look around" }] } } },
+    { chunks: ["worker ready", " report-marker"], holdLast: true },
+    { chunks: ["Looking", " now"], chunkDelayMs: 400, toolUse: { id: "list", name: "ls", input: {} } },
+    { chunks: ["Combined"] },
+    { chunks: ["Late"] },
+  );
+  const { s } = await chief({ desktop: true });
+  const turn = s.turn("delegate this");
+  const waitFor = async (count: number) => {
+    const until = Date.now() + 4000;
+    while (fake.requests.length < count && Date.now() < until) await Bun.sleep(10);
+    expect(fake.requests.length).toBe(count);
+  };
+  await waitFor(2);
+  s.queue.add("also list files", "steer");
+  await waitFor(3);
+  fake.release();
+  await turn;
+  s.end("user_exit");
+  expect(JSON.stringify(fake.requests[3]?.json.messages)).toContain("report-marker");
+  expect(fake.requests).toHaveLength(4);
+  expect(recordOf(s.record.sessionId).filter(e => e.type === "desktop_workers")).toHaveLength(1);
+}, 15000);

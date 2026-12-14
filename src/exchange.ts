@@ -52,7 +52,7 @@ export type ExchangeItem = { time: string } & (
   | NonNullable<ReturnType<typeof teamUpdate>>
   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
   /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. `inner`: for `use_tool`, the tool it calls (ticket 02). */
-  | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
+  | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; skillName?: string; previous?: PreviousContent }
   /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
   /** `how: "extension"` (ticket 03): an extension's `tool_call` handler blocked the call; `by` names it and `reason` is what the model was told. */
   | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; reason?: string; rules?: unknown; saved?: unknown }
@@ -261,6 +261,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           name: String(event.name),
           ...(str(event.inner) ? { inner: str(event.inner) } : {}),
           arguments: event.arguments,
+          ...(typeof event.skillName === "string" ? { skillName: event.skillName } : {}),
           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
         });
         break;

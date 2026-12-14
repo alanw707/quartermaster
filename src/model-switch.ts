@@ -108,7 +108,7 @@ export class ChoiceRefused extends Error {}
  * model offers, as at a switch; left out, the settings' level and the model's
  * default window apply. Throws `ChoiceRefused`.
  */
-export function withStartChoice<C extends { model: { id: string }; thinkingLevels: string[]; contextWindows: ContextLimit[]; contextLimit?: ContextLimit }>(
+export function withStartChoice<C extends { model: { id: string }; thinkingLevels: string[]; contextWindows: ContextLimit[]; contextLimit?: ContextLimit; withContext?: (limit: ContextLimit) => C }>(
   reached: C,
   choice: { thinking?: ThinkingSetting; contextWindow?: number },
 ): C {
@@ -118,5 +118,6 @@ export function withStartChoice<C extends { model: { id: string }; thinkingLevel
   if (choice.contextWindow === undefined) return reached;
   const window = reached.contextWindows.find((each) => each.tokens === choice.contextWindow);
   if (!window) throw new ChoiceRefused(`${reached.model.id} has no context window of ${choice.contextWindow} tokens`);
-  return { ...reached, contextLimit: window };
+  const connection = reached.withContext ? reached.withContext(window) : reached;
+  return { ...connection, contextLimit: window };
 }

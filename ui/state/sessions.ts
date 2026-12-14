@@ -58,7 +58,7 @@ export type LiveEntry =
   /** The model thinking (ADR-0017): its summary grows as pieces arrive; `ms` once it has ended. `since`: when it began. */
   | { kind: "thinking"; text: Signal<string>; ms: Signal<number | undefined>; since: number }
   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
-  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
+  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; skillName?: string; previous?: PreviousContent }
   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
   | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money | "unknown" } }
   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
@@ -511,7 +511,7 @@ export class LiveSession {
       case "tool_call": {
         // A `use_tool` call's card shows the tool it calls (ticket 02).
         const { name, args } = shownCall(event);
-        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, previous: event.previous });
+        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, skillName: event.skillName, previous: event.previous });
       }
       case "permission_asked":
         return this.ask(event);

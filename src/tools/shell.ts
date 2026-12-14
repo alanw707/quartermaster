@@ -57,15 +57,14 @@ function commandLine(shell: ShellChoice, command: string): string[] {
 }
 
 /** Kill a process and everything it started. On Windows, killing the shell alone leaves its children running. */
-export function killProcessTree(pid: number): void {
+export function killProcessTree(pid: number): boolean {
   if (process.platform === "win32") {
-    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    return;
+    return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 2000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
   }
   try {
-    process.kill(pid, "SIGKILL");
+    return process.kill(pid, "SIGKILL");
   } catch {
-    // Already gone.
+    return false;
   }
 }
 
@@ -100,7 +99,10 @@ function parametersFor(shell: ShellChoice) {
 }
 
 /** What the tool waits on, replaceable in tests so none of them sleeps for minutes. */
-export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number };
+export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number; stopGraceMs?: number;
+  spawn?: () => { pid: number; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; exited: Promise<number> };
+  stop?: (pid: number) => boolean | void;
+};
 
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
 function collect(stream: ReadableStream<Uint8Array>, onChunk: (piece: string) => void) {
@@ -150,7 +152,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       retries.check(command);
       let child;
       try {
-        child = Bun.spawn(commandLine(shell, command), {
+        child = timing.spawn?.() ?? Bun.spawn(commandLine(shell, command), {
           cwd: context.cwd,
           // Never the session's own stdin: a command must not swallow the developer's next line.
           stdin: "ignore",
@@ -162,7 +164,11 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       }
       const pid = child.pid;
       const startedAt = Date.now();
-      const onAbort = () => killProcessTree(pid);
+      const stop = () => {
+        if ((timing.stop ?? killProcessTree)(pid) === false) throw new Error("Stop request failed.");
+      };
+      let onAbort!: () => void;
+      const aborted = new Promise<"abort">(resolve => { onAbort = () => resolve("abort"); });
       signal?.addEventListener("abort", onAbort, { once: true });
       const seconds = typeof timeout === "number" && timeout > 0 ? Math.min(timeout, MAX_SHELL_TIMEOUT) : undefined;
       const timeoutMs = seconds !== undefined ? seconds * 1000 : (timing.defaultTimeoutMs ?? DEFAULT_SHELL_TIMEOUT * 1000);
@@ -193,10 +199,18 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       const stderr = collect(child.stderr, heard);
       const point = jobs?.canAdopt() ? jobs.yieldPoint(jobs.backgroundAfterMs) : undefined;
       try {
-        const reason = await Promise.race(point ? [child.exited, timeoutPassed, point.ready] : [child.exited, timeoutPassed]);
+        const exit = child.exited.catch((error: unknown) => ({ error }));
+        const waiting = [exit, timeoutPassed, aborted];
+        let reason = await Promise.race(point ? [...waiting, point.ready] : waiting);
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
-          job = jobs?.adopt({ command, startedAt, exited: child.exited, onExit: code => retries.finished(command, code), kill: () => killProcessTree(pid) });
+          job = jobs?.adopt({ command, startedAt, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
           if (job) {
+            // Descendants can inherit the output pipes. Bound the drain after shell exit.
+            const close = () => { stdout.stop(); stderr.stop(); };
+            void child.exited.then(() => {
+              const drain = setTimeout(close, maxSettleMs);
+              void Promise.all([stdout.done, stderr.done]).then(() => clearTimeout(drain));
+            }, close);
             // It outlives this call, and an interrupt of the turn: only `job` with `stop`, or the session's end, stops it.
             signal?.removeEventListener("abort", onAbort);
             const text = report(
@@ -209,13 +223,22 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
             return { content: [{ type: "text", text }], details: { job: job.id } as unknown as { exitCode: number } };
           }
           // If another call filled the last slot, retain the original timeout.
-          if (reason === "timeout" || await Promise.race([child.exited, timeoutPassed]) === "timeout") {
-            timedOut = true;
-            noRoom = jobs !== undefined;
-            killProcessTree(pid);
-          }
+          if (reason === "yield") reason = await Promise.race(waiting);
         }
-        const exitCode = await child.exited;
+        if (typeof reason === "string") {
+          timedOut = reason === "timeout" && !signal?.aborted;
+          noRoom = jobs !== undefined;
+          try { stop(); } catch { /* Only an observed exit confirms the shell ended. */ }
+          reason = await Promise.race([exit, Bun.sleep(timing.stopGraceMs ?? 3000).then(() => "abort" as const)]);
+        }
+        if (typeof reason !== "number") {
+          stdout.stop();
+          stderr.stop();
+          const why = typeof reason === "object" ? "Could not observe shell exit: " + String(reason.error)
+            : timedOut ? "Command timed out" : "Command interrupted";
+          throw new Error(report(why + "; exit not confirmed. The command may still be running. Do not restart it.", stdout.text(), stderr.text()));
+        }
+        const exitCode = reason;
         // The shell is gone. Its output normally ends with it; when something it
         // started still holds the pipes, wait only until they have gone quiet.
         let closed = false;
@@ -234,11 +257,11 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
           stdout.stop();
           stderr.stop();
         }
-        if (interrupted) throw new Error("The command was interrupted and its processes were stopped.");
+        if (interrupted) throw new Error(report("The command was interrupted. Shell exited; descendant status unknown.", stdout.text(), stderr.text()));
         if (timedOut) {
           throw new Error(
             report(
-              `The command was still running after ${waited}, its timeout, so it and everything it started were stopped. ` +
+              `The command was still running after ${waited}, its timeout. Shell exited; descendant status unknown. ` +
                 (noRoom ? `It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end. ` : "") +
                 "If it needs longer, call again with a larger timeout. If it never ends by itself (a watcher, a server, a prompt for input), run it another way.",
               stdout.text(),
