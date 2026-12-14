@@ -211,6 +211,12 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   const activity = page.locator(".team-strip");
   await page.setViewportSize({ width: 1100, height: 800 });
   expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
+  const expectStripGap = async () => {
+    const exchange = (await page.locator(".exchange-pane").boundingBox())!;
+    const strip = (await activity.boundingBox())!;
+    expect(strip.y - (exchange.y + exchange.height)).toBeGreaterThanOrEqual(8);
+  };
+  await expectStripGap();
   await page.setViewportSize({ width: 1800, height: 900 });
   const leftOfComposer = async () => {
     await activity.locator(".team-card-tasks").waitFor();
@@ -228,6 +234,7 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   const frame = 1800 - (await layout.boundingBox())!.width;
   await page.setViewportSize({ width: Math.round(breakpoint + frame - 1), height: 900 });
   await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
+  await expectStripGap();
   await page.setViewportSize({ width: Math.ceil(breakpoint + frame), height: 900 });
   await leftOfComposer();
   await page.setViewportSize({ width: 2200, height: 900 });
