@@ -181,9 +181,10 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
   const lastWork = finished ? -1 : rows.findLastIndex(row => row.role === "work" && !row.silent && !row.ends);
   const inTail = (row: Row, n: number) => n > lastWork && (row.role === "keep" || row === finalReply);
   const tail = finished ? [...rows.filter(row => row.role === "keep"), ...(finalReply ? [finalReply] : [])] : rows.filter(inTail);
-  // Keep warnings as grouping boundaries even when rendered in the tail.
-  // Otherwise two inspected reads can turn into a new, closed Explored row.
-  const folded = rows.filter((row, n) => row.role !== "developer" && ((finished && row.role === "keep") || !inTail(row, n)));
+  // Group before moving warnings and the final reply into the tail. Removing
+  // either boundary first can turn inspected reads into a closed Explored row.
+  const outside = new Set([...developers, ...tail]);
+  const folded = rows.filter(row => !outside.has(row));
   const start = rows.find((row) => row.time !== undefined)?.time;
   const end = (rows.find((row) => row.ends) ?? rows.findLast((row) => row.time !== undefined))?.time;
   const tools = folded.filter((row) => row.tool).length;
@@ -192,7 +193,7 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
   return (
     <section class={`turn${!finished ? " running" : anchor || inspected.current ? " inspected" : ""}`}>
       {developers.map(row => row.node)}
-      {folded.some(row => !finished || row.role !== "keep") && (
+      {folded.length > 0 && (
         <details class={finished ? "worked" : "working-items"} open={!finished || !!anchor || expanded} onToggle={event => {
           if (!finished) return;
           setExpanded(event.currentTarget.open);
@@ -203,7 +204,7 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
-          {(!finished || mounted || recent || anchor || inspected.current) && <div class="worked-items" ref={work}>{grouped(folded).map(row => finished && row.role === "keep" ? null : row.node)}</div>}
+          {(!finished || mounted || recent || anchor || inspected.current) && <div class="worked-items" ref={work}>{grouped(rows).map(row => outside.has(row) ? null : row.node)}</div>}
         </details>
       )}
       {tail.map(row => row.node)}
