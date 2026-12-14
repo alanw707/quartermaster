@@ -2,11 +2,11 @@ import { chatImageSrc } from "../../src/chat-image.ts";
 import { endStatus } from "../state/session-words.ts";
 import { BrowserEvidence } from "./evidence.tsx";
 /** One item of a session's exchange, as the record holds it. */
-import { count, shownCall } from "../format.ts";
+import { count, describeCommand, shownCall } from "../format.ts";
 import { chatLink } from "../state/preview.ts";
 import { Markdown } from "./markdown.tsx";
 import { DialogLine } from "./dialog.tsx";
-import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
+import { callSubject, FullOutput, jobId, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
 import { usageCost, usageWords } from "../state/working-line.ts";
 
@@ -14,20 +14,60 @@ import { usageCost, usageWords } from "../state/working-line.ts";
  * The results to show inside their call's card, by tool call id: every
  * `tool_result` among `items` whose `tool_call` is there too. A result
  * without its call (none in a well-formed record) still shows on its own.
+ * Shell results that started a job also supply the subject of later checks.
  */
-export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
-  const calls = new Set(items.filter((item) => item?.kind === "tool_call").map((item) => item.toolCallId));
+export function indexChatCalls(items: readonly any[]) {
+  const calls = new Map<string, { name: string; args: unknown }>();
   const results = new Map<string, ToolResult>();
+  const origins = new Map<number, { callId: string; subject: string }>();
+  const jobOrigins = new Map<string, { callId: string; subject: string; id: number }>();
+  const approvals = new Set<string>();
   for (const item of items) {
-    if (item?.kind === "tool_result" && calls.has(item.toolCallId)) results.set(item.toolCallId, item.inner ? { ...item, name: item.inner } : item);
+    if (item?.kind === "session_end" || item?.kind === "continued") origins.clear();
+    if (item?.kind === "permission" && !quietDecision(item.how)) approvals.add(item.toolCallId);
+    if (item?.kind === "tool_call") {
+      const call = shownCall(item);
+      calls.set(item.toolCallId, call);
+      if (call.name === "job") {
+        const id = jobId(call.args);
+        const origin = id === undefined ? undefined : origins.get(id);
+        if (id !== undefined && origin) jobOrigins.set(item.toolCallId, { ...origin, id });
+      }
+    }
+    if (item?.kind === "tool_result") {
+      const call = calls.get(item.toolCallId);
+      if (!call) continue;
+      const result: ToolResult = item.inner ? { ...item, name: item.inner } : item;
+      results.set(item.toolCallId, result);
+      const command = (call.args as { command?: unknown } | undefined)?.command;
+      if (!result.isError && call.name === "shell" && result.name === "shell" && result.backgroundJob && typeof command === "string") {
+        origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: describeCommand(command).main });
+      }
+    }
   }
-  return results;
+  return { results, jobOrigins, approvals };
+}
+
+type ChatCalls = ReturnType<typeof indexChatCalls>;
+
+export function jobRow(row: Row, { results, jobOrigins, approvals }: ChatCalls): Row {
+  if (!row.callId) return row;
+  const result = results.get(row.callId);
+  const job = result?.backgroundJob;
+  if (!job || result.isError) return row;
+  if (row.toolName === "shell" && result.name === "shell") return { ...row, jobActivity: true };
+  const origin = jobOrigins.get(row.callId);
+  if (row.toolName === "job" && result.name === "job" && job.quietPoll && origin?.id === job.id && !approvals.has(row.callId)) {
+    return { ...row, quietPollFor: origin.callId };
+  }
+  return row;
 }
 
 /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
 export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
-  const results = resultsInCards(items);
-  return <Turns running={false} mark={mark} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
+  const calls = indexChatCalls(items);
+  return <Turns running={false} mark={mark} rows={items.map((item, n) => jobRow(itemRow(item, n,
+    <ExchangeItem key={n} item={item} results={calls.results} jobSubject={calls.jobOrigins.get(item.toolCallId)?.subject} />), calls))} />;
 }
 
 /** What a recorded item is to its turn (turns.tsx). */
@@ -92,8 +132,8 @@ export function callRow(call: { name: string; inner?: string; arguments?: unknow
 /** How a queued message the loop took is named (milestone five, ticket 05). */
 export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next turn" } as const;
 
-/** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
-export function ExchangeItem({ item, results, live }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string }) {
+/** One item. `results` are those shown in their call's card (`indexChatCalls`); such a result renders nothing of its own. */
+export function ExchangeItem({ item, results, live, running, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string; running?: boolean; jobSubject?: string }) {
   switch (item.kind) {
     case "user":
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
@@ -125,7 +165,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} callId={item.toolCallId} />;
+      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
     case "permission":
       if (quietDecision(item.how)) return null;
       return (
