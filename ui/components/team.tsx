@@ -1,5 +1,5 @@
 import type { JobStatus } from "../../src/tools/job.ts";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { workerRows } from "../state/combined.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { listed, openListed } from "../state/session-list.ts";
@@ -33,29 +33,66 @@ function testResult(job: JobStatus) {
   return "Recent output: " + summary.slice(-2).map(([, count, kind]) => count + (kind === "pass" ? " passed" : " failed")).join(" \u00B7 ");
 }
 
-export function TeamStrip({ session }: { session: LiveSession }) {
+export function ActivityCard({ session }: { session: LiveSession }) {
+  const showInDrawer = drawerOpen.value && drawerTab.value === "workers";
+  const [dismissed, dismiss] = useState<number>();
+  const moveFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (showInDrawer && moveFocus.current) {
+      moveFocus.current = false;
+      document.getElementById("analysis-view")?.focus();
+    }
+  }, [showInDrawer]);
+  const openDetails = () => {
+    moveFocus.current = true;
+    drawerTab.value = "workers";
+    drawerOpen.value = true;
+  };
+  // While the Workers tab is visible, its TeamMap owns activity and history.
+  // Keep the component mounted so returning to the card doesn't undo dismissal.
+  if (showInDrawer) return null;
+
   const agents = [...session.workers.value.values()].filter(w => w.state === "running");
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
   const total = agents.length + jobs.length;
-  const latest = session.backgroundJobs.value.at(-1);
-  const [dismissed, dismiss] = useState<number>();
   if (!total) {
+    const latest = session.backgroundJobs.value.at(-1);
     if (!latest || latest.id === dismissed || latest.endedAt === undefined) return null;
-    return <div class="job-finished">
-      <button type="button" onClick={() => { drawerTab.value = "workers"; drawerOpen.value = true; }}>
-        <strong>{purpose(latest)} {outcome(latest)}</strong>{testResult(latest) && <> · {testResult(latest)}</>} · View details
+    const result = testResult(latest);
+    return <div class="activity-card job-finished">
+      <button type="button" onClick={openDetails}>
+        <strong class="activity-heading">Activity</strong>
+        <span class="activity-label" title={`${purpose(latest)} ${outcome(latest)}`}>{purpose(latest)} {outcome(latest)}</span>
+        {result && <small>{result}</small>}
+        <span class="activity-link">View details ›</span>
       </button>
-      <button type="button" aria-label="Dismiss job update" onClick={() => dismiss(latest.id)}>×</button>
+      <button type="button" aria-label="Dismiss job update" onClick={() => {
+        dismiss(latest.id);
+        document.getElementById("drawer-toggle")?.focus();
+      }}>×</button>
     </div>;
   }
-  const tasks = [...agents.map(a => a.activity?.brief ? a.activity.brief + " · " + a.activity.action : a.activity?.action ?? a.model), ...jobs.map(purpose)];
-  return <button type="button" class="team-strip" onClick={() => {
-    drawerTab.value = "workers";
-    drawerOpen.value = true;
-  }}>
-    <Beacon active /><strong>Activity · {total} active</strong>
-    <span class="team-inline">{tasks.join(" · ")}</span>
-    <b>Details ›</b>
+
+  const workers = agents.slice(0, 3).map(a => ({
+    key: a.workerId,
+    label: a.activity?.brief || `Worker ${a.job}`,
+    detail: a.activity?.action || a.model,
+  }));
+  const commands = jobs.slice(0, 3).map(j => ({
+    key: `job-${j.id}`,
+    label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
+    detail: `Command #${j.id}`,
+  }));
+  // Give both kinds room in the wide card, even when one has several entries.
+  const tasks = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)].slice(0, 3);
+  return <button type="button" class="activity-card team-strip" onClick={openDetails}>
+    <span class="activity-heading"><Beacon active /><strong>Activity · {total} active</strong></span>
+    <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}</span>
+    <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key}>
+      <span class="activity-label" title={task.label}>{task.label}</span>
+      <small title={task.detail}>{task.detail}</small>
+    </span>)}</span>
+    <span class="activity-link">View details ›</span>
   </button>;
 }
 
