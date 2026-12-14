@@ -1017,8 +1017,11 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .delegate-workers .worker .worker-status { color: var(--muted); }
 .delegate-workers .worker.running .worker-status { color: var(--accent); }
 .delegate-workers .worker.cancelled .worker-status, .delegate-workers .worker.failed .worker-status { color: var(--warn, var(--muted)); }
-.combined-calls { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-3); }
-.combined-calls button.current { font-weight: 600; }
+.worker-group-picker { display: grid; gap: var(--s-1); margin-bottom: var(--s-3); font-size: var(--text-sm); }
+.worker-group-picker > span { font-weight: 600; }
+.worker-group-picker select { min-width: 0; max-width: 100%; width: 100%; }
+.worker-brief { margin-block: var(--s-2); overflow-wrap: anywhere; }
+.worker-brief .review-brief { white-space: pre-wrap; }
 .combined-summary { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--s-1); font-variant-numeric: tabular-nums; }
 .combined-chief-verdict { margin: 0 0 var(--s-3); font-size: var(--text-sm); }
 .combined-chief-verdict.verified, .combined-verdict.verified { color: var(--ok, var(--accent)); }

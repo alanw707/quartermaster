@@ -5,6 +5,7 @@ import { sessionStore } from "../checkpoints/session-store.ts";
 import type { RestoredFile } from "../checkpoints/restore.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
 import { appendAllToIdleRecord, readEvents, RecordBusy, type NewEvent, type SessionEvent } from "../record.ts";
+import { textOf } from "../message-text.ts";
 import { findRecord } from "../reprint.ts";
 import { costReport, summariseFile } from "../sessions.ts";
 import { GitFailed, isInside, removeWorktree } from "../workspace.ts";
@@ -55,6 +56,8 @@ export type CombinedWorker = {
   provider: string;
   model: string;
   access: "read" | "write";
+  brief?: string;
+  report?: string;
   state: "reported" | "stopped" | "cancelled" | "failed";
   worktree?: { path: string; branch: string; startHead: string; exists: boolean };
   files: CombinedFile[];
@@ -74,7 +77,20 @@ export type CombinedView = { unstarted?: Unstarted[]; toolCallId: string; pendin
 
 export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
 
-export type DelegateCall = { toolCallId: string; workers: number; writing: number };
+export type DelegateCall = { toolCallId: string; workers: number; writing: number; title?: string; reported: number };
+
+function assignmentBriefs(events: readonly SessionEvent[]) {
+  const briefs = new Map<string, (string | undefined)[]>();
+  for (const event of events) {
+    if (event.type !== "desktop_assignment" && !(event.type === "tool_call" && (event.inner ?? event.name) === "delegate")) continue;
+    const outer = event.arguments as { jobs?: unknown; arguments?: { jobs?: unknown } } | undefined;
+    const args = event.inner === "delegate" ? outer?.arguments : outer;
+    const jobs = event.type === "desktop_assignment" ? event.jobs : args?.jobs;
+    if (typeof event.toolCallId !== "string" || !Array.isArray(jobs)) continue;
+    briefs.set(event.toolCallId, jobs.map(job => typeof job?.brief === "string" ? job.brief.trim() || undefined : undefined));
+  }
+  return briefs;
+}
 
 type DetailsWorker = {
   job: number;
@@ -104,11 +120,15 @@ export function delegateWorkers(events: readonly SessionEvent[], toolCallId: str
 
 /** The session's `delegate` calls that have a result, in order. */
 export function delegateCalls(events: readonly SessionEvent[]): DelegateCall[] {
+  const assignments = assignmentBriefs(events);
   return events
     .filter((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolName === "delegate")
     .map((event) => {
       const workers = ((event.message as any)?.details?.workers ?? []) as DetailsWorker[];
-      return { toolCallId: String((event.message as any).toolCallId), workers: workers.length, writing: workers.filter((w) => w.worktree).length };
+      const toolCallId = String((event.message as any).toolCallId);
+      const title = assignments.get(toolCallId)?.find(Boolean)?.replace(/\s+/g, " ");
+      return { toolCallId, workers: workers.length, writing: workers.filter(w => w.worktree).length,
+        reported: workers.filter(w => stateOf(w) === "reported").length, ...(title ? { title: title.length > 88 ? title.slice(0, 87) + "…" : title } : {}) };
     });
 }
 
@@ -120,6 +140,7 @@ const text = (bytes: Uint8Array | null) => (bytes === null ? null : Buffer.from(
 export async function combinedView(events: readonly SessionEvent[], toolCallId: string): Promise<CombinedView> {
   const listed = delegateWorkers(events, toolCallId);
   if (!listed) return { toolCallId, pending: true, workers: [], conflicts: [] };
+  const briefs = assignmentBriefs(events).get(toolCallId);
   const filesOf = new Map<string, WorkerFile[]>();
   const workers: CombinedWorker[] = [];
   const unstarted: Unstarted[] = [];
@@ -141,6 +162,9 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     const accepts = events.filter((event) => event.type === "worker_accepted" && event.workerId === id);
     const discarded = events.some((event) => event.type === "worker_discarded" && event.workerId === id);
     const exists = w.worktree && !discarded ? existsSync(w.worktree.path) : false;
+    const brief = briefs?.[w.job - 1];
+    const reply = workerEvents.findLast(event => event.type === "assistant_message")?.message as { content?: unknown } | undefined;
+    const report = w.ok ? textOf(reply?.content).trim() : w.problem?.trim();
     const worker: CombinedWorker = {
       workerId: id,
       job: w.job,
@@ -148,6 +172,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       model: w.model,
       access: w.access ?? (w.worktree ? "write" : "read"),
       state: stateOf(w),
+      ...(brief ? { brief } : {}),
+      ...(report ? { report: report.length > 4000 ? report.slice(0, 3999) + "…" : report } : {}),
       ...(w.worktree ? { worktree: { ...w.worktree, exists } } : {}),
       files: [],
       ...(workerEvents.length > 0 ? { verdict: verdictView(workerEvents) } : {}),

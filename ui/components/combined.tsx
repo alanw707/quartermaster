@@ -63,15 +63,16 @@ function Changes({ id }: { id: string }) {
   const picked = combinedCall.value?.chief === id && calls.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : calls.at(-1)!.toolCallId;
   return (
     <div class="combined">
-      {calls.length > 1 && (
-        <div class="combined-calls" role="group" aria-label="Delegate calls">
+      <label class="worker-group-picker">
+        <span>Worker groups</span>
+        <select value={picked} onChange={event => (combinedCall.value = { chief: id, toolCallId: event.currentTarget.value })}>
           {calls.map((call, n) => (
-            <button type="button" class={call.toolCallId === picked ? "current" : undefined} aria-pressed={call.toolCallId === picked} onClick={() => (combinedCall.value = { chief: id, toolCallId: call.toolCallId })}>
-              {`Call ${n + 1} (${call.workers} ${call.workers === 1 ? "worker" : "workers"})`}
-            </button>
-          ))}
-        </div>
-      )}
+            <option key={call.toolCallId} value={call.toolCallId}>
+              {call.title ?? ("Assignment " + (n + 1))} · {call.reported}/{call.workers} reported
+            </option>
+          )).reverse()}
+        </select>
+      </label>
       <CombinedCall key={picked + ":" + reports} id={id} callId={picked} />
     </div>
   );
@@ -258,7 +259,7 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
   }, [asking]);
   const line = worker.verdict && verificationLine(worker.verdict);
   const open = worker.worktree?.exists === true && !!worker.revision;
-  const brief = listed.value.find(e => e.id === worker.workerId)?.title;
+  const brief = worker.brief ?? listed.value.find(e => e.id === worker.workerId)?.title;
   const files = [...worker.files].sort((a,b) => Number(b.conflict) - Number(a.conflict));
   return (
     <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={`Job ${worker.job}`}>
@@ -267,8 +268,15 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
         <span class="muted state">{STATE_WORDS[worker.state]}</span>
         {files.length > 0 && <span class="muted">{files.length} {files.length === 1 ? "file" : "files"}</span>}
       </div>
-      {brief && <p class="review-brief">{brief}</p>}
-      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only: no changes." : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
+      {brief && <details class="worker-brief">
+        <summary>{brief.length > 110 ? brief.replace(/\s+/g, " ").slice(0, 109).trimEnd() + "…" : brief}</summary>
+        <p class="review-brief">{brief}</p>
+      </details>}
+      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only assignment" : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
+      {worker.report && <details class="worker-brief">
+        <summary>{worker.state === "reported" ? "Read report" : "What happened"}</summary>
+        <p class="review-brief">{worker.report}</p>
+      </details>}
       <details class="review-details">
         <summary>Model, cost{worker.worktree ? " and branch" : ""}</summary>
         <code class="model">{worker.model}</code> <span class="muted cost">{worker.cost}</span>
