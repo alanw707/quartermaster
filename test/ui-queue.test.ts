@@ -209,24 +209,21 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(lastUserText(1)).not.toContain("afterwards");
   expect(lastUserText(2)).toContain("afterwards");
   const activity = page.locator(".team-strip");
-  await page.setViewportSize({ width: 1100, height: 800 });
-  expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
-  await page.setViewportSize({ width: 1800, height: 900 });
-  await activity.locator(".team-card-tasks").waitFor();
-  const leftOfComposer = async () => {
-    await activity.locator(".team-card-tasks").waitFor();
-    const card = (await activity.boundingBox())!;
-    const layout = (await page.locator(".live-layout").boundingBox())!;
-    const composerBox = (await page.locator("#composer").boundingBox())!;
-    expect(card.x).toBeGreaterThanOrEqual(layout.x);
-    expect(card.x + card.width).toBeLessThan(composerBox.x);
+  const expectHeaderActivity = async () => {
+    const header = (await page.locator(".session-head").boundingBox())!;
+    const exchange = (await page.locator(".exchange-pane").boundingBox())!;
+    const row = (await activity.boundingBox())!;
+    expect(row.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(row.y + row.height).toBeLessThanOrEqual(exchange.y);
+    expect(await activity.count()).toBe(1);
   };
-  await leftOfComposer();
-  await page.locator(".sidebar-toggle").click();
-  await leftOfComposer();
+  for (const width of [640, 1100, 2200]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectHeaderActivity();
+  }
   await activity.press("Enter");
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
-  await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
+  await expectHeaderActivity();
 }, 30000);
 
 test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {

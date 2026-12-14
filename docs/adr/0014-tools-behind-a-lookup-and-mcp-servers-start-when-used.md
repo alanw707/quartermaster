@@ -22,7 +22,8 @@ This refines ADR-0006.
 
 **MCP servers are not started with the session.**
 - `tool_search` is answered from a catalogue of each server's tools, cached in `~/.quartermaster/mcp-catalogue/` and keyed by a hash of the server's config.
-- A server is started only on its first `use_tool` call, or when it has no catalogue yet. It stops when the session ends.
+- Lookup never starts an MCP server. Use Settings → MCP → Refresh to build a missing or stale catalogue, then start a fresh session.
+- Within a session, a server starts on its first permitted `use_tool` call and stops when the session ends. Its annotations are descriptive, not permission grants.
 
 Any schema the model sees arrives as a recorded tool result, so the tool definitions stay byte-identical for the whole session, and the prompt cache is never disturbed by adding a tool source.
 

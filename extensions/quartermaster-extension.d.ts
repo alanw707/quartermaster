@@ -71,7 +71,7 @@ declare module "@quartermaster/extension" {
     registerTool<Params = any>(tool: ExtensionTool<Params>, options?: { core?: boolean; source?: string }): void;
     /**
      * Add a source of tools not known yet: the session's first `tool_search` calls `list`, and the tools it
-     * gives join the lookup for the rest of the session. The MCP bridge uses it for a server with no catalogue.
+     * gives join the lookup for the rest of the session.
      */
     registerToolSource(name: string, list: () => Promise<ExtensionTool[]>): void;
     /** Run `cleanup` when the session ends: stop what the extension started. Errors are ignored. */

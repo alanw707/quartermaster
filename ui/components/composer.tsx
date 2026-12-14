@@ -7,7 +7,7 @@
  * Enter queues what is written as a steer, Ctrl+Enter as a follow-up
  * (milestone five, ticket 05): each waits as a chip above the composer, to
  * edit (click) or remove (×) until the loop takes it. With no turn running,
- * Ctrl+Enter sends as Enter does. While a permission prompt waits, Enter
+ * Ctrl+Enter sends as Enter does. While a permission or budget prompt waits, Enter
  * and Ctrl+Enter take the focus to it instead (milestone six). Its footer's model button switches the
  * model, thinking level or context window from the next message (ADR-0018).
  *
@@ -37,6 +37,7 @@ const onLastLine = (text: string, caret: number) => !text.slice(caret).includes(
 export function Composer({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
   const asking = session.asking.value;
+  const request = session.budgetWaiting.value ? "budget" : "permission";
   const draft = session.draft.value;
   const image = session.draftImage.value;
   const attaching = session.readingImage.value || session.submitting.value;
@@ -135,10 +136,26 @@ export function Composer({ session }: { session: LiveSession }) {
     return true;
   };
 
+  const reviewRequest = () => {
+    close();
+    focusWaitingPrompt();
+  };
+
+  const submitOrReview = (followUp = false) => {
+    if (session.asking.peek()) reviewRequest();
+    else void session.submit(followUp);
+  };
+
   const onKeyDown = (event: TargetedKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.isComposing) return;
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
     const caret = event.currentTarget.selectionStart;
+    // Review takes precedence over completions: it must not change the draft.
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek()) {
+      event.preventDefault();
+      reviewRequest();
+      return;
+    }
     if (menu && plain) {
       const count = menu.choices.length;
       switch (event.key) {
@@ -156,8 +173,7 @@ export function Composer({ session }: { session: LiveSession }) {
           // Picking what is already written (`/end` typed whole) sends it instead.
           if (pick(menu.choices[menu.selected]!)) return;
           close();
-          if (session.asking.peek()) focusWaitingPrompt();
-          else void session.submit();
+          submitOrReview();
           return;
         case "Escape":
           event.preventDefault();
@@ -174,23 +190,16 @@ export function Composer({ session }: { session: LiveSession }) {
       void session.interrupt();
       return;
     }
-    // A permission prompt waiting: Enter is for it, not a steer. The draft stays.
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek()) {
-      event.preventDefault();
-      close();
-      focusWaitingPrompt();
-      return;
-    }
     if (event.key === "Enter" && plain) {
       event.preventDefault();
-      void session.submit();
+      submitOrReview();
       return;
     }
     // Ctrl+Enter (⌘+Enter on a Mac): a follow-up while a turn runs, else a send.
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       close();
-      void session.submit(true);
+      submitOrReview(true);
       return;
     }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain && caret === event.currentTarget.selectionEnd) {
@@ -207,7 +216,7 @@ export function Composer({ session }: { session: LiveSession }) {
       id="composer"
       onSubmit={(event) => {
         event.preventDefault();
-        void session.submit();
+        submitOrReview();
       }}
     >
       <QueueChips session={session} />
@@ -255,7 +264,7 @@ export function Composer({ session }: { session: LiveSession }) {
             rows={2}
             cols={80}
             value={draft}
-            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Answer the permission request first · Enter goes to it" : busy ? "Steer now · Ctrl+Enter to queue" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}
@@ -288,7 +297,7 @@ export function Composer({ session }: { session: LiveSession }) {
           <span class="hints" id="composer-hints">
             {asking ? (
               <>
-                <kbd>Enter</kbd> goes to the permission request
+                <kbd>Enter</kbd> reviews the {request} request
               </>
             ) : busy ? (
               <>
@@ -318,15 +327,22 @@ export function Composer({ session }: { session: LiveSession }) {
                 {session.stopping.value && "Stopping…"}
               </button>
             )}
-            {busy && (
-              <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter" title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => void session.submit(true)}>
+            {busy && !asking && (
+              <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter" title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => submitOrReview(true)}>
                 Queue
               </button>
             )}
-            <button type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Redirect the current reply now. Running commands and workers continue in the background." : undefined} onClick={event => {
-              // A second pointer click at Stop must not send a draft as the controls move.
-              if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
-            }}>{busy ? "Steer" : "Send"}</button>
+            {asking ? (
+              <button key="review" type="submit" aria-keyshortcuts="Enter Control+Enter Meta+Enter" title={`Go to the pending ${request} request`} onClick={event => {
+                event.preventDefault();
+                reviewRequest();
+              }}>Review request</button>
+            ) : (
+              <button key="submit" type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Redirect the current reply now. Running commands and workers continue in the background." : undefined} onClick={event => {
+                // A second pointer click at Stop must not send a draft as the controls move.
+                if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
+              }}>{busy ? "Steer" : "Send"}</button>
+            )}
           </span>
         </div>
       </div>

@@ -249,7 +249,7 @@ export function Mcp({ cwd }: { cwd: string }) {
   return (
     <section id="settings-mcp" aria-label="MCP">
       <p class="facts">
-        A server starts only when a session uses one of its tools; <code>tool_search</code> answers from its catalogue, built the last time it started. Refresh starts it
+        Tool search only reads an existing catalogue; it never starts a server. For a new or changed server, use Refresh and then start a fresh session. Refresh starts it
         once to rebuild the catalogue.
       </p>
       <p>

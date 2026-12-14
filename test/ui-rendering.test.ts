@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { screenshot } from "./chat-image-fixture.ts";
 import { openTurns, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
@@ -78,7 +79,7 @@ async function liveSession(message: string, permissions: "ask" | "allow-edits"):
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByLabel("Permissions").selectOption(permissions);
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").fill(message);
   await page.getByRole("button", { name: "Send" }).click();
 }
@@ -382,7 +383,7 @@ test("holding Enter to focus a permission prompt cannot approve a write", async 
   await liveSession("propose a write", "ask");
   const allow = page.getByRole("button", { name: "Allow", exact: true });
   await allow.waitFor();
-  const message = page.getByLabel("Message");
+  const message = page.getByRole("textbox", { name: "Message" });
   await message.fill("unsent draft");
   await page.keyboard.down("Enter");
   try {
@@ -397,33 +398,54 @@ test("holding Enter to focus a permission prompt cannot approve a write", async 
   expect(await message.inputValue()).toBe("unsent draft");
 });
 
-test("a prompt takes the focus on Allow; Enter in the composer goes to it, not a steer; Escape denies; a write that changes nothing says so", async () => {
+test("reviewing a permission request keeps the draft and attachment; its arrival leaves the reader in place", async () => {
   writeFileSync(join(box.work, "same.txt"), "a\nb\n");
   fake.script(
     // Read first: the stale-file guard (milestone eight) refuses a change to a file the session never read.
+    { chunks: ["Earlier context.\n\n".repeat(80)] },
     { chunks: [], toolUse: { id: "toolu_r1", name: "read", input: { path: "same.txt" } } },
     { chunks: [], toolUse: { id: "toolu_same", name: "write", input: { path: "same.txt", content: "a\nb\n" } } },
     { chunks: [], toolUse: { id: "toolu_sh", name: "shell", input: { command: "Write-Output 'no'" } } },
     { chunks: ["Done."] },
   );
-  await liveSession("write it again", "ask");
+  await liveSession("give me context", "ask");
   const live = page.locator("#live");
   const focused = () => page.evaluate(`document.activeElement?.textContent ?? ""`);
 
-  // A write of what the file holds: said in words, no diff of unchanged lines; Allow has the focus.
+  const message = page.getByRole("textbox", { name: "Message" });
+  await live.getByText("Earlier context.", { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "Send", exact: true }).waitFor();
+  await live.hover();
+  await page.mouse.wheel(0, -10000);
+  await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+  await message.focus();
+  const top = await live.evaluate(el => el.scrollTop);
+  const id = await page.locator("#sidebar [data-session]").getAttribute("data-session");
+  expect((await core!.api(`/api/sessions/${id}/messages`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "write it again" }),
+  })).status).toBe(202);
   const write = live.locator(".prompt[data-tool='write']");
   await write.getByText("No change: the file already has this content.").waitFor();
   expect(await write.locator("table.diff").count()).toBe(0);
-  expect(await focused()).toBe("Allow");
+  expect(await message.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  expect(await live.evaluate(el => el.scrollTop)).toBe(top);
   expect(await write.getByRole("button", { name: "Always allow write in this project" }).count()).toBe(1);
 
-  // Enter in the composer goes to the prompt: nothing is queued, the draft stays.
-  const message = page.getByLabel("Message");
-  await message.fill("steer me");
-  await message.press("Enter");
-  expect(await focused()).toBe("Allow");
-  expect(await page.locator("#queue .chip").count()).toBe(0);
-  expect(await message.inputValue()).toBe("steer me");
+  await message.fill("unsent draft");
+  await page.locator('#composer input[type="file"]').setInputFiles({ name: "draft.png", mimeType: "image/png", buffer: screenshot });
+  const preview = page.getByRole("img", { name: "Screenshot preview" });
+  await preview.waitFor();
+  const attached = await preview.getAttribute("src");
+  const review = page.getByRole("button", { name: "Review request", exact: true });
+  expect(await page.getByRole("button", { name: /^(Send|Steer|Queue)$/ }).count()).toBe(0);
+  for (const key of [undefined, "Enter", "Control+Enter"]) {
+    if (key) await message.press(key);
+    else await review.click({ timeout: 3000 });
+    expect(await focused()).toBe("Allow");
+    expect(await page.locator("#queue .chip").count()).toBe(0);
+    expect(await message.inputValue()).toBe("unsent draft");
+    expect(await preview.getAttribute("src")).toBe(attached);
+  }
   // Enter on Allow answers it.
   await page.keyboard.press("Enter");
   const shell = live.locator(".prompt[data-tool='shell']");

@@ -53,13 +53,9 @@ export function TeamStrip({ session }: { session: LiveSession }) {
     drawerTab.value = "workers";
     drawerOpen.value = true;
   }}>
-    <Beacon active /><strong>{total} active</strong>
+    <Beacon active /><strong>Activity · {total} active</strong>
     <span class="team-inline">{tasks.join(" · ")}</span>
-    <span class="team-card-tasks">
-      {tasks.slice(0, 3).map((task, i) => <span key={i} title={task}>{task}</span>)}
-      {tasks.length > 3 && <small>{tasks.length - 3} more</small>}
-    </span>
-    <b>Combined view ›</b>
+    <b>Details ›</b>
   </button>;
 }
 

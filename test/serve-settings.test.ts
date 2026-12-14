@@ -283,10 +283,10 @@ test("with extensions, skills, memory and MCP, the preview still equals the firs
     { source: "tasks", by: "tasks", tools: ["tasks"] },
     { source: "tally", by: "tally", tools: ["tally_reset"] },
   ]);
-  expect(preview.catalogue.late).toEqual([{ source: "later", by: "mcp" }]);
+  expect(preview.catalogue.late).toEqual([]);
   const search = preview.tools.find((t: any) => t.name === "tool_search");
   expect(search.description).toContain(preview.catalogue.text.trim());
-  expect(preview.catalogue.text).toContain("later (tools not listed yet");
+  expect(preview.catalogue.text).not.toContain("later (tools not listed yet");
   // {{skills}} and {{memory}}, with their layers.
   expect(preview.skills.map((s: any) => s.layer)).toContain("project");
   expect(preview.skills.map((s: any) => s.layer)).toContain("user");
