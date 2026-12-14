@@ -313,3 +313,40 @@ test("a chief enforces allowed worker models and reserves whole batches across c
   expect(results[0]!.text).toContain("workers.allowedModels");
   expect(results[4]!.text).toContain("workers.maxPerRun");
 });
+
+import { delegateTool } from "../src/workers/delegate.ts";
+import { RunningWorkers } from "../src/workers/running.ts";
+import { combinedView } from "../src/serve/combined-api.ts";
+
+test("one worker's report or shutdown failure preserves sibling reports and cleans the registry", async () => {
+  const running = new RunningWorkers();
+  const events: RunnerEvent[] = [];
+  let ended = 0;
+  const delegate = delegateTool(() => ({
+    sessionId: newSessionId(), cwd: work, settings: loadSettings(work), permissionLevel: "ask",
+    model: { provider: "anthropic", model: "claude-sonnet-4-5" }, workers: running, emit: event => events.push(event),
+    newSession(options) {
+      const job = options.startedFrom?.kind === "brief" ? options.startedFrom.job : 0;
+      return {
+        turn: async () => true, lastReply: () => `reply ${job}`, interrupt() {}, stopAfterStep() {}, checks: [],
+        verdict() { throw new Error(); }, async runChecks() { throw new Error(); },
+        record: { sessionId: newSessionId(), append() { if (job === 1) throw new Error("disk full"); } },
+        end() { ended++; if (job === 2) throw new Error("shutdown failed"); },
+      };
+    },
+  }), {});
+  const result = await delegate.execute("batch", { jobs: [1, 2, 3].map(i => ({ brief: `task ${i}` })) }, undefined);
+  expect(result.details).toMatchObject({ workers: [{ ok: false }, { ok: false }, { ok: true }] });
+  expect(JSON.stringify(result.content)).toContain("reply 3");
+  expect(ended).toBe(3);
+  expect(events.filter(e => e.type === "worker_ended")).toHaveLength(3);
+  expect(running.list()).toEqual([]);
+});
+
+test("an interrupted detached assignment no longer stays pending after recovery", async () => {
+  const events: SessionEvent[] = [
+    { seq: 0, time: "", type: "tool_result", message: { toolCallId: "batch", toolName: "delegate", details: { pending: true } } },
+    { seq: 1, time: "", type: "session_resumed", recovered: { unanswered: 0 } },
+  ];
+  expect(await combinedView(events, "batch")).toMatchObject({ pending: false, problem: expect.stringContaining("interrupted") });
+});
