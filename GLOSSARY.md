@@ -68,7 +68,7 @@ A tool whose definition is sent in full in every request of a session, as oppose
 _Avoid_: Core tool (the **Core** is the `qm` process), always-loaded tool
 
 **MCP Catalogue**:
-What an MCP server offered when it last started (each tool's name, description, input schema and annotations), cached per server under `~/.quartermaster/mcp-catalogue/` with a hash of the server's config. The **Lookup** answers from it, so a server starts only when a tool of it is called, or when it has no catalogue for its config yet (ADR-0014).
+What an MCP server offered when it last started (each tool's name, description, input schema and annotations), cached per server under `~/.quartermaster/mcp-catalogue/` with a hash of the server's config. The **Lookup** reads only matching cached catalogues. For a missing or stale catalogue, refresh the server in Settings → MCP and start a new session. A session starts the server on its first permitted tool call (ADR-0014).
 _Avoid_: Tool cache, manifest
 
 **Task List**:

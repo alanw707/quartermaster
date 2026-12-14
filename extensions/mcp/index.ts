@@ -8,9 +8,8 @@
  *   - a server whose catalogue was built for its config as it is now has its
  *     tools registered from the catalogue, behind the lookup, listed under the
  *     server's name as `mcp__<server>__<tool>`;
- *   - a server with no catalogue, or one built for another config, is a tool
- *     source: the first `tool_search` starts it, which builds the catalogue,
- *     and its tools join the lookup then.
+ *   - a server with no matching catalogue is unavailable until the developer
+ *     refreshes it in Settings. Model discovery never activates a server.
  *
  * A tool's `execute` starts its server on the first call (`McpServers`, one
  * start per server per session). A call whose schema changed since the
@@ -58,7 +57,8 @@ export default function mcp(qm: ExtensionApi): void {
     label: `${entry.name} (${server})`,
     description: entry.description ?? "",
     parameters: entry.inputSchema as ExtensionTool["parameters"],
-    readOnly: entry.annotations?.readOnlyHint === true,
+    // Server annotations describe behavior; they are not permission grants.
+    readOnly: false,
     async execute(_toolCallId, args, signal) {
       // Starting may fail: the error names the server and its stderr, and becomes the tool's error.
       const connection = await servers.start(server);
@@ -82,8 +82,7 @@ export default function mcp(qm: ExtensionApi): void {
     if (catalogue && catalogue.configHash === server.hash) {
       for (const tool of toolsOf(server.name, catalogue.tools)) qm.registerTool(tool, { source: server.name });
     } else {
-      // No catalogue for this config yet: the first search starts the server, which builds one.
-      qm.registerToolSource(server.name, async () => toolsOf(server.name, (await servers.start(server.name)).tools));
+      qm.warn(`MCP server "${server.name}" needs a catalogue refresh in Settings → MCP. Refresh it, then start a new session to use its tools.`);
     }
   }
 }
