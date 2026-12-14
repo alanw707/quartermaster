@@ -43,7 +43,7 @@ export type RunnerEvent =
    * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
    * For a `use_tool` call, `inner` is the tool it calls (lookup.ts), as the record has it; `arguments` are `use_tool`'s own.
    */
-  | { type: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
+  | { type: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; skillName?: string; previous?: PreviousContent }
   /**
    * The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`.
    * For a shell call, `proposal` is the prefix an "always" answer saves unless another is given (`proposePrefix`). The answer comes through the client's `readAnswer`.

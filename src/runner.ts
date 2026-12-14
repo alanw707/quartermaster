@@ -4,7 +4,7 @@ import { planMasks, planSummary } from "./context/strategy.ts";
 import { recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
 import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
@@ -351,6 +351,7 @@ export class Session {
    * afresh when a session is continued; its `session_start` keeps what the
    * model was told.
    */
+  private discoveredSkills: readonly Skill[];
   private commandSkillList: Skill[];
   get skills(): readonly Skill[] { return this.commandSkillList; }
   private readonly skillReadRoots: string[];
@@ -764,6 +765,7 @@ export class Session {
     this.baseReadRoots = [...(recorded?.skillFolders ?? found.skills.map(skill => skill.folder)), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
     const readRoots = this.skillReadRoots = [...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)])];
     // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
+    this.discoveredSkills = found.skills;
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
     this.commandSkillList = commands.skills;
     // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
@@ -1533,8 +1535,13 @@ export class Session {
         const content = previousContent(this.cwd, acting.name, acting.args, this.toolOutputCap);
         this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
         const previous = content === undefined ? {} : { previous: content };
-        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
-        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
+        // Only a full read of a discovered skill, never a shell command or a file merely called SKILL.md.
+        const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
+        const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
+        const skillName = path && this.discoveredSkills.find(skill => !skill.commandOnly && skill.path === path)?.name;
+        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous, ...(skillName ? { skillName } : {}) };
+        this.record.append("tool_call", call);
+        this.emit({ type: "tool_call", ...call });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
       }
       if (event.type === "tool_execution_update") {
@@ -1970,6 +1977,7 @@ export class Session {
   /** Reload explicit skill commands without changing the recorded prompt or tool definitions. */
   refreshSkills(): { count: number; notices: string[] } {
     const found = discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off);
+    this.discoveredSkills = found.skills;
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...this.extensions.commands.map(command => command.name)]);
     this.commandSkillList = commands.skills;
     this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)]));

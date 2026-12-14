@@ -224,7 +224,7 @@ test("Settings lists and copies the skills heading, resolving project over user 
   expect(blank.projectFiles).not.toContain(projectFile);
   expect(blank.files.find((file: any) => file.name === name).source).toBe(project);
   expect(blank.systemPrompt).toContain("\n- testing: Check a fixture.");
-  expect(blank.systemPrompt).not.toContain("Skills (read and follow");
+  expect(blank.systemPrompt).not.toContain("Skills (announce the skill");
 });
 
 test("a built-in prompt file is copied to the user's or the project's folder, never over a file already there", async () => {
