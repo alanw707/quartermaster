@@ -712,7 +712,14 @@ export class Session {
     };
   }
 
-  constructor(private readonly options: SessionOptions) {
+  private readonly options: Omit<SessionOptions, "continuing">;
+
+  constructor(options: SessionOptions) {
+    // A continued record can be hundreds of megabytes (notably its captured
+    // requests). Keep the projected messages/settings only; retaining the raw
+    // `continuing` array here multiplies memory for every restored live session.
+    const { continuing: _continuing, ...retained } = options;
+    this.options = retained;
     if (options.onWorker) {
       this.jobs.backgroundAfterMs = 12000;
       this.jobs.onChange = jobs => { if (!this.ended) this.emit({ type: "background_jobs", jobs }); };

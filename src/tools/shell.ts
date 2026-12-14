@@ -4,6 +4,7 @@ import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
+import { shellInvocation } from "../shell-invocation.ts";
 
 /**
  * The shell the shell tool runs commands in, chosen once when the session
@@ -44,16 +45,6 @@ export function chooseShell(name: ShellName, env: Record<string, string | undefi
   }
   const program = shellProgram();
   return { name, program, recorded: program, label: "PowerShell" };
-}
-
-// Progress bars would otherwise arrive as CLIXML noise on stderr, and output
-// in the console's code page instead of UTF-8.
-const PREAMBLE = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ";
-
-/** The command line that runs one command in the chosen shell. */
-function commandLine(shell: ShellChoice, command: string): string[] {
-  if (shell.name === "bash") return [shell.program, "-c", command];
-  return [shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PREAMBLE + command];
 }
 
 /** Kill a process and everything it started. On Windows, killing the shell alone leaves its children running. */
@@ -150,15 +141,26 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
     async execute(_id, { command, timeout }, signal, onUpdate) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
       retries.check(command);
+      const invocation = shellInvocation(shell, command);
       let child;
       try {
-        child = timing.spawn?.() ?? Bun.spawn(commandLine(shell, command), {
-          cwd: context.cwd,
-          // Never the session's own stdin: a command must not swallow the developer's next line.
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-        });
+        if (timing.spawn) {
+          child = timing.spawn();
+        } else {
+          child = Bun.spawn(invocation.argv, {
+            cwd: context.cwd,
+            // Never the session's own stdin: scripted PowerShell only receives the generated command source and then EOF.
+            stdin: invocation.stdin === undefined ? "ignore" : "pipe",
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          if (invocation.stdin !== undefined) {
+            const stdin = child.stdin;
+            if (!stdin) throw new Error("PowerShell stdin is unavailable");
+            stdin.write(invocation.stdin);
+            stdin.end();
+          }
+        }
       } catch (error) {
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
       }

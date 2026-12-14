@@ -1,5 +1,6 @@
 import { killProcessTree, type ShellChoice } from "../tools/shell.ts";
 import type { OutputStore } from "../context/output-store.ts";
+import { shellInvocation } from "../shell-invocation.ts";
 import type { CheckConfig } from "./config.ts";
 
 /**
@@ -13,15 +14,6 @@ import type { CheckConfig } from "./config.ts";
  * The permission check is the caller's (the runner decides it as a shell call);
  * this only runs what was allowed.
  */
-
-// As tools/shell.ts: no progress bars as CLIXML on stderr, and output in UTF-8.
-const PREAMBLE = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ";
-
-/** The command line that runs one command in the chosen shell, as the shell tool's. */
-export function checkCommandLine(shell: Pick<ShellChoice, "name" | "program">, command: string): string[] {
-  if (shell.name === "bash") return [shell.program, "-c", command];
-  return [shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PREAMBLE + command];
-}
 
 /** How long the output may keep arriving after the shell has exited, from something it started. */
 const SETTLE_MS = 2_000;
@@ -86,9 +78,16 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
     tail: tailOf(output),
   });
   if (options.signal?.aborted) return finish({ interrupted: true }, "");
+  const invocation = shellInvocation(options.shell, check.command);
   let child;
   try {
-    child = Bun.spawn(checkCommandLine(options.shell, check.command), { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    child = Bun.spawn(invocation.argv, { cwd, stdin: invocation.stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
+    if (invocation.stdin !== undefined) {
+      const stdin = child.stdin;
+      if (!stdin) throw new Error("PowerShell stdin is unavailable");
+      stdin.write(invocation.stdin);
+      stdin.end();
+    }
   } catch (error) {
     // The shell itself could not be started.
     return finish({ missing: true }, `Could not start ${options.shell.program}: ${error instanceof Error ? error.message : String(error)}`);

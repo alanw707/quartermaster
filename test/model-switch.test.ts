@@ -120,6 +120,8 @@ test("a switch to another provider's model sends the next request there, on its 
 
   // Continued, it runs on the model it ended on.
   const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+  expect(Object.hasOwn((continued as any).options, "continuing")).toBe(false);
+  expect(Object.hasOwn((continued as any).memory, "options")).toBe(false);
   expect(continued.runsOn).toMatchObject({ provider: "copilot", model: "gpt-4.1" });
   copilot.chat.script({ chunks: ["Still Copilot."] });
   expect(await continued.turn("one more")).toBe(true);

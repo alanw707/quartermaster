@@ -142,7 +142,14 @@ export class SessionMemory {
   /** Warning lines (unreadable memory files, an index that could not be opened), for a client to show once. */
   readonly notices: string[] = [];
 
-  constructor(private readonly options: SessionMemoryOptions) {
+  private readonly recallEnabled: boolean;
+  private readonly recallCount: number;
+
+  constructor(options: SessionMemoryOptions) {
+    // `earlier` is scanned once to reconstruct seen memory IDs. Do not retain the
+    // full session record: restored records can be hundreds of megabytes.
+    this.recallEnabled = options.recall;
+    this.recallCount = options.recallCount;
     this.cwd = options.cwd;
     this.home = options.home ?? qmHome();
     try {
@@ -195,12 +202,12 @@ export class SessionMemory {
    * or nothing unseen scores at or above the threshold. The memories it names count as seen.
    */
   recall(text: string, now?: Date): Recall | undefined {
-    if (!this.usable || !this.options.recall || this.options.recallCount < 1) return undefined;
+    if (!this.usable || !this.recallEnabled || this.recallCount < 1) return undefined;
     return this.withIndex((index) => {
       const matches = index.search(text, { cwd: this.cwd, kind: "memory", limit: 50, now })
         // Eligibility is relevance alone; strength only orders what is eligible.
         .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
-        .slice(0, this.options.recallCount)
+        .slice(0, this.recallCount)
         .filter(stillCurrent);
       if (!matches.length) return undefined;
       const flags = this.flags(matches, now, index);
