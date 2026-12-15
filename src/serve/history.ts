@@ -39,7 +39,7 @@ function lane() {
 }
 
 const background = lane();
-const builders = [lane(), lane(), lane()];
+const builders = [background, lane(), lane()];
 
 let preparing: Promise<void> | undefined;
 export function prepareLibrary() {
@@ -48,12 +48,19 @@ export function prepareLibrary() {
 }
 
 async function prepare() {
-  const paths = recordPaths().filter(path => {
+  const library = recordPaths();
+  const paths = library.filter(path => {
     try { return !hasIndex(path, recordRevision(path)); } catch { return false; }
   });
-  if (!paths.length) return;
-  // Keep interactive opens independent of the initial library scan. Balance
-  // the longest logs across a small, bounded set of short-lived workers.
+  if (!paths.length) {
+    // Start the reader while the sidebar paints, without delaying its snapshot.
+    if (library.some(path => (statSync(path, { throwIfNoEntry: false })?.size ?? 0) > 1024 * 1024)) {
+      void background({ mode: "index", paths: [] }).catch(() => {});
+    }
+    return;
+  }
+  // Reuse one builder for interactive opens instead of starting another
+  // worker on the user's first click. Bound simultaneous scans to three.
   const files = paths.map(path => ({ path, size: statSync(path, { throwIfNoEntry: false })?.size ?? 0 }));
   const total = files.reduce((sum, file) => sum + file.size, 0);
   if (total < 1024 * 1024) return;
