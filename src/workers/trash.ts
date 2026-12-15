@@ -23,7 +23,7 @@ export function trashGroup<T extends Entry>(entries: readonly T[], target: Trash
   const all = new Map(entries.map(e => [e.id, e]));
   const selected = new Map<string, T>();
   const groups = "folder" in target
-    ? roots.filter(r => r.session.cwd?.toLowerCase() === target.folder.toLowerCase())
+    ? roots.filter(r => r.session.cwd === target.folder)
     : roots.flatMap(root => flatten(root).filter(({ node }) => node.session.id === target.chief).map(({ node }) => node));
   for (const root of groups) {
     for (const { node } of flatten(root)) {

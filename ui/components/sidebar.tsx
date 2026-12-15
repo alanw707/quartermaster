@@ -135,7 +135,7 @@ export function Sidebar() {
         </section>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, nodes }) => (
-          <details open class="folder" key={(query ? "filter:" : "") + folder.toLowerCase()}>
+          <details open class="folder" key={(query ? "filter:" : "") + folder}>
             <FolderHeading folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
             <ul>
               {nodes.map((node) => (
@@ -315,8 +315,7 @@ function TrashIcon() {
 type TrashPreview = { target: TrashTarget; name: string; entries: ListEntry[] };
 const trashPreview = signal<TrashPreview | undefined>(undefined);
 
-function askTrash(target: TrashTarget, name: string) {
-  const entries = trashGroup(listed.value, target);
+function askTrash(target: TrashTarget, name: string, entries = trashGroup(listed.value, target)) {
   if (entries.length) trashPreview.value = { target, name, entries };
 }
 
@@ -402,8 +401,10 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
         title="Move this session to Trash"
         aria-label={`Delete session ${sessionName(id)}`}
         onClick={() => {
-          if (trashGroup(listed.value, { chief: id }).length > 1) {
-            askTrash({ chief: id }, sessionName(id));
+          const target = { chief: id };
+          const entries = trashGroup(listed.value, target);
+          if (entries.length > 1) {
+            askTrash(target, sessionName(id), entries);
             return;
           }
           pressed.current = true;

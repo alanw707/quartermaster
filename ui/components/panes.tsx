@@ -9,13 +9,14 @@ function save(key: string, value: number) {
   try { localStorage.setItem(key, String(value)); } catch { /* Private profile */ }
 }
 const composerKey = "qm.composer.lines";
-export const composerLines = signal(Math.max(1, Math.min(8, Math.round(preference(composerKey, 1)))));
+const clampLines = (lines: number) => Math.max(1, Math.min(8, Math.round(lines)));
+export const composerLines = signal(clampLines(preference(composerKey, 1)));
 
 /** Set the minimum height in lines. Wrapped drafts can still grow past it. */
 export function ComposerGrip() {
   const start = useRef({ y: 0, lines: 1, step: 24 });
   function resize(lines: number) {
-    const next = Math.max(1, Math.min(8, Math.round(lines)));
+    const next = clampLines(lines);
     if (next === composerLines.value) return;
     composerLines.value = next;
     save(composerKey, next);

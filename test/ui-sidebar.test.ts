@@ -126,6 +126,7 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   seed("child", join(box.work, "tree"), childOf("old"));
   seed("nested", box.work, childOf("child"));
   seed("unrelated", join(box.work, "other"));
+  seed("different-case", box.work.toUpperCase());
   await open();
   const folder = group(box.work);
   const button = folder.locator(".remove-folder");
@@ -143,6 +144,8 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   await folder.waitFor({ state: "detached", timeout: 5000 });
   for (const name of ["old", "current", "child", "nested", id]) expect(inTrash(name)).toBe(true);
   expect(existsSync(file)).toBe(true);
+  expect(inTrash("different-case")).toBe(false);
+  await group(box.work.toUpperCase()).waitFor({ timeout: 3000 });
   expect(existsSync(join(box.home, "sessions", "unrelated.jsonl"))).toBe(true);
 });
 
