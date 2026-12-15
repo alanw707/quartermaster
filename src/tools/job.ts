@@ -10,6 +10,10 @@ import type { UndescribedTool } from "./context.ts";
 
 /** How many jobs a session may have running at once. One more timeout stops its command, as before there were jobs. */
 export const MAX_JOBS = 4;
+/** Completed jobs remain pollable only in the recent activity window; running jobs are never removed. */
+const RECENT_JOBS = 8;
+/** Long scripts are already in the session record; the live job manager needs only a bounded label. */
+const JOB_COMMAND_CHARS = 16_384;
 /** The longest one `job` call waits, in seconds. */
 export const MAX_JOB_WAIT = 600;
 /** Characters of output kept for the next poll; of more, the oldest is dropped and the poll says so. */
@@ -76,7 +80,7 @@ export class Jobs {
   onChange?: (jobs: JobStatus[]) => void;
 
   snapshot(): JobStatus[] {
-    return [...this.jobs.values()].filter(job => !job.endedAt || job.id >= this.next - 8)
+    return [...this.jobs.values()]
       .map(({ id, command, startedAt, endedAt, exitCode, stopped }) =>
         ({ id, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
   }
@@ -98,6 +102,19 @@ export class Jobs {
 
   canAdopt() { return this.running().length < MAX_JOBS; }
 
+  /** Drop completed jobs outside the activity window, and release their process/output closures. */
+  private compact(): void {
+    const ended = [...this.jobs.values()].filter(job => job.endedAt !== undefined);
+    const keep = new Set(ended.slice(-RECENT_JOBS).map(job => job.id));
+    for (const job of ended) {
+      if (keep.has(job.id)) continue;
+      job.unread = "";
+      job.kill = () => {};
+      this.jobs.delete(job.id);
+      this.previews.delete(job.id);
+    }
+  }
+
   private running(): Job[] {
     return [...this.jobs.values()].filter((job) => job.endedAt === undefined);
   }
@@ -110,7 +127,7 @@ export class Jobs {
     if (this.running().length >= MAX_JOBS) return undefined;
     const job: Job = {
       id: this.next++,
-      command: run.command,
+      command: run.command.length > JOB_COMMAND_CHARS ? run.command.slice(0, JOB_COMMAND_CHARS) + "\n… [script truncated in job status]" : run.command,
       startedAt: run.startedAt,
       unread: "",
       dropped: 0,
@@ -130,9 +147,13 @@ export class Jobs {
           if (advice) job.advice = advice;
         }
         job.endedAt = Date.now();
+        job.kill = () => {};
+        this.compact();
       },
       () => {
         job.endedAt = Date.now();
+        job.kill = () => {};
+        this.compact();
       },
     );
     this.jobs.set(job.id, job);

@@ -1,13 +1,13 @@
-import { readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { dirname, join } from "node:path";
-import { agentsHome, qmHome } from "./paths.ts";
+import { agentsHome, copilotHome, piHome, qmHome } from "./paths.ts";
 import { sha256 } from "./requests.ts";
 import { PROJECT_FOLDER } from "./settings.ts";
 
 /**
  * Skills (milestone five, ticket 06; GLOSSARY: Skill): a folder holding
- * `SKILL.md` in the Agent Skills format, found when a session starts in four
- * folders. The model sees each one's name, description and path in its
+ * `SKILL.md` in the Agent Skills format, found when a session starts in the
+ * supported project and user folders. The model sees each one's name, description and path in its
  * system prompt (`{{skills}}`) and reads the file itself when it needs it;
  * the developer runs one as a slash command, `/name args`, with Pi's
  * argument syntax. A skill only advises: it can do nothing the model could
@@ -41,14 +41,19 @@ export type FoundSkills = { skills: Skill[]; notices: string[] };
 export type SkillRoot = { path: string; layer: Skill["layer"] };
 
 /**
- * The four skills folders, in the order a name clash is decided: the
- * project's `.agents/skills/` and `.quartermaster/skills/`, then the user's
- * `~/.quartermaster/skills/` and `~/.agents/skills/`.
+ * Skills folders in clash-precedence order. Project folders come first; Copilot
+ * and Pi's standard repository folders join Quartermaster's existing project
+ * locations. Among user folders, Copilot is first, followed by Pi, Quartermaster
+ * and the shared Agent Skills location. Mirrored roots are read only once.
  */
 export function skillRoots(cwd: string): SkillRoot[] {
   return [
     { path: join(cwd, ".agents", "skills"), layer: "project" },
     { path: join(cwd, PROJECT_FOLDER, "skills"), layer: "project" },
+    { path: join(cwd, ".github", "skills"), layer: "project" },
+    { path: join(cwd, ".pi", "skills"), layer: "project" },
+    { path: join(copilotHome(), "skills"), layer: "user" },
+    { path: join(piHome(), "agent", "skills"), layer: "user" },
     { path: join(qmHome(), "skills"), layer: "user" },
     { path: join(agentsHome(), "skills"), layer: "user" },
   ];
@@ -64,23 +69,51 @@ const DEPTH_LIMIT = 8;
 /** Paths compare without case on Windows only. */
 const sameFolder = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
 
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Match a `read` target against a discovered skill, including mirrored/junctioned roots and Windows drive-letter casing. */
+export function matchSkillRead(skills: readonly Skill[], path: string): Skill | undefined {
+  const real = canonicalPath(path);
+  return skills.find((skill) => !skill.commandOnly && (sameFolder(skill.path, path) || sameFolder(canonicalPath(skill.path), real)));
+}
+
 /**
  * Every skill for a session in `cwd`, as the files stand now. Each folder is
  * searched recursively for folders holding `SKILL.md`; a skill's own
  * subfolders are its files, never more skills. Within a folder, paths are
  * taken in order. On a name clash the first found wins; the other is warned
- * about and skipped, as is a skill whose frontmatter is not valid. A skill
+ * about and skipped unless it is a user default overridden by a project skill.
+ * Invalid frontmatter is warned about; filesystem aliases are read once. A skill
  * named in `off` (`skills.off`, ticket 11) is left out, silently.
  */
 export function discoverSkills(cwd: string, off: readonly string[] = []): FoundSkills {
   const skills: Skill[] = [];
   const notices: string[] = [];
   const seenRoots: string[] = [];
+  const seenFiles = new Set<string>();
   for (const root of skillRoots(cwd)) {
-    // A session in the home folder would find the user's folders as the project's: read each once.
-    if (seenRoots.some((seen) => sameFolder(seen, root.path))) continue;
-    seenRoots.push(root.path);
+    // User-level Agent Skills folders are often junctioned or symlinked to the
+    // same shared directory. Resolve existing roots so each physical directory
+    // is scanned once without producing dozens of false name-clash notices.
+    let identity = root.path;
+    try {
+      identity = realpathSync(root.path);
+    } catch {
+      // Missing roots are ignored by skillFiles(). Keep their declared identity.
+    }
+    if (seenRoots.some((seen) => sameFolder(seen, identity))) continue;
+    seenRoots.push(identity);
     for (const path of skillFiles(root.path)) {
+      const real = canonicalPath(path);
+      const fileIdentity = process.platform === "win32" ? real.toLowerCase() : real;
+      if (seenFiles.has(fileIdentity)) continue;
+      seenFiles.add(fileIdentity);
       const read = readSkill(path, root.layer);
       if (typeof read === "string") {
         notices.push(`warning: the skill ${path} is skipped: ${read}`);
@@ -88,6 +121,8 @@ export function discoverSkills(cwd: string, off: readonly string[] = []): FoundS
       }
       const winner = skills.find((skill) => skill.name === read.name);
       if (winner) {
+        // Project skills intentionally override user defaults without changing either installation.
+        if (winner.layer === "project" && read.layer === "user") continue;
         notices.push(`warning: the skill ${read.name} in ${path} is skipped: ${winner.path} has the same name`);
         continue;
       }

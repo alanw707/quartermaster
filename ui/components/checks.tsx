@@ -32,28 +32,12 @@ export function openChecks(): void {
 export function VerificationFoot({ view, session }: { view: VerdictView | undefined; session?: LiveSession }) {
   const line = view && verificationLine(view);
   if (!line) return null;
-  const busy = session?.busy.value ?? false;
+  // While the session is active, VerificationFoot shows only the verdict line to keep the composer footer quiet.
   return (
     <div class="verification-group">
       <button type="button" class={`verification-line ${line.state}`} title="The checks' verdict on the files now. Opens Checks." onClick={openChecks}>
         {line.words}
       </button>
-      {session?.running && (
-        <button
-          type="button"
-          class="verify"
-          aria-label="Verify"
-          disabled={busy}
-          title={busy ? "Available when the turn ends" : "Run the project's checks and record each result (/verify)"}
-          onClick={() => void session.verify()}
-        >
-          {line.state === "verified" ? (
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
-            </svg>
-          ) : "Verify"}
-        </button>
-      )}
     </div>
   );
 }

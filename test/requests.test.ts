@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
-import { RequestLog, sha256 as requestSha256 } from "../src/requests.ts";
+import { rebuildRequest, RequestLog, sha256 as requestSha256 } from "../src/requests.ts";
+import { readContinuationRecord } from "../src/record.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
@@ -95,6 +96,43 @@ test("the record captures the system prompt, model and settings, and stores each
   expect(typeof last.body.max_tokens).toBe("number");
   expect(text).toContain("You are a senior software engineer");
   expect(last.body.system).toHaveProperty("$block");
+});
+
+test("continuation reads old request bodies incrementally instead of retaining them all", () => {
+  const file = join(box.work, "large-record.jsonl");
+  const oldBody = "old-".repeat(500_000);
+  const rows = [
+    { seq: 0, time: "now", type: "request", index: 1, body: oldBody },
+    { seq: 1, time: "now", type: "block", id: "0123456789abcdef", value: { content: "keep" } },
+    { seq: 2, time: "now", type: "request", index: 2, body: { input: [{ $block: "0123456789abcdef" }] } },
+  ];
+  writeFileSync(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  const events = readContinuationRecord(file, () => {});
+  expect(events[0]!.body).toBeUndefined();
+  expect(events[1]!.value).toEqual({ content: "keep" });
+  expect(events[2]!.body).toEqual({ input: [{ $block: "0123456789abcdef" }] });
+});
+
+test("Responses input arrays store each message as a block once and rebuild byte-for-byte", () => {
+  const events: any[] = [];
+  const record = { append(type: string, fields: Record<string, unknown>) { events.push({ type, ...fields }); } } as any;
+  const first = { role: "user", content: [{ type: "input_text", text: "A repeated Responses message" }] };
+  const second = { type: "function_call_output", call_id: "call-1", output: "A repeated tool result" };
+  const body = (input: unknown[]) => JSON.stringify({ model: "gpt-test", input, tools: [{ type: "function", name: "read" }], stream: true });
+  const log = new RequestLog(record);
+  const one = new TextEncoder().encode(body([first]));
+  const two = new TextEncoder().encode(body([first, second]));
+  log.write({ method: "POST", url: "https://example.test/responses", headers: {}, bytes: one });
+  log.write({ method: "POST", url: "https://example.test/responses", headers: {}, bytes: two });
+  const requests = events.filter(event => event.type === "request");
+  expect(requests).toHaveLength(2);
+  expect((requests[1]!.body.input as any[]).every(ref => typeof ref.$block === "string")).toBe(true);
+  expect(JSON.stringify(requests[1])).not.toContain("A repeated Responses message");
+  expect(JSON.stringify(requests[1])).not.toContain("A repeated tool result");
+  const rebuiltOne = rebuildRequest(events, 1);
+  const rebuiltTwo = rebuildRequest(events, 2);
+  expect(rebuiltOne.ok && new TextDecoder().decode(rebuiltOne.bytes)).toBe(body([first]));
+  expect(rebuiltTwo.ok && new TextDecoder().decode(rebuiltTwo.bytes)).toBe(body([first, second]));
 });
 
 test("a record that no longer matches the hash is reported loudly and nothing is printed", async () => {

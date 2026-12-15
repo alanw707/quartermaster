@@ -332,7 +332,7 @@ export function ToolCard({
       <details open={open} onToggle={onToggle}>
         <summary>
           <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
-          {about !== undefined && (
+          {(skillName || about !== undefined) && (
             <code class="subject" title={command ?? about}>
               {skillName ?? about}
             </code>

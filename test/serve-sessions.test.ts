@@ -4,12 +4,30 @@ import { basename, join } from "node:path";
 import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { titleOf } from "../src/sessions.ts";
+import { liveStatus } from "../src/serve/live-sessions.ts";
 
 /**
  * Past sessions through `qm serve`: the list, one session's exchange and
  * its cost table, on records made by real `qm run` sessions against the fake
  * provider. Figures must equal what `qm sessions` and `qm cost` print.
  */
+
+test("a chief remains busy while a delegated worker is still running", () => {
+  const live = {
+    busy: false,
+    workerProgress: new Map([
+      ["delegate-1", new Map([[1, { type: "worker_started", toolCallId: "delegate-1", job: 1 }]])],
+    ]),
+    pendingDialogs: [],
+    pendingPrompt: undefined,
+    pendingBudget: undefined,
+    pendingGate: undefined,
+    writing: false,
+  } as any;
+  expect(liveStatus(live)).toMatchObject({ status: "running", busy: true });
+  live.workerProgress.get("delegate-1")!.set(1, { type: "worker_ended", toolCallId: "delegate-1", job: 1 } as any);
+  expect(liveStatus(live)).toMatchObject({ status: "running", busy: false });
+});
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 // claude-sonnet-4-5 in prices/anthropic.json: $3 input, $15 output, $0.30

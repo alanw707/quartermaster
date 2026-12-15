@@ -20,7 +20,14 @@ export type QueueKind = "steer" | "followUp";
  * until it is taken. `by`: the extension that sent it (`sendMessage`, ticket
  * 03), absent for the developer's own; it is recorded on the `user_message`.
  */
-export type QueuedMessage = { image?: import("./chat-image.ts").ChatImage; id: string; text: string; kind: QueueKind; by?: string };
+export type QueuedMessage = {
+  image?: import("./chat-image.ts").ChatImage;
+  images?: import("./chat-image.ts").ChatImage[];
+  id: string;
+  text: string;
+  kind: QueueKind;
+  by?: string;
+};
 
 /** Whether a client's `kind` names a queue kind. */
 export const isQueueKind = (value: unknown): value is QueueKind => value === "steer" || value === "followUp";
@@ -48,9 +55,16 @@ export class MessageQueue {
   }
 
   /** Queue a message for the running turn. Throws `QueueClosed` when no turn takes it. */
-  add(text: string, kind: QueueKind, by?: string, image?: QueuedMessage["image"]): QueuedMessage {
+  add(text: string, kind: QueueKind, by?: string, images?: QueuedMessage["images"] | QueuedMessage["image"]): QueuedMessage {
     if (!this.taking) throw new QueueClosed("no turn is running to take the message; send it as a message instead");
-    const item: QueuedMessage = { id: `q${this.next++}`, text, kind, ...(image && { image }), ...(by !== undefined ? { by } : {}) };
+    const list = Array.isArray(images) ? images : images ? [images] : undefined;
+    const item: QueuedMessage = {
+      id: `q${this.next++}`,
+      text,
+      kind,
+      ...(list?.length ? { images: list, ...(list.length === 1 ? { image: list[0] } : {}) } : {}),
+      ...(by !== undefined ? { by } : {}),
+    };
     this.pending.push(item);
     this.tell();
     return { ...item };

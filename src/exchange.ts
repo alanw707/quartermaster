@@ -32,6 +32,7 @@ export type ExchangeItem = { time: string } & (
       kind: "user";
       text: string;
       image?: ChatImage;
+      images?: ChatImage[];
       requestedBy?: "quartermaster";
       label?: string;
       delivery?: QueueKind | "nextTurn";
@@ -175,6 +176,7 @@ export const RECOVERED = "recovered: qm had stopped without ending the session";
 export const HANDOFF_REQUESTED = "Handoff requested by Quartermaster";
 
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+const recordedSkillPath = (path: string) => path.replace(/\\/g, "/").toLowerCase();
 const names = (value: unknown) => (Array.isArray(value) && value.length > 0 ? value.map(String) : undefined);
 
 /** How each way of delivering a message is named in a label. */
@@ -202,6 +204,17 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
   const items: ExchangeItem[] = [];
   // Keep the first preceding call for each ID, including calls without an inner name.
   const innerById = new Map<string, string | undefined>();
+  const recordedSkills = new Map<string, string>();
+  for (const event of events) {
+    if (event.type !== "session_start" || !Array.isArray(event.skills)) continue;
+    for (const skill of event.skills) {
+      if (!skill || typeof skill !== "object") continue;
+      const name = str((skill as { name?: unknown }).name);
+      const path = str((skill as { path?: unknown }).path);
+      const commandOnly = (skill as { commandOnly?: unknown }).commandOnly === true;
+      if (name && path && !commandOnly) recordedSkills.set(recordedSkillPath(path), name);
+    }
+  }
   const handoff = handoffMessage(events);
   for (const event of events) {
     const time = event.time;
@@ -219,13 +232,14 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         // So does the checks notice, as its `checks_reported` line.
         if (event.notice === "checks" && event.by === "quartermaster") break;
         const { source, label } = messageSource(event, handoff);
-        const image = Array.isArray(message.content) ? message.content.find(isChatImage) : undefined;
+        const images = Array.isArray(message.content) ? message.content.filter(isChatImage) : [];
         items.push({
           time,
           kind: "user",
           text: textOf(message.content),
           source,
-          ...(image ? { image } : {}),
+          ...(images.length === 1 ? { image: images[0] } : {}),
+          ...(images.length > 0 ? { images } : {}),
           ...(isHandoffRequest(event) ? { requestedBy: "quartermaster" as const } : {}),
           ...(label !== undefined ? { label } : {}),
           ...(isQueueKind(event.delivery) || event.delivery === "nextTurn" ? { delivery: event.delivery } : {}),
@@ -261,7 +275,20 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
           name: String(event.name),
           ...(str(event.inner) ? { inner: str(event.inner) } : {}),
           arguments: event.arguments,
-          ...(typeof event.skillName === "string" ? { skillName: event.skillName } : {}),
+          ...(typeof event.skillName === "string"
+            ? { skillName: event.skillName }
+            : (() => {
+                const inner = str(event.inner);
+                const acting = inner ?? String(event.name);
+                const original = inner ? (event.arguments as { arguments?: unknown } | undefined)?.arguments : event.arguments;
+                const file = acting === "file" && original && typeof original === "object" ? original as { op?: unknown; path?: unknown; offset?: unknown; limit?: unknown } : undefined;
+                const read = acting === "read"
+                  ? original as { path?: unknown; offset?: unknown; limit?: unknown } | undefined
+                  : file?.op === "read" ? file : undefined;
+                const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? read.path : undefined;
+                const skillName = path ? recordedSkills.get(recordedSkillPath(path)) : undefined;
+                return skillName ? { skillName } : {};
+              })()),
           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
         });
         break;

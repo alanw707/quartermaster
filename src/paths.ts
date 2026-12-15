@@ -6,6 +6,16 @@ export function qmHome(): string {
   return process.env.QM_HOME ?? join(homedir(), ".quartermaster");
 }
 
+/** Copilot's user configuration root; an environment override keeps tests isolated. */
+export function copilotHome(): string {
+  return process.env.QM_COPILOT_HOME ?? join(homedir(), ".copilot");
+}
+
+/** Pi's user configuration root; an environment override keeps tests isolated. */
+export function piHome(): string {
+  return process.env.QM_PI_HOME ?? join(homedir(), ".pi");
+}
+
 /**
  * The user's `~/.agents/` folder, which other agents share (skills written
  * for them live in its `skills/`). `QM_AGENTS_HOME` replaces it, as

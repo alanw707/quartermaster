@@ -146,7 +146,16 @@ export function ExchangeItem({ item, results, live, running, jobSubject }: { ite
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
           {item.text && <pre onClick={chatLink}>{String(item.text).split(/(https?:\/\/[^\s<>"`]+[^\s<>"`.,;:!?)\]])/gi).map((part,i)=>i%2===0 ? part :
             <><a href={part} target="_blank" rel="noopener noreferrer" title={"Open in Browser panel · "+part}>{part}</a><button type="button" class="open-external" title={"Open in external browser · "+part} aria-label={"Open in external browser · "+part}>↗</button></>)}</pre>}
-          {item.image && <img class="chat-screenshot" src={chatImageSrc(item.image)} alt="Attached screenshot" loading="lazy" />}
+          {(() => {
+            const images = item.images ?? (item.image ? [item.image] : []);
+            return images.length > 0 && (
+              <div class={`chat-screenshots${images.length > 1 ? " multi" : ""}`}>
+                {images.map((image: any, i: number) => (
+                  <img key={i} class="chat-screenshot" src={chatImageSrc(image)} alt={`Attached screenshot ${i + 1}`} loading="lazy" />
+                ))}
+              </div>
+            );
+          })()}
         </div>
       );
     case "thinking":

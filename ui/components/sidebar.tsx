@@ -33,6 +33,7 @@ import { currentSessionId, go, route } from "../state/route.ts";
 import { openSessions } from "../state/sessions.ts";
 import { LibraryButton } from "./studio.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
+import { collapsed, setCollapsed } from "./panes.tsx";
 import { update, type UpdateState } from "../state/update.ts";
 
 /** A link in the sidebar that opens a view, marked as the current page when it is shown. */
@@ -68,18 +69,25 @@ export function Sidebar() {
   const pinned = prefs.pins.map(key => byKey.get(key)).filter((e): e is ListEntry => !!e);
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
-      <h1 class="brand">
-        <a
-          href="#"
-          id="home"
-          onClick={(event) => {
-            event.preventDefault();
-            go({ view: "sessions" });
-          }}
-        >
-          Quartermaster
-        </a>
-      </h1>
+      <div class="sidebar-brand-row">
+        <h1 class="brand">
+          <a
+            href="#"
+            id="home"
+            onClick={(event) => {
+              event.preventDefault();
+              go({ view: "sessions" });
+            }}
+          >
+            Quartermaster
+          </a>
+        </h1>
+        <button type="button" class="sidebar-collapse-btn" aria-label="Hide sessions sidebar" title="Hide sessions sidebar" onClick={() => setCollapsed(true)}>
+          <svg width="15" height="15" aria-hidden="true" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none">
+            <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14"/><path d="m14 7-3 3 3 3"/>
+          </svg>
+        </button>
+      </div>
       <p class="sidebar-actions">
         <a
           href="#"
@@ -153,19 +161,21 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
   const git = gitWords(foldersGit.value.get(folder.toLowerCase()));
   return (
     <summary title={folder}>
-      {folder && <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />}
-      <svg class="folder-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
-        <path d="M2 16V4a1 1 0 0 1 1-1h5l2 2h6a1 1 0 0 1 1 1v2" />
-        <path class="folder-closed" d="M17 8v8H2" />
-        <path class="folder-open" d="M2 16l2-8h15l-2 8z" />
-      </svg>
-      <span class="folder-name">{label}</span>
+      <span class="folder-head">
+        <svg class="folder-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 16V4a1 1 0 0 1 1-1h5l2 2h6a1 1 0 0 1 1 1v2" />
+          <path class="folder-closed" d="M17 8v8H2" />
+          <path class="folder-open" d="M2 16l2-8h15l-2 8z" />
+        </svg>
+        <span class="folder-name" title={label}>{label}</span>
+        {folder && <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />}
+      </span>
       {git.branch && (
         <span class="folder-git">
           <span class="folder-branch" title={`branch ${git.branch}`}>
             {git.branch}
           </span>
-          {git.worktree && <span class="folder-worktree">{git.worktree}</span>}
+          {git.worktree && <span class="folder-worktree" title={git.worktree}>{git.worktree}</span>}
         </span>
       )}
     </summary>
@@ -411,6 +421,7 @@ function RenameButton(target: RenameTarget) {
   const action = "Rename " + target.kind;
   return <button type="button" class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
     e.preventDefault();
+    e.stopPropagation();
     renaming.value = target;
   }}><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true"><path d="m3 13 10-10 4 4-10 10H3zM11 5l4 4"/></svg></button>;
 }

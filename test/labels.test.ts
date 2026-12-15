@@ -15,6 +15,16 @@ let seq = 0;
 const event = (type: string, fields: Record<string, unknown> = {}): SessionEvent => ({ type, seq: ++seq, time: "2026-12-10T00:00:00.000Z", ...fields }) as SessionEvent;
 const user = (text: string, fields: Record<string, unknown> = {}) => event("user_message", { message: { role: "user", content: [{ type: "text", text }] }, ...fields });
 
+test("old skill reads are labelled from the session-start skill catalogue", () => {
+  const path = "C:\\Users\\axwang\\.agents\\skills\\git-context-check\\SKILL.md";
+  const events = [
+    { type: "session_start", seq: 0, time: "now", skills: [{ name: "git-context-check", path }] },
+    { type: "tool_call", seq: 1, time: "later", toolCallId: "call-1", name: "read", arguments: { path } },
+  ] as any[];
+  const call = exchange(events).find(item => item.kind === "tool_call");
+  expect(call).toMatchObject({ name: "read", skillName: "git-context-check" });
+});
+
 test("each source of a user message: the Handoff, Quartermaster, an extension, a recall note, a skill, changed input and the developer's own", () => {
   seq = 0;
   const events = [

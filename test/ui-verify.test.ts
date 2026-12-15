@@ -56,23 +56,24 @@ async function openLive(permissionLevel: string): Promise<string> {
   const item = page.locator(`#sidebar [data-session="${id}"]`);
   await item.locator(".status", { hasText: "idle" }).waitFor();
   await item.getByRole("link").click();
-  await page.locator(".foot-line").getByRole("button", { name: "Verify" }).waitFor();
+  await page.locator(".foot-line .verification-line").waitFor();
   return id;
 }
 
-test("Verify runs the checks: a check needing approval asks in the page, and each result shows with its output's end", async () => {
+test("Run checks runs the checks: a check needing approval asks in the page, and each result shows with its output's end", async () => {
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
   writeFileSync(
     join(box.work, ".quartermaster", "config.json"),
     JSON.stringify({ checks: { baseline: false, list: [{ name: "typecheck", command: "Write-Output 'no errors'; exit 0" }, { name: "tests", command: "Write-Output '1 failed'; exit 1" }] } }),
   );
   await openLive("ask");
-  const verify = page.locator(".foot-line").getByRole("button", { name: "Verify" });
-  await verify.click();
+  await page.locator(".foot-line .verification-line").click();
+  const runChecks = page.locator("#drawer").getByRole("button", { name: "Run checks" });
+  await runChecks.click();
   // Asked as a shell call is: the page's prompt, naming the check.
   const prompt = page.locator(".item.prompt").first();
   await prompt.getByText('(the check "typecheck")').waitFor();
-  expect(await verify.isDisabled()).toBe(true);
+  expect(await runChecks.isDisabled()).toBe(true);
   await prompt.getByRole("button", { name: "Allow", exact: true }).click();
   const second = page.locator(".item.prompt").nth(1);
   await second.getByText('(the check "tests")').waitFor();
@@ -87,6 +88,6 @@ test("Verify runs the checks: a check needing approval asks in the page, and eac
   await failed.locator("summary").click();
   expect(await failed.locator("pre").textContent()).toContain("1 failed");
   await page.getByText("not verified: tests failed (new).").waitFor();
-  // Over: Verify is offered again.
-  await page.waitForFunction(`!document.querySelector(".foot-line button.verify").disabled`);
+  // Over: Run checks is offered again.
+  await page.waitForFunction(`!Array.from(document.querySelectorAll('#drawer button')).find(b => b.textContent?.includes('Run checks'))?.disabled`);
 }, 60_000);

@@ -27,7 +27,7 @@ import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { CannotContinue } from "../continue.ts";
 import { SwitchRefused, WorkflowError } from "../runner.ts";
-import { isChatImage } from "../chat-image.ts";
+import { MAX_CHAT_IMAGES, normalizeChatImages } from "../chat-image.ts";
 import { ChoiceRefused, withStartChoice } from "../model-switch.ts";
 import { isThinkingSetting, THINKING_LEVELS, type ThinkingSetting } from "../settings.ts";
 import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../model-roles.ts";
@@ -367,19 +367,20 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/messages", async ({ request, params }) => {
     const live = running(params.id!);
-    const { text, image, ...rest } = await body(request);
+    const { text, image, images, ...rest } = await body(request);
     if ("model" in rest || "provider" in rest) {
       throw new ApiError(400, `a message does not change the model; POST /api/sessions/${params.id}/model switches it (ADR-0018)`);
     }
-    if (image !== undefined && !isChatImage(image)) throw new ApiError(400, "Attach a PNG or JPEG screenshot up to 5 MiB.");
-    if ((text !== undefined && typeof text !== "string") || (!image && (typeof text !== "string" || !text.trim()))) {
+    const attachments = normalizeChatImages(image, images);
+    if (!attachments) throw new ApiError(400, `Attach up to ${MAX_CHAT_IMAGES} PNG or JPEG screenshots, each up to 5 MiB.`);
+    if ((text !== undefined && typeof text !== "string") || (!attachments.length && (typeof text !== "string" || !text.trim()))) {
       throw new ApiError(400, "the message has no text");
     }
     const prompt = typeof text === "string" ? text.trim() : "";
     try {
       // Auto selects from a text-only estimate; use the current model for an attachment.
-      if (live.modelChoice.auto && !image) await live.chooseAutomatic(prompt);
-      live.send(prompt, image && { type: "image", data: image.data, mimeType: image.mimeType });
+      if (live.modelChoice.auto && !attachments.length) await live.chooseAutomatic(prompt);
+      live.send(prompt, attachments);
     } catch (error) {
       if (error instanceof SwitchRefused || error instanceof GatewayError) throw new ApiError(400, error.message);
       if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);

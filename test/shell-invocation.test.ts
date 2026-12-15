@@ -12,12 +12,12 @@ test("long PowerShell source is streamed on stdin, not exposed on the process co
   expect(invocation.stdin).toContain(command);
 });
 
-test("short PowerShell commands keep the fast inline invocation", () => {
+test("every PowerShell command is streamed on stdin, including short commands", () => {
   const command = "Write-Output 'hello'";
   const invocation = shellInvocation(powershell, command);
-  expect(invocation.argv).toContain("-Command");
-  expect(invocation.argv.at(-1)).toContain(command);
-  expect(invocation.stdin).toBeUndefined();
+  expect(invocation.argv).toEqual(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"]);
+  expect(invocation.argv.join(" ")).not.toContain(command);
+  expect(invocation.stdin).toContain(command);
 });
 
 test("the shell tool executes long PowerShell stdin with the same output and exit code", async () => {

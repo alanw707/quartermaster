@@ -61,7 +61,6 @@ async function openLive(permissionLevel: string): Promise<string> {
 }
 
 const footLine = () => page.locator(".foot-line .verification-line");
-const verifyButton = () => page.locator(".foot-line button.verify");
 
 test("the footer line and the Checks tab show a passing and a failing check beside their baseline; an edit makes them stale and marks the reply Not verified", async () => {
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
@@ -78,13 +77,13 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   // No check has run: said quietly.
   await footLine().filter({ hasText: "Checks not run" }).waitFor();
 
-  // Verify: the baseline is due, so both run on the starting state.
-  await verifyButton().click();
+  // Verify: open Checks and run checks manually from the drawer.
+  await footLine().click();
+  await page.locator("#drawer").getByRole("button", { name: "Run checks" }).click();
   await footLine().filter({ hasText: "1 of 2 checks pass · tests failed (already failing at start)" }).waitFor();
   expect(await footLine().getAttribute("class")).toContain("failing");
 
-  // The line opens Checks: each check's verdict, command, duration and baseline, the output folded.
-  await footLine().click();
+  // The line opens Checks (already open above)
   const drawer = page.locator("#drawer");
   expect(await drawer.locator("#analysis-view").inputValue()).toBe("checks");
   const tests = drawer.locator('.check-row[data-check="tests"]');
@@ -159,8 +158,8 @@ test("Checks loads a visual capture only when expanded and keeps its console evi
     let loads = 0;
     page.on("request", req => { if (req.url().includes("/screenshot/")) loads++; });
     await openLive("yolo");
-    await verifyButton().click();
     await footLine().click();
+    await page.locator("#drawer").getByRole("button", { name: "Run checks" }).click();
     const row = page.locator('#drawer .check-row[data-check="Save"]');
     const capture = row.getByText("Actual layout", { exact: true });
     await capture.waitFor({ timeout: 18000 });
