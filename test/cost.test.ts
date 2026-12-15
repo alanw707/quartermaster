@@ -74,6 +74,15 @@ test("usage is written to the session record with the price applied, so cost can
   expect(recomputed).toBeCloseTo(turn.cost.amount, 12);
 });
 
+test.each(["2027-5-17", "2027-02-30"])("a malformed rate date %s cannot silently change billing", async from => {
+  mkdirSync(join(box.home, "prices"), { recursive: true });
+  writeFileSync(join(box.home, "prices", "anthropic.json"), JSON.stringify({
+    models: { "claude-sonnet-4-5": { nextRate: { from } } },
+  }));
+  const result = await box.run(RUN, "alpha\n", env);
+  expect(result.stderr).toContain("Invalid nextRate.from");
+});
+
 test("a price changed in the Quartermaster home folder changes the printed cost", async () => {
   mkdirSync(join(box.home, "prices"), { recursive: true });
   writeFileSync(
