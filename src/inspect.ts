@@ -104,7 +104,7 @@ function placements(events: readonly SessionEvent[]): Placement[] {
       placed.push(current);
     } else if (event.type === "request_failed") {
       failed.add(Number(event.request));
-    } else if (event.type === "request_retry") {
+    } else if (event.type === "request_retry" && event.waitFrom !== "renewed-token") {
       retried.add(Number(event.request));
     } else if (event.type === "assistant_message" && current && !current.response) {
       current.response = event.message as Record<string, any>;

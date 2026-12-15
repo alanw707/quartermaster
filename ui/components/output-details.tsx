@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { OutputProfile } from "../../src/output-profile.ts";
-import { api } from "../api.ts";
+import { api, ApiProblem } from "../api.ts";
 import { count } from "../format.ts";
 import { useLoad } from "./common.tsx";
 
@@ -13,8 +13,10 @@ export function OutputDetails({ id }: { id: string }) {
 }
 
 function Profile({ id }: { id: string }) {
-  const data = useLoad(() => api<OutputProfile>(`/api/sessions/${encodeURIComponent(id)}/output-profile`).catch(() => null));
+  const data = useLoad(() => api<OutputProfile>(`/api/sessions/${encodeURIComponent(id)}/output-profile`).catch(error =>
+    error instanceof ApiProblem && error.status === 422 ? error.message : null));
   if (data === undefined) return <p role="status">Loading output profile…</p>;
+  if (typeof data === "string") return <p role="status">{data}</p>;
   if (!data) return <p role="status">Output profile unavailable. Reopen to retry.</p>;
   const { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, tokenRenewals, failedRequests } = data;
   return <div>

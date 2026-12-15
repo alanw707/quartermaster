@@ -1,3 +1,4 @@
+import { DamagedRecordError } from "../record.ts";
 import { outputProfile } from "../output-profile.ts";
 import { contextReport } from "../context-report.ts";
 import { contextSavings } from "../context/savings.ts";
@@ -28,12 +29,18 @@ export function executeHistory(work: HistoryWork) {
   }
   const { path, revision, mode } = work;
   const { index, summary } = indexedSession(path);
-  if (index.revision !== revision) return;
   if (mode === "output-profile") {
-    // Keep both the indexed scan and the legacy reader inside the report worker.
-    if (!index.strict) return outputProfile(readSession(path).events);
-    return project(path, index, "request-list", outputProfile);
+    // This view is not pinned to a particular request. Use the latest index when
+    // dequeued. If the file grows during projection, take one snapshot on this
+    // worker rather than waiting for a live session to become idle.
+    try {
+      return project(path, index, "request-list", outputProfile) ?? outputProfile(readSession(path).events);
+    } catch (error) {
+      if (error instanceof DamagedRecordError) return { damagedLine: error.line };
+      throw error;
+    }
   }
+  if (index.revision !== revision) return;
   if (!index.strict) return;
   if (mode === "summary") return { summary, events: [] };
   if (mode === "history" || mode === "request-list") return cachedHistory(path, revision, mode);

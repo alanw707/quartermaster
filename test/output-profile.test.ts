@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { allRequests } from "../src/inspect.ts";
 import { treeOutput } from "../src/workers/tree.ts";
 import { outputProfile } from "../src/output-profile.ts";
 import type { SessionEvent } from "../src/record.ts";
@@ -82,4 +83,13 @@ test("tree output includes nested workers once, even for unpriced turns with loc
   }] });
   expect(treeOutput([session(0, 20), session(1, 30), session(2, 40, true)]))
     .toEqual({ chief: 20, workers: 70, total: 90, localTurns: 1 });
+});
+
+test("Inspector only labels actual retries after a credential renewal", () => {
+  const requests = allRequests(record(
+    { type: "request", index: 1 }, { type: "request_retry", request: 1, waitFrom: "renewed-token" },
+    { type: "request", index: 2 }, { type: "request_retry", request: 2, waitFrom: "backoff" },
+    { type: "request", index: 3 },
+  ));
+  expect(requests.map(r => r.retry)).toEqual([false, false, true]);
 });

@@ -41,6 +41,9 @@ export function addInspectorRoutes(router: Router): void {
   router.get("/api/sessions/:id/output-profile", async ({ params }) => {
     const data = await report(params.id!, "output-profile");
     if (!data) throw new ApiError(503, "Output profile unavailable for this record");
+    if (typeof data === "object" && "damagedLine" in data) {
+      throw new ApiError(422, "Damaged session record at line " + data.damagedLine, { line: data.damagedLine });
+    }
     return json(data);
   });
 
