@@ -112,9 +112,12 @@ export function SidebarToggle() {
   const hidden = collapsed.value;
   return <button type="button" class="sidebar-toggle" aria-expanded={!hidden} aria-controls="sidebar"
     aria-label={hidden ? "Expand sessions" : "Collapse sessions"} title={hidden ? "Expand sessions" : "Collapse sessions"}
-    onClick={() => setCollapsed(!hidden)}>
-    <svg width="18" height="18" aria-hidden="true" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" fill="none">
-      <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14"/><path d={hidden ? "m11 7 3 3-3 3" : "m14 7-3 3 3 3"}/>
+    onClick={() => {
+      setCollapsed(!hidden);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(".sidebar-toggle")?.focus());
+    }}>
+    <svg width="22" height="22" aria-hidden="true" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d={hidden ? "m8 5 5 5-5 5" : "m12 5-5 5 5 5"}/>
     </svg>
   </button>;
 }

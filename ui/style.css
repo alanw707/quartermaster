@@ -103,8 +103,6 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 /* The sidebar: the wordmark and New session, sessions by folder, then the other places. */
 .sidebar-brand-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin: 0 0 var(--s-2); padding: 0 var(--s-1); }
 .brand { font-size: var(--text-md); margin: 0; padding: 0; }
-.sidebar-collapse-btn { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; background: transparent; border: 0; color: var(--muted); flex: none; }
-.sidebar-collapse-btn:hover { color: var(--text); background: var(--surface-hover); }
 .brand a { color: inherit; text-decoration: none; }
 .sidebar-actions { margin: 0 0 var(--s-3); }
 /* Only the sessions scroll: the update banner and the footer stay in view however many there are. */
@@ -1154,7 +1152,6 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 }
 @media (max-width: 60rem) {
   #sidebar { display: none; }
-  .sidebar-collapse-btn { display: none; }
   .tab [aria-pressed] { display: flex; align-items: center; gap: var(--s-1); min-height: 2.25rem; }
   .tab .status { flex: none; max-width: 45%; }
   .tab .model { display: none; }
@@ -1709,7 +1706,8 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
   .pane-grip:focus-visible::after {content:"← → Resize · Enter Reset";width:max-content;left:50%;transform:translateX(-50%);height:auto;padding:.4rem .6rem;color:var(--text);background:var(--surface);border:1px solid var(--line);font-size:var(--text-sm);opacity:1}
   .pane-grip::before {content:""; position:absolute; inset:0 4px; background:transparent; transition:background .15s;}
   .pane-grip:is(:hover,:active,:focus-visible)::before {background:var(--accent)}
-  .sidebar-toggle { display:grid; place-items:center; min-width:2.4rem; padding:0; background:var(--bg-side); color:var(--muted); border:none; border-radius:0; border-bottom:1px solid var(--line); }
+  .sidebar-toggle { display:grid; place-items:center; flex:none; width:2.5rem; min-height:2.5rem; padding:0; background:transparent; color:var(--muted); border:0; }
+  .window-bar .sidebar-toggle { border-radius:0; border-bottom:1px solid var(--line); }
   .sidebar-toggle:hover {color:var(--text);background:var(--surface-hover)}
 }
 body.sizing {user-select:none; cursor:col-resize}

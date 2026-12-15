@@ -34,7 +34,7 @@ import { currentSessionId, go, route } from "../state/route.ts";
 import { openSessions } from "../state/sessions.ts";
 import { LibraryButton } from "./studio.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
-import { collapsed, setCollapsed } from "./panes.tsx";
+import { collapsed, SidebarToggle } from "./panes.tsx";
 import { update, type UpdateState } from "../state/update.ts";
 
 /** A link in the sidebar that opens a view, marked as the current page when it is shown. */
@@ -83,11 +83,7 @@ export function Sidebar() {
             Quartermaster
           </a>
         </h1>
-        <button type="button" class="sidebar-collapse-btn" aria-label="Hide sessions sidebar" title="Hide sessions sidebar" onClick={() => setCollapsed(true)}>
-          <svg width="15" height="15" aria-hidden="true" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none">
-            <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14"/><path d="m14 7-3 3 3 3"/>
-          </svg>
-        </button>
+        <SidebarToggle />
       </div>
       <p class="sidebar-actions">
         <a
