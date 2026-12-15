@@ -89,6 +89,23 @@ test("a folder's heading shows its branch, a worktree's says whose worktree it i
   await expect(tree.locator(".folder-branch").textContent()).resolves.toBe(`qm/${inTree.id.split("-").at(-1)}`);
   expect(await tree.locator(".folder-worktree").textContent()).toBe(`worktree of ${basename(box.work)}`);
 
+  // Revealing actions must not push the branch or the sessions below it down.
+  const heading = tree.locator(".folder-head");
+  const actions = heading.locator(".sidebar-edit");
+  const geometry = () => tree.evaluate(folder => [".folder-head", ".folder-git", ".session-item"].map(selector => {
+    const { top, height } = folder.querySelector(selector)!.getBoundingClientRect();
+    return { top, height };
+  }));
+  await page.mouse.move(600, 300);
+  const resting = await geometry();
+  await heading.hover();
+  expect(await actions.first().evaluate(button => button.ownerDocument.defaultView!.getComputedStyle(button).opacity)).toBe("1");
+  expect(await geometry()).toEqual(resting);
+  await page.mouse.move(600, 300);
+  expect(await geometry()).toEqual(resting);
+  await actions.first().focus();
+  expect(await geometry()).toEqual(resting);
+
   const outside = group(plain);
   await outside.locator("summary").waitFor();
   // Told after the snapshot: give it the moment the others took, then still nothing.
