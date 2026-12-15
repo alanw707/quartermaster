@@ -109,6 +109,14 @@ export function loadPriceTable(provider: string): PriceTable {
   if (user.perTokens) table.perTokens = user.perTokens;
   if (user.alsoIn) table.alsoIn = user.alsoIn;
   if (typeof user.notional === "boolean") table.notional = user.notional;
+  for (const [model, row] of Object.entries(user.models ?? {})) {
+    if (row?.nextRate === undefined) continue;
+    const from = row.nextRate?.from;
+    const date = new Date(from);
+    if (typeof from !== "string" || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== from) {
+      throw new Error(`Invalid nextRate.from for ${model} in ${path}. Use YYYY-MM-DD.`);
+    }
+  }
   Object.assign(table.models, user.models ?? {});
   return table;
 }
