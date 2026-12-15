@@ -3,6 +3,7 @@ name = "quartermaster"
 version = "0.4.27"
 description = "Quartermaster desktop app: a window over qm serve"
 edition = "2021"
+license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

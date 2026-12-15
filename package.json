@@ -2,6 +2,7 @@
   "name": "quartermaster",
   "version": "0.4.27",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "bin": {
     "qm": "src/cli.ts"
