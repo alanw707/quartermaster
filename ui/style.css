@@ -287,7 +287,10 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 #live { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
 .exchange-content { display: flex; flex-direction: column; gap: var(--s-3); max-width: var(--column); margin-inline: auto; }
 /* More below than shows: a short fade at the Exchange's foot, so it does not end flat mid-line (live#12). */
-.exchange-pane.more-below::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--s-5); background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
+.exchange-pane.more-below::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--s-5); background: var(--bg); pointer-events: none;
+  /* Avoid a first-scroll GPU stall in Edge. The 1×32 PNG mask has alpha 4, 12, …, 252. */
+  mask: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAgCAQAAAB57NqRAAAAEElEQVR4nGNiYGFi4KAdAgA6yAE9gb5scQAAAABJRU5ErkJggg==") center / 100% 100% no-repeat;
+}
 /* Jump to latest sits in the footer's first line, never over the Exchange's text (live#3). */
 /* Its height within the line's, so showing it never moves the footer or resizes the Exchange. */
 .foot-line .jump-latest { flex: none; margin: 0 0 0 auto; border-radius: 999px; padding: 0 var(--s-3); font-size: var(--text-xs); line-height: 1.4; background: var(--bg-raised); border: 1px solid var(--raised-line); }
