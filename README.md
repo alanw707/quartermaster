@@ -22,6 +22,25 @@ Nothing else is needed: no Rust, Bun or build tools. Then sign in from the app's
 
 [docs/install.md](docs/install.md) covers every route, proxies and what to check when something fails.
 
+## Measured context savings
+
+Across **2,606 requests in 56 coding sessions**, Quartermaster used an estimated **31.2% fewer input tokens** than resending full tool output on every request. That works out to about **40,400 tokens saved per request**.
+
+| Requests per session | Sessions | Requests analyzed | Estimated input reduction |
+| --- | ---: | ---: | ---: |
+| 1–9 | 20 | 124 | 14.4% |
+| 10–99 | 29 | 618 | 18.7% |
+| 100+ | 7 | 1,864 | 32.4% |
+| **Overall** | **56** | **2,606** | **31.2%** |
+
+Long sessions have more opportunities to save tokens because the same tool output can travel with many later requests. The seven longest sessions accounted for 1,864 requests, so they carry more weight in the overall result. The **median session saved 13.8%**.
+
+Tool previews saved an estimated 58.3 million tokens. Replacing older or repeated results with short references saved another 47.0 million. Together, these reduced **tool-result text by 39.9%**.
+
+**How we measured it.** We analyzed one developer’s local session history, excluding benchmark and temporary runs, requests without reported input usage, and sessions with missing originals or character-based estimates. Providers reported 231.9 million input tokens, including cache reads. We used the `o200k_base` tokenizer to estimate the omitted text and added it back to the same requests for a 337.2 million-token baseline. This comparison holds the sequence of requests fixed. Billing depends on provider pricing and cache discounts.
+
+Check your own sessions in **Analysis → Usage → Context savings**, or open a request in **Inspector** to see savings per result. See [how Quartermaster calculates savings](docs/context-usage.md#context-savings).
+
 ## Build from source
 
 Building needs [Bun](https://bun.sh) 1.4 or later and git. Running the result needs neither.

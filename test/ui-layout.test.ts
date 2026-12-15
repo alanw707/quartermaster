@@ -348,6 +348,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   // The archive and the drawer can be side by side. The center pane, rather
   // than the window width, determines whether all counters fit on one line.
   const viewport = page.viewportSize()!;
+  await page.locator(".past-session .tool-report > summary").click();
   await page.locator(".past-session #tool-results .tool a").first().click();
   await page.locator(".past-session #tool-results tr.call").first().waitFor();
   for (const width of [1133, 360, 410, 768, 960, 1400, 1920]) {
@@ -364,6 +365,8 @@ test("the drawer's tabs show the current session's cost, context, requests and H
     expect(await view.locator("#requests .did a").count()).toBe(2);
   }
   await page.setViewportSize(viewport);
+  await drawer.locator(".context-savings summary").waitFor();
+  expect(await drawer.locator(".context-savings summary").textContent()).toContain("across 2 requests");
   // Usage: one row per turn, and the total; the context by kind.
   await drawer.locator(".usage-turns > summary").click();
   await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();
@@ -396,6 +399,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await drawer.locator("#requests tbody tr").nth(1).locator("td").last().click();
   await drawer.locator("#parts tbody tr").first().waitFor();
   expect(await drawer.locator("#parts").textContent()).toContain("tool result");
+  expect(await drawer.locator("#parts").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await drawer.getByRole("link", { name: "All requests" }).click();
   await drawer.locator("#requests").waitFor();
 

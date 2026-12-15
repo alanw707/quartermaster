@@ -39,6 +39,8 @@ function lane() {
 }
 
 const background = lane();
+const reports = lane();
+const context = lane();
 const builders = [background, lane(), lane()];
 
 let preparing: Promise<void> | undefined;
@@ -84,7 +86,9 @@ export function historyRead(work: Exclude<HistoryWork, {mode: "index"}>) {
   if (pending) return pending;
   const read = (async () => {
     try {
-      if (statSync(work.path).size > 1024 * 1024) return await background(work);
+      if (work.mode === "context") return await context(work);
+      if (work.mode === "savings" || work.mode === "tool-costs") return await reports(work);
+      if (work.mode === "overview" || work.mode === "part" || work.mode === "inspect" || work.mode === "raw" || statSync(work.path).size > 1024 * 1024) return await background(work);
       return executeHistory(work);
     } catch { return undefined; }
   })().finally(() => reads.delete(key));

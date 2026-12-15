@@ -375,9 +375,24 @@ details.largest { margin-top: var(--s-3); }
 td.warning { color: var(--warn); }
 .tag { margin-left: var(--s-1); padding: 0 0.3em; border: 1px solid var(--line); border-radius: 4px; font-size: var(--text-xs); color: var(--muted); }
 .about { color: var(--muted); }
+.context-savings, .tool-report { margin-block: var(--s-3); }
+.context-savings summary { font-variant-numeric: tabular-nums; }
+.context-savings p { margin-block: var(--s-2); }
+#parts :is(th, td:not(.part-name)) { white-space: normal; overflow-wrap: anywhere; }
+#parts th:nth-child(6) { width: 6rem; }
+@container tools (max-width: 39rem) {
+  #drawer #parts :is(th, td) { padding-inline: 0.2rem; font-size: var(--text-sm); }
+  #drawer #parts th:nth-child(1) { width: 8%; }
+  #drawer #parts th:nth-child(3), #drawer #parts th:nth-child(4) { width: 16%; }
+  #drawer #parts th:nth-child(5) { width: 13%; }
+  #drawer #parts th:nth-child(6) { width: 17%; }
+  #drawer #parts td.part-name { white-space: normal; overflow-wrap: anywhere; }
+  #drawer #parts td.part-name a { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #drawer #parts .part-breakdown .source { display: none; }
+}
 #parts th:nth-child(1) { width: 2rem; }
 #parts th:nth-child(3), #parts th:nth-child(4) { width: 4.5rem; }
-#parts th:nth-child(5) { width: 8rem; }
+#parts th:nth-child(5) { width: 4rem; }
 #parts tr.current td { background: var(--surface); }
 #parts tr.part-text > td { white-space: normal; }
 #part pre { max-height: 20rem; overflow: auto; margin: 0; }

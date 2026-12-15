@@ -501,9 +501,38 @@ export function bodyParts(body: Json): { category: PartCategory; value: Json; it
   return parts;
 }
 
-// Only load the vocabulary when inspecting GPT requests. Retain hashes and counts, never prompt text.
+function typedText(origins: SessionEvent[]) {
+  const texts = origins.flatMap(e => e.type === "user_message" && typeof e.typed === "string" ? [e.typed] : []);
+  return texts.length ? texts.join("\n") : undefined;
+}
+
+export function partText(events: SessionEvent[], index: number, position: number) {
+  const rebuilt = verifiedBody(events, index);
+  if (!rebuilt.ok) return;
+  const part = bodyParts(rebuilt.body)[position];
+  if (!part) return;
+  const value = withoutCacheMarks(part.value);
+  let typed: string | undefined;
+  if (part.category === "user_message" && part.item !== undefined) {
+    const checked = checkMessagesInBody(events, requestEvents(events).find(e => e.index === index)!.seq, rebuilt.body);
+    const seqs = checked.ok && checked.messages.find(m => m.position === part.item)?.events;
+    if (seqs) typed = typedText(events.filter(e => seqs.includes(e.seq)));
+  }
+  return { text: readable(value), hash: sha256(JSON.stringify(value)), typed };
+}
+
+export function requestOverview(events: SessionEvent[], index: number) {
+  const data = inspectRequest(events, index, true);
+  if (!data?.verified) return data;
+  const parts = data.parts.map(({ text, typed, breakdown, ...row }) => ({
+    ...row, breakdown: breakdown?.map(({ text, ...section }) => section),
+  }));
+  return { ...data, parts };
+}
+
+// Cache counts by content digest without retaining the prompt or tool output.
 const counts = new Map<string, number>();
-function localCount(text: string, hash: string): number {
+export function localCount(text: string, hash: string): number {
   const cached = counts.get(hash);
   if (cached !== undefined) return cached;
   const tokenizer = require("gpt-tokenizer/encoding/o200k_base") as typeof import("gpt-tokenizer/encoding/o200k_base");
@@ -518,12 +547,13 @@ function useVocabulary(body: Json): boolean {
 }
 
 /** A body's parts measured and hashed, not yet compared. */
-function measure(body: Json): (Omit<Part, "change"> & { item?: number; weight: number })[] {
+function measure(body: Json, overview = false): (Omit<Part, "change"> & { item?: number; weight: number })[] {
   return bodyParts(body).map(({ category, value, item }, position) => {
     const content = withoutCacheMarks(value);
     const json = JSON.stringify(content);
     const hash = sha256(json);
-    const text = readable(content);
+    // Only instructions and user attribution require readable text before expansion.
+    const text = !overview || category === "system_prompt" || category === "user_message" ? readable(content) : "";
     const size = category === "tool_definitions" || category === "system_prompt" ? { json, images: 0, opaque: false } : sizedJson(content);
     const source = category === "system_prompt" ? text : size.json;
     const weight = size.images * IMAGE_TOKENS + (useVocabulary(body)
@@ -550,6 +580,7 @@ function verifiedBody(events: SessionEvent[], index: number): { ok: true; body: 
 
 /** A part with its share of the request's tokens. */
 export type SplitPart = Part & {
+  savingsSeqs?: number[];
   /** This part's share of `split.total`, in whole tokens. An estimate, never the provider's own count. */
   estimatedTokens: number;
   /** Wholly inside the cached prefix. */
@@ -762,7 +793,7 @@ type Analysis =
   | { ok: true; hash: string; wire: Wire; parts: (Omit<SplitPart, "change" | "cached" | "partlyCached" | "cachedTokens"> & { item?: number })[]; split: Split; response: ResponseUsage | null; cacheReported: boolean; cache: PartCache[]; cachedReadTokens: number; body: Json }
   | Unverified;
 
-function analyse(events: SessionEvent[], place: Placement): Analysis {
+function analyse(events: SessionEvent[], place: Placement, overview = false): Analysis {
   const rebuilt = verifiedBody(events, place.index);
   if (!rebuilt.ok) return rebuilt;
   const message = place.response;
@@ -773,7 +804,7 @@ function analyse(events: SessionEvent[], place: Placement): Analysis {
         ...(typeof message.errorMessage === "string" ? { errorMessage: message.errorMessage } : {}),
       }
     : null;
-  const measured = measure(rebuilt.body);
+  const measured = measure(rebuilt.body, overview);
   const method = (useVocabulary(rebuilt.body) ? "o200k_base as a proxy" : "character length") +
     (measured.some(p => p.images) ? ` with an allowance of ${IMAGE_TOKENS} tokens per image` : "") +
     (measured.some(p => p.opaque) ? " (opaque signatures excluded)" : "");
@@ -988,7 +1019,7 @@ function lookupBreakdown(text: string, event: SessionEvent | undefined, mcp: Map
  * checked against the hash of the bytes sent; when that fails the answer
  * says why and carries no parts.
  */
-export function inspectRequest(events: SessionEvent[], index: number): Inspection | undefined {
+export function inspectRequest(events: SessionEvent[], index: number, overview = false): Inspection | undefined {
   const all = placements(events);
   const at = all.findIndex((p) => p.index === index);
   const place = all[at];
@@ -999,14 +1030,14 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     prior = priorUsage(all[i]!);
   }
   const summary = summaryOf(place, prior);
-  const analysis = analyse(events, place);
+  const analysis = analyse(events, place, overview);
   if (!analysis.ok) {
     const { ok: _, ...why } = analysis;
     return { ...summary, verified: false, ...why };
   }
 
   const beforePlace = all.find((p) => p.index === index - 1);
-  const before = beforePlace ? analyse(events, beforePlace) : undefined;
+  const before = beforePlace ? analyse(events, beforePlace, true) : undefined;
   const previous = before?.ok ? before.parts : [];
   // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
   const checked = checkMessagesInBody(events, place.event.seq, analysis.body, hasMcp(provenanceOf(events.find(e => e.type === "session_start"))));
@@ -1056,10 +1087,12 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     const origins = seqs.flatMap(seq => bySeq.get(seq) ?? []);
     const labels = origins.flatMap(event => sourceLabels(blockedById, event, handoff));
     const source = [...new Set(labels)].join("; ");
-    const texts = origins.flatMap(e => e.type === "user_message" && typeof e.typed === "string" ? [e.typed] : []);
-    const typed = texts.length ? texts.join("\n") : undefined;
+    const typed = overview ? undefined : typedText(origins);
     const calls = callsOf(origins);
-    return { ...part, ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), ...(calls ? { calls } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
+    // Copilot may also cite a result on a separate user message carrying its images.
+    const savingsSeqs = origins.filter(e => (part.category === "tool_result" && e.type === "tool_result") ||
+      e.type === "history_summarised").map(e => e.seq);
+    return { ...part, ...(savingsSeqs.length ? { savingsSeqs } : {}), ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), ...(calls ? { calls } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
   const rebuildCheck = checked.ok
     ? { ok: true, statement: rebuiltStatement(index, checked.messages.length) }
@@ -1078,7 +1111,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     let cause: CacheMissCause | undefined;
     if (shorter || summary.cacheMiss) {
       const earlier = all.filter((p) => p.index < index && !p.failed && p.response).at(-1);
-      const compared = earlier ? (earlier.index === index - 1 ? before : analyse(events, earlier)) : undefined;
+      const compared = earlier ? (earlier.index === index - 1 ? before : analyse(events, earlier, true)) : undefined;
       if (earlier && compared?.ok) {
         const idleMs = earlier.responseTime ? Date.parse(String(place.event.time)) - Date.parse(earlier.responseTime) : NaN;
         cause = cacheMissCause(compared.body, analysis.body, earlier.index, analysis.parts, Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : undefined);

@@ -1,3 +1,4 @@
+import { SessionSavings } from "../components/savings.tsx";
 import { Coverage } from "../components/coverage.tsx";
 /**
  * A session's usage, turn by turn: what each turn's context came to against
@@ -107,6 +108,15 @@ function Meter({ share }: { share: number }) {
 
 /** The usage of session `id`; `embedded` (in the drawer) leaves out the heading and the way back to the session. */
 export function UsageView({ id, embedded = false }: { id: string; embedded?: boolean }) {
+  return <>
+    {!embedded && <BackToSession id={id} />}
+    {!embedded && <h2>Usage</h2>}
+    <SessionSavings id={id} />
+    <UsageDetails id={id} />
+  </>;
+}
+
+function UsageDetails({ id }: { id: string }) {
   const loaded = useLoad(() => load(id));
   if (!loaded) return null;
   const { cost, context, heads } = loaded;
@@ -160,8 +170,6 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
 
   return (
     <>
-      {!embedded && <BackToSession id={id} />}
-      {!embedded && <h2>Usage</h2>}
       <Notes notes={cost.notes} />
       {context.notice && (
         <p class="notice" role="status">
