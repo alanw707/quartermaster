@@ -26,6 +26,8 @@ export type ModelPrice = {
   output?: number;
   cacheRead?: number;
   cacheWrite?: number;
+  /** A published replacement rate, effective on this UTC calendar date. */
+  nextRate?: { from: string; input: number; output: number; cacheRead: number; cacheWrite: number };
   /** The model's context limit in tokens. */
   contextLimit?: number;
 };
@@ -107,15 +109,23 @@ export function loadPriceTable(provider: string): PriceTable {
   if (user.perTokens) table.perTokens = user.perTokens;
   if (user.alsoIn) table.alsoIn = user.alsoIn;
   if (typeof user.notional === "boolean") table.notional = user.notional;
+  for (const [model, row] of Object.entries(user.models ?? {})) {
+    if (row?.nextRate === undefined) continue;
+    const from = row.nextRate?.from;
+    const date = new Date(from);
+    if (typeof from !== "string" || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== from) {
+      throw new Error(`Invalid nextRate.from for ${model} in ${path}. Use YYYY-MM-DD.`);
+    }
+  }
   Object.assign(table.models, user.models ?? {});
   return table;
 }
 
 /** The price of a model, or `undefined` when the table has no complete price for it. */
-export function priceFor(table: PriceTable, model: string): AppliedPrice | undefined {
+export function priceFor(table: PriceTable, model: string, date = new Date().toISOString().slice(0, 10)): AppliedPrice | undefined {
   const row = table.models[model];
   if (!row) return undefined;
-  const { input, output, cacheRead, cacheWrite } = row;
+  const { input, output, cacheRead, cacheWrite } = row.nextRate && date >= row.nextRate.from ? row.nextRate : row;
   if (input === undefined || output === undefined || cacheRead === undefined || cacheWrite === undefined) return undefined;
   return {
     unit: table.unit,
@@ -408,6 +418,7 @@ export type MeterOptions = {
  */
 export class UsageMeter {
   readonly turns: TurnUsage[] = [];
+  private table: PriceTable;
   private price: AppliedPrice | undefined;
   get appliedPrice(): AppliedPrice | undefined { return this.price; }
   /** The model's context limit in tokens; null when unknown. Changes with the model (`switchTo`). */
@@ -420,7 +431,7 @@ export class UsageMeter {
   private current: { tokens: Tokens; requests: number; countedLocally: boolean; cacheUnreported: boolean } | undefined;
 
   constructor(private options: MeterOptions) {
-    const table = loadPriceTable(options.provider);
+    const table = this.table = loadPriceTable(options.provider);
     this.price = priceFor(table, options.model);
     this.contextLimit = options.contextLimit ?? table.models[options.model]?.contextLimit ?? null;
     this.fixedCharacters = fixedCharacters(options.systemPrompt, options.tools);
@@ -433,7 +444,7 @@ export class UsageMeter {
    * the table first, so a broken one changes nothing.
    */
   switchTo(to: { provider: string; model: string; contextLimit?: number }): void {
-    const table = loadPriceTable(to.provider);
+    const table = this.table = loadPriceTable(to.provider);
     this.price = priceFor(table, to.model);
     this.contextLimit = to.contextLimit ?? table.models[to.model]?.contextLimit ?? null;
     this.options = { ...this.options, provider: to.provider, model: to.model, ...(to.contextLimit !== undefined ? { contextLimit: to.contextLimit } : {}) };
@@ -450,6 +461,7 @@ export class UsageMeter {
 
   /** Begin a turn. `history` is every message already in the session before it. */
   startTurn(history: readonly unknown[]): void {
+    this.price = priceFor(this.table, this.options.model);
     this.sentHistory(history);
     this.current = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };
   }
