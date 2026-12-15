@@ -4,7 +4,8 @@ import { CannotDelete, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
-import { cachedHistory, recordRevision, costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
+import { historyRead, prepareLibrary } from "./history.ts";
+import { recordRevision, costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
@@ -26,7 +27,8 @@ import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
  * The list's changes stream from `GET /api/sessions/events` (session-events-api.ts).
  */
 export function addSessionRoutes(router: Router, live?: LiveSessions): void {
-  router.get("/api/sessions", () => {
+  router.get("/api/sessions", async () => {
+    await prepareLibrary();
     const list = sessionList();
     return json({ ...list, sessions: list.sessions.map((entry) => withStatus(entry, live)) });
   });
@@ -45,7 +47,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 
   router.get("/api/sessions/:id/cost", async ({ params }) => {
-    const record = await openRecord(params.id!, live, "history");
+    const record = await openRecord(params.id!, live, "summary");
     const report = costReport(record.summary);
     // A session still running has no session_end yet, and that is no news.
     const notes = record.session.status === "running" ? report.notes.filter((note) => !note.includes("no session_end")) : report.notes;
@@ -54,13 +56,13 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 
   router.get("/api/sessions/:id/chain", async ({ params }) => {
     // Opened strictly first, so a missing or damaged record answers as the other views do.
-    const record = await openRecord(params.id!, live, "history");
+    const record = await openRecord(params.id!, live, "summary");
     const chain = chainReport(record.session.id);
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
 
   router.get("/api/sessions/:id/tree", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "summary");
     const tree = treeReport(record.session.id);
     return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
@@ -136,7 +138,7 @@ export type OpenedRecord = ReadSession & { session: SessionListEntry };
  * record is shown. `session` is the one summary every per-session view
  * returns, `running` when `live` is running the session.
  */
-export async function openRecord(id: string, live?: LiveSessions, mode: "history" | "request-list" | "full" = "full"): Promise<OpenedRecord> {
+export async function openRecord(id: string, live?: LiveSessions, mode: "history" | "summary" | "request-list" | "full" = "full"): Promise<OpenedRecord> {
   // A session id is letters, digits and dashes; anything else (a path) is no session.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
   let path: string;
@@ -148,7 +150,7 @@ export async function openRecord(id: string, live?: LiveSessions, mode: "history
   }
   try {
     const revision = recordRevision(path);
-    const history = mode === "full" ? undefined : cachedHistory(path, revision, mode);
+    const history = mode === "full" ? undefined : await historyRead({ path, revision, mode }) as ReadSession | undefined;
     const record = history ?? await sharedRead(path, revision);
     return { ...record, session: withStatus(listEntry(record.summary), live) };
   } catch (error) {

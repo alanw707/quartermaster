@@ -149,12 +149,16 @@ function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSumma
   };
 }
 
+function priorUsage(p: Placement, tokens = reportedTokens(p)) {
+  return p.failed ? null : tokens;
+}
+
 /** The summaries of placed requests, each told whether the cache broke against the answered request before it. */
 function summarise(placed: Placement[]): RequestSummary[] {
   let before: RequestSummary["tokens"] = null;
   return placed.map((p) => {
     const summary = summaryOf(p, before);
-    if (summary.tokens !== null && !summary.failed) before = summary.tokens;
+    before = priorUsage(p, summary.tokens) ?? before;
     return summary;
   });
 }
@@ -802,7 +806,8 @@ function mcpRegistrations(provenance: ReturnType<typeof provenanceOf>): Map<stri
 const hasUserAttribution = (event: SessionEvent) => event.type === "user_message" && (event.by === "memory" || event.skill !== undefined);
 
 /** Optional attribution for verified bytes. Missing or inconsistent evidence leaves the wire part intact. */
-function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined): (Omit<SplitPart, "change"> & { item?: number })[] {
+function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined,
+  indexes?: { bySeq: Map<number, SessionEvent>; positions: Map<number, ExplainedMessage> }): (Omit<SplitPart, "change"> & { item?: number })[] {
   const start = events.find(e => e.type === "session_start" && e.seq < before);
   const provenance = provenanceOf(start);
   const aligned = checked?.ok && checked.messages.some(item => item.tools);
@@ -811,8 +816,8 @@ function withBreakdown(events: SessionEvent[], before: number, analysis: Extract
     return analysis.parts.map((part, i) => ({ ...part, ...analysis.cache[i]! }));
   }
   const wire = bodyParts(analysis.body);
-  const bySeq = new Map(aligned || attributed ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
-  const explained = new Map((aligned || attributed) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
+  const bySeq = indexes?.bySeq ?? new Map(aligned || attributed ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
+  const explained = indexes?.positions ?? new Map((aligned || attributed) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
   const mcp = mcpRegistrations(provenance);
   const tools = toolBreakdown(analysis, start, mcp);
   const resident = new Set(tools?.filter(tool => tool.category === "mcp_definitions").map(tool => tool.name));
@@ -821,7 +826,7 @@ function withBreakdown(events: SessionEvent[], before: number, analysis: Extract
   const lookup = new Set(Array.isArray(start?.lookup) ? start.lookup : []);
   const calls = new Map<string, SessionEvent | undefined>();
   if (aligned && mcp.size > 0) for (const event of bySeq.values()) {
-    if (event.type !== "tool_call" || typeof event.toolCallId !== "string") continue;
+    if (event.seq >= before || event.type !== "tool_call" || typeof event.toolCallId !== "string") continue;
     // Never select one of several dispatches that reused a full record ID.
     calls.set(event.toolCallId, calls.has(event.toolCallId) ? undefined : event);
   }
@@ -991,7 +996,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   // Match summarise's previous successful usage without formatting every other reply.
   let prior: RequestSummary["tokens"] = null;
   for (let i = at - 1; i >= 0 && !prior; i--) {
-    if (!all[i]!.failed) prior = reportedTokens(all[i]!);
+    prior = priorUsage(all[i]!);
   }
   const summary = summaryOf(place, prior);
   const analysis = analyse(events, place);
@@ -1007,13 +1012,13 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   const checked = checkMessagesInBody(events, place.event.seq, analysis.body, hasMcp(provenanceOf(events.find(e => e.type === "session_start"))));
   const handoff = handoffMessage(events);
   // Keep first-match semantics even when a provider reuses a call ID.
-  const positions = new Map<number, readonly number[]>();
+  const positions = new Map<number, ExplainedMessage>();
   const bySeq = new Map<number, SessionEvent>();
   const callsById = new Map<unknown, SessionEvent>();
   const blockedById = new Map<unknown, SessionEvent>();
   if (checked.ok) {
     for (const m of checked.messages) {
-      if (!positions.has(m.position)) positions.set(m.position, m.events);
+      if (!positions.has(m.position)) positions.set(m.position, m);
     }
     for (const e of events) {
       if (!bySeq.has(e.seq)) bySeq.set(e.seq, e);
@@ -1021,25 +1026,6 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
       if (e.type === "permission" && e.how === "extension" && !blockedById.has(e.toolCallId)) blockedById.set(e.toolCallId, e);
     }
   }
-  const sourceOf = (item: number | undefined) => {
-    if (!checked.ok || item === undefined) return undefined;
-    const seqs = positions.get(item) ?? [];
-    const labels = seqs.flatMap((seq) => {
-      const event = bySeq.get(seq);
-      return event ? sourceLabels(blockedById, event, handoff) : [];
-    });
-    return labels.length > 0 ? [...new Set(labels)].join("; ") : undefined;
-  };
-  // What the developer typed, for a message an extension changed or a skill expanded.
-  const typedOf = (item: number | undefined) => {
-    if (!checked.ok || item === undefined) return undefined;
-    const seqs = positions.get(item) ?? [];
-    const typed = seqs.flatMap((seq) => {
-      const event = bySeq.get(seq);
-      return event?.type === "user_message" && typeof event.typed === "string" ? [event.typed] : [];
-    });
-    return typed.length > 0 ? typed.join("\n") : undefined;
-  };
   // The tool calls a part made (a reply's) or answers (a result's), from the record's `tool_call` events.
   const callById = (id: unknown): RequestCall | undefined => {
     const call = callsById.get(id);
@@ -1047,11 +1033,8 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     const via = typeof call.inner === "string";
     return { name: via ? (call.inner as string) : String(call.name), arguments: shortened(via ? (call.arguments as { arguments?: unknown } | undefined)?.arguments : call.arguments) };
   };
-  const callsOf = (item: number | undefined) => {
-    if (!checked.ok || item === undefined) return undefined;
-    const seqs = positions.get(item) ?? [];
-    const calls = seqs.flatMap((seq): RequestCall[] => {
-      const event = bySeq.get(seq);
+  const callsOf = (origins: SessionEvent[]) => {
+    const calls = origins.flatMap((event): RequestCall[] => {
       if (event?.type === "tool_result") {
         const call = callById((event.message as { toolCallId?: unknown } | undefined)?.toolCallId);
         return call ? [call] : [];
@@ -1067,11 +1050,15 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     });
     return calls.length > 0 ? calls : undefined;
   };
-  const parts: SplitPart[] = withBreakdown(events, place.event.seq, analysis, checked).map(({ item, ...part }) => {
+  const parts: SplitPart[] = withBreakdown(events, place.event.seq, analysis, checked, { bySeq, positions }).map(({ item, ...part }) => {
     const old = previous[part.position];
-    const source = sourceOf(item);
-    const typed = typedOf(item);
-    const calls = callsOf(item);
+    const seqs = item === undefined ? [] : positions.get(item)?.events ?? [];
+    const origins = seqs.flatMap(seq => bySeq.get(seq) ?? []);
+    const labels = origins.flatMap(event => sourceLabels(blockedById, event, handoff));
+    const source = [...new Set(labels)].join("; ");
+    const texts = origins.flatMap(e => e.type === "user_message" && typeof e.typed === "string" ? [e.typed] : []);
+    const typed = texts.length ? texts.join("\n") : undefined;
+    const calls = callsOf(origins);
     return { ...part, ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), ...(calls ? { calls } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
   const rebuildCheck = checked.ok

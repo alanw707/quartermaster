@@ -23,6 +23,7 @@ const build = Bun.spawnSync(
     "--define",
     `QM_BUILD_COMMIT=${JSON.stringify(commit)}`,
     join(root, "src", "cli.ts"),
+    join(root, "src", "serve", "history-worker.ts"),
     "--outfile",
     outfile,
   ],

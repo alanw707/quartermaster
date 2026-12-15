@@ -1,5 +1,6 @@
 import { appendFileSync, closeSync, createReadStream, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { observeAppend } from "./session-index.ts";
 import { sessionsDir } from "./paths.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { runningIn } from "./running-mark.ts";
@@ -47,7 +48,8 @@ export class SessionRecord {
    */
   append(type: string, fields: Record<string, unknown> = {}): SessionEvent {
     const event: SessionEvent = { seq: this.seq++, time: new Date().toISOString(), type, ...fields };
-    appendFileSync(this.path, JSON.stringify(event) + "\n");
+    const line = JSON.stringify(event) + "\n";
+    observeAppend(this.path, () => appendFileSync(this.path, line));
     for (const watcher of this.watchers) watcher(event);
     return event;
   }

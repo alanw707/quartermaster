@@ -61,7 +61,9 @@ try {
     await measure("inspect " + n, async () => {
       const res = await api("/api/sessions/" + id + "/requests/" + n);
       assert.equal(res.status, 200);
-      await res.json();
+      const detail = await res.json() as { verified: boolean; index: number };
+      assert.equal(detail.verified, true);
+      assert.equal(detail.index, n);
     });
   }
   await measure("continue", async () => {
@@ -83,6 +85,10 @@ try {
   const final = await api("/api/sessions/" + id + "/requests");
   assert.equal((await final.json() as { requests: unknown[] }).requests.length, 510);
   assert.deepEqual(errors, []);
+  // Leave headroom for Windows scheduler variance. Catch a return to multi-second stalls.
+  for (const name of ["archive", "request list", "inspect 509", "inspect 1", "request 510"]) {
+    assert(times[name]! < 2000, name + " took " + times[name] + " ms");
+  }
 } finally {
   try { await core?.stop(); } finally { await fake.stop(); box.cleanup(); }
 }

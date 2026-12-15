@@ -1,3 +1,4 @@
+import { prepareLibrary } from "./history.ts";
 import { listEntry, sessionList, summariseFile } from "../sessions.ts";
 import type { EndReason } from "../events.ts";
 import type { LiveChange, LiveSessions, LiveStatus } from "./live-sessions.ts";
@@ -65,7 +66,8 @@ function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
 }
 
 export function addSessionEventRoutes(router: Router, sessions: LiveSessions, updates?: Updates): void {
-  router.get("/api/sessions/events", () => {
+  router.get("/api/sessions/events", async () => {
+    await prepareLibrary();
     const encoder = new TextEncoder();
     let stop = () => {};
     const stream = new ReadableStream<Uint8Array>({

@@ -1,0 +1,86 @@
+import { statSync } from "node:fs";
+import { COMPILED } from "../version.ts";
+import { hasIndex, recordPaths, recordRevision } from "../sessions.ts";
+import { executeHistory, type HistoryWork } from "./history-work.ts";
+
+// Serialize large parses on one worker. A missing worker or an unreadable
+// index falls back to the ordinary reader, which owns damage diagnostics.
+function lane() {
+  type BackgroundWorker = Worker & Pick<Bun.Worker, "ref" | "unref">;
+  let worker: BackgroundWorker | undefined;
+  let tail = Promise.resolve();
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  function close() {
+    worker?.terminate();
+    worker = undefined;
+  }
+
+  return (work: HistoryWork) => {
+    const done = tail.then(() => new Promise<ReturnType<typeof executeHistory>>((resolve, reject) => {
+      clearTimeout(idle);
+      worker ??= new Worker(new URL(COMPILED ? "./serve/history-worker.ts" : "./history-worker.ts", import.meta.url).href) as BackgroundWorker;
+      worker.ref();
+      worker.onmessage = ({ data }) => {
+        worker?.unref();
+        idle = setTimeout(close, 30_000);
+        idle.unref();
+        if (data.failed) reject(new Error("Index read failed"));
+        else resolve(data.result);
+      };
+      worker.onerror = () => {
+        close();
+        reject(new Error("Index worker failed"));
+      };
+      worker.postMessage(work);
+    }));
+    tail = done.then(() => {}, () => {});
+    return done;
+  };
+}
+
+const background = lane();
+const builders = [lane(), lane(), lane()];
+
+let preparing: Promise<void> | undefined;
+export function prepareLibrary() {
+  if (!preparing) preparing = prepare().finally(() => { preparing = undefined; });
+  return preparing;
+}
+
+async function prepare() {
+  const paths = recordPaths().filter(path => {
+    try { return !hasIndex(path, recordRevision(path)); } catch { return false; }
+  });
+  if (!paths.length) return;
+  // Keep interactive opens independent of the initial library scan. Balance
+  // the longest logs across a small, bounded set of short-lived workers.
+  const files = paths.map(path => ({ path, size: statSync(path, { throwIfNoEntry: false })?.size ?? 0 }));
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (total < 1024 * 1024) return;
+  if (total <= 64 * 1024 * 1024) {
+    await background({ mode: "index", paths }).catch(() => {});
+    return;
+  }
+  const batches = builders.map(run => ({ run, paths: [] as string[], bytes: 0 }));
+  for (const file of files.sort((a, b) => b.size - a.size)) {
+    const batch = batches.reduce((a, b) => a.bytes <= b.bytes ? a : b);
+    batch.paths.push(file.path);
+    batch.bytes += file.size;
+  }
+  await Promise.allSettled(batches.filter(b => b.paths.length).map(b => b.run({ mode: "index", paths: b.paths })));
+}
+
+const reads = new Map<string, Promise<ReturnType<typeof executeHistory>>>();
+export function historyRead(work: Exclude<HistoryWork, {mode: "index"}>) {
+  const key = JSON.stringify(work);
+  const pending = reads.get(key);
+  if (pending) return pending;
+  const read = (async () => {
+    try {
+      if (statSync(work.path).size > 1024 * 1024) return await background(work);
+      return executeHistory(work);
+    } catch { return undefined; }
+  })().finally(() => reads.delete(key));
+  reads.set(key, read);
+  return read;
+}
