@@ -97,11 +97,11 @@ test("each arm's session_start.tools: default unchanged, short the same tools de
   expect(fake.requests.at(-1)!.json.tools.map((t: any) => t.name)).toEqual(file.tools.map((t: any) => t.name));
 }, 60_000);
 
-test("tools.interface takes default, short or file, and refuses anything else", async () => {
+test("tools.interface takes default, short, file or compact, and refuses anything else", async () => {
   useInterface("tiny");
   const result = await box.run(RUN, "hi\n", env);
   expect(result.code).not.toBe(0);
-  expect(result.stderr).toContain('"tools.interface" that is not a tool interface (default, short, file)');
+  expect(result.stderr).toContain('"tools.interface" that is not a tool interface (default, short, file, compact)');
 }, 30_000);
 
 test("file at the ask level: a read is never asked about, a write and an edit are, as write and edit; the stale-file guard and checkpoints as theirs", async () => {
@@ -293,5 +293,34 @@ test("compact edits and task status changes expand locally without rewriting mod
   expect(events.find(e => e.type === "tool_call" && e.toolCallId === "change")!.arguments).toEqual({ path, oldText: "middle".repeat(100), newText: "short" });
   expect(resultOf(events, "progress").details.items).toEqual([{ content: "First", status: "done" }, { content: "Next", status: "in_progress" }]);
   expect(resultOf(events, "plan").details.items[0].status).toBe("in_progress");
+  const generated = events.flatMap(e => e.type === "assistant_message" ? (e.message as any).content : [])
+    .find(part => part.type === "toolCall" && part.id === "change");
+  expect(generated.arguments).toEqual({ path, range, newText: "short" });
+  const exact = { path, oldText: "middle".repeat(100), newText: "short" };
+  expect(JSON.stringify(generated.arguments).length).toBeLessThan(JSON.stringify(exact).length / 4);
   expect(JSON.stringify(fake.requests.at(-1)!.json.messages)).toContain(range);
 }, 30_000);
+
+test("a compact range with overlapping matches must not edit the wrong occurrence", async () => {
+  useInterface("compact");
+  const path = "repeated.txt", text = "a\na\na";
+  writeFileSync(join(box.work, path), text);
+  fake.script(call("show", "read", { path, offset: 1 }),
+    call("edit", "edit", { path, range: sha256(text).slice(0, 16) + ":2:3", newText: "b" }), { chunks: ["Stopped."] });
+  await box.run([...RUN, "--permissions", "allow-edits"], "update\n", env);
+  expect(readFileSync(join(box.work, path), "utf8")).toBe(text);
+  expect(resultOf(box.records()[0]!, "edit").isError).toBe(true);
+});
+
+test("compact selectors require normal edit approval, with actual old text in the question", async () => {
+  useInterface("compact");
+  const path = "code.txt", text = "old content\n";
+  writeFileSync(join(box.work, path), text);
+  fake.script(call("show", "read", { path, offset: 1 }),
+    call("edit", "edit", { path, range: sha256(text).slice(0, 16) + ":1:1", newText: "new" }), { chunks: ["Stopped."] });
+  const result = await box.run(RUN, "update\nn\n", env);
+  expect(result.stdout).toContain("Permission needed to edit code.txt, replacing:");
+  expect(result.stdout).toContain("old content");
+  expect(readFileSync(join(box.work, path), "utf8")).toBe(text);
+  expect(resultOf(box.records()[0]!, "edit").isError).toBe(true);
+});

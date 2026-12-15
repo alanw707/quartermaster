@@ -282,3 +282,15 @@ test("trial accounting includes the worker's own output exactly once", async () 
   expect(result.run.trials[0]).toMatchObject({ accounting: { workers: 1, complete: true }, requests: 3, tokens: { output: 110 } });
   expect(result.run.totals.tokens.output).toBe(110);
 }, 30_000);
+
+test("an explicit recovery prompt gets one correction turn after a required regression", async () => {
+  writeTask("recover", { prompt: "Fix it.", recoveryPrompt: "Correct the failed check.", checks: [absent("tidy", "stray.txt")] });
+  fake.script(...writesThenDone("stray.txt", "oops"), { chunks: ["Still broken."] });
+  const result = await runEvaluation({ suite: join(suite, "recover"), provider: "anthropic", model: MODEL,
+    overrides: { adaptiveThinking: true }, runsDir, ...io() });
+  if (!result.ran) throw new Error("not run");
+  expect(result.run.trials[0]).toMatchObject({ outcome: "regression", requests: 3, accounting: { revision } });
+  expect(fake.requests).toHaveLength(3);
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Correct the failed check.");
+  expect(fake.requests[2]!.json.thinking.budget_tokens).toBeGreaterThan(fake.requests[0]!.json.thinking.budget_tokens);
+}, 30_000);

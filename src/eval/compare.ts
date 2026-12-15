@@ -157,13 +157,18 @@ export type RecordFigures = { definitionChars: number; toolCalls: number; argume
 export function recordFigures(events: readonly SessionEvent[]): RecordFigures {
   const start = events.find((event) => event.type === "session_start");
   const figures: RecordFigures = { definitionChars: JSON.stringify(start?.tools ?? []).length, toolCalls: 0, argumentChars: 0, toolErrors: 0, retriedCalls: 0, requestRetries: 0 };
+  const generated = new Map<string, unknown>();
   const acting = new Map<string, string>();
   let lastError: string | undefined;
   for (const event of events) {
+    if (event.type === "assistant_message") {
+      const parts = (event.message as { content?: unknown })?.content;
+      if (Array.isArray(parts)) for (const part of parts) if (part?.type === "toolCall") generated.set(part.id, part.arguments);
+    }
     if (event.type === "request_retry" && event.waitFrom !== "renewed-token") figures.requestRetries++;
     if (event.type === "tool_call") {
       figures.toolCalls++;
-      figures.argumentChars += JSON.stringify(event.arguments ?? {}).length;
+      figures.argumentChars += JSON.stringify(generated.get(String(event.toolCallId)) ?? event.arguments ?? {}).length;
       const via = typeof event.inner === "string" ? asOp(event.inner, (event.arguments as { arguments?: unknown } | undefined)?.arguments) : asOp(String(event.name), event.arguments);
       acting.set(String(event.toolCallId), via.name);
       if (lastError !== undefined && lastError === via.name) figures.retriedCalls++;
@@ -400,6 +405,9 @@ export function compareRuns(baseline: LoadedRun, candidate: LoadedRun, options: 
     ),
     "",
   );
+  const captures = [...a.trials, ...b.trials];
+  if (captures.some(t => t.accounting?.workers)) out.push("> Usage includes worker sessions. Tool and retry statistics from the linked records describe chiefs only.", "");
+  if (captures.some(t => !t.accounting?.complete)) out.push("> Some trials have incomplete or legacy usage accounting. Do not infer savings from these totals.", "");
   if (!oneSuite) out.push("> The runs are of different suites: only tasks with the same name or the same `task.json` are compared.", "");
 
   // The total: over the tasks both runs ran unchanged.

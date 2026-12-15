@@ -165,7 +165,7 @@ export function reconcileCall(events: readonly SessionEvent[], toolCallId: strin
   if (call.name === "edit" && typeof call.args.oldText === "string" && typeof call.args.newText === "string" && call.args.oldText !== "") {
     const text = beforeBytes()?.toString("utf8");
     const at = text?.indexOf(call.args.oldText) ?? -1;
-    if (text !== undefined && at >= 0 && text.split(call.args.oldText).length === 2) {
+    if (text !== undefined && at >= 0 && text.indexOf(call.args.oldText, at + 1) === -1) {
       afterContent = text.slice(0, at) + call.args.newText + text.slice(at + call.args.oldText.length);
     }
   }

@@ -7,6 +7,7 @@ import type { TurnUsage, Tokens } from "../cost.ts";
 import { FileOutputStore } from "../context/output-store.ts";
 import { loadExtensions } from "../extensions.ts";
 import { connect as gatewayConnect, type Connection, type ProviderName } from "../gateway.ts";
+import { gitInfo } from "../workspace.ts";
 import { qmHome, sessionsDir } from "../paths.ts";
 import { newSessionId, readRecord } from "../record.ts";
 import { Session } from "../runner.ts";
@@ -68,7 +69,7 @@ export type Trial = {
   /** How many turns had no price (ticket 04); absent in runs before it. */
   unknownTurns?: number;
   /** Includes the chief and all started workers. Absent on old chief-only captures. */
-  accounting?: { complete: boolean; workers: number; retries: number };
+  accounting?: { revision: string | null; complete: boolean; workers: number; retries: number };
   /** The settings the session ran on, as its `session_start` recorded them. */
   settings?: Settings;
 };
@@ -319,6 +320,7 @@ type TrialBase = Pick<Trial, "task" | "taskHash" | "trial" | "kept" | "filesChan
 /** Setup, the session, its checks and the outcome, in a worktree made for it. */
 async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext, base: TrialBase, started: number): Promise<Trial> {
   const empty = { requests: 0, tokens: noTokens(), cost: [] as CostSplit[], unpriced: [] as string[] };
+  const revision = (await gitInfo(worktree))?.head ?? null;
   const at = { ...base, worktree };
   // The worktree's settings, as a session there would get them, with the run's overrides over them (`--set`), the
   // task's checks in place of the project's, and the baseline always on: a regression is a check passing at the
@@ -366,6 +368,11 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
   let error: string | undefined;
   try {
     turnOk = await session.turn(task.prompt);
+    // Both arms get the same optional, task-hashed recovery opportunity.
+    if (turnOk && !timedOut && !session.ended && !session.lastTurnInterrupted && task.recoveryPrompt &&
+        session.verdict().checks.some(check => check.required && check.outcome === "fail-new" && !check.latest?.baseline)) {
+      turnOk = await session.turn(task.recoveryPrompt);
+    }
     // As `qm run` ends: an extension's `session_ending` may run one more turn.
     if (turnOk && !timedOut) await session.ending("user_exit");
   } catch (e) {
@@ -389,7 +396,7 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
     error ??= `the checks failed to run: ${e instanceof Error ? e.message : String(e)}`;
   }
   session.end("user_exit");
-  const accounting = { complete: true, workers: workers.size, retries: 0 };
+  const accounting = { revision, complete: true, workers: workers.size, retries: 0 };
   const incomplete = () => { accounting.complete = false; };
   const events = readRecord(session.record.path, incomplete);
   const filesChanged = new Set(events.filter((e) => e.type === "file_changed").map((e) => String(e.path))).size;
@@ -401,7 +408,7 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
     if (!record.some(e => e.type === "session_end") || !usage.length || usage.some(t => t.countedLocally || t.cacheReported === false || !t.requests)) incomplete();
     for (const event of record) {
       if (event.type === "request_retry" && event.waitFrom !== "renewed-token") accounting.retries++;
-      if (event.type === "request_failed" && event.sent !== false) incomplete();
+      if (event.type === "request_failed" && event.sent !== false && ![400, 401, 403, 404, 413, 429].includes(Number(event.status))) incomplete();
     }
     turns.push(...usage);
   }

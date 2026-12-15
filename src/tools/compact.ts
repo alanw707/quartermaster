@@ -5,13 +5,13 @@ import type { SeenFiles } from "../checkpoints/seen.ts";
 /** Only direct tools in the opt-in arm. Keep the original exact forms available. */
 export function compactDefinition<T extends { name: string; parameters: any }>(tool: T): T {
   const extra = tool.name === "edit" && tool.parameters.properties?.oldText
-    ? { range: Type.String({ description: "Instead of oldText: snapshot:first:last from a numbered read (offset/limit). Inclusive unique lines, excluding final line ending. Read again after edits." }) }
+    ? { range: Type.String({ description: "Instead of oldText: snapshot:first:last from the latest numbered read (offset/limit). Inclusive unique lines, excluding final line ending. Read again after edits." }) }
     : tool.name === "tasks" && tool.parameters.properties?.items
-      ? { statuses: Type.String({ description: "Instead of items after a full list: one letter per task in order, p pending, w in progress, d done." }) }
+      ? { statuses: Type.String({ description: "Instead of items after a full list in this run (resend after resume): one letter per task in order, p pending, w in progress, d done." }) }
       : undefined;
   if (!extra) return tool;
   const parameters = { ...tool.parameters, properties: { ...tool.parameters.properties, ...extra },
-    required: tool.parameters.required.filter((key: string) => key !== (tool.name === "edit" ? "oldText" : "items")) };
+    required: (tool.parameters.required ?? []).filter((key: string) => key !== (tool.name === "edit" ? "oldText" : "items")) };
   return { ...tool, parameters };
 }
 
