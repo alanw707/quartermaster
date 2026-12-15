@@ -8,6 +8,13 @@ beforeEach(() => {
 });
 afterEach(() => box.cleanup());
 
+test("qm license carries the repository license even outside the checkout", async () => {
+  const { code, stdout } = await box.run(["license"]);
+  expect(code).toBe(0);
+  const expected = await Bun.file(new URL("../LICENSE", import.meta.url)).text();
+  expect(stdout.trim().replaceAll("\r\n", "\n")).toBe(expected.trim().replaceAll("\r\n", "\n"));
+});
+
 test("qm --version prints the version and the commit it was built from", async () => {
   const { code, stdout } = await box.run(["--version"]);
   expect(code).toBe(0);

@@ -37,6 +37,7 @@ import { replayCommand } from "./context/replay-command.ts";
 import { chainCostTable } from "./chain.ts";
 import { treeCostTable } from "./workers/tree-cost.ts";
 import { costTable, listSessions } from "./sessions.ts";
+import license from "../LICENSE" with { type: "text" };
 import { versionLine } from "./version.ts";
 import { updateCommand } from "./update-cli.ts";
 import { MemoryIndex } from "./memory/index.ts";
@@ -65,6 +66,7 @@ const USAGE = `qm, the Quartermaster command line
                                            on its recorded provider, model, folder and permission level
   qm config                                print the settings a session here would get, and where each came from:
                                            default, user (QM_HOME's config.json) or project (.quartermaster/config.json)
+  qm license                               print the MIT license
   qm --version                             print the version and the commit it was built from
   qm request <session> <number>            print a request a past session sent, verified
   qm replay <session> [--off <rule>]       what a past session sent, and would have sent with other context rules,
@@ -562,6 +564,9 @@ switch (command) {
   }
   case "update":
     process.exit(await updateCommand(rest));
+  case "license":
+    console.log(license.trim());
+    break;
   case "version":
   case "--version":
     console.log(versionLine());

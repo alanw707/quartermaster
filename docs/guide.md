@@ -1,0 +1,360 @@
+# Quartermaster user guide
+
+[Project overview](../README.md) · [Install and update](install.md) · [Build from source](#build-from-source) · [Tests](#tests)
+
+| Task | Guide |
+| --- | --- |
+| Get started | [Install](#install) · [Providers and login](#providers-and-login) · [Settings](#settings) |
+| Work in a project | [Desktop workspace](#desktop-workspace) · [Workflows and workers](#workflows-goals-and-workers-in-the-desktop-app) · [Skills](#skills) |
+| Manage context | [Handoffs](#handoffs) · [Masking](#masking-old-tool-outputs) · [Summaries](#history-summaries-an-experiment) · [Spending controls](#context-and-spending-controls) |
+| Review changes | [Checks](#check-work-before-accepting-it) · [Visual checks](#visual-checks) · [Screenshots](#attach-a-screenshot-in-chat) |
+
+## Install
+
+On Windows x64 with Node 18 or later:
+
+```powershell
+npx @alanw707/quartermaster@latest        # open the desktop app once, without installing
+npm install -g @alanw707/quartermaster    # keep it: adds `quartermaster` (the app) and `qm` (the command line)
+```
+
+Nothing else is needed: no Rust, Bun or build tools. Then sign in from the app's **Providers** view, or with `qm login <provider>` (see [Providers and login](#providers-and-login)).
+
+- **Update:** a global npm install updates itself. When a new version is out, the app shows **Restart to update**, which never interrupts a running session unasked. From a terminal, run `qm update`. See [Update](install.md#update).
+- **Uninstall:** `npm uninstall -g @alanw707/quartermaster`. Your sessions and logins stay in `%USERPROFILE%\.quartermaster`; delete that folder to remove them too.
+- **Delete a session:** in the app, point at it in the sidebar and choose **Delete**, or run `qm sessions delete <session>`. Its record moves to `%USERPROFILE%\.quartermaster\trash\sessions`; empty that folder to remove it for good. The app asks before stopping an active session. When deleting a chief, you can include its worker sessions. Removing a folder moves session records and their workers to Trash and leaves project files in place.
+- **Without npm:** the installer and a portable zip are on the [Releases page](https://github.com/alanw707/quartermaster/releases).
+
+[docs/install.md](install.md) covers every route, proxies and what to check when something fails.
+
+## Build from source
+
+Building needs [Bun](https://bun.sh) 1.4 or later and git. Running the result needs neither.
+
+```
+bun install
+bun run build
+```
+
+This writes one file, `dist/qm.exe` (including the Bun runtime). `qm --version` prints the version and the commit it was built from; a build from a working tree with uncommitted changes is marked `-dirty`.
+
+To use a build of your own, copy `qm.exe` to any folder on the target Windows machine and add that folder to `PATH`. There is nothing else to install. Credentials and session records are kept under `%USERPROFILE%\.quartermaster` (set `QM_HOME` to move them).
+
+## Providers and login
+
+`qm run --provider <name> --model <id>` starts a session in the current folder. There are three providers. `qm help` lists every command.
+
+| Provider | Log in | Models | Cost shown as |
+| --- | --- | --- | --- |
+| `anthropic` (the Anthropic API) | `qm login anthropic`, then paste an API key | any Anthropic model id | US dollars, billed per token |
+| `copilot` (GitHub Copilot) | `qm login copilot [--enterprise <domain>]`: enter the printed code at the printed GitHub address | `qm models` (or `qm models copilot`), read from Copilot's own listing | AI Credits and the same cost in dollars, billed per token |
+| `codex` (OpenAI's Codex models, through your ChatGPT plan) | `qm login codex`: sign in with ChatGPT in the browser | `qm models codex`, read from the Codex backend's own listing for your account (it also sets each model's context limit) | notional dollars, labelled `notional` |
+
+`qm logout <provider>` removes the stored login. Logins are kept in `credentials.json` under the Quartermaster home folder, never in a session record.
+
+**Copilot** is reached through its endpoint with the client id and editor headers of VS Code's Copilot Chat, as other third-party tools do (ADR-0004). GitHub has not approved Quartermaster for this.
+
+**Codex.** `qm login codex` prints a sign-in address and opens it in your browser. After you sign in, the browser comes back to `http://localhost:1455/auth/callback`, which qm listens on, and the login is stored. If the browser cannot reach that address (qm runs on another machine, or port 1455 is taken), copy the address the browser ended on, or just its code, paste it at the prompt and press Enter. The access token is renewed with the stored refresh token when it nears expiry. Quartermaster records the request body locally for inspection and verification. The Codex backend uses HTTPS by default. Usage under a ChatGPT plan is not billed per token, so each turn's cost is a notional figure from OpenAI's per-token prices (`prices/codex.json`), shown as `$0.005575 (codex, USD, notional)` and never added to real cost in the session line, `qm sessions` or `qm cost`.
+
+> **Caveat (ADR-0007).** qm signs in to ChatGPT as the Codex command line does, with the Codex command line's own OAuth client id, and calls the same backend it uses. OpenAI runs a "Sign in with ChatGPT" programme for third-party tools, but Quartermaster is not an approved partner. OpenAI can stop this at any time, by changing the client id's rules or the backend's checks. Check provider availability before relying on this integration.
+
+For tests, every provider address can be redirected: `QM_ANTHROPIC_BASE_URL`; `QM_GITHUB_BASE_URL`, `QM_GITHUB_API_BASE_URL`, `QM_COPILOT_BASE_URL`; `QM_OPENAI_AUTH_BASE_URL`, `QM_CODEX_BASE_URL` and `QM_CODEX_CALLBACK_PORT` (0 picks a free port). `QM_NO_BROWSER` stops `qm login codex` from opening a browser.
+
+## Settings
+
+Settings come in three layers, the later winning key by key: the built-in defaults, then `config.json` in the Quartermaster folder (`~/.quartermaster`, or `QM_HOME`), then `.quartermaster/config.json` in the session's folder. Nested objects merge, so a project can change one Handoff setting and keep your others; any other value replaces the one before it whole.
+
+```json
+{ "provider": "anthropic", "model": "claude-sonnet-4-5", "permissionLevel": "ask",
+  "shell": "powershell",
+  "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true, "core": [], "lookup": [] },
+  "search": { "gitignore": true },
+  "warnings": { "turnCost": { "USD": 0.5, "credits": 50 }, "contextShare": 0.8 },
+  "contextCap": 0.9,
+  "handoff": { "contextShare": 0.5, "autoContinue": true, "autoContinueLimit": 10 } }
+```
+
+`contextCap` is the share of the model's context limit that the context shares are measured against: `handoff.contextShare`, `warnings.contextShare` and `masking.contextShare`. At 0.9 on a 200,000-token model the cap is 180,000 tokens, so a Handoff at 0.5 comes at 90,000. Set it to 1 to measure against the whole limit. The limit shown in the app and in the record stays the model's own.
+
+`qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
+
+Every folder is trusted: a project's `.quartermaster/` files always apply, with no prompt. Their effect is recorded instead: each session's `session_start` lists the project files it used (`projectFiles`), and `qm run` prints a `Project files:` line when there are any.
+
+In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
+
+## Desktop workspace
+
+Open **Tools** beside the session tabs. With the panel open, press F1 or use the question mark to find a tool by task. Try “restore” or “cost” and press Enter. In Browser, Ctrl+L selects the location field while the app has focus. Escape cancels an address edit. Drag either divider to resize, or focus it and press the arrow keys. Hold Shift for larger steps. Double-click or press Enter to reset. Collapse the session list to give the conversation more room. Use the diagonal arrows to maximize or restore Browser or Terminal.
+
+- In chat, click a website or project file link to preview it beside the conversation. For websites, use **↗** beside a link or in the preview toolbar to open your default browser. Ctrl+click or Cmd+click also opens a website externally. In the web client, external links open in a separate tab.
+- **Browser** opens the project folder. Filter the current folder or enter a relative path. Preview Markdown and plain text up to 4 MiB, or images, audio and video up to 512 MiB. Playback depends on installed codecs. Choose **Files** to return to the project root.
+- For websites, enter a full HTTP or HTTPS address, or localhost with a port. Bare filenames stay local. The desktop preview blocks popups and downloads. Sites can refuse embedding in the web-only version.
+- **Terminal** starts a real shell in the project directory on your computer. Commands run with your permissions, independently of agent approvals. Switching tools keeps the shell running. The dot marks an open shell. Choose **End terminal** to stop it. This requires the desktop host.
+- **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals. See [Inspector and Context Usage API categories](context-usage.md) for how request tokens are grouped.
+
+## Workflows, goals and workers in the desktop app
+
+During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
+
+For a paused or blocked run, open **Progress → Adjust limits** and resume with higher request or time limits. These are totals; existing usage, progress, and permissions stay with the run.
+
+Choose **Workflows** in the sidebar or **Run** beside the paperclip in a live session. Pick the destination session at the bottom. **Use message draft** copies the text and leaves your draft in place. Starting a run can consume provider quota.
+
+- **Workflows** is for repeatable work. Pick Feature, Bugfix, Review, Polish, Optimize, Release or Pursue, open a project workflow, or create your own. Drag stages or use the arrows. For each stage, set its instructions, model, skill, checks, workers, retries and approval. A model switch carries forward until another switch. **Save as template** stores a local copy, including the request and worker briefs, under `desktop-templates` in the Quartermaster folder. In the desktop composer, try `/workflow bugfix Reproduce the missing preview`. A project workflow with the same name takes priority.
+- **Set goal** is for a result that may take several attempts. Give one measurable success criterion per line. Each round works on the goal, runs configured checks and asks the session model to review evidence. The model can be wrong. Use project checks for objective confirmation. Choose a maximum number of rounds, requests and minutes. Requests include retries and workers. Existing spending budgets apply. Pauses and approval waits do not use the run timer.
+- **Delegate** sends up to four briefs to workers in parallel. Read-only is the default. A writing worker starts from Git HEAD in a separate worktree. Use **Reports → Review worker changes** to preview and accept or discard patches. In a workflow or goal, review write results before resuming.
+- Open **Progress** or click the run status to pause, resume or stop. Stopping leaves existing edits in place. Resuming a reopened session requires an explicit action. Retry after a failed worker group reruns the group. At a request or time limit, stop the run before starting another.
+
+The **Verified** indicator opens evidence for configured project checks. The circular arrow runs those checks again. This indicator is separate from the model's assessment of a goal.
+
+## Skills
+
+A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.
+
+- The built-in system prompt lists each available skill as `- name: description (path)`; the model reads the file when a task calls for it. Custom system templates can include the list using `{{skills}}`. `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
+- Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
+- `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
+
+- In an idle desktop chat, `/refresh-skills` picks up installed or edited slash commands and changes to `skills.off` without a model request. It does not rewrite the session’s system prompt; start a fresh session to update the model’s advertised skills.
+
+## Handoffs
+
+Quartermaster never compacts a session's context (ADR-0002). When a session gets long, it hands off instead: the session's own model drafts a Handoff, a document with what a fresh session needs to carry on the same work, and that ends the session. A new session then starts from the Handoff, with the Handoff text as its first message, on the same model or another.
+
+- Type `/handoff` at the prompt in `qm run` to ask for one. You can then **s**tart the new session, **e**dit the Handoff in `$EDITOR` first (Notepad when unset), or **q**uit and leave it for later. Starting asks for the provider, model, folder and permission level, each defaulting to the old session's.
+- `qm run --from <session>` starts a Handoff left unstarted. A Handoff starts at most one session; a second start is refused, naming the session it already started.
+- If drafting fails, you can retry or take a Handoff built by fixed rules from the record. At the context limit, the rule-built Handoff is used without asking.
+- Sessions linked by Handoffs form a Session Chain. `qm cost <session> --chain` shows every session of the chain with totals per provider and unit, and the app shows the chain on each session's view.
+- Automatic continuation keeps the same desktop tab, title and draft. The app reads older messages from local records for display. A fresh model session starts from the Handoff and any new directions, without replaying the transcript.
+- In the app, the live view's **Hand off** button does the same, and the Handoff's panel lets you edit it, choose the settings, and start the new session or leave it.
+
+The automatic trigger and auto-continue are set under `handoff` in the settings (see Settings):
+
+```json
+{ "handoff": { "contextShare": 0.5, "autoContinue": true, "autoContinueLimit": 10 } }
+```
+
+`contextShare` drafts a Handoff after any turn that ends at or past that share of the capped context limit (see `contextCap`; `null` turns it off). With `autoContinue`, a Handoff drafted that way starts its new session straight away, at most `autoContinueLimit` times in a row; a message you type starts the count again. These are the defaults.
+
+### Masking old tool outputs
+
+In a long session, old tool outputs can be sent as one-line references to their stored full text (ADR-0020). It is off by default:
+
+```json
+{ "masking": { "on": true, "contextShare": null, "keep": 10 } }
+```
+
+- `contextShare`: the share of the context limit past which old outputs are masked. `null` means three quarters of `handoff.contextShare` (0.6 with handoffs off). Keep it below `handoff.contextShare`, or the Handoff comes first.
+- `keep` protects the newest results from age-based masking. Failed commands and recognised shell diagnostics are protected.
+- When the last same-model response read more cached tokens than its other input plus twice the potential savings, Quartermaster defers the batch below 80% of the capped window. This is a heuristic. Missing cache counts give no deferral.
+- With Maximum's default previews and masking enabled, Quartermaster still executes each read, grep, find and ls. For whole text results of at least 1,000 characters it can send a reference if the same tool, arguments and content hash already have a visible whole copy. This applies even inside the newest results. The stored file remains available if the original later leaves context.
+- `qm replay <session> --mask 0.3 [--keep 10]` shows what masking would have saved on a recorded session.
+
+### History summaries (an experiment)
+
+For measuring only, a session can send its older messages as one summary instead of the messages themselves (ADR-0028). Quartermaster writes the summary from the record, not a model: your messages, the replies trimmed, and each tool call as one line naming where its full output is stored. It is off by default, and the default stays Handoffs (ADR-0002):
+
+```json
+{ "history": { "summarise": true, "contextShare": null, "keep": 20 } }
+```
+
+- `contextShare`: the share of the context limit past which the older messages are summarised. `null` follows `masking.contextShare`'s rule (three quarters of `handoff.contextShare`, 0.6 with handoffs off).
+- `keep`: the newest messages that are never summarised. The summary always ends before a reply, so no tool call is parted from its result.
+- Each summary is recorded (`history_summarised`) before the request that first sends it; a continued session keeps it, and every request still rebuilds from the record.
+- `qm replay <session> --summarise 0.3 [--keep 20]` shows what summaries would have saved on a recorded session. `evals/token-efficiency/history` compares the four strategies on fixed tasks.
+
+### Summarisers
+
+A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:
+
+```json
+{ "summarisers": ["bun-test", "tsc", "git-status", "install", "collapse", "shell-preview"] }
+```
+
+- `bun-test`: the exit code, the counts and each failing test with its error; the tests' own output is left out.
+- `tsc`: the error count and the errors by file (line, column, code, message), capped.
+- `git-status`: the branch, and the paths by state (staged, not staged, untracked), capped.
+- `install`: for `bun install`, `bun add`, `npm install` and `npm ci`, what it did, its warnings and its errors, without progress or a line per package.
+- `collapse`: any tool's output with runs of identical lines, each run shown once with its count.
+- `shell-preview` keeps complete lines at the beginning and end of long successful reports. It targets 4,800 characters for general commands, 6,400 for recognised builds and 8,000 for recognised tests, plus a recovery marker. The shorter preview requires at least 30% savings. It skips explicit head/tail requests, stderr and recognised diagnostics in the omitted lines. Above the hard cap it prioritises diagnostic lines, nearby context and a link to the stored output.
+
+Maximum uses these rules by default and also budgets 6,000 characters for broad searches and 16,000 for whole-file reads once the output exceeds 1.5 times that budget. The usual hard cap still applies. Ranged reads stay under the ordinary rules. An explicit summariser list overrides the Maximum preview defaults.
+
+A summariser answers only for output it recognises, and only when the summary is much shorter; anything else is shown as before. A head or tail the call asked for comes first. A continued session keeps the rules it started with.
+
+`qm replay <session> --on bun-test` shows what a summariser would have saved on a recorded session; `--on` can be given more than once, and `--off` turns one off.
+
+### Searching a stored output
+
+Every tool output's full text is kept in the session's outputs folder, `<home>/sessions/<session>.outputs/`, with an index of which call stored it (`index.db`, rebuilt from the folder and the record when it is missing or damaged; it goes to the trash with the session). The `result_search` tool lets the model search one of them by regex, or read a range of its lines, after it was shortened or not resent. It is off by default (`read` with a range and `grep` reach the same files by their path):
+
+```json
+{ "tools": { "result_search": true } }
+```
+
+`result_search { sha256, pattern?, lines? }` takes the output's sha256, 8 or more characters of it, or the path a notice or a "not resent" line gave. It reaches only the session's own outputs and needs no permission. A session started with it keeps it when continued; one started without it does not get it.
+
+## Check work before accepting it
+
+Open **Tools → Analysis → Changes** to preview a turn or a single file. Restore leaves a conflicting file untouched by default. If some changes still match, inspect the proposed diff and select **Restore matching changes only** to undo those portions. **Open in editor** opens an existing conflicted file in Notepad on Windows or in the editor set by `QM_OPEN_COMMAND`. Preview again after saving. When the file has changed, Restore and worker acceptance require a unique match for the surrounding lines. Repeated blocks can cause a conflict even if one copy still looks unchanged.
+
+For the same choice in a terminal, run `qm restore <session-id> --turn 1 --file src/main.ts --partial`. The command prints the diff before confirmation and exits with code 2 when conflicts remain.
+
+After a shell interruption in Git, continue the session and inspect **Changes** or `qm changes <session-id>`. Differences since the command started may include later edits by someone else. They appear separately for manual review and are excluded from Restore. Quartermaster cannot reconstruct an incomplete checkpoint or compare across a branch or commit change. Check Git directly in those cases.
+
+In **Workers**, review each diff and verdict before accepting changes. A running chief checks the combined result. For an ended chief, choose **Continue and verify**. A worker's last check covers its own files only.
+
+Put fast, repeatable checks in `.quartermaster/config.json`. Quartermaster runs the starting checks to distinguish an existing failure from a regression. If an earlier baseline for the same folder and checks took at least two minutes, it asks before repeating it. Normal command permissions still apply. Use **Checks** or `qm verify <session-id>` to run checks again. A stale result needs another run.
+
+**Skipping unrelated edits (requires Quartermaster 0.4.16 or newer).** A command check may set `"autoIgnore": ["ui/**/*.css", "README.md"]`. Use exact relative filenames or a recursive extension pattern. An ordinary editing turn reuses a previous pass only when all recorded changes since it match, the check definition and HEAD agree, and no restore or session restart intervened. Unlisted paths, intervening shell or job calls, and a background job still running at the previous check prevent reuse. Manual Verify, baselines, and stage claims still run it. Only exclude files the check does not depend on.
+
+**What Verified covers.** The result applies to the recorded checks, Git HEAD and the last recorded contents of files the session changed. An applied Restore updates that state. Continuing with a different command, parser, timeout or visual check requires fresh evidence. Edits made outside Quartermaster can escape this record. Run the checks again after an external edit, especially before approving a workflow stage. If a required stage check fails while approval is pending, fix the issue and ask the model to claim the stage again.
+
+```json
+{
+  "checks": [
+    { "name": "typecheck", "command": "bun run typecheck" },
+    { "name": "tests", "command": "bun test", "format": "bun" }
+  ]
+}
+```
+
+### Visual checks
+
+Start your local app first. For a page with a Save button, a minimal visual check looks like this.
+
+```json
+{
+  "browser": { "origins": ["http://127.0.0.1:3000"] },
+  "checks": [{
+    "name": "Save",
+    "kind": "visual",
+    "url": "http://127.0.0.1:3000/",
+    "viewport": { "width": 1024, "height": 768 },
+    "steps": [{ "action": "click", "selector": "button" }],
+    "expectText": "Saved"
+  }]
+}
+```
+
+To compare pixels, add `"baseline": "saved.png"` to the check and put the reviewed PNG in `.quartermaster/visual/`. Use a fixed viewport and stable content. The default allows zero changed pixels. A `threshold` of `0.001` allows 0.1%. Open **Checks** for the screenshots and console messages.
+
+Configuring origins or a visual check enables the browser tool in new sessions. With visual checks alone, the default origins are HTTP localhost and 127.0.0.1 on any port. Prefer an explicit origin. Edge runs with a separate profile. Page text and console output can reach your selected model, and screenshots are kept locally with the session. Use test accounts and sample data.
+
+### Attach a screenshot in chat
+
+Use **Attach screenshot**, paste an image into the message box, or drop it onto the composer. You can send one PNG or JPEG up to 5 MiB, with or without text. Send it once the current turn ends; attachments aren't added to the steer or follow-up queue.
+
+The current model must accept images. Screenshot messages use that model even in Auto mode. Screenshots are sent to the provider and kept in the local session record and captured requests, so redact anything sensitive before sending.
+
+### Desktop graphics and settings
+
+Open **Settings → General** and search for a setting by name. A search keeps unsaved values in the other rows until you leave the section. The source beside each value tells you whether the project overrides your file.
+
+**Smooth streaming** is the Windows default. It asks the app's WebView2 window to use the GPU renderer without Skia Graphite. On the tested machine this reduced the first-reply typing stall while keeping GPU rasterisation and compositing. If you see text or scrolling problems, find **desktop.graphics**, choose **System default**, press **Set**, then close and reopen the app. Finish running work and save drafts before closing. You can also launch `quartermaster.exe --system-graphics` for one run.
+
+Only your user file can set `"desktop": { "graphics": "system" }` or `"smooth"`. A launch with existing WebView2 GPU or disabled-feature switches leaves them in control. The browser tool and ordinary browser tabs keep their own rendering settings.
+
+### Choosing a model automatically
+
+Manual selection is the default. To try Auto, put approved models and matching evaluation IDs in your **user** `config.json`. Replace the sample IDs with completed runs from your own `evals/runs` folder. Project settings cannot approve these models.
+
+```json
+{
+  "models": {
+    "auto": [
+      { "model": "codex/gpt-6-luna", "run": "20261212-180023-4464ee" },
+      { "model": "codex/gpt-5.6-luna", "run": "20261212-180750-aebdf2" }
+    ]
+  }
+}
+```
+
+Start an unpinned main session. Open the model menu or type `/auto economy`, `/auto balanced` or `/auto quality` in the CLI. Economy minimises estimated cost per verified task, including failed attempts. Balanced weighs that estimate and time per verified task equally after normalisation. Maximum quality prefers the highest verified fraction, then the lower cost. Select **Keep this model**, choose a model manually or type `/auto off` to stop routing.
+
+Quartermaster checks each new ordinary message against your local runs. Use the same tasks, revisions, trial counts, harness commit and evaluation overrides. Candidate models need a login, verified work, comparable prices and sufficient context. Ranking allows for possible cache reuse on the current model and assumes a cold switch. The decision names the run and shows the estimate. Subscription prices are notional. A small sample cannot predict quality for a new task.
+
+Auto applies to this live session only. It does not reroute workers, queued steering or internal tasks. During Auto, a rate-limit fallback also needs an explicit user-level fallback rule and a destination on the approved list. Recheck the model after a fallback or Handoff.
+
+### Context and spending controls
+
+Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Local history summaries require their own setting. Continued sessions keep their recorded policy.
+
+The following example limits the number of workers in one delegation, the models they may use and the size of the request budget.
+
+```json
+{
+  "contextPolicy": "balanced",
+  "workers": {
+    "maxPerRun": 2,
+    "allowedModels": ["codex/gpt-6-luna", "codex/gpt-5.6-luna"]
+  },
+  "budgets": {
+    "tree": { "amount": 50, "unit": "requests" },
+    "month": { "amount": 100000, "unit": "tokens" }
+  }
+}
+```
+
+Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. Request counts include retries. Ordinary token and money limits pause when measured usage reaches the limit. Requests already in flight can exceed those limits.
+
+To reserve capacity before sending, use a setting such as `"tree": { "amount": 10, "unit": "USD", "hard": true }`. Set `notional` to `true` for a subscription price table. A hard limit uses the largest known input window at the most expensive input or cache rate, plus the output ceiling. For a provider without a reliable output cap, Quartermaster allows at least another full window for output. This can pause even a short request. An unknown limit, missing price or mismatched unit stops the request. The prompt separates recorded usage, outstanding reservations and the next request's maximum. Enter stops at a hard limit. Type a positive amount to raise it.
+
+Workers share reservations. Processes using the same Quartermaster home and calendar policy coordinate through a local lock. Pending reservations survive restart. A metered reply or confirmed rejection releases a hold. Interrupted or unmetered attempts can retain their maximum for the budget period. A project can tighten a user hard limit. It cannot remove it, change units or raise it.
+
+The limits apply to Quartermaster's local accounting. Prices depend on the configured table, and estimates do not show remaining subscription quota. Other clients, fees, changes in provider rates and usage outside this home are outside the calculation.
+
+In the desktop app, F5 and Ctrl+R refresh the session list while preserving the open tabs and drafts. Closing the app discards unsent drafts. When using `qm serve` in a browser, keep the original address private. A fresh page needs the token in that address.
+
+## The core for the desktop app: `qm serve`
+
+`qm serve` runs the core as a local server for the desktop app (ADR-0009). It listens on `127.0.0.1` only, on a port the OS picks (or `--port <n>`), and prints one JSON line on stdout:
+
+```
+{"address":"http://127.0.0.1:53117","open":"http://127.0.0.1:53117/#token=..."}
+```
+
+Open the `open` address in a browser to use the page during development; it lists past sessions and opens one (its exchange and its cost table). The token in the fragment is made fresh at each launch and is needed by every API request; requests from any other `Host` or `Origin` are refused (ADR-0010). `qm serve` runs until its stdin closes, so stop it with Ctrl+Z then Enter (Windows) or Ctrl+D, or Ctrl+C. Set `QM_SERVE_TOKEN` to fix the token (the tests do).
+
+From source: `bun run qm serve`. The page lives in `ui/` (plain TypeScript, HTML and CSS) and is bundled with Bun's bundler when `qm` starts from source, or once at `bun run build`, so `qm.exe` serves it with no files beside it. Restart `qm serve` to see a change to the page.
+
+## The desktop app
+
+The desktop app (`app/`) is a Tauri v2 window over `qm serve` (ADR-0009). It starts its own `qm.exe serve` as a sidecar, opens its window on the address the core prints (the token in the fragment), lets the window go to no other origin, and on exit closes the core's stdin and waits for it, so sessions still running are ended and recorded as `app_closed`. It also quits that way when the core prints `{"exit":"update"}`, after the developer chooses Restart to update (`src/serve/update-api.ts`). The desktop host also provides native features such as the terminal.
+
+**You do not need Rust to get the app.** To install it on another machine, follow [docs/install.md](install.md). GitHub Actions builds it (`.github/workflows/app.yml`) on Windows runners that already have the Rust toolchain and the MSVC tools. Push a tag such as `v0.1.0` and the installer, a portable zip and `qm.exe` are published as a GitHub release, and the two npm packages are published to npm (see "Cutting a release" in [docs/install.md](install.md)); or run the "App" workflow by hand from the Actions tab and download them from the run's `quartermaster-windows` artifact. Running the app needs neither Rust nor Bun.
+
+To build it on your own machine instead, you need, besides Bun and git, the Rust toolchain for MSVC (`rustup`, target `x86_64-pc-windows-msvc`), the Visual Studio Build Tools with the C++ workload and a Windows SDK, and WebView2 (part of Windows 11). Then:
+
+```
+bun install
+bun run build:app
+```
+
+This builds `dist/qm.exe`, copies it into the Tauri project as the sidecar (`app/src-tauri/binaries/qm-<target triple>.exe`), and runs `tauri build`, which writes the app to `app/src-tauri/target/release/quartermaster.exe` (with `qm.exe` beside it) and the installer to `app/src-tauri/target/release/bundle/nsis/Quartermaster_<version>_x64-setup.exe`. The first build fetches the Rust crates and the NSIS tools and takes several minutes. `~/.cargo/bin` is put on `PATH` for the build if it is not there already.
+
+The installer installs for the current user (no administrator rights), under `%LOCALAPPDATA%\Quartermaster`, with a Start menu entry. It is not signed, so Windows SmartScreen may warn on first run. The app shares credentials, sessions and price tables with the command line under the Quartermaster home folder; log in from the app's Providers view or with `qm login <provider>` on the command line.
+
+## System prompt and memory
+
+A new session assembles one system prompt: `PERSONA.md`, `SYSTEM.md` (environment), the generated skill catalogue, matching `AGENTS.md` or `CLAUDE.md` sections, and startup memory. User and project `APPEND_SYSTEM.md` files follow, in that order. A single local instruction file uses its filename in the built-in prompt; its full path stays in the record. Continuing a session reuses its recorded prompt.
+
+To change only the role statement, edit a copy of `PERSONA.md` in `~/.quartermaster/prompts/` or the project's `.quartermaster/prompts/`. To change only the heading above the built-in skill catalogue, edit a copy of `SKILLS-HEADING.md` in either folder. A custom `SYSTEM.md` replaces the complete built-in composition, so include `{{skills}}`, `{{instructions}}`, or `{{memory}}` where you want those fragments. Appends can use the same placeholders. `PERSONA.md` is only used by the built-in composition; `{{persona}}` stays literal in custom files. Settings → Prompts shows the assembled text for a new session.
+
+With automatic recall enabled, the built-in composition lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom `SYSTEM.md` with `{{memory}}`, an explicit `{{memory}}` in `APPEND_SYSTEM.md`, or disabling recall retains the full bounded index where memory is included. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector and Context Usage report estimated shares for sent fragments, distinguishing startup memory from recall messages. Compare content hashes to check whether the system prompt or tool definitions changed.
+
+## Tests
+
+Run `bun run typecheck` and `bun run test:affected` for local changes. This selects edited tests, direct importers and related integration suites for changes since the merge base with origin/main, including uncommitted files. Use `--list` to preview, `--deep` for transitive imports, or pass paths such as `bun run test:affected src/prompts.ts`. The selector cannot see every runtime dependency.
+
+CI runs all test files on six Windows runners. Each builds the CLI once and uses it for subprocess tests. Bun distributes files using timing weights in `.github/test-timings.json` from compiled CI run 49135125226. After building, set `QM_CLI` to `dist/qm.exe` and refresh that file with `bun test --timeout 30000 --timings=.github/test-timings.json --update-timings` in a clean checkout during a full run. README and documentation-only Markdown edits skip CI. New commits supersede old PR checks. Main and tagged releases reuse a successful six-part run only for identical source. Otherwise they run the suite. The App workflow runs the packaged desktop walkthrough with local providers on matching PRs and before publishing.
+
+Run the full suite locally only when requested or when CI is unavailable and release verification is needed. To test the executable instead of the source:
+
+```
+bun run test:exe
+```
+
+This rebuilds and then runs `bun test` with `QM_CLI` pointing at `dist/qm.exe`. Set `QM_CLI` yourself to test any other copy.
+
+The page's tests (`test/ui.test.ts`) drive the page that `qm serve` serves in the installed Microsoft Edge, through Playwright's library (`playwright-core`, `channel: "msedge"`); no browser is downloaded. They run with `bun test` like every other test, and `bun run test:ui` runs them alone. They need Edge installed.

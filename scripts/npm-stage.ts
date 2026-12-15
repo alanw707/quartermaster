@@ -27,6 +27,7 @@ for (const exe of ["quartermaster.exe", "qm.exe"]) {
 rmSync(out, { recursive: true, force: true });
 for (const name of ["quartermaster", "win32-x64"]) {
   cpSync(join(root, "npm", name), join(out, name), { recursive: true });
+  copyFileSync(join(root, "LICENSE"), join(out, name, "LICENSE"));
   const file = join(out, name, "package.json");
   const pkg = JSON.parse(readFileSync(file, "utf8"));
   pkg.version = version;

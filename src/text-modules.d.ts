@@ -1,4 +1,9 @@
-// Markdown files imported `with { type: "text" }` (the built-in prompt files) are their text.
+// Bundled text assets imported with { type: "text" }.
+declare module "*LICENSE" {
+  const text: string;
+  export default text;
+}
+
 declare module "*.md" {
   const text: string;
   export default text;
