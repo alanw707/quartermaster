@@ -34,8 +34,10 @@ export function editTool(context: ToolContext): UndescribedTool<typeof parameter
         throw new Error(`The text to replace was not found in ${path}. The file was not changed. The text must match exactly, including whitespace and line endings.`);
       }
       // split misses overlapping occurrences (e.g. lines 1–2 and 2–3 in a/a/a).
-      if (before.indexOf(oldText, at + 1) !== -1) {
-        throw new Error(`The text to replace occurs more than once in ${path}. The file was not changed. Give more of the surrounding text so that it occurs once.`);
+      let count = 1;
+      for (let next = before.indexOf(oldText, at + 1); next !== -1; next = before.indexOf(oldText, next + 1)) count++;
+      if (count > 1) {
+        throw new Error(`The text to replace occurs ${count} times in ${path}. The file was not changed. Give more of the surrounding text so that it occurs once.`);
       }
       // Sliced, not String.replace, so "$&" and the like in newText stay literal.
       const after = before.slice(0, at) + newText + before.slice(at + oldText.length);

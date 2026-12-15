@@ -414,6 +414,7 @@ export class Session {
   private baselineDue: boolean;
   /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
   private reportDue: boolean;
+  private readonly pendingChecks = new Set<string>();
   /** Why the running (or last) turn was asked to stop at its next boundary (`stopAfterStep`). */
   private stopAsked: string | undefined;
   /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
@@ -731,7 +732,10 @@ export class Session {
     this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
     // First: a config file that cannot be used stops the session before anything is made.
-    this.settings = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
+    const loaded = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
+    // Keep session-scoped opt-ins fixed, including the interface inherited by workers.
+    this.settings = recorded ? { ...loaded, settings: { ...loaded.settings, adaptiveThinking: recorded.adaptiveThinking,
+      tools: { ...loaded.settings.tools, interface: recorded.toolInterface } } } : loaded;
     this.projectFiles = [...this.settings.projectFiles];
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
     // A worker uses its chief's rules, wherever it works (ticket 03).
@@ -1072,6 +1076,13 @@ export class Session {
     this.baselineDue = !earlier && this.access !== "read" && checks.baseline && checks.list.some((check) => check.required);
     // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
     this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
+    if (this.reportDue && earlier) {
+      for (let i = earlier.length - 1; i >= 0; i--) {
+        const event = earlier[i]!;
+        if (event.type === "checks_reported") break;
+        if (event.type === "check_run" && !event.baseline) this.pendingChecks.add(String(event.name));
+      }
+    }
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
@@ -1289,11 +1300,12 @@ export class Session {
     this.reportDue = false;
     const reported = reportedVerdict(this.verdict());
     if (this.settings.settings.adaptiveThinking && this.model.reasoning && this.thinking !== "off" &&
-        reported.checks.some(check => check.required && check.outcome === "fail-new" && !check.reused)) {
+        reported.checks.some(check => this.pendingChecks.has(check.name) && check.required && check.outcome === "fail-new" && !check.reused)) {
       const supported = this.connection.thinkingLevels;
       const next = supported.includes(this.thinking) && THINKING_LEVELS.slice(THINKING_LEVELS.indexOf(this.thinking) + 1).find(level => supported.includes(level));
       if (next) reported.boost = { from: this.thinking, to: next };
     }
+    this.pendingChecks.clear();
     this.record.append("checks_reported", { verdict: reported });
     const text = checksNoticeText(reported);
     return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
@@ -2517,6 +2529,7 @@ export class Session {
     });
     if (concurrentJob) fields.concurrentJob = true;
     this.record.append("check_run", fields);
+    if (!baseline) this.pendingChecks.add(check.name);
     this.emit({ type: "check_run", ...fields });
     return fields.skipped || fields.missing ? undefined : fields.durationMs;
   }
@@ -2561,6 +2574,8 @@ export class Session {
 
 /** What a continued session runs on, as its record holds it (ticket 06). */
 type Recorded = {
+  adaptiveThinking: boolean;
+  toolInterface: import("./settings.ts").ToolInterface;
   /** The masking it was started with; null for off, and for a record from before masking. */
   masking: Masking | null;
   /** The history summarising it was started with (ADR-0028); null for off, and for a record from before it. */
@@ -2603,12 +2618,15 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   if (!Array.isArray(start.tools)) throw damaged("no tool definitions");
   const permissionLevel = String(start.permissionLevel);
   if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
+  const saved = start.settings as Partial<import("./settings.ts").Settings> | undefined;
   const startedFrom = events.find((event) => event.type === "started_from");
   // The tools behind the lookup: those at start, then those a late source's search added (ticket 08).
   const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : []);
   const lookup = [...names(start.lookup), ...events.filter((event) => event.type === "lookup_added").flatMap((event) => names(event.tools))];
   return {
     lookup,
+    adaptiveThinking: saved?.adaptiveThinking === true,
+    toolInterface: saved?.tools?.interface ?? "default",
     masking: recordedMasking(start),
     summarising: recordedSummarising(start),
     sessionId: start.sessionId,

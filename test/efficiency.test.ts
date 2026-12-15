@@ -12,7 +12,7 @@ function fixture(id: string, output: number): RunFile {
     harness: { version: "test", commit: "a" }, settings: { trials: 3, permissionLevel: "yolo", keep: false },
     tasks: [{ name: "edit", hash: "hash", revision: "a", repo: "repo", folder: "edit", checks: "task", timeoutMinutes: 1 }],
     startedAt: "start", endedAt: "end", trials: [1, 2, 3].map(trial => ({
-      why: "fixture", kept: false, filesChanged: 1, interventions: 0, startedAt: "start", task: "edit", taskHash: "hash", trial, outcome: trial === 3 ? "failed" : "completed", verified: trial !== 3,
+      sessionId: id + "-" + trial, why: "fixture", kept: false, filesChanged: 1, interventions: 0, startedAt: "start", task: "edit", taskHash: "hash", trial, outcome: trial === 3 ? "failed" : "completed", verified: trial !== 3,
       checks: [{ name: "test", required: true, outcome: trial === 3 ? "fail-new" : "pass" }],
       settings: structuredClone(settings), accounting: { models: ["test/test"], revision: "a", complete: true, retries: 0, workers: 1 }, requests: 2, unpriced: [], durationMs: 100,
       tokens: { input: 10, cacheRead: 20, cacheWrite: 1, output },
@@ -27,6 +27,7 @@ test("all attempts count per verified success, including failed work", () => {
   expect(result.pass).toBe(true);
   expect(result.candidate).toMatchObject({ input: 93, workers: 3, outputPerVerified: 90, costPerVerified: 91.5 });
   b.trials[2]!.cost[0]!.amount = 500;
+  b.trials[2]!.cost[0]!.input = 440;
   expect(compareEfficiency(a, b).pass).toBe(false);
 });
 
@@ -66,4 +67,13 @@ test("duplicate check names cannot reuse a single passing result", () => {
     t.checks!.push({ name: "unrelated", required: true, outcome: "pass" });
   }
   expect(() => compareEfficiency(a, b)).toThrow("missing checks");
+});
+
+test("an efficiency trial must identify an independent session with complete prices", () => {
+  const a = fixture("a", 100), b = fixture("b", 30);
+  const duplicate = structuredClone(b);
+  duplicate.trials[1] = { ...duplicate.trials[0]!, trial: 2 };
+  expect(() => compareEfficiency(a, duplicate)).toThrow("session");
+  for (const trial of [...a.trials, ...b.trials]) trial.cost[0]!.unit = "";
+  expect(() => compareEfficiency(a, b)).toThrow("cost");
 });

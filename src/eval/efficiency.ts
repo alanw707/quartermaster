@@ -22,6 +22,7 @@ export function compareEfficiency(before: RunFile, after: RunFile, minimumReduct
   }
   const regressions: string[] = [];
   let currency: string | undefined;
+  const sessions = new Set<string>();
   function measure(run: RunFile) {
     const repetitions = run.settings.trials;
     if (!run.endedAt || !Number.isSafeInteger(repetitions) || repetitions < 3 || !run.tasks.length ||
@@ -55,7 +56,14 @@ export function compareEfficiency(before: RunFile, after: RunFile, minimumReduct
             (t.outcome === "completed" && (!completed(t) || !t.checks?.some(c => c.required) || t.checks.some(c => c.required && c.outcome !== "pass")))) {
           throw new Error(`Incomplete evidence: ${task.name} trial ${t.trial}`);
         }
+        if (typeof t.sessionId !== "string" || !t.sessionId.trim() || sessions.has(t.sessionId)) throw new Error("Missing or duplicate session evidence");
+        sessions.add(t.sessionId);
         const cost = t.cost[0]!;
+        const parts = [cost.input, cost.output, cost.cacheRead, cost.cacheWrite];
+        if (typeof cost.unit !== "string" || !cost.unit.trim() || typeof cost.provider !== "string" || !cost.provider.trim() || cost.provider !== run.provider ||
+            !parts.every(n => Number.isFinite(n) && n >= 0) || Math.abs(parts.reduce((a, b) => a + b, 0) - cost.amount) > 1e-10 * Math.max(1, cost.amount)) {
+          throw new Error("Missing or inconsistent cost evidence");
+        }
         const key = `${cost.provider}/${cost.unit}`;
         currency ??= key;
         if (cost.notional || key !== currency || !Number.isFinite(cost.amount) || cost.amount < 0 ||
