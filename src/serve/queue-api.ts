@@ -1,4 +1,4 @@
-import { isChatImage } from "../chat-image.ts";
+import { MAX_CHAT_IMAGES, normalizeChatImages } from "../chat-image.ts";
 import { SwitchRefused } from "../runner.ts";
 import { isQueueKind, QueueClosed } from "../queue.ts";
 import { body, runningSession } from "./live-api.ts";
@@ -26,13 +26,13 @@ export function addQueueRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/queue", async ({ request, params }) => {
     const live = runningSession(sessions, params.id!);
-    const { text, kind, immediate, image } = await body(request);
+    const { text, kind, immediate, image, images } = await body(request);
     if (!isQueueKind(kind)) throw new ApiError(400, 'name a kind: "steer" or "followUp"');
-    if (image !== undefined && !isChatImage(image)) throw new ApiError(400, "Attach a PNG or JPEG screenshot up to 5 MiB.");
-    const caption = image && (text === undefined || typeof text === "string") ? text?.trim() ?? "" : queueText(text);
+    const attachments = normalizeChatImages(image, images);
+    if (!attachments) throw new ApiError(400, `Attach up to ${MAX_CHAT_IMAGES} PNG or JPEG screenshots, each up to 5 MiB.`);
+    const caption = attachments.length && (text === undefined || typeof text === "string") ? text?.trim() ?? "" : queueText(text);
     try {
-      const attachment = image && { type: "image" as const, data: image.data, mimeType: image.mimeType };
-      return json({ id: live.enqueue(caption, kind, immediate === true, attachment).id }, 201);
+      return json({ id: live.enqueue(caption, kind, immediate === true, attachments).id }, 201);
     } catch (error) {
       if (error instanceof SwitchRefused) throw new ApiError(400, error.message);
       if (error instanceof SessionEnded || error instanceof QueueClosed) throw new ApiError(409, error.message);

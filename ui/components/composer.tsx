@@ -14,7 +14,7 @@
  * What survives switching tabs is on the session (`draft`, `history`,
  * `historyAt`); an open menu does not, as Esc would close it.
  */
-import { CHAT_IMAGE_TYPES, chatImageSrc } from "../../src/chat-image.ts";
+import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGES, chatImageSrc } from "../../src/chat-image.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
@@ -39,7 +39,7 @@ export function Composer({ session }: { session: LiveSession }) {
   const asking = session.asking.value;
   const request = session.budgetWaiting.value ? "budget" : "permission";
   const draft = session.draft.value;
-  const image = session.draftImage.value;
+  const images = session.draftImages.value;
   const attaching = session.readingImage.value || session.submitting.value;
   const fileInput = useRef<HTMLInputElement>(null);
   const stoppedAt = useRef(-Infinity);
@@ -77,7 +77,7 @@ export function Composer({ session }: { session: LiveSession }) {
   /** Look again at what the caret completes, and open, refill or close the menu. */
   const complete = async (text: string, caret: number) => {
     const completing = completingAt(text, caret);
-    if (!completing || (completing.kind === "command" && session.draftImage.peek())) return close();
+    if (!completing || (completing.kind === "command" && session.draftImages.peek().length > 0)) return close();
     const mine = ++asked.current;
     lookup.current?.abort();
     let choices: Choice[];
@@ -253,9 +253,22 @@ export function Composer({ session }: { session: LiveSession }) {
           void session.attachImage(files);
         }}
       >
-        {image && <div class="draft-screenshot">
-          <img src={chatImageSrc(image)} alt="Screenshot preview" />
-          <button type="button" disabled={attaching} onClick={() => { session.draftImage.value = undefined; }}>Remove screenshot</button>
+        {images.length > 0 && <div class="draft-screenshots" aria-label="Attached screenshots">
+          <div class="draft-screenshots-list">
+            {images.map((image, index) => (
+              <div class="draft-screenshot" key={index}>
+                <img src={chatImageSrc(image)} alt={`Screenshot preview ${index + 1}`} />
+                <button
+                  type="button"
+                  disabled={attaching}
+                  aria-label={`Remove screenshot ${index + 1}`}
+                  title="Remove screenshot"
+                  onClick={() => session.removeDraftImage(index)}
+                >×</button>
+              </div>
+            ))}
+          </div>
+          <span class="draft-screenshot-count">{images.length} / {MAX_CHAT_IMAGES}</span>
         </div>}
         <Field label="Message">
           <textarea
@@ -311,12 +324,12 @@ export function Composer({ session }: { session: LiveSession }) {
           </span>
           <span class="buttons">
             <StudioButton session={session}/>
-            <input ref={fileInput} type="file" hidden accept={CHAT_IMAGE_TYPES.join(",")} onChange={(event) => {
+            <input ref={fileInput} type="file" multiple hidden accept={CHAT_IMAGE_TYPES.join(",")} onChange={(event) => {
               const input = event.currentTarget;
               if (input.files) void session.attachImage(input.files);
               input.value = "";
             }} />
-            <button type="button" disabled={attaching} aria-label="Attach screenshot" title="Attach a PNG or JPEG screenshot (up to 5 MiB)" onClick={() => {
+            <button type="button" disabled={attaching || images.length >= MAX_CHAT_IMAGES} aria-label="Attach screenshot" title={`Attach up to ${MAX_CHAT_IMAGES} PNG or JPEG screenshots (up to 5 MiB each)`} onClick={() => {
               close();
               fileInput.current?.click();
             }}><Icon name="attach"/></button>
@@ -374,13 +387,14 @@ function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessag
     setEditing(undefined);
     if (text && text !== item.text) void session.editQueued(item.id, text);
   };
+  const queuedImages = item.images ?? (item.image ? [item.image] : []);
   return (
     <li class={`chip ${item.kind}`}>
       <span class="kind">{kind}</span>{" "}
-      {item.image && <img src={chatImageSrc(item.image)} alt="Queued screenshot" />}
+      {queuedImages.map((image, i) => <img key={i} src={chatImageSrc(image)} alt={`Queued screenshot ${i + 1}`} />)}
       {editing === undefined ? (
         <button type="button" class="chip-text" title={item.text} onClick={() => setEditing(item.text)}>
-          {item.text || "Screenshot"}
+          {item.text || (queuedImages.length > 1 ? `${queuedImages.length} screenshots` : "Screenshot")}
         </button>
       ) : (
         <input

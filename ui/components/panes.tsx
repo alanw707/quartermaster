@@ -32,7 +32,7 @@ export function Splitter({side}: {side: "left" | "right"}) {
   const width = isLeft ? nav : tools;
   const min = isLeft ? 224 : 320, max = isLeft ? leftMax : rightMax;
   const start = useRef(0);
-  const resize = (value: number) => {
+    const resize = (value: number) => {
     const next = value === 0 ? 0 : Math.round(Math.max(min, Math.min(max, value)));
     (isLeft ? left : right).value = next;
     save(isLeft ? "qm.nav.width" : "qm.tools.width", next);
@@ -51,7 +51,10 @@ export function Splitter({side}: {side: "left" | "right"}) {
       document.body.classList.add("sizing");
     }}
     onPointerMove={e => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(Math.max(1, start.current + e.clientX * (isLeft ? 1 : -1)));
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      const raw = start.current + e.clientX * (isLeft ? 1 : -1);
+      if (isLeft && raw < 120) { setCollapsed(true); document.body.classList.remove("sizing"); return; }
+      resize(Math.max(1, raw));
     }}
     onLostPointerCapture={() => document.body.classList.remove("sizing")}
     onKeyDown={e => {

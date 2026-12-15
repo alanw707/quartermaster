@@ -137,6 +137,31 @@ test("a reply renders as markdown with its code highlighted, loading only its la
   expect(await page.locator("#exchange .reply .markdown").nth(1).textContent()).toBe("Plain text, no code.\n");
 }, 30_000);
 
+test("an older SKILL.md read renders as a skill invocation, not as a raw file read", async () => {
+  const skillDir = join(box.agents, "skills", "git-context-check");
+  mkdirSync(skillDir, { recursive: true });
+  const path = join(skillDir, "SKILL.md");
+  writeFileSync(path, "---\nname: git-context-check\ndescription: Verify git context\n---\nInstructions\n");
+  fake.script(
+    { chunks: ["Checking the worktree."], toolUse: { id: "skill-old", name: "read", input: { path } } },
+    { chunks: ["Done."] },
+  );
+  const id = await session("check it\n");
+  const record = box.recordFiles().find(file => basename(file, ".jsonl") === id)!;
+  const rows = readFileSync(record, "utf8").trim().split("\n").map(row => JSON.parse(row));
+  const call = rows.find(row => row.type === "tool_call" && row.toolCallId === "skill-old");
+  delete call.skillName;
+  writeFileSync(record, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+  await openPast(id);
+
+  const work = page.locator("#exchange details.worked");
+  await work.locator(":scope > summary").click();
+  const card = work.locator(".card[data-tool='read']");
+  expect(await card.locator("summary .tool-name").textContent()).toBe("Used skill");
+  expect(await card.locator("summary .subject").textContent()).toBe("git-context-check");
+  expect(await card.textContent()).not.toContain(path);
+}, 30_000);
+
 test("a finished turn folds its work into one 'Worked for' line between the message and the last reply; thinking shows timed (ADR-0017)", async () => {
   writeFileSync(join(box.work, "notes.txt"), "first\nsecond\n");
   fake.script(

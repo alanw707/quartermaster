@@ -35,7 +35,6 @@ function testResult(job: JobStatus) {
 
 export function ActivityCard({ session }: { session: LiveSession }) {
   const showInDrawer = drawerOpen.value && drawerTab.value === "workers";
-  const [dismissed, dismiss] = useState<number>();
   const moveFocus = useRef(false);
   useLayoutEffect(() => {
     if (showInDrawer && moveFocus.current) {
@@ -55,23 +54,9 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   const agents = [...session.workers.value.values()].filter(w => w.state === "running");
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
   const total = agents.length + jobs.length;
-  if (!total) {
-    const latest = session.backgroundJobs.value.at(-1);
-    if (!latest || latest.id === dismissed || latest.endedAt === undefined) return null;
-    const result = testResult(latest);
-    return <div class="activity-card job-finished">
-      <button type="button" onClick={openDetails}>
-        <strong class="activity-heading">Activity</strong>
-        <span class="activity-label" title={`${purpose(latest)} ${outcome(latest)}`}>{purpose(latest)} {outcome(latest)}</span>
-        {result && <small>{result}</small>}
-        <span class="activity-link">View details ›</span>
-      </button>
-      <button type="button" aria-label="Dismiss job update" onClick={() => {
-        dismiss(latest.id);
-        document.getElementById("drawer-toggle")?.focus();
-      }}>×</button>
-    </div>;
-  }
+  // Completed work belongs in history, not in the main interface. The card is
+  // transient: once the last active worker or command ends, it disappears.
+  if (!total) return null;
 
   const briefLine = (text: string | undefined) => {
     const line = text?.trim().split("\n")[0] ?? "";

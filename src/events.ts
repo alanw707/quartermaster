@@ -89,7 +89,7 @@ export type RunnerEvent =
   /** The messages queued for the running turn changed: queued, edited, removed, taken or handed back (ticket 05). */
   | { type: "queue_changed"; items: QueuedMessage[] }
   /** The loop took a queued message: it is recorded as a `user_message` with this `delivery`, and goes in the next request. */
-  | { type: "message_delivered"; image?: QueuedMessage["image"]; text: string; delivery: QueueKind | "nextTurn"; by?: string }
+  | { type: "message_delivered"; image?: QueuedMessage["image"]; images?: QueuedMessage["images"]; text: string; delivery: QueueKind | "nextTurn"; by?: string }
   /**
    * A message an extension sent (`sendMessage`, ticket 03) that waits for the next turn: it is recorded
    * when that turn sends it, before the developer's message. Steers and follow-ups for a running turn

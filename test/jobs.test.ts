@@ -44,17 +44,18 @@ test("a command past its timeout keeps running as a job; job with wait returns i
   const job = jobTool(jobs);
 
   const started = Date.now();
-  const result = await run.execute("call", { command: "'one'; Start-Sleep 4; 'two'; exit 3", timeout: 1 }, undefined);
-  // Back at the timeout, not at the command's end, and not as an error.
-  expect(Date.now() - started).toBeLessThan(3500);
-  expect(text(result)).toStartWith("The command is still running after 1 seconds, its timeout, and runs on as job 1.");
+  const result = await run.execute("call", { command: "'one'; Start-Sleep 10; 'two'; exit 3", timeout: 5 }, undefined);
+  // Back at the timeout, not at the command's end, and not as an error. The
+  // allowance includes PowerShell startup while every command is streamed on stdin.
+  expect(Date.now() - started).toBeLessThan(9000);
+  expect(text(result)).toStartWith("The command is still running after 5 seconds, its timeout, and runs on as job 1.");
   expect(text(result)).toContain("one");
   expect(text(result)).not.toContain("two");
   expect(result.details).toEqual({ job: 1 });
 
   // Asked at once, it is still running and has printed nothing new.
   const early = await job.execute("call", { id: 1 }, undefined);
-  expect(text(early)).toMatch(/^Job 1 \('one'; Start-Sleep 4; 'two'; exit 3\): still running after \d+ s\.\n\n\(no new output\)$/);
+  expect(text(early)).toMatch(/^Job 1 \('one'; Start-Sleep 10; 'two'; exit 3\): still running after \d+ s\.\n\n\(no new output\)$/);
   expect(early.details).toEqual({ job: 1, running: true, quietPoll: true });
 
   // Waited for, it ends: the exit code, and only what came since the timeout.
@@ -71,7 +72,7 @@ test("a wait shorter than the command comes back with it still running; stop end
   const jobs = new Jobs();
   const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
   const job = jobTool(jobs);
-  await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined);
+  await run.execute("call", { command: "Start-Sleep 60", timeout: 5 }, undefined);
 
   const started = Date.now();
   const waited = await job.execute("call", { id: 1, wait: 1 }, undefined);
@@ -82,6 +83,17 @@ test("a wait shorter than the command comes back with it still running; stop end
   expect(text(stopped)).toMatch(/: stopped after \d+ s\./);
   expect(stopped.details).toEqual({ job: 1, running: false, stopped: true });
 }, 30_000);
+
+test("completed job history is compact: only the recent activity window remains addressable", async () => {
+  const jobs = new Jobs();
+  for (let index = 0; index < 20; index++) {
+    jobs.adopt({ command: `job-${index}`, startedAt: Date.now(), exited: Promise.resolve(index), kill() {} });
+    await Bun.sleep(0);
+  }
+  const retained = (jobs as unknown as { jobs: Map<number, unknown> }).jobs;
+  expect(retained.size).toBe(8);
+  expect([...retained.keys()].at(0)).toBe(13);
+});
 
 test("a poll with literal no-new-output text still reports new output", async () => {
   const jobs = new Jobs();
@@ -115,13 +127,13 @@ test("a fifth timeout stops the command and says why; ending the session kills e
   const command = "$PID; Start-Sleep 120";
   const pids: number[] = [];
   for (let n = 1; n <= MAX_JOBS; n++) {
-    const result = await run.execute("call", { command, timeout: 2 }, undefined);
+    const result = await run.execute("call", { command, timeout: 20 }, undefined);
     expect(text(result)).toContain(`runs on as job ${n}.`);
     pids.push(Number(text(result).match(/\n(\d+)\n/)![1]));
   }
   expect(pids.every(alive)).toBe(true);
 
-  const fifth = await run.execute("call", { command, timeout: 2 }, undefined).catch((error) => error);
+  const fifth = await run.execute("call", { command, timeout: 20 }, undefined).catch((error) => error);
   expect(fifth).toBeInstanceOf(Error);
   expect(fifth.message).toContain("Shell exited; descendant status unknown.");
   expect(fifth.message).toContain(`It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end.`);
@@ -132,7 +144,7 @@ test("a fifth timeout stops the command and says why; ending the session kills e
 
   jobs.stopAll();
   expect(await until(() => !pids.some(alive), 10_000)).toBe(true);
-}, 60_000);
+}, 150_000);
 
 test("without jobs, as in a session from before them, a timed-out command is stopped as it always was", async () => {
   const run = shellTool({ cwd: process.cwd() }, shell);
@@ -159,9 +171,9 @@ test("a real session: the job tool is sent after the built-ins and needs no perm
   try {
     await box.run(["login", "anthropic"], KEY + "\n");
     fake.script(
-      { chunks: [], toolUse: { name: "shell", input: { command: "$PID; Start-Sleep 3; 'finished'", timeout: 1 } } },
+      { chunks: [], toolUse: { name: "shell", input: { command: "$null = $PID; Start-Sleep 12; 'finished'", timeout: 10 } } },
       { chunks: [], toolUse: { name: "job", input: { id: 1, wait: 30 } } },
-      { chunks: [], toolUse: { name: "shell", input: { command: "$PID; Start-Sleep 120", timeout: 1 } } },
+      { chunks: [], toolUse: { name: "shell", input: { command: "$PID; Start-Sleep 120", timeout: 10 } } },
       { chunks: ["One finished, one left running."] },
     );
     // Allow-edits lets nothing but edits through unasked: the two commands are answered "y", the job call is not asked about.
@@ -172,7 +184,7 @@ test("a real session: the job tool is sent after the built-ins and needs no perm
     expect(names.slice(names.indexOf("ls"), names.indexOf("ls") + 2)).toEqual(["ls", "job"]);
 
     const [first, waited, second] = toolResults(fake.requests[3]!);
-    expect(first).toStartWith("The command is still running after 1 seconds, its timeout, and runs on as job 1.");
+    expect(first).toStartWith("The command is still running after 10 seconds, its timeout, and runs on as job 1.");
     expect(waited).toMatch(/^Job 1 \(.*\): exit code 0 after \d+ s\.\n\nfinished\n$/);
     expect(second).toContain("runs on as job 2.");
 
@@ -194,7 +206,7 @@ test("a real session: the job tool is sent after the built-ins and needs no perm
     await fake.stop();
     box.cleanup();
   }
-}, 60_000);
+}, 90_000);
 
 test("steering releases both waits and preserves the original process and its output", async () => {
   const jobs = new Jobs();

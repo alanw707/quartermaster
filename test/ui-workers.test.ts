@@ -86,10 +86,17 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   // Worker 1's write is asked about in the chief's Exchange, labelled with the worker.
   const prompt = page.locator(".item.prompt.from-worker");
   await prompt.locator(".worker-asks", { hasText: "Worker 1 asks:" }).waitFor();
+  expect(await item.locator(".status").textContent()).toContain("waiting for permission");
   expect(await prompt.getAttribute("data-tool")).toBe("write");
   const allow = prompt.getByRole("button", { name: "Allow", exact: true });
   expect(await allow.getAttribute("aria-description")).toContain("Worker 1 asks. Permission needed to write one.txt");
   await allow.click();
+  await item.locator(".status", { hasText: "running" }).waitFor();
+  const activity = page.locator(".activity-card");
+  await activity.waitFor();
+  const activityWidth = await activity.evaluate((node) => (node as any).getBoundingClientRect().width);
+  const contentWidth = await page.locator(".exchange-content").evaluate((node) => (node as any).getBoundingClientRect().width);
+  expect(Math.abs(activityWidth - contentWidth)).toBeLessThan(32);
 
   // Under the delegate card: both workers; worker 1 reports, worker 2 runs until cancelled.
   const rows = page.locator(".delegate-workers .worker");
@@ -101,6 +108,7 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   await page.locator(".delegate-workers .worker.cancelled", { hasText: "Job 2" }).waitFor({ state: "attached" });
   expect(await second.getByRole("button", { name: "Cancel" }).count()).toBe(0);
   await page.getByText("Worker one reported; worker two was cancelled.").waitFor();
+  await activity.waitFor({ state: "detached" });
 
   // Worker 1 wrote in its worktree, not in the chief's folder; worker 2's record is kept, ended cancelled.
   expect(existsSync(join(box.work, "one.txt"))).toBe(false);

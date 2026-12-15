@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -14,8 +14,8 @@ import {
 } from "../src/skills.ts";
 
 /**
- * Skills (milestone five, ticket 06): the Agent Skills format found in four
- * folders, listed in `{{skills}}`, and run as `/name args` with Pi's argument
+ * Skills (milestone five, ticket 06): the Agent Skills format found across
+ * project and user folders, listed in `{{skills}}`, and run as `/name args` with Pi's argument
  * syntax. These are the module's own tests; test/skills-session.test.ts
  * drives them through `qm run` and `qm serve`.
  */
@@ -127,16 +127,26 @@ test("no frontmatter: no fields, the whole text is the body", () => {
 // ------------------------------------------------------------ discovery
 
 let root: string;
-const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
+const saved = {
+  home: process.env.QM_HOME,
+  agents: process.env.QM_AGENTS_HOME,
+  copilot: process.env.QM_COPILOT_HOME,
+  pi: process.env.QM_PI_HOME,
+};
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "qm-skills-"));
   process.env.QM_HOME = join(root, "home", ".quartermaster");
   process.env.QM_AGENTS_HOME = join(root, "home", ".agents");
+  process.env.QM_COPILOT_HOME = join(root, "home", ".copilot");
+  process.env.QM_PI_HOME = join(root, "home", ".pi");
 });
 
 afterEach(() => {
-  for (const [name, value] of [["QM_HOME", saved.home], ["QM_AGENTS_HOME", saved.agents]] as const) {
+  for (const [name, value] of [
+    ["QM_HOME", saved.home], ["QM_AGENTS_HOME", saved.agents],
+    ["QM_COPILOT_HOME", saved.copilot], ["QM_PI_HOME", saved.pi],
+  ] as const) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
@@ -150,11 +160,15 @@ const put = (path: string, text: string) => {
 const skillFile = (name: string, description: string | undefined, extra = "", body = `Do ${name}.`) =>
   ["---", `name: ${name}`, ...(description === undefined ? [] : [`description: ${description}`]), ...(extra ? [extra] : []), "---", body].join("\n");
 
-test("the four folders, in the order a clash is decided", () => {
+test("the standard skill folders, in the order a clash is decided", () => {
   const cwd = join(root, "work");
   expect(skillRoots(cwd)).toEqual([
     { path: join(cwd, ".agents", "skills"), layer: "project" },
     { path: join(cwd, ".quartermaster", "skills"), layer: "project" },
+    { path: join(cwd, ".github", "skills"), layer: "project" },
+    { path: join(cwd, ".pi", "skills"), layer: "project" },
+    { path: join(root, "home", ".copilot", "skills"), layer: "user" },
+    { path: join(root, "home", ".pi", "agent", "skills"), layer: "user" },
     { path: join(root, "home", ".quartermaster", "skills"), layer: "user" },
     { path: join(root, "home", ".agents", "skills"), layer: "user" },
   ]);
@@ -162,13 +176,17 @@ test("the four folders, in the order a clash is decided", () => {
 
 test("discovery: every folder, recursively; the first found wins a clash; invalid skills warned about and skipped", () => {
   const cwd = join(root, "work");
-  const [projectAgents, projectQm, userQm, userAgents] = skillRoots(cwd).map((r) => r.path);
+  const [projectAgents, projectQm, projectGithub, projectPi, userCopilot, userPi, userQm, userAgents] = skillRoots(cwd).map((r) => r.path);
   put(join(projectAgents!, "review", "SKILL.md"), skillFile("review", "Review a change"));
   put(join(projectAgents!, "group", "deep", "SKILL.md"), skillFile("deep", "Nested two folders down"));
   // A skill's own subfolders are its files, not more skills.
   put(join(projectAgents!, "review", "inner", "SKILL.md"), skillFile("inner", "Not a skill of its own"));
   put(join(projectQm!, "review", "SKILL.md"), skillFile("review", "Loses the clash"));
   put(join(projectQm!, "Bad_Name", "SKILL.md"), skillFile("Bad_Name", "Upper case and an underscore"));
+  put(join(projectGithub!, "copilot-project", "SKILL.md"), skillFile("copilot-project", "Copilot repository skill"));
+  put(join(projectPi!, "pi-project", "SKILL.md"), skillFile("pi-project", "Pi repository skill"));
+  put(join(userCopilot!, "copilot-user", "SKILL.md"), skillFile("copilot-user", "Copilot user skill"));
+  put(join(userPi!, "pi-user", "SKILL.md"), skillFile("pi-user", "Pi user skill"));
   put(join(userQm!, "nodesc", "SKILL.md"), skillFile("nodesc", undefined));
   put(join(userQm!, "commit", "SKILL.md"), skillFile("commit", "Write a commit message", "disable-model-invocation: true\nargument-hint: <scope>"));
   put(join(userQm!, "long", "SKILL.md"), skillFile("long", "x".repeat(1025)));
@@ -180,6 +198,10 @@ test("discovery: every folder, recursively; the first found wins a clash; invali
   expect(found.skills.map((s) => [s.name, s.path])).toEqual([
     ["deep", join(projectAgents!, "group", "deep", "SKILL.md")],
     ["review", join(projectAgents!, "review", "SKILL.md")],
+    ["copilot-project", join(projectGithub!, "copilot-project", "SKILL.md")],
+    ["pi-project", join(projectPi!, "pi-project", "SKILL.md")],
+    ["copilot-user", join(userCopilot!, "copilot-user", "SKILL.md")],
+    ["pi-user", join(userPi!, "pi-user", "SKILL.md")],
     ["commit", join(userQm!, "commit", "SKILL.md")],
     ["explain", join(userAgents!, "explain", "SKILL.md")],
   ]);
@@ -220,4 +242,22 @@ test("skill commands: built-in and extension commands win a clash, with a warnin
     skills: [skills[0]],
     notices: ["warning: the skill end (/p/end/SKILL.md) is not a command: /end is already one"],
   });
+});
+
+
+test("discovery accepts skill aliases and project overrides without hiding same-layer conflicts", () => {
+  const cwd = join(root, "work");
+  const [project, projectQm, , pi, user] = skillRoots(cwd).map((entry) => entry.path);
+  const winner = join(project!, "example");
+  put(join(winner, "SKILL.md"), skillFile("example", "Project instructions"));
+  mkdirSync(pi!, { recursive: true });
+  symlinkSync(winner, join(pi!, "example"), process.platform === "win32" ? "junction" : "dir");
+  put(join(user!, "example", "SKILL.md"), skillFile("example", "User instructions"));
+  const conflict = join(projectQm!, "example", "SKILL.md");
+  put(conflict, skillFile("example", "Different project instructions"));
+  const found = discoverSkills(cwd);
+  expect(found.skills.find((skill) => skill.name === "example")?.path).toBe(join(winner, "SKILL.md"));
+  expect(found.notices).toEqual([
+    `warning: the skill example in ${conflict} is skipped: ${join(winner, "SKILL.md")} has the same name`,
+  ]);
 });

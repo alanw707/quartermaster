@@ -141,8 +141,8 @@ function expand(body: Json, lookup: (id: string) => Json): Json {
   };
   const out: Record<string, Json> = {};
   for (const [key, value] of Object.entries(body)) {
-    if (key === "messages" && Array.isArray(value)) out[key] = value.map(resolve);
-    else if (key === "system" || key === "tools") out[key] = resolve(value);
+    if ((key === "messages" || key === "input") && Array.isArray(value)) out[key] = value.map(resolve);
+    else if (key === "system" || key === "instructions" || key === "tools") out[key] = resolve(value);
     else out[key] = value;
   }
   return out;
@@ -221,13 +221,13 @@ export class RequestLog {
     };
     const body: Record<string, Json> = {};
     for (const [key, value] of Object.entries(parsed)) {
-      if (key === "messages" && Array.isArray(value)) {
+      if ((key === "messages" || key === "input") && Array.isArray(value)) {
         body[key] = value.map((item: Json) => {
           const { message, marks, textAsPart } = liftCacheMarks(item);
           if (!marks) return ref(message);
           return { ...ref(message), cache_control: marks, ...(textAsPart ? { textAsPart } : {}) };
         });
-      } else if (key === "system" || key === "tools") body[key] = ref(value);
+      } else if (key === "system" || key === "instructions" || key === "tools") body[key] = ref(value);
       else body[key] = value;
     }
     if (clash) return undefined;

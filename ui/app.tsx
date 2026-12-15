@@ -108,7 +108,7 @@ export function App() {
   return (
     <>
       {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
-      <Sidebar />
+      {(nav || !collapsed.value) && <Sidebar />}
       {!collapsed.value && <Splitter side="left" />}
       <main id="main">
         <div class="window-bar">

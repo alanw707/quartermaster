@@ -181,7 +181,9 @@ export function liveStatus(live: LiveSession): LiveStatus {
         ? { kind: "gate", workflow: gate.name, stage: gate.stage }
         : undefined;
   const writing = live.writing ? { writing: true as const } : {};
-  return waitingFor ? { status: "waiting", busy: live.busy, waitingFor, ...writing } : { status: "running", busy: live.busy, ...writing };
+  const workersBusy = [...live.workerProgress.values()].some(group => [...group.values()].some(event => event.type === "worker_started"));
+  const busy = live.busy || workersBusy;
+  return waitingFor ? { status: "waiting", busy, waitingFor, ...writing } : { status: "running", busy, ...writing };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -328,6 +330,7 @@ export class LiveSession {
           let group = this.workerProgress.get(event.toolCallId);
           if (!group) this.workerProgress.set(event.toolCallId, group = new Map());
           group.set(event.job, event);
+          this.owner.changed(this);
         }
         if (event.type === "worker_ended") this.owner.workersReported?.(this.id, event.workerId);
         this.broadcast(event);
@@ -360,9 +363,9 @@ export class LiveSession {
     else if (!this.studio.engaged && this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
-  /** True while a turn runs, a drafting turn included. */
+  /** True while a turn, drafting turn, or delegated worker runs. */
   get busy(): boolean {
-    return this.running !== undefined;
+    return this.running !== undefined || this.session.workers.list().length > 0;
   }
 
   /** Whether the current turn, or the last one until the next starts, changed files (a `file_changed` event, ticket 08). */
@@ -629,14 +632,15 @@ export class LiveSession {
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
-  send(text: string, image?: ChatImage): void {
+  send(text: string, images?: ChatImage | ChatImage[]): void {
     this.refuseUnlessIdle();
-    if (image && !this.session.acceptsChatImages) {
+    const list = Array.isArray(images) ? images : images ? [images] : [];
+    if (list.length > 0 && !this.session.acceptsChatImages) {
       throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
     }
     // A drafting failure's choice lapses once the developer carries on, as in `qm run`.
     this.handoff = undefined;
-    this.track(this.session.turn(text, undefined, undefined, image).then(() => this.afterTurn()));
+    this.track(this.session.turn(text, undefined, undefined, list).then(() => this.afterTurn()));
   }
 
   /**
@@ -734,7 +738,7 @@ export class LiveSession {
           const carried = this.carrying.close();
           if (carried.length) {
             session.queue.openForTurn();
-            for (const item of carried) session.queue.add(item.text, item.kind, item.by, item.image);
+            for (const item of carried) session.queue.add(item.text, item.kind, item.by, item.images ?? item.image);
           }
         });
         if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
@@ -781,12 +785,13 @@ export class LiveSession {
    * streams hear `queue_changed`. Refused with `SessionEnded`, or `QueueClosed`
    * while no turn of the developer's runs to take it.
    */
-  enqueue(text: string, kind: QueueKind, immediate = false, image?: ChatImage): QueuedMessage {
-    if (image && !this.session.acceptsChatImages) throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
-    if (image && this.queued.some(item => item.image)) throw new SwitchRefused("One screenshot is already queued. Wait for delivery or remove it first.");
-    if (this.carrying.open) return this.carrying.add(text, kind, undefined, image);
+  enqueue(text: string, kind: QueueKind, immediate = false, images?: ChatImage | ChatImage[]): QueuedMessage {
+    const list = Array.isArray(images) ? images : images ? [images] : [];
+    if (list.length > 0 && !this.session.acceptsChatImages) throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
+    if (list.length > 0 && this.queued.some(item => item.images?.length || item.image)) throw new SwitchRefused("Screenshots are already queued. Wait for delivery or remove them first.");
+    if (this.carrying.open) return this.carrying.add(text, kind, undefined, list);
     if (this.ended) throw new SessionEnded(`session ${this.id} has ended`);
-    const queued = this.session.queue.add(text, kind, undefined, image);
+    const queued = this.session.queue.add(text, kind, undefined, list);
     if (kind === "steer" && immediate) this.session.steerNow();
     return queued;
   }

@@ -1,4 +1,4 @@
-import { appendFileSync, createReadStream, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, createReadStream, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { sessionsDir } from "./paths.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
@@ -93,6 +93,33 @@ export function readRecord(path: string, notice: (text: string) => void): Sessio
   return parser.finish();
 }
 
+/** Read a continuation record without retaining older captured request bodies. */
+export function readContinuationRecord(path: string, notice: (text: string) => void): SessionEvent[] {
+  const parser = recordParser(path, notice, true);
+  const fd = openSync(path, "r");
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const parts: Buffer[] = [];
+  try {
+    for (;;) {
+      const read = readSync(fd, buffer, 0, buffer.length, null);
+      if (read === 0) break;
+      const chunk = buffer.subarray(0, read);
+      let start = 0;
+      for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+        const piece = chunk.subarray(start, end);
+        parser.line((parts.length ? Buffer.concat([...parts, piece]) : piece).toString("utf8"));
+        parts.length = 0;
+        start = end + 1;
+      }
+      if (start < chunk.length) parts.push(Buffer.from(chunk.subarray(start)));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  if (parts.length) parser.line(Buffer.concat(parts).toString("utf8"));
+  return parser.finish();
+}
+
 /** Read a historical record in chunks without blocking the server on disk I/O. */
 export async function readRecordAsync(path: string, notice: (text: string) => void): Promise<SessionEvent[]> {
   const parser = recordParser(path, notice);
@@ -113,8 +140,9 @@ export async function readRecordAsync(path: string, notice: (text: string) => vo
   return parser.finish();
 }
 
-function recordParser(path: string, notice: (text: string) => void) {
+function recordParser(path: string, notice: (text: string) => void, compactRequests = false) {
   const events: SessionEvent[] = [];
+  let priorRequest: SessionEvent | undefined;
   let number = 0;
   let damaged: { number: number; length: number; message: string } | undefined;
   return {
@@ -123,7 +151,12 @@ function recordParser(path: string, notice: (text: string) => void) {
       if (line.length === 0) return;
       if (damaged) throw new DamagedRecordError(path, damaged.number, damaged.message);
       try {
-        events.push(JSON.parse(line) as SessionEvent);
+        const event = JSON.parse(line) as SessionEvent;
+        if (compactRequests && event.type === "request") {
+          if (priorRequest) priorRequest.body = undefined;
+          priorRequest = event;
+        }
+        events.push(event);
       } catch (error) {
         damaged = { number, length: line.length, message: (error as Error).message };
       }

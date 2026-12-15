@@ -226,7 +226,7 @@ test("a session that ended in a Handoff offers its Handoff, not Continue", async
   expect(await refused.json()).toMatchObject({ reason: "handoff", handoff: { sessionId: id, startedSessionId: null } });
 }, 30_000);
 
-test("Activity is a left-hand card in wide Chat and hands off to Workers without duplication", async () => {
+test("Activity is a wide transient strip above Chat and hands completed work to Workers history", async () => {
   fake.script(
     { chunks: [], toolUse: { id: "checks", name: "shell", input: {
       command: "# bun test\nwhile (-not (Test-Path 'finish.txt')) { Start-Sleep -Milliseconds 100 }; '2 pass'; '0 fail'",
@@ -244,13 +244,13 @@ test("Activity is a left-hand card in wide Chat and hands off to Workers without
   const analysis = page.getByRole("combobox", { name: "Analysis view" });
   const team = page.getByRole("region", { name: "Team activity" });
   const bounds = async (selector: string) => (await page.locator(selector).boundingBox())!;
-  const checkCard = async (beside: boolean) => {
+  const checkCard = async () => {
     // Sample all positions in the same layout pass after a viewport resize.
-    const [position, body, header, exchange, footer] = await card.evaluate(async node => {
+    const [position, body, header, exchange, footer, content] = await card.evaluate(async node => {
       const doc = node.ownerDocument;
       await new Promise<void>(resolve => doc.defaultView!.requestAnimationFrame(() => resolve()));
       const rect = (selector: string) => doc.querySelector(selector)!.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number };
-      return [rect(".activity-card"), rect(".live-body"), rect(".session-head"), rect(".exchange-pane"), rect(".live-foot")] as const;
+      return [rect(".activity-card"), rect(".live-body"), rect(".session-head"), rect(".exchange-pane"), rect(".live-foot"), rect(".exchange-content")] as const;
     });
     expect(await card.count()).toBe(1);
     expect(position.width).toBeLessThan(body.width);
@@ -259,12 +259,8 @@ test("Activity is a left-hand card in wide Chat and hands off to Workers without
     expect(position.y).toBeGreaterThanOrEqual(header.y + header.height);
     expect(exchange.height).toBeGreaterThan(0);
     expect(exchange.y + exchange.height).toBeLessThanOrEqual(footer.y + 1);
-    if (beside) {
-      expect(position.x + position.width).toBeLessThan(exchange.x);
-      expect(position.y).toBeLessThan(exchange.y + exchange.height);
-    } else {
-      expect(position.y + position.height).toBeLessThanOrEqual(exchange.y + 1);
-    }
+    expect(position.y + position.height).toBeLessThanOrEqual(exchange.y + 1);
+    expect(Math.abs(position.width - content.width)).toBeLessThanOrEqual(32);
   };
 
   await page.getByRole("textbox", { name: "Message" }).waitFor();
@@ -273,15 +269,15 @@ test("Activity is a left-hand card in wide Chat and hands off to Workers without
   await running.waitFor();
   await page.locator("#live").getByText("Checks are running.").waitFor();
   expect(await running.innerText()).toContain("Test run");
-  for (const [width, beside] of [[360, false], [640, false], [1100, false], [1600, true], [2800, true]] as const) {
+  for (const width of [360, 640, 1100, 1600, 2800]) {
     await page.setViewportSize({ width, height: 900 });
-    await checkCard(beside);
+    await checkCard();
   }
 
   // Even with a wide center pane, an open non-Workers drawer gets the compact layout.
   await tools.click();
   await analysis.waitFor();
-  await checkCard(false);
+  await checkCard();
   const chat = await bounds(".live-layout");
   const drawer = await bounds("#drawer");
   expect(chat.x + chat.width).toBeLessThanOrEqual(drawer.x + 1);
@@ -291,7 +287,7 @@ test("Activity is a left-hand card in wide Chat and hands off to Workers without
   expect(await card.count()).toBe(0);
   await analysis.press("Escape");
   await running.waitFor();
-  await checkCard(true);
+  await checkCard();
 
   // In the narrow overlay, Chat is inert and Workers is available from the drawer selector.
   await page.setViewportSize({ width: 410, height: 780 });
@@ -305,22 +301,17 @@ test("Activity is a left-hand card in wide Chat and hands off to Workers without
   await team.waitFor();
   await analysis.press("Escape");
   await running.waitFor();
-  await checkCard(false);
+  await checkCard();
 
   await Bun.write(join(box.work, "finish.txt"), "done");
-  await card.getByText("Test run completed").waitFor();
-  expect(await card.innerText()).toContain("2 passed · 0 failed");
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await checkCard(true);
-  await card.getByRole("button", { name: /View details/ }).press("Enter");
+  await card.waitFor({ state: "detached" });
+  await tools.click();
+  await analysis.selectOption("workers");
   const history = team.locator("summary", { hasText: "Activity history" });
   await history.press("Enter");
   await team.getByText("Completed", { exact: true }).waitFor();
   expect(await card.count()).toBe(0);
   await history.press("Escape");
-  await card.getByRole("button", { name: "Dismiss job update" }).press("Space");
-  await card.waitFor({ state: "detached" });
-  expect(await tools.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true);
   await tools.click();
   await history.waitFor();
   await analysis.press("Escape");

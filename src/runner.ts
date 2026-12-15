@@ -45,7 +45,7 @@ import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger 
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
-import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
+import { BUILTIN_COMMANDS, discoverSkills, matchSkillRead, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
@@ -449,7 +449,7 @@ export class Session {
     if (this.options.onWorker) this.jobs.steer(items.some(item => item.kind === "steer"));
   });
   /** The queued messages the loop has taken and not yet recorded, how each was delivered, and the extension that sent it. */
-  private readonly delivering = new Map<AgentMessage, { kind: QueueKind; by?: string; image?: ChatImage }>();
+  private readonly delivering = new Map<AgentMessage, { kind: QueueKind; by?: string; images?: ChatImage[] }>();
   /**
    * Messages extensions sent for the next turn (`nextTurn`, or a steer or follow-up with no turn
    * to take it; ticket 03), oldest first: sent before the developer's next message, and recorded then.
@@ -1407,7 +1407,8 @@ export class Session {
    * skill the developer ran as a command. Either goes into the record's
    * `user_message` for `text` only, never to the provider.
    */
-  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote, image?: ChatImage): Promise<boolean> {
+  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote, images?: ChatImage | ChatImage[]): Promise<boolean> {
+    const list = Array.isArray(images) ? images : images ? [images] : [];
     // A message the developer typed counts automatic Handoffs afresh. Not a drafting
     // message, nor a started session's first message, which is the Handoff itself.
     const handoffSent = this.turns === 0 && this.options.startedFrom !== undefined;
@@ -1438,7 +1439,7 @@ export class Session {
       [
         ...(marker ? [] : this.takeWaiting()),
         ...(recall ? [{ text: recall.text, fields: { by: "memory", memories: recall.memories } }] : []),
-        { text: sent, fields, image },
+        { text: sent, fields, ...(list.length ? { images: list } : {}) },
       ],
       marker,
     );
@@ -1456,7 +1457,7 @@ export class Session {
    * its fields when the loop emits it. Returns false when the provider
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
-  private async run(prompts: { text: string; fields: Record<string, unknown>; image?: ChatImage }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+  private async run(prompts: { text: string; fields: Record<string, unknown>; images?: ChatImage[] }[], marker?: WrittenByQuartermaster): Promise<boolean> {
     // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
     if (this.options.workerCancelled?.()) return false;
     if (this.baselineDue) await this.runChecks({ baselineOnly: true });
@@ -1471,9 +1472,9 @@ export class Session {
     if (head) prompts = [head.prompt, ...prompts];
     // Sent as text parts, not bare strings, so their bytes stay the same once
     // the provider's cache marker moves on from them to a newer message.
-    const messages: AgentMessage[] = prompts.map(({ text, image }) => ({
+    const messages: AgentMessage[] = prompts.map(({ text, images }) => ({
       role: "user",
-      content: [...(text || !image ? [{ type: "text" as const, text }] : []), ...(image ? [image] : [])],
+      content: [...(text || !images?.length ? [{ type: "text" as const, text }] : []), ...(images ?? [])],
       timestamp: Date.now(),
     }));
     // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
@@ -1555,7 +1556,7 @@ export class Session {
         // Only a full read of a discovered skill, never a shell command or a file merely called SKILL.md.
         const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
         const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
-        const skillName = path && this.discoveredSkills.find(skill => !skill.commandOnly && skill.path === path)?.name;
+        const skillName = path && matchSkillRead(this.discoveredSkills, path)?.name;
         const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous, ...(skillName ? { skillName } : {}) };
         this.record.append("tool_call", call);
         this.emit({ type: "tool_call", ...call });
@@ -1588,7 +1589,14 @@ export class Session {
         this.record.append("user_message", { message, delivery: delivery.kind, ...by });
         // The developer typed it, so automatic Handoffs are counted afresh, as for a typed message; not an extension's.
         if (delivery.by === undefined) this.autoContinueCount = 0;
-        this.emit({ type: "message_delivered", text: textOf(message.content), delivery: delivery.kind, ...(delivery.image && { image: delivery.image }), ...by });
+        this.emit({
+          type: "message_delivered",
+          text: textOf(message.content),
+          delivery: delivery.kind,
+          ...(delivery.images?.length === 1 ? { image: delivery.images[0] } : {}),
+          ...(delivery.images?.length ? { images: delivery.images } : {}),
+          ...by,
+        });
       } else if (message.role === "user") {
         // The turn's prompts in order (extensions' messages, the recall note, the developer's message); later user messages carry nothing.
         const fields = userMessageFields.shift();
@@ -1705,8 +1713,8 @@ export class Session {
       if (this.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
       const limit = this.attempts.limit();
       if (!limit) break;
-      const needsImages = prompts.some(prompt => prompt.image)
-        || this.queue.items.some(item => item.image)
+      const needsImages = prompts.some(prompt => (prompt.images?.length ?? 0) > 0)
+        || this.queue.items.some(item => (item.images?.length ?? 0) > 0 || item.image)
         || newMessages.some(m => m.role === "user" && Array.isArray(m.content) && m.content.some(part => part.type === "image"));
       if (!(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn, needsImages))) break;
       ok = true;
@@ -1854,9 +1862,10 @@ export class Session {
 
   /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */
   private deliver(taken: QueuedMessage[]): AgentMessage[] {
-    return taken.map(({ text, kind, by, image }) => {
-      const message: AgentMessage = { role: "user", content: [...(text || !image ? [{ type: "text" as const, text }] : []), ...(image ? [image] : [])], timestamp: Date.now() };
-      this.delivering.set(message, { kind, ...(image && { image }), ...(by !== undefined ? { by } : {}) });
+    return taken.map(({ text, kind, by, image, images }) => {
+      const list = images ?? (image ? [image] : []);
+      const message: AgentMessage = { role: "user", content: [...(text || !list.length ? [{ type: "text" as const, text }] : []), ...list], timestamp: Date.now() };
+      this.delivering.set(message, { kind, ...(list.length ? { images: list } : {}), ...(by !== undefined ? { by } : {}) });
       return message;
     });
   }

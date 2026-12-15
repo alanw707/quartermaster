@@ -20,7 +20,7 @@ import { batch, signal, type Signal } from "@preact/signals";
 import { api, ApiProblem, post, stream } from "../api.ts";
 import { messageOf, shownCall, type Money } from "../format.ts";
 import { asOp } from "../../src/tools/file-op.ts";
-import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
+import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
 import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
@@ -180,8 +180,14 @@ export class LiveSession {
   readonly run = signal<import("../../src/studio.ts").Progress | undefined>();
   /** The message being written. */
   readonly draft = signal("");
-  readonly draftImage = signal<ChatImage>();
+  readonly draftImages = signal<ChatImage[]>([]);
   readonly readingImage = signal(false);
+  get draftImage(): { value: ChatImage | undefined; peek: () => ChatImage | undefined } {
+    return {
+      get value() { return this.draftImages.value[0]; },
+      peek: () => this.draftImages.peek()[0],
+    } as any;
+  }
   /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
   readonly history: Signal<string[]>;
   /** Which of `history` the composer shows while ↑ walks back through it; undefined when not walking. */
@@ -594,7 +600,7 @@ export class LiveSession {
         // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
         return this.add({
           kind: "exchange",
-          item: { kind: "user", text: event.text, image: event.image, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
+          item: { kind: "user", text: event.text, image: event.image, images: event.images, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
         });
       case "message_waiting":
       case "input_handled":
@@ -746,8 +752,8 @@ export class LiveSession {
   private giveBack(items: QueuedMessage[]): void {
     if (items.length === 0) return;
     this.queue.value = [];
-    const image = items.find(item => item.image)?.image;
-    if (image) this.draftImage.value = image;
+    const returned = items.flatMap(item => item.images ?? (item.image ? [item.image] : []));
+    if (returned.length) this.draftImages.value = [...this.draftImages.peek(), ...returned].slice(0, MAX_CHAT_IMAGES);
     this.draft.value = [this.draft.value.trim(), ...items.map((item) => item.text)].filter(Boolean).join("\n\n");
   }
 
@@ -769,33 +775,48 @@ export class LiveSession {
 
   async attachImage(files: FileList): Promise<void> {
     if (this.readingImage.peek() || this.submitting.peek()) return;
-    if (this.queue.peek().some(item => item.image)) {
-      this.problem.value = "One screenshot is already queued. Wait for delivery or remove it first.";
+    if (this.queue.peek().some(item => item.images?.length || item.image)) {
+      this.problem.value = "Screenshots are already queued. Wait for delivery or remove them first.";
       return;
     }
-    const file = files[0];
-    if (!file) return;
-    if (files.length !== 1 || !CHAT_IMAGE_TYPES.some(type => type === file.type) || file.size > MAX_CHAT_IMAGE_BYTES) {
-      this.problem.value = "Attach one PNG or JPEG screenshot up to 5 MiB.";
+    const picked = Array.from(files);
+    if (picked.length === 0) return;
+    const current = this.draftImages.peek();
+    if (current.length + picked.length > MAX_CHAT_IMAGES) {
+      this.problem.value = `Attach up to ${MAX_CHAT_IMAGES} PNG or JPEG screenshots.`;
       return;
+    }
+    for (const file of picked) {
+      if (!CHAT_IMAGE_TYPES.some(type => type === file.type) || file.size > MAX_CHAT_IMAGE_BYTES) {
+        this.problem.value = `Attach PNG or JPEG screenshots up to 5 MiB each (max ${MAX_CHAT_IMAGES}).`;
+        return;
+      }
     }
     this.readingImage.value = true;
     try {
-      const encoded = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      const image = { type: "image", mimeType: file.type, data: encoded.slice(encoded.indexOf(",") + 1) };
-      if (!isChatImage(image)) throw new Error("This file is not a PNG or JPEG screenshot.");
-      this.draftImage.value = image;
+      const added: ChatImage[] = [];
+      for (const file of picked) {
+        const encoded = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const image = { type: "image", mimeType: file.type, data: encoded.slice(encoded.indexOf(",") + 1) };
+        if (!isChatImage(image)) throw new Error("One or more files are not valid PNG or JPEG screenshots.");
+        added.push(image);
+      }
+      this.draftImages.value = [...current, ...added];
       this.problem.value = undefined;
     } catch (error) {
       this.say(error);
     } finally {
       this.readingImage.value = false;
     }
+  }
+
+  removeDraftImage(index: number): void {
+    this.draftImages.value = this.draftImages.peek().filter((_, i) => i !== index);
   }
 
   async submit(followUp = false): Promise<void> {
@@ -812,9 +833,9 @@ export class LiveSession {
   private async submitOnce(followUp: boolean): Promise<void> {
     this.commandNotice.value = undefined;
     const text = this.draft.value.trim();
-    if (this.draftImage.peek()) {
+    if (this.draftImages.peek().length > 0) {
       if (this.busy.peek()) return this.enqueue(followUp ? "followUp" : "steer");
-      // With an attachment, the text is a caption, not a slash command.
+      // With attachments, the text is a caption, not a slash command.
       return this.send();
     }
     if (!text) return;
@@ -855,21 +876,21 @@ export class LiveSession {
    */
   async enqueue(kind: QueuedMessage["kind"]): Promise<void> {
     const text = this.draft.value.trim();
-    const image = this.draftImage.peek();
-    if (!text && !image) return;
+    const images = this.draftImages.peek();
+    if (!text && images.length === 0) return;
     this.problem.value = undefined;
     const original = this.takeDraft();
-    this.draftImage.value = undefined;
+    this.draftImages.value = [];
     try {
-      await post(`${this.base}/queue`, { text, kind, image, immediate: kind === "steer" });
+      await post(`${this.base}/queue`, { text, kind, ...(images.length ? { images } : {}), immediate: kind === "steer" });
       if (text) this.remember(text);
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.
       if (messageOf(error).startsWith("no turn is running")) {
         if (this.busy.value) await this.turnOver();
-        return this.send(original, image);
+        return this.send(original, images);
       }
-      if (image) this.draftImage.value = image;
+      if (images.length) this.draftImages.value = images;
       this.returnDraft(original);
       this.say(error);
     }
@@ -942,12 +963,12 @@ export class LiveSession {
   }
 
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
-  private async send(original = this.takeDraft(), image = this.draftImage.peek()): Promise<void> {
+  private async send(original = this.takeDraft(), images = this.draftImages.peek()): Promise<void> {
     const text = original.trim();
-    if (!text && !image) return;
-    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text, image } };
+    if (!text && images.length === 0) return;
+    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text, ...(images.length === 1 ? { image: images[0] } : {}), ...(images.length ? { images } : {}) } };
     batch(() => {
-      this.draftImage.value = undefined;
+      this.draftImages.value = [];
       this.problem.value = undefined;
       this.busy.value = true;
       this.endReply();
@@ -955,12 +976,12 @@ export class LiveSession {
       this.sent.value++;
     });
     try {
-      await post(`${this.base}/messages`, { text, image });
+      await post(`${this.base}/messages`, { text, ...(images.length ? { images } : {}) });
       if (text) this.remember(text);
     } catch (error) {
       batch(() => {
         this.returnDraft(original);
-        this.draftImage.value = image;
+        this.draftImages.value = images;
         this.remove((entry) => entry === mine);
         this.busy.value = false;
         this.say(error);
@@ -1180,7 +1201,7 @@ async function advanceConversation(source: LiveSession, id: string) {
   batch(() => {
     source.continuedIn.value = { id, auto: true };
     recoverDraft(next);
-    if (!next.draftImage.peek()) next.draftImage.value = source.draftImage.peek();
+    if (!next.draftImages.peek().length) next.draftImages.value = source.draftImages.peek();
     next.history.value = [...source.history.peek(), ...next.history.peek()];
     const replaced = new Map<string, LiveSession>();
     for (const [key, session] of tabs) {

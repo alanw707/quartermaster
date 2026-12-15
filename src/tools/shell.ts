@@ -50,7 +50,10 @@ export function chooseShell(name: ShellName, env: Record<string, string | undefi
 /** Kill a process and everything it started. On Windows, killing the shell alone leaves its children running. */
 export function killProcessTree(pid: number): boolean {
   if (process.platform === "win32") {
-    return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 2000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
+    // PowerShell startup can spend several seconds under endpoint scanning; a 2 s
+    // taskkill window produced false “stop failed” reports while the process tree
+    // was still terminating. Keep it bounded, but allow Windows to finish the tree kill.
+    return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 8000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
   }
   try {
     return process.kill(pid, "SIGKILL");
@@ -100,20 +103,27 @@ function collect(stream: ReadableStream<Uint8Array>, onChunk: (piece: string) =>
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let text = "";
+  let retaining = true;
   const done = (async () => {
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         const piece = decoder.decode(value, { stream: true });
-        text += piece;
         onChunk(piece);
+        if (retaining) text += piece;
       }
     } catch {
       // Cancelled, or the pipe broke when the processes were stopped: what arrived is kept.
     }
   })();
-  return { done, text: () => text, stop: () => void reader.cancel().catch(() => {}) };
+  return {
+    done,
+    text: () => text,
+    /** A background job owns future output; release the shell collector's duplicate history. */
+    detach: () => { retaining = false; },
+    stop: () => void reader.cancel().catch(() => {}),
+  };
 }
 
 /** The exit code first, so the output cap, which keeps the start, never cuts it off. */
@@ -207,6 +217,10 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
           job = jobs?.adopt({ command, startedAt, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
           if (job) {
+            // The job manager now owns future output and applies its own 1 MiB bound.
+            // Keep only the pre-timeout report in this call, not a second growing copy.
+            stdout.detach();
+            stderr.detach();
             // Descendants can inherit the output pipes. Bound the drain after shell exit.
             const close = () => { stdout.stop(); stderr.stop(); };
             void child.exited.then(() => {

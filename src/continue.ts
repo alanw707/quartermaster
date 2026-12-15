@@ -2,7 +2,7 @@ import type { RunnerEventListener } from "./events.ts";
 import { connect, isProvider } from "./gateway.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { startedFromHandoffOf } from "./handoff.ts";
-import { DamagedRecordError, lastEnd, readRecord, type SessionEvent } from "./record.ts";
+import { DamagedRecordError, lastEnd, readContinuationRecord, type SessionEvent } from "./record.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
 import { Session, UnusableRecord, type SessionOptions } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
@@ -77,7 +77,7 @@ function continuable(path: string, isRunning?: (sessionId: string) => boolean): 
   let events: SessionEvent[];
   let torn = false;
   try {
-    events = readRecord(path, () => {
+    events = readContinuationRecord(path, () => {
       torn = true;
     });
   } catch (error) {

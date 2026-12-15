@@ -45,11 +45,21 @@ import { sandbox } from "./harness.ts";
  */
 const BUDGET = 5_750;
 
-const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME };
+const saved = {
+  home: process.env.QM_HOME,
+  agents: process.env.QM_AGENTS_HOME,
+  copilot: process.env.QM_COPILOT_HOME,
+  pi: process.env.QM_PI_HOME,
+};
 let root: string | undefined;
 
 afterEach(() => {
-  for (const [key, value] of [["QM_HOME", saved.home], ["QM_AGENTS_HOME", saved.agents]] as const) {
+  for (const [key, value] of [
+    ["QM_HOME", saved.home],
+    ["QM_AGENTS_HOME", saved.agents],
+    ["QM_COPILOT_HOME", saved.copilot],
+    ["QM_PI_HOME", saved.pi],
+  ] as const) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -57,11 +67,17 @@ afterEach(() => {
   root = undefined;
 });
 
+function isolateBox(box: ReturnType<typeof sandbox>, rootDir: string) {
+  process.env.QM_HOME = box.home;
+  process.env.QM_AGENTS_HOME = box.agents;
+  process.env.QM_COPILOT_HOME = join(rootDir, "copilot");
+  process.env.QM_PI_HOME = join(rootDir, "pi");
+}
+
 test("the default Resident Tools' definitions stay within their budget", async () => {
   const box = sandbox();
   root = dirname(box.work);
-  process.env.QM_HOME = box.home;
-  process.env.QM_AGENTS_HOME = box.agents;
+  isolateBox(box, root);
 
   const preview = await previewPrompts(box.work);
   expect(preview.tools.map((tool) => tool.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
@@ -85,8 +101,7 @@ const TYPESCRIPT_BUDGET = 7_850;
 test("in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget", async () => {
   const box = sandbox();
   root = dirname(box.work);
-  process.env.QM_HOME = box.home;
-  process.env.QM_AGENTS_HOME = box.agents;
+  isolateBox(box, root);
   writeFileSync(join(box.work, "tsconfig.json"), "{}\n");
 
   const preview = await previewPrompts(box.work);
@@ -119,8 +134,7 @@ for (const [arm, { size, names }] of Object.entries(ARMS)) {
   test(`the ${arm} tool interface's definitions measure ${size.toLocaleString("en-US")} characters`, async () => {
     const box = sandbox();
     root = dirname(box.work);
-    process.env.QM_HOME = box.home;
-    process.env.QM_AGENTS_HOME = box.agents;
+    isolateBox(box, root);
     mkdirSync(box.home, { recursive: true });
     writeFileSync(join(box.home, "config.json"), JSON.stringify({ tools: { interface: arm } }));
 
@@ -136,6 +150,8 @@ test("built-in desktop prompt stays under 100 o200k tokens with project rules an
   root = dirname(box.work);
   process.env.QM_HOME = box.home;
   process.env.QM_AGENTS_HOME = box.agents;
+  process.env.QM_COPILOT_HOME = join(root, "copilot");
+  process.env.QM_PI_HOME = join(root, "pi");
   const rules = readFileSync(join(import.meta.dir, "../AGENTS.md"), "utf8").trim();
   writeFileSync(join(box.work, "AGENTS.md"), rules);
   mkdirSync(join(box.work, ".git"), { recursive: true });

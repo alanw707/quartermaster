@@ -111,7 +111,13 @@ export function sandbox(): Sandbox {
       return [];
     }
   };
-  const spawn = (args: string[], env: Record<string, string> = {}) => spawnQm(args, work, { QM_HOME: home, QM_AGENTS_HOME: agents, ...env });
+  const spawn = (args: string[], env: Record<string, string> = {}) => spawnQm(args, work, {
+    QM_HOME: home,
+    QM_AGENTS_HOME: agents,
+    QM_COPILOT_HOME: join(root, "copilot"),
+    QM_PI_HOME: join(root, "pi"),
+    ...env,
+  });
   /** Why this sandbox's records are not checked at cleanup; undefined when they are. */
   let skipped: string | undefined;
   return {
