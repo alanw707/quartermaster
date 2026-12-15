@@ -81,7 +81,7 @@ bun run test:affected
 
 Include the checks you ran in your pull request. For UI changes, a screenshot using sample data helps reviewers reproduce the result.
 
-[Desktop build](docs/guide.md#the-desktop-app) · [Testing](docs/guide.md#tests) · [Architecture decisions](docs/adr/) · [Glossary](GLOSSARY.md)
+[Desktop build](docs/guide.md#the-desktop-app) · [Testing](docs/guide.md#tests) · [Architecture and tech stack](docs/architecture.md) · [Architecture decisions](docs/adr/) · [Glossary](GLOSSARY.md)
 
 ## License
 
