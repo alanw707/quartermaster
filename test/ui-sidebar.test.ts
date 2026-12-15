@@ -85,6 +85,67 @@ async function startByApi(cwd = box.work): Promise<string> {
 const banner = () => page.locator("#sidebar .update-banner");
 const group = (folder: string) => page.locator("#sidebar details.folder", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
 
+function seed(id: string, cwd: string, link?: Record<string, unknown>) {
+  mkdirSync(join(box.home, "sessions"), { recursive: true });
+  const rows = [{ type: "session_start", sessionId: id, cwd, model: "test" },
+    ...(link ? [{ type: "started_from", ...link }] : []),
+    { type: "user_message", message: { content: id } },
+    { type: "session_end", reason: "user_exit" }];
+  writeFileSync(join(box.home, "sessions", id + ".jsonl"), rows.map((e, seq) => JSON.stringify({ ...e, seq, time: "2026-01-01T12:00:00Z" })).join("\n") + "\n");
+}
+const childOf = (chief: string) => ({ kind: "brief", chief, job: 1, toolCallId: "delegate" });
+const inTrash = (id: string) => existsSync(join(box.home, "trash", "sessions", id + ".jsonl"));
+
+test("Chief deletion keeps workers by default and offers all nested workers across worktrees", async () => {
+  for (const root of ["keep", "all"]) {
+    seed(root, box.work);
+    seed(root + "-child", join(box.work, "other"), childOf(root));
+    seed(root + "-nested", box.work, childOf(root + "-child"));
+  }
+  await open();
+  for (const root of ["keep", "all"]) {
+    const item = page.locator(`#sidebar [data-session="${root}"]`);
+    await item.locator(".delete-session").click();
+    const modal = page.getByRole("dialog", { name: "Delete session?" });
+    const option = modal.getByRole("checkbox", { name: "Also delete 2 worker sessions" });
+    expect(await option.isChecked()).toBe(false);
+    if (root === "all") await option.check();
+    await modal.getByRole("button", { name: "Delete", exact: true }).click();
+    await item.waitFor({ state: "detached", timeout: 5000 });
+    expect(inTrash(root)).toBe(true);
+    expect(inTrash(root + "-child")).toBe(root === "all");
+    expect(inTrash(root + "-nested")).toBe(root === "all");
+  }
+});
+
+test("folder removal includes hidden handoffs and nested workers, protects unrelated projects and requires fresh confirmation", async () => {
+  const file = join(box.work, "keep.txt");
+  writeFileSync(file, "keep");
+  seed("old", box.work);
+  seed("current", box.work, { sessionId: "old", autoContinueCount: 1 });
+  seed("child", join(box.work, "tree"), childOf("old"));
+  seed("nested", box.work, childOf("child"));
+  seed("unrelated", join(box.work, "other"));
+  await open();
+  const folder = group(box.work);
+  const button = folder.locator(".remove-folder");
+  await button.click();
+  const modal = page.getByRole("dialog", { name: "Remove folder?" });
+  await modal.getByText(/4 sessions will move/).waitFor({ timeout: 4000 });
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  expect(inTrash("old")).toBe(false);
+  const id = await startByApi();
+  const stale = await post("/api/session-trash", { target: { folder: box.work }, ids: ["old", "current", "nested", "child"], stop: [] });
+  expect(stale.status).toBe(409);
+  expect(inTrash("nested")).toBe(false);
+  await button.click();
+  await modal.getByRole("button", { name: "Stop and remove" }).click();
+  await folder.waitFor({ state: "detached", timeout: 5000 });
+  for (const name of ["old", "current", "child", "nested", id]) expect(inTrash(name)).toBe(true);
+  expect(existsSync(file)).toBe(true);
+  expect(existsSync(join(box.home, "sessions", "unrelated.jsonl"))).toBe(true);
+});
+
 test("with many sessions only they scroll: the update banner, Settings and the version stay in view", async () => {
   await page.setViewportSize({ width: 1200, height: 480 });
   await open();

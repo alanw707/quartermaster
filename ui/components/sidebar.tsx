@@ -11,10 +11,11 @@
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { localTime, messageOf } from "../format.ts";
+import { trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
 import { signal } from "@preact/signals";
 import {
   sidebar, saveSidebar, conversationKey,
-  deleteSession,
+  deleteSession, trashSessions,
   openListed,
   foldersGit,
   gitWords,
@@ -145,6 +146,7 @@ export function Sidebar() {
         ))}
       </div>
       <RenameDialog />
+      {trashPreview.value && <TrashConfirmation {...trashPreview.value} />}
       <UpdateBanner />
       <footer class="sidebar-footer">
         <Place view="suggestions" id="suggestions-link" label="Suggestions" />
@@ -169,6 +171,11 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
         </svg>
         <span class="folder-name" title={label}>{label}</span>
         {folder && <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />}
+        {folder && folder !== "(unknown folder)" && <button type="button" class="sidebar-edit remove-folder" title="Remove folder from Quartermaster" aria-label={`Remove folder: ${label}`} onClick={e => {
+          e.preventDefault();
+          e.stopPropagation();
+          askTrash({ folder }, label);
+        }}><TrashIcon /></button>}
       </span>
       {git.branch && (
         <span class="folder-git">
@@ -286,7 +293,8 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
         <Pin entry={entry} />
         <RenameButton kind="session" id={key} name={label} />
         {entry.status === "running"
-          ? !worker && entry.live && <LiveDelete entry={entry} onProblem={setProblem} />
+          ? !worker && entry.live && <button class="delete-session" type="button" aria-label={`Delete session ${sessionName(entry.id)}`}
+            title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon /></button>
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
       {problem && (
@@ -304,41 +312,67 @@ function TrashIcon() {
   </svg>;
 }
 
-/** Confirm the consequence before ending a live session. Cancel has initial focus. */
-function LiveDelete({ entry, onProblem }: { entry: ListEntry; onProblem: (message: string | undefined) => void }) {
+type TrashPreview = { target: TrashTarget; name: string; entries: ListEntry[] };
+const trashPreview = signal<TrashPreview | undefined>(undefined);
+
+function askTrash(target: TrashTarget, name: string) {
+  const entries = trashGroup(listed.value, target);
+  if (entries.length) trashPreview.value = { target, name, entries };
+}
+
+/** Keep confirmation mounted across live-to-ended transitions and sidebar reordering. */
+function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const modal = useRef<HTMLDialogElement>(null);
   const deleting = useRef(false);
   const [pending, setPending] = useState(false);
-  const [asking, setAsking] = useState(false);
-  useEffect(() => { if (asking) modal.current?.showModal(); }, [asking]);
-  const session = asking && openSessions.value.get(entry.id);
-  const hasDraft = session && (session.draft.value || session.draftImage.value || session.queue.value.length);
-  return <>
-    <button class="delete-session" type="button" aria-label={`Delete session ${sessionName(entry.id)}`}
-      title="Stop and move this session to Trash" onClick={() => { onProblem(undefined); setAsking(true); }}><TrashIcon /></button>
-    {asking && <dialog onClose={() => setAsking(false)} class="dialog delete-live" ref={modal} aria-label="Delete session?" onCancel={event => { if (deleting.current) event.preventDefault(); }}>
-      <h3>Delete session?</h3>
-      <p><strong>{sessionName(entry.id)}</strong></p>
-      <p>This stops the session and any running work, then moves its record to Trash. Project files stay as they are.</p>
-      {!!hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
-      {entry.autoFrom && <p>Earlier sessions from automatic handoffs will remain in your history.</p>}
-      <div class="answer">
-        <button type="button" disabled={pending} onClick={() => modal.current?.close()}>Cancel</button>
-        <button type="button" class="danger" disabled={pending} onClick={async () => {
-          if (deleting.current) return;
-          deleting.current = true;
-          setPending(true);
-          try { await deleteSession(entry.id, true); }
-          catch (error) {
-            deleting.current = false;
-            setPending(false);
-            modal.current?.close();
-            onProblem(messageOf(error));
-          }
-        }}>{pending ? "Stopping…" : "Stop and delete"}</button>
-      </div>
-    </dialog>}
-  </>;
+  const [error, setError] = useState("");
+  const [include, setInclude] = useState(false);
+  useEffect(() => { modal.current?.showModal(); }, []);
+  const chief = "chief" in target ? entries.find(e => e.id === target.chief) : undefined;
+  const workers = entries.length - 1;
+  const selected = chief && !include ? [chief] : entries;
+  const live = selected.filter(e => e.status === "running").length;
+  const hasDraft = selected.some(e => {
+    const s = openSessions.value.get(e.id);
+    return s && (s.draft.value || s.draftImage.value || s.queue.value.length);
+  });
+  const heading = chief ? "Delete session?" : "Remove folder?";
+  const action = chief ? live ? "Stop and delete" : "Delete" : live ? "Stop and remove" : "Remove folder";
+  const count = selected.length;
+  const close = () => { trashPreview.value = undefined; };
+  return <dialog ref={modal} class="dialog delete-live" aria-label={heading} onClose={close}
+    onCancel={event => { if (deleting.current) event.preventDefault(); }}>
+    <h3>{heading}</h3>
+    <p><strong>{name}</strong>{"folder" in target && <span class="trash-path">{target.folder}</span>}</p>
+    {chief && workers > 0 && <label class="trash-workers">
+      <input type="checkbox" checked={include} disabled={pending} onChange={e => setInclude(e.currentTarget.checked)} />
+      Also delete {workers} worker session{workers === 1 ? "" : "s"}
+    </label>}
+    <p>{chief ? "" : "This removes the folder from the sidebar, including nested workers and earlier handoffs. "}
+      {count === 1 ? "One session will" : `${count} sessions will`} move to Trash. Project files stay as they are.</p>
+    {chief && workers > 0 && !include && <p>Worker sessions will stay in your history.</p>}
+    {chief?.autoFrom && <p>Earlier sessions from automatic handoffs will remain in your history.</p>}
+    {live > 0 && <p class="discard-warning">This stops {live === 1 ? "the active session" : `${live} active sessions`} and any running work.</p>}
+    {hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
+    {error && <p role="alert" class="error">{error}</p>}
+    <div class="answer">
+      <button type="button" autofocus disabled={pending} onClick={() => modal.current?.close()}>Cancel</button>
+      <button type="button" class="danger" disabled={pending || !!error} onClick={async () => {
+        if (deleting.current) return;
+        deleting.current = true;
+        setPending(true);
+        try {
+          if (chief && !include) await deleteSession(chief.id, !!live);
+          else await trashSessions(target, entries);
+          close();
+        } catch (err) {
+          deleting.current = false;
+          setPending(false);
+          setError(messageOf(err));
+        }
+      }}>{pending ? "Moving to Trash…" : action}</button>
+    </div>
+  </dialog>;
 }
 
 /**
@@ -368,6 +402,10 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
         title="Move this session to Trash"
         aria-label={`Delete session ${sessionName(id)}`}
         onClick={() => {
+          if (trashGroup(listed.value, { chief: id }).length > 1) {
+            askTrash({ chief: id }, sessionName(id));
+            return;
+          }
           pressed.current = true;
           onProblem(undefined);
           setAsking(true);

@@ -7,6 +7,7 @@
  * project is marked as such.
  */
 import { useEffect, useState } from "preact/hooks";
+import { autoCollapseOutput } from "../state/details.ts";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
@@ -147,7 +148,7 @@ type SettingRow = {
 };
 
 const settingNames: Record<string, string> = {
-  "desktop.graphics": "Reply rendering", "models.auto": "Automatic model selection",
+  "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "models.auto": "Automatic model selection",
   "contextPolicy": "Tool output detail", "contextCap": "Usable context",
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level",
@@ -240,6 +241,7 @@ function General({ cwd }: { cwd: string }) {
 }
 
 function optionName(key: string, value: unknown): string {
+  if (key === "desktop.autoCollapseOutput") return value ? "On" : "Off";
   if (key === "desktop.graphics") return value === "smooth" ? "Smooth streaming" : "System default";
   return shown(value);
 }
@@ -252,7 +254,7 @@ function draftOf(row: SettingRow) {
 function Row({ row, cwd, onSaved, hidden, active }: {
   row: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
 }) {
-  const personal = row.key === "models.auto" || row.key === "desktop.graphics";
+  const personal = row.key === "models.auto" || row.key.startsWith("desktop.");
   const [draft, setDraft] = useState(() => draftOf(row));
   const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
   const [problem, setProblem] = useState<string>();
@@ -266,6 +268,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
     try {
       const view = await post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}), ...body });
       const updated = (view.settings as SettingRow[]).find(item => item.key === row.key)!;
+      if (row.key === "desktop.autoCollapseOutput") autoCollapseOutput.value = updated.value === true;
       if (body.clear) setDraft(draftOf(updated));
       setNotice(body.clear ? "Cleared" : layer === "user" && updated.source === "project" ? "Saved. Project value takes precedence." : "Saved");
       onSaved(view);
@@ -331,6 +334,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
           )}
           {notice && <span role="status" class="muted">{notice}</span>}
         </div>
+        {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}
         {row.key === "desktop.graphics" && (
           <p id="graphics-hint" class="setting-help">
             {active === "external" ? "WebView2 launch options control this window." :

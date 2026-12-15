@@ -1,3 +1,4 @@
+import { autoCollapseOutput } from "./details.ts";
 import type { SidebarPreferences } from "../../src/serve/sidebar.ts";
 /**
  * The session list the sidebar shows, kept up to date from the core's
@@ -13,6 +14,7 @@ import { currentSessionId, go, openSessionView } from "./route.ts";
 import { closeTab, openSessions } from "./sessions.ts";
 import { update, type UpdateState } from "./update.ts";
 import { endWords } from "./session-words.ts";
+import { visibleSessions, type TrashTarget } from "../../src/workers/trash.ts";
 import type { TreeNode } from "../../src/workers/tree.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
@@ -67,15 +69,8 @@ const byId = computed(() => new Map(listed.value.map(e => [e.id, e])));
 /** Keep manual forks separate. Collapse only confirmed automatic continuations. */
 export function conversations(entries: readonly ListEntry[]) {
   const all = new Map(entries.map(e => [e.id, e]));
-  const replaced = new Map<string, string>();
-  for (const e of entries) if (e.autoFrom && all.has(e.autoFrom)) replaced.set(e.autoFrom, e.id);
-  return entries.filter(e => !replaced.has(e.id)).map(e => {
-    if (e.brief) {
-      let chief = e.brief.chief;
-      for (let i = 0; i < replaced.size && replaced.has(chief); i++) chief = replaced.get(chief)!;
-      return chief === e.brief.chief ? e : { ...e, brief: { ...e.brief, chief } };
-    }
-    if (!e.autoFrom) return e;
+  return visibleSessions(entries).map(e => {
+    if (e.brief || !e.autoFrom) return e;
     const title = conversationTitle(e, all);
     return title ? { ...e, title } : e;
   });
@@ -120,6 +115,7 @@ export function applyListEvent(event: any): void {
   batch(() => {
     switch (event.type) {
       case "snapshot":
+        autoCollapseOutput.value = event.autoCollapseOutput === true;
         listed.value = [...event.sessions].sort(newestFirst);
         listKnown.value = true;
         // Anything may have changed while the stream was away.
@@ -171,6 +167,13 @@ export async function deleteSession(id: string, stopFirst = false): Promise<void
   if (stopFirst) await post(`/api/sessions/${encodeURIComponent(id)}/end`, {});
   await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   dropSession(id);
+}
+
+export async function trashSessions(target: TrashTarget, entries: ListEntry[]) {
+  const ids = entries.map(e => e.id);
+  const stop = entries.filter(e => e.status === "running").map(e => e.id);
+  await post("/api/session-trash", { target, ids, stop });
+  batch(() => { for (const id of ids) if (byId.value.has(id)) dropSession(id); });
 }
 
 export const sidebar = signal<SidebarPreferences>({ pins: [], sessions: {}, folders: {} });

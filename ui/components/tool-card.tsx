@@ -15,7 +15,7 @@
 import type { BackgroundJob } from "../../src/job-display.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
-import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
+import { autoCollapseOutput, details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
 import { changesNothing, noChangeWords } from "../state/no-change.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
@@ -324,10 +324,15 @@ export function ToolCard({
   const skillVerb = failed ? "Failed to load skill" : result ? "Used skill" : "Using skill";
   const dim = foundNothing(name, a, result);
   const [open, onToggle] = useOpen();
-  // A command with no result that is running, or has printed something, shows its latest lines.
-  const tail = name === "shell" && !result && (running || live !== undefined);
+  // Keep only previews the user actually saw. Reopening history should not
+  // mount a scrolling box for every command in a long session.
+  const streamed = useRef(false);
+  if (name === "shell" && live) streamed.current = true;
+  const retained = result && streamed.current && !autoCollapseOutput.value && !open
+    ? shellOutput(result.text).output : undefined;
+  const tail = name === "shell" && (result ? !!retained?.trim() : running || live !== undefined);
   return (
-    <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name} data-running={running && !result ? "true" : undefined}>
+    <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name} data-skill={skillName ? "true" : undefined} data-running={running && !result ? "true" : undefined}>
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
       <details open={open} onToggle={onToggle}>
         <summary>
@@ -343,7 +348,7 @@ export function ToolCard({
         {open && <Body name={name} args={a} previous={previous} result={result} />}
         {open && result && <FullOutput result={result} />}
       </details>
-      {tail && <LiveTail command={str(a.command) ?? ""} live={live} />}
+      {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} />}
       {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
   );

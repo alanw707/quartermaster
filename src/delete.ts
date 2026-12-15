@@ -44,12 +44,15 @@ export class CannotDelete extends Error {
 }
 
 export type DeleteOptions = {
+  /** Group moves preserve all checkpoint references in Trash. Leave collection to the next single delete. */
+  deferCollection?: boolean;
+  /** A confirmed group contains complete IDs, never prefixes. */
+  exact?: boolean;
   /** Whether the client is running this session itself (`qm serve`'s live sessions), so it is refused as running. */
   isRunning?: (sessionId: string) => boolean;
 };
 
-/** Move a session's record to the trash. Throws `CannotDelete` before anything is moved. */
-export function deleteSession(session: string, options: DeleteOptions = {}): { id: string; trashedTo: string } {
+export function checkDeletion(session: string, options: DeleteOptions = {}) {
   // A session id is letters, digits and dashes; anything else (a path) is no session, and moves nothing.
   if (!/^[A-Za-z0-9_-]+$/.test(session)) throw new CannotDelete("unknown", `no session "${session}"`);
   let path: string;
@@ -60,10 +63,17 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
     throw error;
   }
   const id = basename(path, ".jsonl");
+  if (options.exact && session !== id) throw new CannotDelete("unknown", "The selected session is no longer available.");
   if (options.isRunning?.(id)) throw new CannotDelete("running", `session ${id} is running; end it before deleting it`);
   const pid = runningIn(id);
   if (pid !== undefined) throw new CannotDelete("running", `session ${id} is running in another process (${pid}); end it before deleting it`);
 
+  return { id, path };
+}
+
+/** Move a session's record to the trash. Recheck ownership even after a group preflight. */
+export function deleteSession(session: string, options: DeleteOptions = {}): { id: string; trashedTo: string } {
+  const { id, path } = checkDeletion(session, options);
   const trash = sessionsTrashDir();
   mkdirSync(trash, { recursive: true });
   const trashedTo = join(trash, `${id}.jsonl`);
@@ -91,7 +101,7 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
     }
   }
   // The checkpoint blobs no record, live or trashed, refers to any more (milestone eight, ticket 09).
-  collectAfterDelete(qmHome(), trashedTo);
+  if (!options.deferCollection) collectAfterDelete(qmHome(), trashedTo);
   for (const name of readdirSync(sessionsDir())) {
     if (name.startsWith(`${id}.`) && name !== `${id}.jsonl`) rmSync(join(sessionsDir(), name), { force: true });
   }

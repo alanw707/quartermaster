@@ -107,7 +107,7 @@ function JumpLatest({ jump }: { jump: Signal<(() => void) | undefined> }) {
   const go = jump.value;
   // Keep the footer height stable so showing the button cannot move the bottom.
   return (
-    <button type="button" class="jump-latest" style={go ? undefined : { visibility: "hidden" }} onClick={go}>
+    <button type="button" class="jump-latest" aria-hidden={go ? undefined : true} style={go ? undefined : { visibility: "hidden" }} onClick={go}>
       <span aria-hidden="true">↓ </span>Jump to latest
     </button>
   );
@@ -456,7 +456,7 @@ function WorkingLine({ session }: { session: LiveSession }) {
       <button
         type="button"
         class={`context-figure${contextWarns(context) ? " warn" : ""}`}
-        title={`Context: ${context.tokens.toLocaleString()} tokens${context.limit ? ` of ${context.limit.toLocaleString()}` : ""}. Opens Usage.`}
+        title={`${busy && progress ? tokenWords(progress) + " · " : ""}Context: ${context.tokens.toLocaleString()} tokens${context.limit ? ` of ${context.limit.toLocaleString()}` : ""}. Opens Usage.`}
         onClick={() => {
           drawerTab.value = "usage";
           drawerOpen.value = true;
@@ -473,10 +473,10 @@ function WorkingLine({ session }: { session: LiveSession }) {
   }
   const figures = progress && (
     <>
-      {` · ${tokenWords(progress)}`}
+      <span class={busy && context ? "turn-tokens" : undefined}>{` · ${tokenWords(progress)}`}</span>
       {context && (
         <>
-          {" · "}
+          <span class="usage-divider">{" · "}</span>
           {contextButton(contextWords(context))}
         </>
       )}
@@ -494,10 +494,11 @@ function WorkingLine({ session }: { session: LiveSession }) {
   return (
     <div class="working-line" aria-live="off">
       <strong class="activity">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
-          <path d="M12 2v4 M12 18v4 M2 12h4 M18 12h4" />
-          <path d="M5 5l3 3 M16 16l3 3 M5 19l3-3 M16 8l3-3" opacity=".55" />
-        </svg>{`Working ${start === undefined ? "" : elapsed(now - start)}`}</strong>{doing}
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" opacity=".22" />
+          <path d="M10 2.5a7.5 7.5 0 0 1 7.5 7.5" stroke-linecap="round" />
+        </svg>Working{start !== undefined && <span class="work-time">{` ${elapsed(now - start)}`}</span>}</strong>
+      {doing && <span class="work-detail" title={doing.slice(3)}>{doing}</span>}
       {figures}
     </div>
   );

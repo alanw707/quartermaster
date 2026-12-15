@@ -248,4 +248,12 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   await search.press("Escape");
   await model.waitFor();
   expect(await model.inputValue()).toBe("an unsaved draft");
+  await page.getByRole("button", { name: "Defaults", exact: true }).click();
+  const collapse = row("desktop.autoCollapseOutput");
+  const choice = collapse.getByLabel("Value for desktop.autoCollapseOutput");
+  expect(await choice.inputValue()).toBe("false");
+  await choice.selectOption({ label: "On" });
+  await collapse.getByRole("button", { name: "Set", exact: true }).click();
+  await collapse.locator(".source.user").waitFor({ timeout: 3000 });
+  expect(JSON.parse(readFileSync(userConfig(), "utf8")).desktop.autoCollapseOutput).toBe(true);
 }, 30_000);
