@@ -6,7 +6,7 @@ import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
-import { cachedHistory, recordRevision, recordPaths } from "./sessions.ts";
+import { cachedStart, recordRevision, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
@@ -331,8 +331,8 @@ export function startedFromHandoffOf(sessionId: string, useHistory = false): str
   for (const path of recordPaths()) {
     // The archive already scanned these files. Keep the start guard on a
     // direct read so an action never relies on a cached successor.
-    const saved = useHistory && cachedHistory(path, recordRevision(path));
-    const [first, second] = saved ? saved.events : firstLines(path, 2).map(parseEvent);
+    const saved = useHistory && cachedStart(path, recordRevision(path));
+    const [first, second] = saved || firstLines(path, 2).map(parseEvent);
     if (first && second?.type === "started_from" && second.sessionId === sessionId) return String(first.sessionId);
   }
   return undefined;

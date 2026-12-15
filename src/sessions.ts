@@ -1,5 +1,7 @@
 import { priceCoverage, type PriceCoverage } from "./coverage.ts";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { buildIndex, loadIndex, project, recordRevision, type SessionIndex } from "./session-index.ts";
+export { recordRevision } from "./session-index.ts";
 import { basename, join } from "node:path";
 import { textOf } from "./message-text.ts";
 import { unknownCostText, unknownTurnsWords, withUnknown, type UnknownTurns } from "./cost-words.ts";
@@ -13,7 +15,7 @@ import { runningIn } from "./running-mark.ts";
 /**
  * Views over past session records: the session list (`qm sessions`) and the
  * per-turn cost table (`qm cost <session>`). Both read the JSONL files
- * directly; there is no index in this milestone. A record whose last line was
+ * through a rebuildable index. A record whose last line was
  * torn by a killed process, or which has no `session_end`, still reads.
  *
  * Each view is plain data first (`sessionList`, `costReport`), which
@@ -77,40 +79,24 @@ export function titleOf(events: readonly SessionEvent[]): string | undefined {
   return undefined;
 }
 
-// History and the request list share this projection. Parse every line, including
-// request captures, so corrupt records still take the strict diagnostics path.
-// Decoding one line at a time avoids widening an entire UTF-8 log to UTF-16.
-function readRecordTolerant(path: string) {
-  const events: SessionEvent[] = [];
-  let unreadableLines = 0;
-  let bytes = 0;
-  let strict = true;
-  const data = readFileSync(path);
-  for (let start = 0; start < data.length;) {
-    const newline = data.indexOf(10, start);
-    const end = newline < 0 ? data.length : newline;
-    const size = end - start;
-    const line = data.toString("utf8", start, end);
-    start = end + 1;
-    if (!size) continue;
-    try {
-      const event = JSON.parse(line) as SessionEvent;
-      if (event.type === "request") {
-        // Preserve ordering for replies and retries without retaining request payloads.
-        const { type, seq, time, index, byteLength } = event;
-        const header = { type, seq, time, index, byteLength };
-        events.push(header);
-        bytes += Buffer.byteLength(JSON.stringify(header));
-      } else {
-        events.push(event);
-        bytes += size;
-      }
-    } catch {
-      strict = false;
-      if (line.trim()) unreadableLines++;
+// Only the fields needed for a session row. Keep the displayed title, never the rest of a prompt.
+function summaryFact(e: SessionEvent): SessionEvent | undefined {
+  const { type, seq, time, sessionId, provider, model } = e;
+  const base = { type, seq, time };
+  switch (type) {
+    case "session_start": return { ...base, sessionId, provider, model, cwd: e.cwd };
+    case "model_changed": return { ...base, provider, model };
+    case "started_from": return { ...base, sessionId, autoContinueCount: e.autoContinueCount, kind: e.kind,
+      ...workerLink(e), text: e.kind === "brief" ? briefTitle(e.text) : undefined };
+    case "user_message": {
+      const typed = titleOf([e]);
+      return typed ? { ...base, typed } : undefined;
     }
+    case "turn_usage": return e;
+    case "session_end": return { ...base, reason: e.reason };
+    case "session_resumed":
+    case "handoff": return base;
   }
-  return { events, unreadableLines, strict, bytes };
 }
 
 /** A session's summary from its events (however they were read). */
@@ -171,45 +157,77 @@ export function workerLink(startedFrom: SessionEvent | undefined): WorkerLink | 
 
 const withTitle = (title: string | undefined) => (title !== undefined ? { title } : {});
 
-// Bound retained transcript data by serialized size and count. A list scan
-// runs newest first, so older entries must not evict the newest conversations.
+// Summary and offset retention is independent of the transcript budget.
+type Cached = { index: SessionIndex; summary: SessionSummary };
+const summaries = new Map<string, Cached>();
+const transcripts = new Map<string, { revision: string; events: SessionEvent[]; bytes: number }>();
 const maxHistoryBytes = 24 * 1024 * 1024;
 let historyBytes = 0;
-type Cached = { revision: string; summary: SessionSummary; events?: SessionEvent[]; bytes: number };
-const summaries = new Map<string, Cached>();
 
-export function recordRevision(path: string): string {
-  const stat = statSync(path);
-  return [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+function evictTranscript(path: string) {
+  historyBytes -= transcripts.get(path)?.bytes ?? 0;
+  transcripts.delete(path);
 }
 
 export function forgetHistory(path: string) {
-  historyBytes -= summaries.get(path)?.bytes ?? 0;
+  evictTranscript(path);
   summaries.delete(path);
 }
 
-/** Only the list needs request headers. Details, context, replay and resume require a full read. */
-export function cachedHistory(path: string, revision: string, mode: "history" | "request-list" = "history"): ReadSession | undefined {
-  const saved = summaries.get(path);
-  if (saved?.revision !== revision || !saved.events) return undefined;
-  const events = mode === "history" ? saved.events.filter(e => e.type !== "request") : saved.events;
-  return { events, summary: saved.summary };
+function summaryFromIndex(path: string, index: SessionIndex) {
+  const summary = summarise(path, index.facts, index.unreadableLines);
+  // Titles in the index have already had Markdown and worker framing removed.
+  const brief = summary.brief && index.facts.find(e => e.type === "started_from")?.text;
+  const title = brief ?? index.facts.find(e => e.type === "user_message")?.typed;
+  if (typeof title === "string") summary.title = title;
+  return summary;
 }
 
-/** A session's summary from its record file, read tolerantly (as the session list reads it). */
-export function summariseFile(path: string): SessionSummary {
-  const revision = recordRevision(path);
+export function indexedSession(path: string, revision = recordRevision(path)): Cached {
   const saved = summaries.get(path);
-  if (saved?.revision === revision) return saved.summary;
+  if (saved?.index.revision === revision) return saved;
+  const old = loadIndex(path) ?? saved?.index;
+  const index = old?.revision === revision ? old : buildIndex(path, revision, summaryFact, old).index;
+  const summary = summaryFromIndex(path, index);
   forgetHistory(path);
-  const { events, unreadableLines, strict, bytes } = readRecordTolerant(path);
-  const summary = summarise(path, events, unreadableLines);
   if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
-  const retain = strict && bytes + historyBytes <= maxHistoryBytes;
-  const entry = { revision, summary, bytes: retain ? bytes : 0, events: retain ? events : undefined };
+  const entry = { index, summary };
   summaries.set(path, entry);
-  historyBytes += entry.bytes;
-  return summary;
+  return entry;
+}
+
+export function hasIndex(path: string, revision: string) {
+  if (summaries.get(path)?.index.revision === revision) return true;
+  const index = loadIndex(path);
+  if (index?.revision !== revision) return false;
+  if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
+  summaries.set(path, { index, summary: summaryFromIndex(path, index) });
+  return true;
+}
+
+/** Session-chain previews only need the start and parent, never the transcript. */
+export function cachedStart(path: string, revision: string) {
+  const index = summaries.get(path)?.index;
+  if (index?.revision === revision && index.strict) return index.facts.slice(0, 2);
+}
+
+export function cachedHistory(path: string, revision: string, mode: "history" | "request-list" = "history"): ReadSession | undefined {
+  const saved = summaries.get(path);
+  if (saved?.index.revision !== revision || !saved.index.strict) return;
+  const cached = transcripts.get(path);
+  if (mode === "history" && cached?.revision === revision) return { events: cached.events, summary: saved.summary };
+  return project(path, saved.index, mode, (events, bytes) => {
+    if (mode === "history" && bytes <= maxHistoryBytes) {
+      while (transcripts.size && historyBytes + bytes > maxHistoryBytes) evictTranscript(transcripts.keys().next().value!);
+      transcripts.set(path, { revision, events, bytes });
+      historyBytes += bytes;
+    }
+    return { events, summary: saved.summary };
+  });
+}
+
+export function summariseFile(path: string): SessionSummary {
+  return indexedSession(path).summary;
 }
 
 // ---------------------------------------------------------------------------

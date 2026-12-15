@@ -141,7 +141,11 @@ function expand(body: Json, lookup: (id: string) => Json): Json {
   };
   const out: Record<string, Json> = {};
   for (const [key, value] of Object.entries(body)) {
-    if ((key === "messages" || key === "input") && Array.isArray(value)) out[key] = value.map(resolve);
+    // Older Responses captures stored input and instructions inline, with only
+    // tools referenced. The recorded SHA-256 must still match the exact expansion.
+    if (key === "input" && Array.isArray(value) && value.every(item => !isObject(item) || !("$block" in item))) out[key] = value;
+    else if (key === "instructions" && (!isObject(value) || !("$block" in value))) out[key] = value;
+    else if ((key === "messages" || key === "input") && Array.isArray(value)) out[key] = value.map(resolve);
     else if (key === "system" || key === "instructions" || key === "tools") out[key] = resolve(value);
     else out[key] = value;
   }

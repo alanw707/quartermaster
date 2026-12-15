@@ -2,6 +2,21 @@ import { contextLimitOf } from "../context-report.ts";
 import { allRequests, inspectRequest, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
+import { findRecord } from "../reprint.ts";
+import { recordRevision } from "../sessions.ts";
+import { historyRead } from "./history.ts";
+
+async function detail(id: string, n: number, mode: "raw" | "inspect") {
+  if (/^[A-Za-z0-9_-]+$/.test(id)) {
+    try {
+      const path = findRecord(id);
+      const result = await historyRead({ path, revision: recordRevision(path), mode, number: n });
+      if (result) return result;
+    } catch { /* use normal API errors below */ }
+  }
+  const record = await openRecord(id);
+  return mode === "raw" ? rawRequest(record.events, n) : inspectRequest(record.events, n);
+}
 
 /**
  * The Inspector:
@@ -33,15 +48,13 @@ export function addInspectorRoutes(router: Router): void {
   });
 
   router.get("/api/sessions/:id/requests/:n", async ({ params }) => {
-    const record = await openRecord(params.id!);
-    const inspection = inspectRequest(record.events, requestNumber(params.n!));
+    const inspection = await detail(params.id!, requestNumber(params.n!), "inspect");
     if (!inspection) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);
     return json(inspection);
   });
 
   router.get("/api/sessions/:id/requests/:n/raw", async ({ params }) => {
-    const record = await openRecord(params.id!);
-    const raw = rawRequest(record.events, requestNumber(params.n!));
+    const raw = await detail(params.id!, requestNumber(params.n!), "raw") as ReturnType<typeof rawRequest>;
     if (!raw) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);
     if (!raw.ok) {
       const { ok: _, statement, ...hashes } = raw;
