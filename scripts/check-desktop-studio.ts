@@ -124,7 +124,7 @@ try {
       .filter({ hasText: /6.2.sol/i })
       .waitFor();
     await page.locator("#composer input[type=file]").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: screenshot });
-    await button("Remove screenshot").waitFor();
+    await page.getByRole("button", { name: "Remove screenshot 1", exact: true }).waitFor();
     await shot("sol");
     fixtures.providers[2][2].script({ chunks: ["Screenshot received."] });
     await button("Send").click();
