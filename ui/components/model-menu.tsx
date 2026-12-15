@@ -2,7 +2,7 @@
  * thinking selector support keyboard input. Context windows use radio buttons. */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
-import { catalogue, levelName, loadCatalogue, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
+import { catalogue, displayedEffort, levelName, loadCatalogue, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
 import type { LiveSession, ModelChoice, ModelSwitch } from "../state/sessions.ts";
 
 const ITEMS = '[role="menuitemradio"]:not([aria-disabled="true"])';
@@ -230,12 +230,16 @@ function Models({ choice, pick }: RowProps) {
   );
 }
 
-/** The thinking level for the next message: hidden for a model that cannot reason, and while a turn runs. */
+/** Show the selected effort even when it cannot be changed. */
 export function ThinkingControl({ session }: { session: LiveSession }) {
   const choice = session.modelChoice.value;
-  if (!choice || choice.thinkingLevels.length < 2 || session.busy.value) return null;
+  if (!choice) return null;
+  const label = levelName(displayedEffort(choice));
+  if (choice.thinkingLevels.length < 2 || session.busy.value) {
+    return <span class="thinking-control thinking-fixed" title={`Thinking level · ${label}`}><span class="hints">Thinking level: </span>{label}</span>;
+  }
   return (
-    <span class="thinking-control" title={`Thinking level · ${levelName(choice.thinking)}`}>
+    <span class="thinking-control" title={`Thinking level · ${label}`}>
       <select
         aria-label="Thinking level"
         value={choice.thinking}

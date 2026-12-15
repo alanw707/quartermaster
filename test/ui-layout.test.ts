@@ -67,8 +67,8 @@ const post = (path: string, body: unknown = {}) =>
   core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 /** Start a session through the API, as another window of the app would. */
-async function startByApi(permissionLevel = "ask"): Promise<string> {
-  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel });
+async function startByApi(permissionLevel = "ask", model = "claude-sonnet-4-5"): Promise<string> {
+  const response = await post("/api/sessions", { provider: "anthropic", model, cwd: box.work, permissionLevel });
   expect(response.status).toBe(201);
   return ((await response.json()) as any).id;
 }
@@ -688,6 +688,24 @@ test("a delayed model acknowledgement keeps Send disabled and preserves the draf
   expect(box.records()[0]!.filter(e => e.type === "model_changed").at(-1)).toMatchObject({ thinking: "high" });
 }, 30_000);
 
+test("an off-only model shows Off before and during a reply", async () => {
+  fake.script({ chunks: ["Working without reasoning", "."], holdLast: true });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const id = await startByApi("ask", "claude-3-5-haiku-20241022");
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  const effort = page.getByTitle("Thinking level · Off");
+  const composer = page.locator(".composer-box");
+  await effort.waitFor();
+  expect(await composer.getAttribute("data-effort")).toBe("off");
+  await page.getByLabel("Message").fill("hello");
+  await page.getByLabel("Message").press("Enter");
+  await page.locator("#live").getByText("Working without reasoning").waitFor();
+  expect(await effort.isVisible()).toBe(true);
+  expect(await composer.getAttribute("data-effort")).toBe("off");
+  fake.release();
+}, 30_000);
+
 test("the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, the footer's one context figure after a request; none switch while a turn runs", async () => {
   fake.script({ chunks: ["Hello."], usage: { input: 1200, output: 20, cacheRead: 3000 } }, { chunks: ["Still going", " on."], holdLast: true });
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
@@ -737,7 +755,7 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   expect(await thinking.inputValue()).toBe("high");
   expect(await thinking.evaluate((el: any) => el === el.ownerDocument.activeElement)).toBe(true);
 
-  // A turn: the level steps aside while it runs, and the meter reads the request once it ends.
+  // The label stays visible while editing is locked; focus remains distinct from the tint.
   await page.getByLabel("Message").fill("hello");
   await page.getByLabel("Message").press("Enter");
   await page.locator("#live").getByText("Hello.").waitFor();
@@ -746,7 +764,25 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   await page.getByLabel("Message").fill("more");
   await page.getByLabel("Message").press("Enter");
   await page.locator("#live").getByText("Still going").waitFor();
+  const effort = page.getByTitle("Thinking level · High");
+  expect(await effort.isVisible()).toBe(true);
+  expect(await effort.textContent()).toBe("Thinking level: High");
+  const composer = page.locator(".composer-box");
+  await page.getByLabel("Message").focus();
+  expect(await composer.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).outlineWidth)).toBe("2px");
+  const [highBorder, offBorder] = await composer.evaluate(el => {
+    const view = el.ownerDocument.defaultView!;
+    const probe = el.ownerDocument.createElement("div");
+    probe.className = "composer-box";
+    probe.dataset.effort = "off";
+    el.append(probe);
+    const colors = [view.getComputedStyle(el).borderTopColor, view.getComputedStyle(probe).borderTopColor];
+    probe.remove();
+    return colors;
+  });
+  expect(highBorder).not.toBe(offBorder);
   expect(await thinking.count()).toBe(0);
+  expect(await page.locator(".composer-box").getAttribute("data-effort")).toBe("high");
   fake.release();
   await thinking.waitFor();
   // The context once in the footer (critique live#5): the Working Line's figure, not a second meter in the composer.
