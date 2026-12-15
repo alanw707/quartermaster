@@ -1017,6 +1017,10 @@ test("Usage distinguishes retry attempts from replies and preserves missing usag
   expect(text).toContain(bytes.toLocaleString("en-US") + " bytes sent");
   expect(text).toContain("No usage reported for 1 failed request");
   expect(await coverage.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  const profile = page.locator("#drawer .output-details");
+  await profile.locator("summary").click();
+  await profile.getByText("Failed requests · 1 · Retries scheduled · 1").waitFor();
+  expect(await profile.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   if (process.env.QM_RETRY_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_RETRY_SHOT });
 }, 45_000);
 

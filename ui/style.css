@@ -1624,10 +1624,10 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .usage-overview { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: baseline; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .usage-overview span { color: var(--muted); }
 .usage-overview strong span { color: var(--text); }
-:is(.usage-turns, .archive-requests, .worker-cost-detail, .largest) > summary {
+:is(.output-details, .usage-turns, .archive-requests, .worker-cost-detail, .largest) > summary {
   padding-block: var(--s-2); line-height: 1.5; color: var(--accent); font-weight: 500;
 }
-.usage-turns, .archive-requests, .worker-cost-detail { border-top: 1px solid var(--line); }
+.output-details, .usage-turns, .archive-requests, .worker-cost-detail { border-top: 1px solid var(--line); }
 .archive-total { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .past-session .section-head { flex-wrap: wrap; }
 #requests .did a, .record-table td a { display: inline-flex; align-items: center; min-height: 1.5rem; }

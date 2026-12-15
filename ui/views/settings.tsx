@@ -151,7 +151,7 @@ const settingNames: Record<string, string> = {
   "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "models.auto": "Automatic model selection",
   "contextPolicy": "Tool output detail", "contextCap": "Usable context",
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
-  "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level",
+  "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
   "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
   "workers.enabled": "Allow delegation", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
   "history.keep": "Recent turns to keep", "history.summarise": "Summarize older turns", "masking.on": "Shorten older tool results",
@@ -166,7 +166,7 @@ function settingName(key: string) {
 
 const everyday = new Set(["desktop.graphics", "provider", "model", "thinking", "permissionLevel", "contextPolicy", "handoff.autoContinue", "updates.check"]);
 function settingGroup(key: string) {
-  if (/^(provider$|model$|models\.|thinking$|desktop\.|permissionLevel$|shell$|updates\.)/.test(key)) return "Defaults";
+  if (/^(provider$|model$|models\.|thinking$|adaptiveThinking$|desktop\.|permissionLevel$|shell$|updates\.)/.test(key)) return "Defaults";
   if (/^(context|handoff\.|history\.|memory\.|masking\.|summarisers)/.test(key)) return "Context";
   if (/^(tools\.|code\.|browser\.|search\.|extensions\.|skills\.|mcp\.)/.test(key)) return "Tools";
   if (/^(budgets\.|warnings\.)/.test(key)) return "Limits";
@@ -334,6 +334,8 @@ function Row({ row, cwd, onSaved, hidden, active }: {
           )}
           {notice && <span role="status" class="muted">{notice}</span>}
         </div>
+        {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
+        {row.key === "tools.interface" && <p class="setting-help">Compact lets new sessions reuse numbered read ranges and update task status without repeating titles.</p>}
         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}
         {row.key === "desktop.graphics" && (
           <p id="graphics-hint" class="setting-help">

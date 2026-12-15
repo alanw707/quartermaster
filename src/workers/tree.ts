@@ -1,3 +1,5 @@
+import type { CostReport } from "../sessions.ts";
+
 /**
  * The Session Tree (GLOSSARY; milestone ten, ticket 07; ADR-0023): a chief together with every
  * worker it started, directly or indirectly. The link is only in the worker's record, its
@@ -67,4 +69,17 @@ export function flatten<T extends TreeSession>(root: TreeNode<T>, depth = 0): { 
 /** How many workers a chief started, directly or indirectly. */
 export function workerCount(node: TreeNode<TreeSession>): number {
   return node.workers.reduce((n, w) => n + 1 + workerCount(w), 0);
+}
+
+/** A tree response always starts at the root, even when opened from a worker. */
+export function treeOutput(sessions: readonly (Pick<CostReport, "turns"> & { depth: number })[]) {
+  let chief = 0, workers = 0, localTurns = 0;
+  for (const session of sessions) {
+    for (const turn of session.turns) {
+      if (session.depth === 0) chief += turn.tokens.output;
+      else workers += turn.tokens.output;
+      if (turn.countedLocally) localTurns++;
+    }
+  }
+  return { chief, workers, total: chief + workers, localTurns };
 }

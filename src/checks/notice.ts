@@ -1,3 +1,4 @@
+import type { ThinkingSetting } from "../settings.ts";
 import type { SessionEvent } from "../record.ts";
 import type { CheckOutcome, FailingTests, Verdict } from "./verdict.ts";
 
@@ -33,7 +34,7 @@ export type ReportedCheck = {
 };
 
 /** The verdict as `checks_reported` records it: what the model is told. */
-export type ReportedVerdict = { verified: boolean; whyNot: string[]; checks: ReportedCheck[] };
+export type ReportedVerdict = { boost?: { from: ThinkingSetting; to: ThinkingSetting }; verified: boolean; whyNot: string[]; checks: ReportedCheck[] };
 
 /** The last `lines` lines of a text. */
 const lastLines = (text: string, lines: number) => text.replace(/\s+$/, "").split(/\r?\n/).slice(-lines).join("\n");
@@ -103,8 +104,9 @@ export function checksNoticeText(reported: ReportedVerdict): string {
 }
 
 /** The quiet line the Exchange and `qm run` show for it: "Checks told to the model: not verified (typecheck failed (new))". Pure. */
-export function checksReportedWords(reported: Pick<ReportedVerdict, "verified" | "whyNot">): string {
-  return reported.verified ? "Checks told to the model: verified" : `Checks told to the model: not verified (${reported.whyNot.join("; ")})`;
+export function checksReportedWords(reported: Pick<ReportedVerdict, "verified" | "whyNot" | "boost">): string {
+  const words = reported.verified ? "Checks told to the model: verified" : `Checks told to the model: not verified (${reported.whyNot.join("; ")})`;
+  return reported.boost ? words + " · thinking " + reported.boost.from + " → " + reported.boost.to + " for this turn" : words;
 }
 
 /** A `checks_reported` event's verdict, read back from a record; undefined when it is not one. */
@@ -112,7 +114,7 @@ export function reportedOf(event: SessionEvent): ReportedVerdict | undefined {
   if (event.type !== "checks_reported") return undefined;
   const found = event.verdict as Partial<ReportedVerdict> | undefined;
   if (!found || typeof found.verified !== "boolean" || !Array.isArray(found.checks)) return undefined;
-  return { verified: found.verified, whyNot: Array.isArray(found.whyNot) ? found.whyNot.map(String) : [], checks: found.checks as ReportedCheck[] };
+  return { ...(found.boost ? { boost: found.boost } : {}), verified: found.verified, whyNot: Array.isArray(found.whyNot) ? found.whyNot.map(String) : [], checks: found.checks as ReportedCheck[] };
 }
 
 /**

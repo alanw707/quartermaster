@@ -408,6 +408,13 @@ test("a past session's context usage report: per-turn table and bars by category
   await page.locator(".drawer-tabs").locator("#analysis-view:has(option[value=usage]:checked)").waitFor();
 
   const turn = page.locator("#drawer #context-turns tbody tr").first();
+  const profile = page.locator(".output-details");
+  expect(await profile.getAttribute("open")).toBeNull();
+  await profile.locator("summary").press("Enter");
+  await profile.getByText("1 tool call", { exact: false }).waitFor();
+  expect(await profile.textContent()).toContain("30 reported output tokens");
+  expect(await profile.textContent()).toContain("16 characters");
+  expect(await profile.textContent()).not.toContain("notes.txt");
   expect(await page.locator(".usage-turns").getAttribute("open")).toBeNull();
   await page.locator(".usage-turns > summary").click();
   await turn.waitFor();

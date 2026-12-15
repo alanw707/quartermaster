@@ -1,3 +1,4 @@
+import { compactDefinition } from "./tools/compact.ts";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FileOutputStore, outputsDir } from "./context/output-store.ts";
@@ -156,7 +157,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     const code = codeNames.map((name) => ({ name, description: descriptions[name]!, parameters: CODE_TOOL_PARAMETERS[name] }));
     const browser = browserNames.map((name) => ({ name, description: descriptions[name]!, parameters: BROWSER_PARAMETERS }));
     const stages = stageNames.map(name => ({ name, description: descriptions[name]!, parameters: STAGE_DONE_PARAMETERS }));
-    const tools = [...toolDefinitions([...sent, ...(lookup?.tools ?? [])]), ...code, ...browser, ...delegate, ...stages];
+    const tools = [...toolDefinitions([...(settings.tools.interface === "compact" ? sent.map(compactDefinition) : sent), ...(lookup?.tools ?? [])]), ...code, ...browser, ...delegate, ...stages];
 
     const extensionOf = (by: string) => extensions.sources.find((source) => source.name === by);
     const extensionToolSources = Object.fromEntries(

@@ -39,6 +39,7 @@ export type EvalTask = {
   remote: boolean;
   revision: string;
   prompt: string;
+  recoveryPrompt?: string;
   /** The task's own checks; undefined to use the project's checks at the revision. */
   checks?: CheckConfig[];
   setup?: string;
@@ -48,7 +49,7 @@ export type EvalTask = {
 
 export class TaskError extends Error {}
 
-const FIELDS = ["repo", "revision", "prompt", "checks", "setup", "timeoutMinutes", "description"];
+const FIELDS = ["repo", "revision", "prompt", "recoveryPrompt", "checks", "setup", "timeoutMinutes", "description"];
 
 /** A git URL rather than a path: `https://`, `ssh://`, `git://`, `file://`, or `user@host:path`. */
 export const isGitUrl = (repo: string) => /^(https?|ssh|git|file):\/\//i.test(repo) || /^[\w.-]+@[\w.-]+:/.test(repo);
@@ -66,6 +67,7 @@ export function taskProblem(value: unknown): string | undefined {
   if (typeof v.revision !== "string" || !v.revision.trim()) return 'has no "revision": the commit each trial starts from';
   if (v.revision.trim().startsWith("-")) return 'has a "revision" that starts with "-"';
   if (typeof v.prompt !== "string" || !v.prompt.trim()) return 'has no "prompt": the message the session is sent';
+  if (v.recoveryPrompt !== undefined && (typeof v.recoveryPrompt !== "string" || !v.recoveryPrompt.trim())) return 'has an empty or invalid "recoveryPrompt"';
   if (v.checks !== undefined) {
     const problem = checkListProblem(v.checks);
     if (problem) return `has a "checks" that ${problem}`;
@@ -104,6 +106,7 @@ export function loadTask(folder: string): EvalTask {
     remote,
     revision: v.revision.trim(),
     prompt: v.prompt,
+    ...(v.recoveryPrompt ? { recoveryPrompt: v.recoveryPrompt } : {}),
     ...(v.checks !== undefined ? { checks: (v.checks as Record<string, unknown>[]).map(filledCheck) } : {}),
     ...(v.setup !== undefined ? { setup: v.setup } : {}),
     timeoutMinutes: v.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
