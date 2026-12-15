@@ -279,7 +279,7 @@ test("trial accounting includes the worker's own output exactly once", async () 
   const result = await runEvaluation({ suite: join(suite, "1-fixes"), provider: "anthropic", model: MODEL, runsDir, ...io() });
   expect(result.ran).toBe(true);
   if (!result.ran) return;
-  expect(result.run.trials[0]).toMatchObject({ accounting: { workers: 1, complete: true }, requests: 3, tokens: { output: 110 } });
+  expect(result.run.trials[0]).toMatchObject({ accounting: { workers: 1, models: ["anthropic/" + MODEL], complete: true }, requests: 3, tokens: { output: 110 } });
   expect(result.run.totals.tokens.output).toBe(110);
 }, 30_000);
 

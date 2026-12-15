@@ -69,7 +69,7 @@ export type Trial = {
   /** How many turns had no price (ticket 04); absent in runs before it. */
   unknownTurns?: number;
   /** Includes the chief and all started workers. Absent on old chief-only captures. */
-  accounting?: { revision: string | null; complete: boolean; workers: number; retries: number };
+  accounting?: { revision: string | null; models: string[]; complete: boolean; workers: number; retries: number };
   /** The settings the session ran on, as its `session_start` recorded them. */
   settings?: Settings;
 };
@@ -396,7 +396,7 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
     error ??= `the checks failed to run: ${e instanceof Error ? e.message : String(e)}`;
   }
   session.end("user_exit");
-  const accounting = { revision, complete: true, workers: workers.size, retries: 0 };
+  const accounting = { revision, models: [] as string[], complete: true, workers: workers.size, retries: 0 };
   const incomplete = () => { accounting.complete = false; };
   const events = readRecord(session.record.path, incomplete);
   const filesChanged = new Set(events.filter((e) => e.type === "file_changed").map((e) => String(e.path))).size;
@@ -407,8 +407,13 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
     const usage = record.filter(e => e.type === "turn_usage") as unknown as TurnUsage[];
     if (!record.some(e => e.type === "session_end") || !usage.length || usage.some(t => t.countedLocally || t.cacheReported === false || !t.requests)) incomplete();
     for (const event of record) {
+      if (event.type === "model_changed") incomplete();
       if (event.type === "request_retry" && event.waitFrom !== "renewed-token") accounting.retries++;
       if (event.type === "request_failed" && event.sent !== false && ![400, 401, 403, 404, 413, 429].includes(Number(event.status))) incomplete();
+    }
+    for (const turn of usage) {
+      const model = turn.provider + "/" + turn.model;
+      if (!accounting.models.includes(model)) accounting.models.push(model);
     }
     turns.push(...usage);
   }

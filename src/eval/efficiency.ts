@@ -40,6 +40,12 @@ export function compareEfficiency(before: RunFile, after: RunFile, minimumReduct
             fixedSettings(t.settings) !== fixedSettings(reference.settings) || t.interventions !== 0) {
           throw new Error(`Unmatched revision, checks, permissions or effort: ${task.name}`);
         }
+        const configured = t.settings.checks.list;
+        if (t.accounting.models?.length !== 1 || t.accounting.models[0] !== run.provider + "/" + run.model ||
+            !t.checks || configured.length !== t.checks.length || !configured.every(check =>
+              t.checks!.some(c => c.name === check.name && c.required === check.required))) {
+          throw new Error(`Unexpected model or missing checks: ${task.name} trial ${t.trial}`);
+        }
         const arm = attempts[0]!.settings;
         if (arm?.adaptiveThinking !== t.settings.adaptiveThinking || arm?.tools.interface !== t.settings.tools.interface) {
           throw new Error("Mixed optimization settings within one task");
