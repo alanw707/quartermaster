@@ -1,3 +1,4 @@
+import { openSettingsPage } from "./settings-navigation.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -124,7 +125,7 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   // Switching away and back keeps where the Exchange was.
   await scrollTo(400);
   await Bun.sleep(100);
-  await page.getByRole("link", { name: "Settings" }).click();
+  await openSettingsPage(page, "Settings");
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await live.getByText("Fourth 59.").waitFor();
   expect(await scrollTop()).toBe(400);

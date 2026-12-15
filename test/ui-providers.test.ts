@@ -1,3 +1,4 @@
+import { openSettingsPage } from "./settings-navigation.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,7 +64,7 @@ const credentials = () => JSON.parse(readFileSync(join(box.home, "credentials.js
 
 async function openProviders() {
   await page.goto(core!.open);
-  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Providers" }).click();
+  await openSettingsPage(page, "Providers");
   await page.locator("h2", { hasText: "Providers" }).waitFor();
 }
 

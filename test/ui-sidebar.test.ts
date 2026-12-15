@@ -105,6 +105,7 @@ test("Chief deletion keeps workers by default and offers all nested workers acro
   await open();
   for (const root of ["keep", "all"]) {
     const item = page.locator(`#sidebar [data-session="${root}"]`);
+    await item.hover();
     await item.locator(".delete-session").click();
     const modal = page.getByRole("dialog", { name: "Delete session?" });
     const option = modal.getByRole("checkbox", { name: "Also delete 2 worker sessions" });
@@ -130,6 +131,7 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   await open();
   const folder = group(box.work);
   const button = folder.locator(".remove-folder");
+  await folder.locator(".folder-head").hover();
   await button.click();
   const modal = page.getByRole("dialog", { name: "Remove folder?" });
   await modal.getByText(/4 sessions will move/).waitFor({ timeout: 4000 });
@@ -139,6 +141,7 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   const stale = await post("/api/session-trash", { target: { folder: box.work }, ids: ["old", "current", "nested", "child"], stop: [] });
   expect(stale.status).toBe(409);
   expect(inTrash("nested")).toBe(false);
+  await folder.locator(".folder-head").hover();
   await button.click();
   await modal.getByRole("button", { name: "Stop and remove" }).click();
   await folder.waitFor({ state: "detached", timeout: 5000 });
@@ -161,7 +164,7 @@ test("with many sessions only they scroll: the update banner, Settings and the v
   expect(await overflow("#sidebar")).toBeLessThanOrEqual(0);
   // Offscreen timestamps must not give the document a second scrollbar.
   expect(await overflow("html")).toBe(0);
-  for (const locator of [banner(), page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }), page.locator("#app-version")]) {
+  for (const locator of [banner(), page.getByRole("button", { name: "App menu" }), page.locator("#app-version")]) {
     const box = (await locator.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(480);
   }
@@ -286,6 +289,13 @@ test("a session's row is titled by its first message, with its model and its sta
   const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
 
   await item(past).locator(".title", { hasText: "hi" }).waitFor();
+  expect((await item(past).boundingBox())!.height).toBeLessThanOrEqual(36);
+  expect(await page.locator("#sidebar .sidebar-footer a").count()).toBe(0);
+  const gear = page.getByRole("button", { name: "App menu" });
+  await gear.press("Enter");
+  await page.locator("#app-menu").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("#app-menu").waitFor({ state: "hidden" });
   expect(await item(past).locator(".item-model").textContent()).toContain("claude-sonnet-4-5");
   expect(await item(past).locator(".status").textContent()).toBe("ended");
   const started = ((await core!.json("/api/sessions")) as any).sessions.find((s: any) => s.id === past).started as string;
