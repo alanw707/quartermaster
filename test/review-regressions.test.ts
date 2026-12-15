@@ -65,29 +65,34 @@ test("archive reuse excludes request captures, notices changes and never masks a
   const dir = mkdtempSync(join(tmpdir(), "qm-history-"));
   const path = join(dir, "sample.jsonl");
   const history = () => cachedHistory(path, recordRevision(path));
+  const requestList = () => cachedHistory(path, recordRevision(path), "request-list");
   try {
     const lines = [
       { type: "session_start", sessionId: "sample" },
       { type: "user_message", message: { content: "Original title" } },
-      { type: "request", body: "private".repeat(200_000) },
+      { type: "request", seq: 3, time: "2026-01-01", index: 1, byteLength: 123, body: "private".repeat(200_000) },
       { type: "assistant_message", message: { content: "Answer" } },
     ].map(e => JSON.stringify(e)).join("\n");
     writeFileSync(path, lines + "\n");
     expect(summariseFile(path).title).toBe("Original title");
     expect(history()?.events.map(e => e.type)).toEqual(["session_start", "user_message", "assistant_message"]);
+    expect(requestList()?.events[2]).toEqual({ type: "request", seq: 3, time: "2026-01-01", index: 1, byteLength: 123 });
     expect(readSession(path).events[2]?.type).toBe("request");
     appendFileSync(path, '{"type":"session_end","reason":"done"}\n');
     expect(history()).toBeUndefined();
+    expect(requestList()).toBeUndefined();
     expect(summariseFile(path).endReason).toBe("done");
     expect(history()?.events.at(-1)?.type).toBe("session_end");
     appendFileSync(path, '{"type":"request",\n');
     expect(summariseFile(path).unreadableLines).toBe(1);
     expect(history()).toBeUndefined();
+    expect(requestList()).toBeUndefined();
     expect(readSession(path).notice).toBeDefined();
     appendFileSync(path, '{"type":"session_end"}\n');
     expect(() => readSession(path)).toThrow();
     expect(summariseFile(path).unreadableLines).toBe(1);
     expect(history()).toBeUndefined();
+    expect(requestList()).toBeUndefined();
   } finally {
     forgetHistory(path);
     rmSync(dir, {recursive:true, force:true});
