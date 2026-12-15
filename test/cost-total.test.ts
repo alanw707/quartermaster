@@ -94,6 +94,16 @@ test("a turn with no price names the provider and model it has no price for, so 
   expect(silent.turns[0]!.priceUnknown).toBeUndefined();
 });
 
+test.each([
+  ["claude-sonnet-5", 200, 20, 250, 1000],
+  ["claude-sonnet-5.5", 200, 10, 250, 1000],
+  ["gpt-5.4-nano", 20, 2, 0, 125],
+])("Copilot prices %s from the published flat rates", (model, input, cacheRead, cacheWrite, output) => {
+  expect(priceFor(loadPriceTable("copilot"), model)).toMatchObject({
+    input, cacheRead, cacheWrite, output, unit: "credits", perTokens: 1_000_000, alsoIn: { USD: 0.01 },
+  });
+});
+
 test("Copilot's included gpt-4.1 is priced at nothing, not unknown", () => {
   const table = loadPriceTable("copilot");
   expect(priceFor(table, "gpt-4.1")).toMatchObject({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
