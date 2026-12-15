@@ -8,7 +8,7 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 /**
  * The project view (milestone eight, ticket 08), in the installed Edge through Playwright against
  * the real `qm serve` with the fake provider: each sidebar folder's heading says its branch and,
- * for a worktree, "worktree of <repo>"; a pencil marks a session that changed files this turn.
+ * for a worktree, "worktree of <repo>"; the tooltip identifies a session that changed files this turn.
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
@@ -69,7 +69,7 @@ async function start(fields: Record<string, unknown> = {}): Promise<{ id: string
 }
 
 const group = (folder: string) => page.locator("#sidebar details.folder", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
-const pencil = (id: string) => page.locator(`#sidebar [data-session="${id}"] [role="img"][aria-label="changed files this turn"]`);
+const changed = (id: string) => page.locator(`#sidebar [data-session="${id}"] a[title*="changed files this turn"]`);
 
 test("a folder's heading shows its branch, a worktree's says whose worktree it is, and a folder outside git shows neither", async () => {
   const plain = join(box.home, "..", "plain");
@@ -105,28 +105,28 @@ test("a folder's heading shows its branch, a worktree's says whose worktree it i
   await expect(group(box.work).locator(".folder-branch").textContent()).resolves.toBe("feature");
 }, 60_000);
 
-test("a pencil marks a session whose turn changed files, until its next turn starts", async () => {
+test("the tooltip identifies a session whose turn changed files, until its next turn starts", async () => {
   await open();
   const { id } = await start();
   await page.locator(`#sidebar [data-session="${id}"]`).waitFor();
-  expect(await pencil(id).count()).toBe(0);
+  expect(await changed(id).count()).toBe(0);
 
   fake.script(
     { chunks: [], toolUse: { id: "toolu_w1", name: "write", input: { path: "one.txt", content: "one\n" } } },
     { chunks: ["Done."] },
   );
   expect((await post(`/api/sessions/${id}/messages`, { text: "write one" })).status).toBe(202);
-  await pencil(id).waitFor();
+  await changed(id).waitFor();
   // Kept once the turn is over.
   await page.locator(`#sidebar [data-session="${id}"].idle`).waitFor();
-  expect(await pencil(id).count()).toBe(1);
+  expect(await changed(id).count()).toBe(1);
 
   // A turn that changes nothing clears it as it starts.
   fake.script({ chunks: ["Nothing", " to change."], holdLast: true });
   expect((await post(`/api/sessions/${id}/messages`, { text: "just talk" })).status).toBe(202);
   await page.locator(`#sidebar [data-session="${id}"].busy`).waitFor();
-  expect(await pencil(id).count()).toBe(0);
+  expect(await changed(id).count()).toBe(0);
   fake.release();
   await page.locator(`#sidebar [data-session="${id}"].idle`).waitFor();
-  expect(await pencil(id).count()).toBe(0);
+  expect(await changed(id).count()).toBe(0);
 }, 60_000);

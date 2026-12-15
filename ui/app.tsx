@@ -6,7 +6,7 @@ import { Drawer } from "./components/drawer.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { TabBar } from "./components/tabs.tsx";
 import { drawerOpen } from "./state/drawer.ts";
-import { route, type Route } from "./state/route.ts";
+import { go, route, type Route } from "./state/route.ts";
 import { UsageView } from "./views/usage.tsx";
 import { InspectorScreen } from "./views/inspector.tsx";
 import { LiveView } from "./views/live.tsx";
@@ -18,6 +18,36 @@ import { SettingsView } from "./views/settings.tsx";
 import { SuggestionsView } from "./views/suggestions.tsx";
 import { ProvidersView } from "./views/providers.tsx";
 import { ProblemText } from "./components/login-link.tsx";
+
+/** Shared destinations keep existing deep links and provider-specific login flows intact. */
+const settingsPages = {settings: "General", providers: "Providers", suggestions: "Suggestions"} as const;
+const appPages = {sessions: "Sessions", new: "New session", settings: "Settings"} as const;
+
+function PageLinks({ pages }: { pages: typeof settingsPages | typeof appPages }) {
+  return <>{Object.entries(pages).map(([key, label]) => {
+    const view = key as keyof typeof appPages | keyof typeof settingsPages;
+    return (
+    <a key={view} href="#" aria-current={route.value.route.view === view ? "page" : undefined}
+      onClick={event => {
+        event.preventDefault();
+        event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+        go({ view });
+      }}>{label}</a>
+    );
+  })}</>;
+}
+
+function AppMenu() {
+  return <>
+    <button type="button" class="app-menu-trigger" popovertarget="app-menu" aria-label="App menu" title="App menu">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M10 2h4l.6 2.3 1.7.7 2.1-1.2 2.8 2.8L20 8.7l.7 1.7L23 11v3l-2.3.6-.7 1.7 1.2 2.1-2.8 2.8-2.1-1.2-1.7.7L14 23h-4l-.6-2.3-1.7-.7-2.1 1.2-2.8-2.8L4 16.3l-.7-1.7L1 14v-3l2.3-.6L4 8.7 2.8 6.6l2.8-2.8L7.7 5l1.7-.7Z" />
+      </svg>
+    </button>
+    <nav id="app-menu" popover="auto" aria-label="App menu"><PageLinks pages={appPages} /></nav>
+  </>;
+}
 
 function View({ route }: { route: Route }) {
   switch (route.view) {
@@ -117,8 +147,11 @@ export function App() {
           </button>
           <SidebarToggle />
           <TabBar />
+          <AppMenu />
         </div>
         <div id="view">
+          {current.view in settingsPages &&
+            <nav class="settings-pages" aria-label="Settings pages"><PageLinks pages={settingsPages} /></nav>}
           {/* Keyed by the navigation, so every `go()` mounts its view afresh. */}
           <View key={seq} route={current} />
         </div>

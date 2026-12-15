@@ -1,3 +1,4 @@
+import { openSettingsPage } from "./settings-navigation.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -77,7 +78,7 @@ test("the Memory view's columns and flags; an outdated decision traced to its se
   core = await serve(box);
   page = await browser.newPage();
   await page.goto(core.open);
-  await page.locator("#sidebar .sidebar-footer").getByRole("link", { name: "Settings" }).click();
+  await openSettingsPage(page, "Settings");
   await page.locator("h2", { hasText: "Settings" }).waitFor();
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();

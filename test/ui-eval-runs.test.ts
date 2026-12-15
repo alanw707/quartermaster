@@ -1,3 +1,4 @@
+import { openSettingsPage } from "./settings-navigation.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -45,7 +46,7 @@ afterEach(async () => {
 test("with no runs, the section says how to make one", async () => {
   core = await serve(box);
   await page.goto(core.open);
-  await page.getByRole("link", { name: "Suggestions" }).click();
+  await openSettingsPage(page, "Suggestions");
   const section = page.locator("#eval-runs");
   await section.getByRole("heading", { name: "Evaluation runs" }).waitFor();
   await section.getByText("No evaluation runs yet").waitFor();
@@ -56,7 +57,7 @@ test("runs are listed with label, model, date and outcomes; one opens its trials
   const runs = await twoRuns(fake, join(box.work, ".."), box.home, box.agents);
   core = await serve(box);
   await page.goto(core.open);
-  await page.getByRole("link", { name: "Suggestions" }).click();
+  await openSettingsPage(page, "Suggestions");
   const section = page.locator("#eval-runs");
   const items = section.locator("li.eval-run");
   await items.first().waitFor();

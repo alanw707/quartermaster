@@ -114,7 +114,7 @@ a.new-session { display: block; text-align: center; text-decoration: none; borde
 a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: light-dark(#2836a6, #8ea2ff); color: light-dark(#ffffff, #ffffff); }
 #sidebar ul { list-style: none; margin: var(--s-1) 0 var(--s-2); padding: 0; }
 /* Keep the guide under the folder icon, outside the selected row. */
-#sidebar .folder > ul { margin-inline-start: var(--s-3); padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--line); }
+#sidebar .folder > ul { margin-inline-start: var(--s-3); padding-inline-start: var(--s-1); border-inline-start: 1px solid var(--line); }
 #sidebar summary:focus-visible { outline-offset: -2px; }
 #sidebar .folder > summary { list-style: none; }
 #sidebar .folder-head { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
@@ -122,43 +122,67 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 #sidebar .folder-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sidebar .folder[open] .folder-closed, #sidebar .folder:not([open]) .folder-open { display: none; }
 #sidebar summary { font-weight: 600; font-size: var(--text-xs); color: var(--text); text-transform: none; cursor: pointer; overflow: hidden; padding: var(--s-1); }
-.session-item { display: flex; flex-direction: column; gap: 0; padding: 0.375rem var(--s-2); border-radius: var(--radius); }
-.session-item a { color: inherit; text-decoration: none; display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-2); }
+.session-item { display: flex; align-items: center; position: relative; padding: .125rem var(--s-1); border-radius: var(--radius); }
+.session-item a { color: inherit; text-decoration: none; display: flex; align-items: center; flex: 1; min-width: 0; gap: var(--s-1); padding-block: .125rem; }
 /* A row's title is its first message, on one line. */
 .session-item .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-item .item-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-item .item-model { color: var(--muted); font-size: var(--text-xs); }
+
 /* Keep the absolute, screen-reader-only .stamp-full inside its scrolling row. */
 .session-item .when { position: relative; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
-.session-item .status { color: var(--muted); font-size: var(--text-xs); }
+.session-item .status { flex: none; width: .5rem; height: .5rem; overflow: hidden; white-space: nowrap; line-height: 0; font-size: 0; }
+.session-item:is(.waiting,.interrupted,.running) .status { width: .8rem; height: 1rem; color: var(--warn); }
+#sidebar .session-item:is(.waiting,.interrupted,.running) .status::before { content: "!"; font: bold .85rem/1rem var(--font-ui); text-align: center; width: auto; height: auto; background: none; box-shadow: none; }
+#sidebar .session-item.running .status::before { content: "▶"; color: var(--running); font-size: .65rem; }
+.session-item .touch-meta { display: none; }
+.session-item .when { margin-left: var(--s-1); }
+.session-item.worker:not(.current) .title { color: var(--muted); }
+.session-item.worker .when { position: absolute; clip-path: inset(50%); }
 .session-item.current .title { font-weight: 600; }
 .session-item.busy .status, .tab[data-state="busy"] .status { color: var(--running); font-weight: 600; }
 .session-item.current { background: var(--accent-soft); }
 .session-item:hover:not(.current) { background: var(--surface); }
 .session-item.waiting .status { color: var(--warn); font-weight: 600; }
 /* Delete: a small button, shown on hover or keyboard focus of the item; transparent, not hidden, so Tab still reaches it. */
-.session-item .item-foot { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 1.5rem; }
+.session-item .item-foot { display: flex; align-items: center; flex: none; }
+.session-item:has(.delete-confirm, [role="alert"]) { flex-wrap: wrap; }
+.session-item:has(.delete-confirm, [role="alert"]) > a { flex-basis: 100%; }
+#sidebar .session-item:has(.delete-confirm) .sidebar-edit { display: none; }
+@media (hover: hover) {
+  .session-item:not(:hover,:focus-within,:has(.delete-confirm,[role="alert"])) .item-foot,
+  .folder > summary:not(:hover,:focus-within) .sidebar-edit { position: absolute; right: 0; opacity: 0; pointer-events: none; }
+  .folder-head { position: relative; }
+  .session-item:is(:hover,:focus-within) .when { position: absolute; clip-path: inset(50%); }
+}
+@media (hover: none) {
+  .session-item.current { flex-wrap: wrap; }
+  .session-item.current .touch-meta { display: block; flex-basis: 100%; font-size: var(--text-xs); color: var(--muted); overflow-wrap: anywhere; }
+  .session-item .when { position: absolute; clip-path: inset(50%); }
+}
 .session-item .item-foot button { font-size: var(--text-xs); min-height: 1.5rem; padding: 0.125rem var(--s-2); background: var(--bg); border-color: var(--line); color: var(--muted); }
 .session-item .item-foot button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--control-line); color: var(--text); }
 .session-item .item-foot .delete-session:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
-.session-item .delete-session { opacity: 0; }
-.session-item:hover .delete-session, .session-item:focus-within .delete-session { opacity: 1; }
 .session-item .delete-confirm { display: inline-flex; align-items: center; gap: 0.125rem; font-size: var(--text-xs); color: var(--bad); }
 .session-item .delete-confirm button:first-of-type { color: var(--bad); }
 .session-item .delete-confirm button:first-of-type:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); }
 .session-item .delete-problem { margin: 0; font-size: var(--text-xs); }
 /* Status as a dot: running pulses green, waiting is amber, idle is filled grey, ended is a ring. */
 .session-item .status::before, .tab .status::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.375rem; box-shadow: inset 0 0 0 1.5px var(--muted); vertical-align: 0.05em; }
+.session-item .status::before { display: block; margin: 0; }
 .session-item.idle .status::before, .tab[data-state="idle"] .status::before { background: var(--muted); box-shadow: none; }
 .session-item.busy .status::before, .tab[data-state="busy"] .status::before { background: var(--running); box-shadow: none; animation: qm-pulse 1.6s ease-in-out infinite; }
 .session-item.waiting .status::before, .tab[data-state="waiting"] .status::before { background: var(--warn); box-shadow: none; }
 @keyframes qm-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .session-item.busy .status::before, .tab[data-state="busy"] .status::before { animation: none; } }
-.sidebar-footer { margin-top: auto; padding-top: var(--s-2); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.125rem; }
-.sidebar-footer a { display: block; padding: 0.3125rem var(--s-2); border-radius: var(--radius); color: inherit; text-decoration: none; font-size: var(--text-sm); }
-.sidebar-footer a:hover { background: var(--surface); }
-.sidebar-footer a[aria-current="page"] { background: var(--accent-soft); font-weight: 600; }
-.sidebar-version { margin: var(--s-1) 0 0; padding: 0 var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; cursor: default; }
+.sidebar-footer { margin-top: auto; padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.app-menu-trigger { anchor-name: --app-menu; display: grid; place-items: center; flex: none; width: 2.5rem; padding: 0; background: var(--bg-side); color: var(--muted); border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
+.app-menu-trigger:hover { color: var(--text); background: var(--surface); }
+#app-menu { position-anchor: --app-menu; inset: 3rem .5rem auto auto; margin: 0; min-width: 11rem; padding: var(--s-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-side); color: var(--text); box-shadow: 0 6px 20px #0002; }
+@supports (top: anchor(bottom)) { #app-menu { top: anchor(bottom); right: anchor(right); } }
+.settings-pages { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-3); }
+:is(#app-menu,.settings-pages) a { display: block; padding: .45rem .75rem; border-radius: var(--radius); color: inherit; text-decoration: none; font-size: var(--text-sm); }
+:is(#app-menu,.settings-pages) a:hover { background: var(--surface-hover); }
+:is(#app-menu,.settings-pages) a[aria-current="page"] { background: var(--accent-soft); font-weight: 600; }
+.sidebar-version { margin: 0; padding: 0 var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; cursor: default; }
 
 /* The tab bar over the middle pane, and the drawer's toggle. */
 #tabbar { display: flex; align-items: stretch; background: var(--bg-side); border-bottom: 1px solid var(--line); min-height: 2.25rem; }
@@ -939,12 +963,11 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 .restore-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
 .restore-actions button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .restore-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-/* Milestone eight, ticket 08, the project view: a folder heading's branch and "worktree of <repo>" on a quiet second line, and the pencil on a session that changed files this turn. */
+/* Milestone eight, ticket 08, the project view: a folder heading's branch and "worktree of <repo>" on a quiet second line. */
 #sidebar summary .folder-git { display: block; color: var(--muted); font-size: var(--text-xs); margin-left: 1.375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
 #sidebar summary .folder-branch { font-family: var(--font-mono); color: var(--muted); }
 #sidebar summary .folder-worktree { margin-left: var(--s-2); }
 #sidebar summary .folder-worktree::before { content: "· "; }
-.session-item .writing-mark { display: inline-flex; vertical-align: -0.125em; margin-right: var(--s-1); color: var(--accent); }
 
 /* Milestone nine: a check's result between turns, its command and output's end folded under it. */
 .item.check-run { font-size: var(--text-xs); color: var(--muted); }
@@ -1491,7 +1514,6 @@ button[aria-busy="true"], .answer[aria-busy="true"] button { cursor: progress; }
 .session-count { font-size: var(--text-xs); color: var(--muted); margin-bottom: var(--s-2); }
 .session-item > a { min-height: 1.5rem; }
 #sidebar :is(summary,a):focus-visible { outline-offset: -2px; border-radius: var(--radius); }
-#sidebar .sidebar-footer > a { min-height: var(--control); box-sizing: border-box; }
 .session-item.current .title { font-weight: 600; }
 .session-item.current .when { color: color-mix(in srgb, var(--accent) 35%, var(--text)); }
 .welcome-action, .changed-value { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
@@ -1604,7 +1626,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #sidebar .delete-live button { font-size: var(--text-md); min-height: var(--control); padding-inline: var(--s-3); color: var(--text); border-color: var(--control-line); }
 #sidebar .delete-live button.danger { color: var(--bad); border-color: var(--bad); }
 #sidebar .delete-live button.danger:hover { background: var(--bad-bg); }
-@media (hover: none) { .session-item .delete-session { opacity: 1; } }
 @container workspace (max-width: 68rem) {
   #sessions, #sessions tbody { display: block; }
   #sessions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -1626,7 +1647,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
   .session-item, .tab, .drawer-tabs button, .settings-sections button, .studio nav button, .composer-box {
     transition: background-color .14s ease-out, border-color .14s ease-out, box-shadow .14s ease-out;
   }
-  .session-item:not(:focus-within) .delete-session { transition: opacity .12s ease-out; }
 }
 
 #sidebar .session-item .item-foot .delete-session { display: inline-grid; place-items: center; padding: 0; width: 1.75rem; flex: none; background: transparent; border: none; }

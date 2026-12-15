@@ -5,8 +5,7 @@
  * this core runs opens in its tab; any other opens its past-session view,
  * and can be deleted from its item (its record goes to the trash). A folder's
  * heading says its branch and, for a worktree, which repository it is a
- * worktree of (milestone eight, ticket 08, read by the core); a pencil marks a
- * session that changed files in its current turn. A chief's workers nest under it (milestone ten,
+ * worktree of (milestone eight, ticket 08, read by the core). A chief's workers nest under it (milestone ten,
  * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -36,23 +35,6 @@ import { LibraryButton } from "./studio.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
 import { collapsed, setCollapsed } from "./panes.tsx";
 import { update, type UpdateState } from "../state/update.ts";
-
-/** A link in the sidebar that opens a view, marked as the current page when it is shown. */
-function Place({ view, id, label }: { view: "suggestions" | "providers" | "settings"; id?: string; label: string }) {
-  return (
-    <a
-      href="#"
-      id={id}
-      aria-current={route.value.route.view === view ? "page" : undefined}
-      onClick={(event) => {
-        event.preventDefault();
-        go({ view });
-      }}
-    >
-      {label}
-    </a>
-  );
-}
 
 export function Sidebar() {
   const [search, setSearch] = useState("");
@@ -149,9 +131,6 @@ export function Sidebar() {
       {trashPreview.value && <TrashConfirmation {...trashPreview.value} />}
       <UpdateBanner />
       <footer class="sidebar-footer">
-        <Place view="suggestions" id="suggestions-link" label="Suggestions" />
-        <Place view="providers" label="Providers" />
-        <Place view="settings" label="Settings" />
         <Version />
       </footer>
     </nav>
@@ -186,17 +165,6 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
         </span>
       )}
     </summary>
-  );
-}
-
-/** The pencil on a session that changed files in its current turn (or its last, until the next starts). */
-function Pencil() {
-  return (
-    <span class="writing-mark" role="img" aria-label="changed files this turn" title="changed files this turn">
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
-        <path d="M11.3 1.3a1 1 0 0 1 1.4 0l2 2a1 1 0 0 1 0 1.4l-8.5 8.5-3.4 1a.5.5 0 0 1-.6-.6l1-3.4z" fill="currentColor" />
-      </svg>
-    </span>
   );
 }
 
@@ -274,22 +242,20 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
     >
       <a
         href="#"
-        title={`${entry.title ? `${entry.title}\n` : ""}${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
+        title={`${label} · ${words}${entry.live?.writing ? " · changed files this turn" : ""}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
         onClick={(event) => {
           event.preventDefault();
           openListed(entry);
         }}
       >
         {/* Titled by its first message; until one is sent, by its model. */}
+        <span class="status" title={words}>{words}</span>
         <span class="title">{label}</span>
+        {entry.live?.writing && <span class="stamp-full">changed files this turn</span>}
+        {entry.title && entry.model && <span class="item-model stamp-full">{` · ${entry.model}`}</span>}
         <span class="when" title={stamp}><span class="stamp-full">{stamp}</span><span aria-hidden="true">{compact}</span></span>
       </a>
       <div class="item-foot">
-        <span class="item-meta">
-          {entry.live?.writing && <Pencil />}
-          <span class="status">{words}</span>
-          {entry.title && entry.model && <span class="item-model">{` · ${entry.model}`}</span>}
-        </span>
         <Pin entry={entry} />
         <RenameButton kind="session" id={key} name={label} />
         {entry.status === "running"
@@ -297,6 +263,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
             title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon /></button>
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
+      {current && <span class="touch-meta" aria-hidden="true">{words} · {entry.model} · {stamp}{entry.live?.writing && " · changed files"}</span>}
       {problem && (
         <p class="error delete-problem" role="alert">
           {problem}
