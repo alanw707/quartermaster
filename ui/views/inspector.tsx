@@ -4,6 +4,7 @@
  * figure comes from the core (src/inspect.ts); this only lays it out, in the
  * tokens the provider reported wherever it reported them.
  */
+import { SavingsLine, SavedCell, useSavings } from "../components/savings.tsx";
 import { useState } from "preact/hooks";
 import { api, apiText } from "../api.ts";
 import { approxTokens, count, percent, tokens, took } from "../format.ts";
@@ -178,6 +179,7 @@ function Pager({ pages, page, total, go: turnTo }: { pages: any[][]; page: numbe
  */
 export function RequestsSection({ id, list, open, heading = true }: { id: string; list: RequestList; open?: (n: number) => void; heading?: boolean }) {
   const { requests, turns } = list;
+  const [showTools, setShowTools] = useState(false);
   const pages: any[][] = [];
   for (let i = 0; i < requests.length; i += REQUESTS_PER_PAGE) pages.push(requests.slice(i, i + REQUESTS_PER_PAGE));
   const [page, setPage] = useState(Math.max(0, pages.length - 1));
@@ -234,7 +236,10 @@ export function RequestsSection({ id, list, open, heading = true }: { id: string
           );
         })}
       </div>
-      <ToolResultsSection id={id} />
+      <details class="tool-report" onToggle={e => setShowTools(e.currentTarget.open)}>
+        <summary>Tool results</summary>
+        {showTools && <ToolResultsSection id={id} />}
+      </details>
     </>
   );
 }
@@ -256,7 +261,7 @@ function ToolResultsSection({ id }: { id: string }) {
   const repeats = ranked.reduce((sum: number, t: any) => sum + t.repeats, 0);
   return (
     <section class="tool-costs">
-      <h3>Tool results</h3>
+
       <p class="key muted">
         {`First sent counts characters. Times sent counts requests carrying each result, including masked copies. Token counts are local estimates. ≈ ${tokens(costs.estimatedTokens)} tokens in all.`}
       </p>
@@ -416,6 +421,8 @@ function Figures({ r }: { r: any }) {
 
 /** One request taken apart (`r` as `GET .../requests/:n` gives it); `embedded` (in the drawer) leaves out the way back to the session. */
 export function InspectorView({ id, r, embedded = false }: { id: string; r: any; embedded?: boolean }) {
+  const savings = useSavings(id, r.index, r.verified && r.rebuildCheck?.ok !== false);
+  const [visible, setVisible] = useState(100);
   const [part, setPart] = useState<number>();
   const [raw, setRaw] = useState<{ verification: string; text: string }>();
   const header = (
@@ -471,23 +478,24 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
         </p>
       )}
       <Figures r={r} />
+      <SavingsLine data={savings} />
       <p id="cache" class={r.cache.shorterThanBefore || r.cache.cause ? "warning" : "facts"}>
         {cacheLine(r.cache, r.parts)}
       </p>
       <table id="parts">
-        <caption>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Local estimates stay stable for unchanged content.`} {r.parts.some((p: any) => p.breakdown) && "Indented rows divide the parent estimate; they are not additional tokens."}</caption>
+        <caption><details><summary>How tokens are estimated</summary>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Saved compares original and sent text independently of cache usage.`} {r.parts.some((p: any) => p.breakdown) && "Indented rows divide the parent estimate; they are not additional tokens."}</details></caption>
         <thead>
           <tr>
             <th class="num">#</th>
             <th>part</th>
-            <th class="num">≈ local</th>
-            <th class="num">≈ tokens</th>
+            <th class="num">≈ saved</th>
+            <th class="num">≈ sent</th>
             <th class="num">share</th>
             <th>cache</th>
           </tr>
         </thead>
         <tbody>
-          {r.parts.flatMap((p: any) => {
+          {r.parts.slice(0, visible).flatMap((p: any) => {
             const row = (
               <tr class={part === p.position ? "current" : undefined}>
                 <td class="num">{String(p.position)}</td>
@@ -500,8 +508,8 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                   {/* A message part an extension, a skill or memory put there is labelled with its source (ADR-0013). */}
                   {p.source && <span class="source">{` (${p.source})`}</span>}
                 </td>
-                <td class="num">{count(p.localTokens)}</td>
-                <td class="num">{count(p.estimatedTokens)}</td>
+                <SavedCell data={savings} seqs={p.savingsSeqs} />
+                <td class="num" title={count(p.localTokens) + " tokens locally"}>{count(p.estimatedTokens)}</td>
                 <td class="num">{total > 0 ? percent(p.estimatedTokens / total) : "-"}</td>
                 <td>{p.cached ? "cached" : p.partlyCached ? `partly, ≈ ${count(p.cachedTokens)}` : ""}</td>
               </tr>
@@ -537,7 +545,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                     {r.promptSources && (shown.category === "system_prompt" || shown.category === "tool_definitions") &&
                       <p class="muted">Files recorded at session start (not necessarily sent in this part).</p>}
                     <Sources category={shown.category} sources={r.promptSources} />
-                    <pre>{shown.text}</pre>
+                    <PartText key={shown.position} id={id} n={r.index} position={shown.position} hash={shown.hash} />
                   </div>
                 </td>
               </tr>,
@@ -546,6 +554,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
           })}
         </tbody>
       </table>
+      {visible < r.parts.length && <button type="button" onClick={() => setVisible(visible + 100)}>Show next {Math.min(100, r.parts.length - visible)} parts · {r.parts.length - visible} remaining</button>}
       <p>
         <Link action={showRaw}>raw bytes</Link>
         {r.byteLength !== null && <span class="muted">{` · ${approxTokens(r.byteLength)}, as sent`}</span>}
@@ -562,8 +571,12 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
   );
 }
 
-/** The inspector's view of request `n`, once it has loaded. */
+function PartText({id, n, position, hash}: {id: string; n: number; position: number; hash: string}) {
+  const part = useLoad(() => api(requestsPath(id, n) + "/parts/" + position));
+  return <pre>{!part ? "Loading…" : part.hash === hash ? part.text : "Request changed. Reopen the Inspector."}</pre>;
+}
+
 export function InspectorScreen({ id, n, embedded = false }: { id: string; n: number; embedded?: boolean }) {
-  const r = useLoad(() => api(requestsPath(id, n)));
+  const r = useLoad(() => api(requestsPath(id, n) + "/overview"));
   return r ? <InspectorView id={id} r={r} embedded={embedded} /> : null;
 }

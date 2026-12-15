@@ -132,7 +132,7 @@ test("the inspector says why a request read less from cache than the one before 
 }, 30_000);
 
 test("the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes", async () => {
-  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+  await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n" + "lots of output ".repeat(3200));
   fake.script(
     { chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } }, usage: { input: 1000, output: 20 } },
     { chunks: ["Read it."], usage: { input: 1100, output: 10, cacheRead: 900 } },
@@ -143,6 +143,8 @@ test("the inspector opens on a request from the session's request list, with its
   await page.goto(core.open);
   await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
   await page.locator(".archive-requests > summary").click();
+  const requested: string[] = [];
+  page.on("request", r => requested.push(new URL(r.url()).pathname));
   const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
   await request.getByRole("link").click();
 
@@ -152,11 +154,20 @@ test("the inspector opens on a request from the session's request list, with its
   expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("model reply → Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("estimated");
-  expect(await page.locator("#parts thead th").allTextContents()).toEqual(["#", "part", "≈ local", "≈ tokens", "share", "cache"]);
+  expect(await page.locator("#parts thead th").allTextContents()).toEqual(["#", "part", "≈ saved", "≈ sent", "share", "cache"]);
   expect(await parts.first().locator("td").count()).toBe(6);
   expect(await page.locator("#cache").textContent()).toContain("900");
   expect(await page.locator("#usage").textContent()).toContain("1,100");
 
+  await page.locator(".context-savings summary").waitFor();
+  const saved = await parts.filter({ hasText: "tool result" }).locator("td").nth(2).innerText();
+  expect(Number(saved.replaceAll(",", ""))).toBeGreaterThan(0);
+  expect(await page.locator(".context-savings summary").textContent()).toContain(saved + " tokens saved");
+  await page.locator(".context-savings summary").click();
+  await page.locator(".context-savings").getByText(/original → .* sent/).waitFor();
+  expect(requested.some(p => p.endsWith("/requests/2/overview"))).toBe(true);
+  expect(requested.some(p => p.endsWith("/requests/2/savings"))).toBe(true);
+  expect(requested.some(p => /\/parts\/|\/raw$|\/tool-results$/.test(p))).toBe(false);
   await parts.filter({ hasText: "tool result" }).getByRole("link").click();
   await page.locator("#part").getByText("second line").waitFor();
 
@@ -238,6 +249,8 @@ test("the session view ranks its tool results by cost, opens a tool to list its 
   // The figures the core worked out (tool-result-costs.test.ts checks them against the wire), as the table draws them.
   const costs = await core.json(`/api/sessions/${id}/tool-results`);
   const { characters, estimatedTokens } = costs.tools[0].calls[0];
+  expect(await page.locator("#tool-results").count()).toBe(0);
+  await page.locator(".tool-report > summary").click();
   const table = page.locator("#tool-results");
   await table.waitFor();
   expect(await table.locator("thead th").count()).toBe(5);

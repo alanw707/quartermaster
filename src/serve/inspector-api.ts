@@ -1,20 +1,21 @@
 import { contextLimitOf } from "../context-report.ts";
-import { allRequests, inspectRequest, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
+import { allRequests, inspectRequest, partText, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 import { findRecord } from "../reprint.ts";
 import { recordRevision } from "../sessions.ts";
 import { historyRead } from "./history.ts";
 
-async function detail(id: string, n: number, mode: "raw" | "inspect") {
+async function detail(id: string, n: number, mode: "raw" | "inspect" | "overview" | "part", position?: number) {
   if (/^[A-Za-z0-9_-]+$/.test(id)) {
     try {
       const path = findRecord(id);
-      const result = await historyRead({ path, revision: recordRevision(path), mode, number: n });
+      const result = await historyRead({ path, revision: recordRevision(path), mode, number: n, position });
       if (result) return result;
     } catch { /* use normal API errors below */ }
   }
   const record = await openRecord(id);
+  if (mode === "part") return partText(record.events, n, position!);
   return mode === "raw" ? rawRequest(record.events, n) : inspectRequest(record.events, n);
 }
 
@@ -42,11 +43,37 @@ export function addInspectorRoutes(router: Router): void {
     return json({ requests: allRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });
   });
 
+  async function report(id: string, mode: "savings" | "tool-costs", number?: number) {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, "Unknown session");
+    let path: string;
+    try { path = findRecord(id); } catch { throw new ApiError(404, "Unknown session"); }
+    return historyRead({ path, revision: recordRevision(path), mode, number });
+  }
+  for (const suffix of ["/savings", "/requests/:n/savings"]) {
+    router.get("/api/sessions/:id" + suffix, async ({ params }) => {
+      const data = await report(params.id!, "savings", params.n ? requestNumber(params.n) : undefined);
+      if (!data) throw new ApiError(503, "Savings unavailable for this record");
+      return json(data);
+    });
+  }
   router.get("/api/sessions/:id/tool-results", async ({ params }) => {
+    const data = await report(params.id!, "tool-costs");
+    if (data) return json(data);
     const record = await openRecord(params.id!);
     return json(toolResultCosts(record.events));
   });
 
+  router.get("/api/sessions/:id/requests/:n/overview", async ({ params }) => {
+    const data = await detail(params.id!, requestNumber(params.n!), "overview");
+    if (!data) throw new ApiError(404, "Unknown request");
+    return json(data);
+  });
+  router.get("/api/sessions/:id/requests/:n/parts/:position", async ({ params }) => {
+    if (!/^\d+$/.test(params.position!)) throw new ApiError(400, "Invalid part");
+    const data = await detail(params.id!, requestNumber(params.n!), "part", Number(params.position));
+    if (!data) throw new ApiError(404, "Part unavailable");
+    return json(data);
+  });
   router.get("/api/sessions/:id/requests/:n", async ({ params }) => {
     const inspection = await detail(params.id!, requestNumber(params.n!), "inspect");
     if (!inspection) throw new ApiError(404, `session ${params.id} sent no request ${params.n}`);

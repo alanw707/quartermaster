@@ -1,6 +1,9 @@
 import { contextReport } from "../context-report.ts";
 import type { LiveSessions } from "./live-sessions.ts";
 import { json, type Router } from "./router.ts";
+import { recordRevision } from "../sessions.ts";
+import { findRecord } from "../reprint.ts";
+import { historyRead } from "./history.ts";
 import { openRecord } from "./sessions-api.ts";
 
 /**
@@ -10,6 +13,10 @@ import { openRecord } from "./sessions-api.ts";
  */
 export function addContextRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/sessions/:id/context", async ({ params }) => {
+    const summary = await openRecord(params.id!, live, "summary");
+    const path = findRecord(summary.session.id);
+    const report = await historyRead({ path, revision: recordRevision(path), mode: "context" });
+    if (report && typeof report === "object" && "turns" in report) return json({ session: summary.session, ...report });
     const record = await openRecord(params.id!, live);
     return json({
       session: record.session,

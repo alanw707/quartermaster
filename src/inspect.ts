@@ -501,9 +501,18 @@ export function bodyParts(body: Json): { category: PartCategory; value: Json; it
   return parts;
 }
 
-// Only load the vocabulary when inspecting GPT requests. Retain hashes and counts, never prompt text.
+export function partText(events: SessionEvent[], index: number, position: number) {
+  const rebuilt = verifiedBody(events, index);
+  if (!rebuilt.ok) return;
+  const part = bodyParts(rebuilt.body)[position];
+  if (!part) return;
+  const value = withoutCacheMarks(part.value);
+  return { text: readable(value), hash: sha256(JSON.stringify(value)) };
+}
+
+// Cache counts by content digest without retaining the prompt or tool output.
 const counts = new Map<string, number>();
-function localCount(text: string, hash: string): number {
+export function localCount(text: string, hash: string): number {
   const cached = counts.get(hash);
   if (cached !== undefined) return cached;
   const tokenizer = require("gpt-tokenizer/encoding/o200k_base") as typeof import("gpt-tokenizer/encoding/o200k_base");
@@ -550,6 +559,7 @@ function verifiedBody(events: SessionEvent[], index: number): { ok: true; body: 
 
 /** A part with its share of the request's tokens. */
 export type SplitPart = Part & {
+  savingsSeqs?: number[];
   /** This part's share of `split.total`, in whole tokens. An estimate, never the provider's own count. */
   estimatedTokens: number;
   /** Wholly inside the cached prefix. */
@@ -1059,7 +1069,8 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     const texts = origins.flatMap(e => e.type === "user_message" && typeof e.typed === "string" ? [e.typed] : []);
     const typed = texts.length ? texts.join("\n") : undefined;
     const calls = callsOf(origins);
-    return { ...part, ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), ...(calls ? { calls } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
+    const savingsSeqs = origins.filter(e => e.type === "tool_result" || e.type === "history_summarised").map(e => e.seq);
+    return { ...part, ...(savingsSeqs.length ? { savingsSeqs } : {}), ...(source ? { source } : {}), ...(typed !== undefined ? { typed } : {}), ...(calls ? { calls } : {}), change: !old ? "new" : old.hash === part.hash ? "same" : "changed", ...analysis.cache[part.position]! };
   });
   const rebuildCheck = checked.ok
     ? { ok: true, statement: rebuiltStatement(index, checked.messages.length) }

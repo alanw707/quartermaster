@@ -166,7 +166,7 @@ export function buildIndex(path: string, revision: string, fact: (event: Session
   } finally { closeSync(fd); }
 }
 
-export type Projection = "history" | "request-list" | { request: number };
+export type Projection = "history" | "request-list" | { request: number } | { savings: number | undefined };
 
 /** Read only the spans needed by this view. Resolve request bodies on access,
  * while the descriptor is open, including any prior request used for comparison. */
@@ -176,12 +176,14 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
   try {
     const events: SessionEvent[] = [];
     let bytes = 0;
-    const detail = typeof mode === "object";
+    const detail = typeof mode === "object" && "request" in mode;
+    const savings = typeof mode === "object" && "savings" in mode;
     const target = detail ? index.spans.find(s => s.header?.index === mode.request)?.start : undefined;
     for (const span of index.spans) {
       const { kind, start, end, header } = span;
       if (header) {
         if (mode === "history") continue;
+        if (savings && header.index === mode.savings) { events.push(header); break; }
         if (!detail) events.push(header);
         else {
           // rebuildRequest reads hash before encoding and body. Never expose these lazy events outside use().

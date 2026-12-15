@@ -1,0 +1,55 @@
+import { useEffect, useState } from "preact/hooks";
+import type { Savings } from "../../src/context/savings.ts";
+import { api } from "../api.ts";
+import { count, percent } from "../format.ts";
+
+type Report = Savings | null | undefined;
+
+// Never delay the normal view or surface an optional report failure as a broken session.
+export function useSavings(id: string, n?: number, enabled = true): Report {
+  const path = "/api/sessions/" + encodeURIComponent(id) + (n ? "/requests/" + n : "") + "/savings";
+  const [loaded, setLoaded] = useState<{ path: string; data: Report }>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api<Savings>(path, { signal: controller.signal }).then(data => {
+        if (!controller.signal.aborted) setLoaded({ path, data });
+      }, () => {
+        if (!controller.signal.aborted) setLoaded({ path, data: null });
+      });
+    }, 140);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [path, enabled]);
+  return !enabled ? null : loaded?.path === path ? loaded.data : undefined;
+}
+
+export function SavingsLine({ data }: { data: Report }) {
+  if (!data) return <p class="facts">{data === null ? "Context savings unavailable" : "Estimating context savings…"}</p>;
+  const saved = data.preview + data.reference + data.summary;
+  return <details class="context-savings">
+    <summary>Context savings · <strong class={saved > 0 ? "ok" : undefined}>
+      {data.missing && !saved ? "Incomplete" : "≈ " + count(Math.abs(saved)) + (saved < 0 ? " extra tokens" : " tokens saved")}
+    </strong>{data.requests > 1 && " across " + count(data.requests) + " requests"}{data.missing > 0 && !!saved && " · partial"}</summary>
+    {data.toolText && data.toolText.original > 0 && <p>Tool text · {count(data.toolText.original)} original → {count(data.toolText.sent)} sent
+      {saved > 0 && <strong class="ok"> · {percent(saved / data.toolText.original)} less</strong>}</p>}
+    <p>Tool previews {count(data.preview)} · References and repeats {count(data.reference)} · History summaries {count(data.summary)}</p>
+    <p class="facts">Compared with sending full tool text and unsummarized history on each recorded request, including retries.
+      Cached input still counts as sent. Excludes images, cross-session handoffs and tools never sent.
+      Estimates use o200k_base{data.approximateSize && " and a character estimate for large outputs"}. These are input tokens, not a billing credit.</p>
+    {data.missing > 0 && <p class="facts">Some original outputs were unavailable. Their preview savings are excluded.</p>}
+  </details>;
+}
+
+export function SessionSavings({ id }: { id: string }) {
+  return <SavingsLine data={useSavings(id)} />;
+}
+
+export function SavedCell({ data, seqs }: { data: Report; seqs?: number[] }) {
+  if (!seqs?.length) return <td class="num muted">—</td>;
+  if (!data) return <td class="num muted">{data === null ? "n/a" : "…"}</td>;
+  const entries = seqs.map(seq => data.bySeq[seq]);
+  if (entries.some(row => !row || row.missing)) return <td class="num muted" title="Original unavailable">n/a</td>;
+  const saved = entries.reduce((sum, row) => sum + row!.preview + row!.reference + row!.summary, 0);
+  return <td class={saved > 0 ? "num ok" : "num"} title="Estimated text tokens omitted on this request">{count(saved)}</td>;
+}
