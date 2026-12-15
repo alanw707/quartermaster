@@ -1202,6 +1202,7 @@ test("pin and rename sidebar sessions and folders without touching a live draft"
   const draft = page.locator("#composer textarea");
   await draft.fill("unsent note");
   const edit = async (kind: string, name: string) => {
+    await (kind === "session" ? row : page.locator("#sidebar .folder-head").first()).hover();
     await (kind === "session" ? row : page.locator("#sidebar")).getByRole("button", { name: `Rename ${kind}` }).click();
     const input = page.getByRole("dialog").getByRole("textbox");
     await input.fill(name);
@@ -1210,6 +1211,7 @@ test("pin and rename sidebar sessions and folders without touching a live draft"
   };
   await edit("session", "Release checklist");
   await edit("folder", "Desktop app");
+  await row.hover();
   await row.getByRole("button", { name: "Pin session" }).click();
   const pinned = page.locator("#sidebar .pinned-sessions");
   await pinned.getByText("Release checklist").waitFor();
@@ -1219,6 +1221,7 @@ test("pin and rename sidebar sessions and folders without touching a live draft"
   await page.goto(core.open);
   await pinned.getByText("Release checklist").waitFor();
   await page.getByRole("searchbox").fill("Desktop app");
+  await row.hover();
   await row.getByRole("button", { name: "Unpin session" }).click();
   await page.locator("#sidebar details.folder").getByText("Release checklist").waitFor();
   await page.getByRole("searchbox").fill("");
@@ -1255,9 +1258,11 @@ test("a failed sidebar rename does not hide an overlapping successful pin", asyn
   const dialog = page.getByRole("dialog", { name: "Rename session" });
   const input = dialog.getByRole("textbox");
   try {
+    await row.hover();
     await row.getByRole("button", { name: "Pin session" }).click();
     expect(await pinCommitted.promise).toBe(200);
     expect((await core.json("/api/sidebar")).pins).toEqual([id]);
+    await row.hover();
     await row.getByRole("button", { name: "Rename session" }).click();
     await input.fill("Release checklist");
     await input.press("Enter");

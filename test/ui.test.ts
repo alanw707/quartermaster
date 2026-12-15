@@ -1,3 +1,4 @@
+import { openSettingsPage } from "./settings-navigation.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -433,7 +434,7 @@ test("suggestions are shown with their figures and a link to the session they ca
   core = await serve(box);
   await page.goto(core.open);
 
-  await page.getByRole("link", { name: "Suggestions" }).click();
+  await openSettingsPage(page, "Suggestions");
 
   const suggestion = page.locator(".suggestion").first();
   await suggestion.waitFor();
@@ -448,7 +449,7 @@ test("suggestions are shown with their figures and a link to the session they ca
   fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
   const cheap = ["run", "--provider", "anthropic", "--model", "claude-3-haiku-20240307"];
   expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
-  await page.getByRole("link", { name: "Suggestions" }).click();
+  await openSettingsPage(page, "Suggestions");
   await page.getByLabel("Recent sessions").fill("1");
   await page.getByLabel("Recent sessions").press("Enter");
   await page.getByText("Nothing to suggest").waitFor();
