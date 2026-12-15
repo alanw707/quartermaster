@@ -7,7 +7,7 @@
 import { signal } from "@preact/signals";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
-import type { ContextWindow } from "./sessions.ts";
+import type { ContextWindow, ModelChoice } from "./sessions.ts";
 
 export type MenuModel = { id: string; name: string; contextWindows: ContextWindow[]; thinkingLevels: string[] };
 /** One provider's models, or why they could not be listed. */
@@ -55,6 +55,9 @@ export function shortTokens(tokens: number): string {
 
 /** A thinking level as the controls name it: "Low", "Extra high". */
 export const levelName = (level: string) => (level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1));
+
+/** A model with only one choice uses that level regardless of the session default. */
+export const displayedEffort = (choice: ModelChoice) => choice.thinkingLevels.length === 1 ? choice.thinkingLevels[0]! : choice.thinking;
 
 /** The model's name as its listing gives it, else its id. */
 export function modelName(provider: string, id: string): string {

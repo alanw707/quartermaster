@@ -19,6 +19,7 @@ import { ComposerGrip, composerLines } from "./panes.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
+import { displayedEffort } from "../state/model-menu.ts";
 import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
@@ -37,6 +38,7 @@ const onLastLine = (text: string, caret: number) => !text.slice(caret).includes(
 
 export function Composer({ session }: { session: LiveSession }) {
   const busy = session.busy.value;
+  const choice = session.modelChoice.value;
   const asking = session.asking.value;
   const request = session.budgetWaiting.value ? "budget" : "permission";
   const draft = session.draft.value;
@@ -242,7 +244,7 @@ export function Composer({ session }: { session: LiveSession }) {
         </ul>
       )}
       {/* One box: what is written, then what it goes with and the buttons that send it. */}
-      <div class="composer-box"
+      <div class="composer-box" data-effort={choice && displayedEffort(choice)}
         onDragOver={(event) => {
           if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
         }}
