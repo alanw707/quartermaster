@@ -128,7 +128,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
         <span class="status">{state} <span class="model">· {s.model ?? "?"}</span></span>
       </button>
       <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${title}`} title="Close this tab (the session keeps running)" onClick={() => {
-        if (session.draft.peek().length || session.draftImage.peek()) discard.current?.showModal();
+        if (session.draft.peek().length || session.draftImages.peek().length) discard.current?.showModal();
         else close();
       }}>
         ×

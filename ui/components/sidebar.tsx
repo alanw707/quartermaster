@@ -296,7 +296,7 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const live = selected.filter(e => e.status === "running").length;
   const hasDraft = selected.some(e => {
     const s = openSessions.value.get(e.id);
-    return s && (s.draft.value || s.draftImage.value || s.queue.value.length);
+    return s && (s.draft.value || s.draftImages.value.length || s.queue.value.length);
   });
   const heading = chief ? "Delete session?" : "Remove folder?";
   const action = chief ? live ? "Stop and delete" : "Delete" : live ? "Stop and remove" : "Remove folder";
