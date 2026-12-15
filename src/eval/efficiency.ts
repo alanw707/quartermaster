@@ -42,7 +42,7 @@ export function compareEfficiency(before: RunFile, after: RunFile, minimumReduct
         }
         const configured = t.settings.checks.list;
         if (t.accounting.models?.length !== 1 || t.accounting.models[0] !== run.provider + "/" + run.model ||
-            !t.checks || configured.length !== t.checks.length || !configured.every(check =>
+            new Set(configured.map(check => check.name)).size !== configured.length || !t.checks || configured.length !== t.checks.length || !configured.every(check =>
               t.checks!.some(c => c.name === check.name && c.required === check.required))) {
           throw new Error(`Unexpected model or missing checks: ${task.name} trial ${t.trial}`);
         }
