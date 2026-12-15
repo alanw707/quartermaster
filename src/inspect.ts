@@ -87,7 +87,7 @@ type Placement = {
  * after it and before the next request; `request_failed` and
  * `request_retry` name the request they are about.
  */
-function placements(events: SessionEvent[]): Placement[] {
+function placements(events: readonly SessionEvent[]): Placement[] {
   const placed: Placement[] = [];
   const failed = new Set<number>();
   const retried = new Set<number>();
@@ -104,7 +104,7 @@ function placements(events: SessionEvent[]): Placement[] {
       placed.push(current);
     } else if (event.type === "request_failed") {
       failed.add(Number(event.request));
-    } else if (event.type === "request_retry") {
+    } else if (event.type === "request_retry" && event.waitFrom !== "renewed-token") {
       retried.add(Number(event.request));
     } else if (event.type === "assistant_message" && current && !current.response) {
       current.response = event.message as Record<string, any>;
@@ -118,6 +118,11 @@ function placements(events: SessionEvent[]): Placement[] {
     p.cacheReported = !cacheUnreported.has(p.turn);
   }
   return placed;
+}
+
+/** Same failure rules as the Inspector, without formatting tool arguments. */
+export function failedRequestCount(events: readonly SessionEvent[]): number {
+  return placements(events).reduce((n, request) => n + Number(request.failed), 0);
 }
 
 /** A request's reported tokens, or null when nothing answered it or its response carried no usage. */

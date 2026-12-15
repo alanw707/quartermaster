@@ -122,6 +122,7 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await total.locator(".worker-cost-detail summary").click();
   expect(await total.locator("tbody tr").count()).toBe(3);
   const tree = await core.json(`/api/sessions/${chief}/tree`);
+  expect(await total.locator(".tree-output").textContent()).toContain("200 workers");
   expect(await total.locator(".tree-totals li").allTextContents()).toEqual(tree.totals.map((t: any) => t.text));
 
   expect(await total.locator(".price-coverage summary").textContent()).toBe("4 priced replies");

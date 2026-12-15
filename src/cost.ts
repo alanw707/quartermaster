@@ -320,7 +320,7 @@ export function formatCostParts(total: SessionTotal): string | undefined {
 }
 
 /** True when at least one request of the turn got a response. */
-export function respondedTo(turn: TurnUsage): boolean {
+export function respondedTo(turn: Pick<TurnUsage, "requests">): boolean {
   return turn.requests > 0;
 }
 

@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { COMPILED } from "../version.ts";
 import { hasIndex, recordPaths, recordRevision } from "../sessions.ts";
-import { executeHistory, type HistoryWork } from "./history-work.ts";
+import { executeHistory, reportModes, type HistoryWork } from "./history-work.ts";
 
 // Serialize large parses on one worker. A missing worker or an unreadable
 // index falls back to the ordinary reader, which owns damage diagnostics.
@@ -87,7 +87,7 @@ export function historyRead(work: Exclude<HistoryWork, {mode: "index"}>) {
   const read = (async () => {
     try {
       if (work.mode === "context") return await context(work);
-      if (work.mode === "savings" || work.mode === "tool-costs") return await reports(work);
+      if (reportModes.some(mode => mode === work.mode)) return await reports(work);
       if (work.mode === "overview" || work.mode === "part" || work.mode === "inspect" || work.mode === "raw" || statSync(work.path).size > 1024 * 1024) return await background(work);
       return executeHistory(work);
     } catch { return undefined; }

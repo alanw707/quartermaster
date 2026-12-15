@@ -1,3 +1,5 @@
+import { historyRead } from "../src/serve/history.ts";
+import { recordRevision } from "../src/sessions.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -41,6 +43,18 @@ async function session(args: string[], input: string): Promise<string> {
 }
 
 const readNotes = { toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } };
+
+test("a dropped response stream counts as one failure in both the Inspector and output profile", async () => {
+  fake.script({ chunks: ["Half a "], dropMidStream: true }, { chunks: ["Whole."] });
+  const id = await session(SONNET, "first\nsecond\n");
+  core = await serve(box);
+  const url = `/api/sessions/${id}`;
+  const { requests } = await core.json(url + "/requests");
+  expect(requests.map((request: { failed: boolean }) => request.failed)).toEqual([true, false]);
+  const profile = await core.json(url + "/output-profile");
+  expect(profile).toMatchObject({ failedRequests: 1, retries: 0, tokenRenewals: 0 });
+  expect(JSON.stringify(profile)).not.toContain("Half a ");
+});
 
 test("a session's requests are listed with number, turn, byte length, whether each failed or was a retry, its reported tokens and what its reply did", async () => {
   fake.script(
@@ -290,3 +304,20 @@ test("a tampered record is refused: the inspector shows no parts and no bytes, a
   // Request 1 never held the tool result, so it still verifies.
   expect((await core.json(`/api/sessions/${id}/requests/1`)).verified).toBe(true);
 }, 30_000);
+
+test("queued output profiles use the latest worker snapshot and preserve damaged line diagnostics", async () => {
+  fake.script({ chunks: ["Hello"], usage: { input: 200, output: 14 } });
+  const id = await session(SONNET, "go\n");
+  const path = box.recordFiles()[0]!;
+  const revision = recordRevision(path);
+  const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+  writeFileSync(path, lines.slice(0, -1).join("\n") + "\n");
+  expect(await historyRead({ mode: "output-profile", path, revision })).toMatchObject({ reported: 14 });
+  box.skipRebuildCheck("Deliberately invalid middle line");
+  lines.splice(3, 0, "not JSON");
+  writeFileSync(path, lines.join("\n") + "\n");
+  core = await serve(box);
+  const response = await core.api(`/api/sessions/${id}/output-profile`);
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ line: 4 });
+});
