@@ -1,6 +1,5 @@
-import { outputProfile } from "../output-profile.ts";
 import { contextLimitOf } from "../context-report.ts";
-import { requestDetail, type DetailMode } from "./history-work.ts";
+import { requestDetail, type DetailMode, type ReportMode } from "./history-work.ts";
 import { allRequests, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
@@ -40,8 +39,9 @@ async function detail(id: string, n: number, mode: DetailMode, position?: number
  */
 export function addInspectorRoutes(router: Router): void {
   router.get("/api/sessions/:id/output-profile", async ({ params }) => {
-    const record = await openRecord(params.id!, undefined, "request-list");
-    return json(outputProfile(record.events));
+    const data = await report(params.id!, "output-profile");
+    if (!data) throw new ApiError(503, "Output profile unavailable for this record");
+    return json(data);
   });
 
   router.get("/api/sessions/:id/requests", async ({ params }) => {
@@ -49,7 +49,7 @@ export function addInspectorRoutes(router: Router): void {
     return json({ requests: allRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });
   });
 
-  async function report(id: string, mode: "savings" | "tool-costs", number?: number) {
+  async function report(id: string, mode: ReportMode, number?: number) {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, "Unknown session");
     let path: string;
     try { path = findRecord(id); } catch { throw new ApiError(404, "Unknown session"); }

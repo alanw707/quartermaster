@@ -42,6 +42,18 @@ async function session(args: string[], input: string): Promise<string> {
 
 const readNotes = { toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } };
 
+test("a dropped response stream counts as one failure in both the Inspector and output profile", async () => {
+  fake.script({ chunks: ["Half a "], dropMidStream: true }, { chunks: ["Whole."] });
+  const id = await session(SONNET, "first\nsecond\n");
+  core = await serve(box);
+  const url = `/api/sessions/${id}`;
+  const { requests } = await core.json(url + "/requests");
+  expect(requests.map((request: { failed: boolean }) => request.failed)).toEqual([true, false]);
+  const profile = await core.json(url + "/output-profile");
+  expect(profile).toMatchObject({ failedRequests: 1, retries: 0, tokenRenewals: 0 });
+  expect(JSON.stringify(profile)).not.toContain("Half a ");
+});
+
 test("a session's requests are listed with number, turn, byte length, whether each failed or was a retry, its reported tokens and what its reply did", async () => {
   fake.script(
     { chunks: ["Reading."], ...readNotes, usage: { input: 1000, output: 20 } },

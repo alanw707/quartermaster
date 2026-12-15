@@ -1,4 +1,3 @@
-import { treeOutput } from "../../src/output-profile.ts";
 import type { CostReport } from "../../src/sessions.ts";
 import { count } from "../format.ts";
 import { Coverage } from "./coverage.tsx";
@@ -11,7 +10,7 @@ import type { PriceCoverage } from "../../src/coverage.ts";
  */
 import { api } from "../api.ts";
 import { listed, openListed, statusWords, type ListEntry } from "../state/session-list.ts";
-import { treeOf, workerCount } from "../../src/workers/tree.ts";
+import { treeOf, treeOutput, workerCount } from "../../src/workers/tree.ts";
 import { Link, useLoad } from "./common.tsx";
 
 type TreeSession = Pick<CostReport, "turns"> & { depth: number; brief?: { job: number }; session: ListEntry; total: CostReport["total"] };

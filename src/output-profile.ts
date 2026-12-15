@@ -1,5 +1,6 @@
 import type { SessionEvent } from "./record.ts";
-import type { CostReport } from "./sessions.ts";
+import { respondedTo } from "./cost.ts";
+import { failedRequestCount } from "./inspect.ts";
 
 // Drop the enclosing quotes, keeping the JSON escaping used in the argument total.
 const escapedLength = (text: string) => JSON.stringify(text).length - 2;
@@ -23,12 +24,12 @@ function sharedEdgeLines(before: string, after: string): number {
 /** Count serialized payloads, not estimated billing shares. No content leaves this projection. */
 export function outputProfile(events: readonly SessionEvent[]) {
   const chars = { text: 0, arguments: 0, oldText: 0, replacement: 0, otherArguments: 0 };
-  let repeatedLines = 0, calls = 0, edits = 0, retries = 0, failedRequests = 0;
+  let repeatedLines = 0, calls = 0, edits = 0, retries = 0, tokenRenewals = 0;
   let reportedTurns = 0, reported = 0, outputWithLocalEstimates = 0, localTurns = 0;
   for (const event of events) {
     if (event.type === "turn_usage") {
       const output = (event.tokens as { output?: number } | undefined)?.output;
-      if (typeof output !== "number" || event.requests === 0) continue;
+      if (typeof output !== "number" || !respondedTo({ requests: Number(event.requests) })) continue;
       if (event.countedLocally) {
         localTurns++;
         outputWithLocalEstimates += output;
@@ -37,8 +38,10 @@ export function outputProfile(events: readonly SessionEvent[]) {
         reported += output;
       }
     }
-    if (event.type === "request_retry") retries++;
-    if (event.type === "request_failed") failedRequests++;
+    if (event.type === "request_retry") {
+      if (event.waitFrom === "renewed-token") tokenRenewals++;
+      else retries++;
+    }
     // tool_call mirrors the assistant block. Never count both, or include results or thinking signatures.
     if (event.type !== "assistant_message") continue;
     const content = (event.message as { content?: unknown } | undefined)?.content;
@@ -62,20 +65,7 @@ export function outputProfile(events: readonly SessionEvent[]) {
     }
   }
   chars.otherArguments = chars.arguments - chars.oldText - chars.replacement;
-  return { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, failedRequests };
+  return { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, tokenRenewals, failedRequests: failedRequestCount(events) };
 }
 
 export type OutputProfile = ReturnType<typeof outputProfile>;
-
-/** A tree response always starts at the root, even when opened from a worker. */
-export function treeOutput(sessions: readonly (Pick<CostReport, "turns"> & { depth: number })[]) {
-  let chief = 0, workers = 0, localTurns = 0;
-  for (const session of sessions) {
-    for (const turn of session.turns) {
-      if (session.depth === 0) chief += turn.tokens.output;
-      else workers += turn.tokens.output;
-      if (turn.countedLocally) localTurns++;
-    }
-  }
-  return { chief, workers, total: chief + workers, localTurns };
-}

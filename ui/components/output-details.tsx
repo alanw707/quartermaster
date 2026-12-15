@@ -16,7 +16,7 @@ function Profile({ id }: { id: string }) {
   const data = useLoad(() => api<OutputProfile>(`/api/sessions/${encodeURIComponent(id)}/output-profile`).catch(() => null));
   if (data === undefined) return <p role="status">Loading output profile…</p>;
   if (!data) return <p role="status">Output profile unavailable. Reopen to retry.</p>;
-  const { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, failedRequests } = data;
+  const { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, tokenRenewals, failedRequests } = data;
   return <div>
     <p>This session · {reportedTurns ? `${count(reported)} reported output tokens` : "No fully reported turns"}
       {localTurns > 0 && ` + ${count(outputWithLocalEstimates)} output tokens from turns with local estimates`}</p>
@@ -29,6 +29,7 @@ function Profile({ id }: { id: string }) {
       <li>Other arguments and JSON syntax · {count(chars.otherArguments)}</li>
     </ul>}
     {(failedRequests > 0 || retries > 0) && <p>Failed requests · {count(failedRequests)} · Retries scheduled · {count(retries)}</p>}
+    {tokenRenewals > 0 && <p>Access token renewals · {count(tokenRenewals)}</p>}
     {repeatedLines > 0 && <p>{count(repeatedLines)} unchanged {repeatedLines === 1 ? "line" : "lines"} repeated at edit boundaries. Check whether shorter edits would still match uniquely.</p>}
     <p class="muted">Character counts use recorded text and reconstructed JSON, not billed tokens or savings. Thinking blocks and tool results are excluded.</p>
   </div>;
