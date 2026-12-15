@@ -7,7 +7,7 @@ import type { TurnUsage, Tokens } from "../cost.ts";
 import { FileOutputStore } from "../context/output-store.ts";
 import { loadExtensions } from "../extensions.ts";
 import { connect as gatewayConnect, type Connection, type ProviderName } from "../gateway.ts";
-import { qmHome } from "../paths.ts";
+import { qmHome, sessionsDir } from "../paths.ts";
 import { newSessionId, readRecord } from "../record.ts";
 import { Session } from "../runner.ts";
 import { isSettingKey, loadSettings, settingProblem, SETTING_KEYS, type LoadedSettings, type SettingKey, type Settings } from "../settings.ts";
@@ -67,6 +67,8 @@ export type Trial = {
   unpriced: string[];
   /** How many turns had no price (ticket 04); absent in runs before it. */
   unknownTurns?: number;
+  /** Includes the chief and all started workers. Absent on old chief-only captures. */
+  accounting?: { complete: boolean; workers: number; retries: number };
   /** The settings the session ran on, as its `session_start` recorded them. */
   settings?: Settings;
 };
@@ -344,7 +346,10 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
   const connection = await ctx.connect(ctx.provider, ctx.model);
   const sessionId = newSessionId();
   const extensions = await loadExtensions({ cwd: worktree, settings, model: connection.model.id, sessionId });
-  const session = new Session({ connection, cwd: worktree, onEvent: () => {}, permissionLevel: "yolo", settings, extensions });
+  const workers = new Set<string>();
+  const session = new Session({ connection, cwd: worktree, permissionLevel: "yolo", settings, extensions,
+    onEvent(event) { if (event.type === "worker_started") workers.add(event.workerId); },
+  });
   const ids = { sessionId: session.record.sessionId, record: session.record.path };
   const sessionStarted = Date.now();
   let timedOut = false;
@@ -384,9 +389,31 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
     error ??= `the checks failed to run: ${e instanceof Error ? e.message : String(e)}`;
   }
   session.end("user_exit");
-  const events = readRecord(session.record.path, () => {});
+  const accounting = { complete: true, workers: workers.size, retries: 0 };
+  const incomplete = () => { accounting.complete = false; };
+  const events = readRecord(session.record.path, incomplete);
   const filesChanged = new Set(events.filter((e) => e.type === "file_changed").map((e) => String(e.path))).size;
-  const figures = usageFigures(events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[]);
+  // Worker lifecycle events are live, not in the chief record. Eval workers cannot
+  // delegate. Read only this trial's workers, never scan unrelated sessions.
+  const turns: TurnUsage[] = [];
+  function collect(record: typeof events) {
+    const usage = record.filter(e => e.type === "turn_usage") as unknown as TurnUsage[];
+    if (!record.some(e => e.type === "session_end") || !usage.length || usage.some(t => t.countedLocally || t.cacheReported === false || !t.requests)) incomplete();
+    for (const event of record) {
+      if (event.type === "request_retry" && event.waitFrom !== "renewed-token") accounting.retries++;
+      if (event.type === "request_failed" && event.sent !== false) incomplete();
+    }
+    turns.push(...usage);
+  }
+  collect(events);
+  for (const worker of workers) {
+    try {
+      const record = readRecord(join(sessionsDir(), worker + ".jsonl"), incomplete);
+      if (record.some(e => e.type === "started_from" && e.kind === "brief" && e.chief === sessionId)) collect(record);
+      else incomplete();
+    } catch { incomplete(); }
+  }
+  const figures = usageFigures(turns);
   const recorded = events.find((e) => e.type === "session_start")?.settings as Settings | undefined;
   const { outcome, why } = classify({ ...(error !== undefined ? { error } : {}), timedOut, turnOk, interrupted, filesChanged, ...(verdict ? { verdict } : {}) });
   return {
@@ -410,6 +437,7 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
     filesChanged,
     durationMs: Date.now() - started,
     sessionMs,
+    accounting,
     ...figures,
     ...(recorded ? { settings: recorded } : {}),
   };

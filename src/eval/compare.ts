@@ -160,7 +160,7 @@ export function recordFigures(events: readonly SessionEvent[]): RecordFigures {
   const acting = new Map<string, string>();
   let lastError: string | undefined;
   for (const event of events) {
-    if (event.type === "request_retry") figures.requestRetries++;
+    if (event.type === "request_retry" && event.waitFrom !== "renewed-token") figures.requestRetries++;
     if (event.type === "tool_call") {
       figures.toolCalls++;
       figures.argumentChars += JSON.stringify(event.arguments ?? {}).length;
