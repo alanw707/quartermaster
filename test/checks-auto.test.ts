@@ -293,3 +293,19 @@ test("untracked shell edits followed by an excluded write still rerun the check"
   expect(s.verdict().verified).toBe(false);
   s.end("user_exit");
 });
+
+test("adaptive thinking raises only the correction turn and retains the chosen baseline", async () => {
+  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: [STATUS], thinking: "low", adaptiveThinking: true }));
+  fake.script(call("w1", "write", { path: "broken.txt", content: "oops\n" }), { chunks: ["Wrote it."] }, { chunks: ["Checked."] }, { chunks: ["Done."] });
+  const { s, record } = await session();
+  await s.turn("break it");
+  await s.turn("what now?");
+  await s.turn("thanks");
+  s.end("user_exit");
+  const verdict = record().find(e => e.type === "checks_reported")!.verdict;
+  expect(verdict).toMatchObject({ boost: { from: "low", to: "medium" } });
+  const budgets = fake.requests.map(r => r.json.thinking.budget_tokens);
+  expect(budgets[2]).toBeGreaterThan(budgets[1]);
+  expect(budgets[3]).toBe(budgets[1]);
+  expect(record().some(e => e.type === "model_changed")).toBe(false);
+});

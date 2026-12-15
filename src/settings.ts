@@ -53,6 +53,8 @@ export type Settings = {
    * (ADR-0017); `off` asks for none. A model that cannot reason is sent nothing either way.
    */
   thinking: ThinkingSetting;
+  /** Allow one step more reasoning on the turn receiving a new required failure. */
+  adaptiveThinking: boolean;
   /** The permission level a session starts with when none is chosen. */
   permissionLevel: PermissionLevel;
   /** The shell the shell tool runs commands in. */
@@ -158,6 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
   provider: null,
   model: null,
   thinking: "medium",
+  adaptiveThinking: false,
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
@@ -210,6 +213,7 @@ const SCHEMA = {
   desktop: { autoCollapseOutput: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system" },
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
+  adaptiveThinking: boolean,
   thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),

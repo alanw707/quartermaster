@@ -30,7 +30,7 @@ import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, is
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE } from "./tools/file-op.ts";
-import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
+import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog, type ProviderLimitError } from "./retry.ts";
@@ -1288,6 +1288,12 @@ export class Session {
     if (!this.reportDue) return undefined;
     this.reportDue = false;
     const reported = reportedVerdict(this.verdict());
+    if (this.settings.settings.adaptiveThinking && this.model.reasoning && this.thinking !== "off" &&
+        reported.checks.some(check => check.required && check.outcome === "fail-new" && !check.reused)) {
+      const supported = this.connection.thinkingLevels;
+      const next = supported.includes(this.thinking) && THINKING_LEVELS.slice(THINKING_LEVELS.indexOf(this.thinking) + 1).find(level => supported.includes(level));
+      if (next) reported.boost = { from: this.thinking, to: next };
+    }
     this.record.append("checks_reported", { verdict: reported });
     const text = checksNoticeText(reported);
     return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
@@ -1675,10 +1681,13 @@ export class Session {
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
     this.fallbackNotes = [];
     // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
+    // A fallback may use different levels. Never carry a boost to another connection.
+    const initialConnection = this.connection;
+    const effort = () => this.connection === initialConnection ? report?.reported.boost?.to ?? this.thinking : this.thinking;
     const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
       model: this.model,
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
-      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
+      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: effort() as Exclude<ThinkingSetting, "off"> } : {}),
       convertToLlm: (messages) => messages as Message[],
       // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
       transformContext: async (sent) => this.maskOld(sent),
