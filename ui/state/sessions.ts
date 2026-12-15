@@ -182,12 +182,6 @@ export class LiveSession {
   readonly draft = signal("");
   readonly draftImages = signal<ChatImage[]>([]);
   readonly readingImage = signal(false);
-  get draftImage(): { value: ChatImage | undefined; peek: () => ChatImage | undefined } {
-    return {
-      get value() { return this.draftImages.value[0]; },
-      peek: () => this.draftImages.peek()[0],
-    } as any;
-  }
   /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
   readonly history: Signal<string[]>;
   /** Which of `history` the composer shows while ↑ walks back through it; undefined when not walking. */
