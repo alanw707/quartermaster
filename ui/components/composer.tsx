@@ -15,6 +15,7 @@
  * `historyAt`); an open menu does not, as Esc would close it.
  */
 import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGES, chatImageSrc } from "../../src/chat-image.ts";
+import { ComposerGrip, composerLines } from "./panes.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
@@ -253,6 +254,7 @@ export function Composer({ session }: { session: LiveSession }) {
           void session.attachImage(files);
         }}
       >
+        <ComposerGrip />
         {images.length > 0 && <div class="draft-screenshots" aria-label="Attached screenshots">
           <div class="draft-screenshots-list">
             {images.map((image, index) => (
@@ -274,7 +276,8 @@ export function Composer({ session }: { session: LiveSession }) {
           <textarea
             ref={area}
             name="text"
-            rows={2}
+            rows={composerLines.value}
+            style={{ "--composer-lines": composerLines.value }}
             cols={80}
             value={draft}
             placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : "Message · @ file · / command"}

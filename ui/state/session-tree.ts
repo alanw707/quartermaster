@@ -19,7 +19,8 @@ export function byFolder<T extends { cwd?: string }>(entries: readonly T[]): { f
   const groups = new Map<string, T[]>();
   for (const entry of entries) {
     const folder = entry.cwd ?? "(unknown folder)";
-    const key = folder.toLowerCase();
+    // Match the exact path used by trashGroup, including on case-sensitive shares.
+    const key = folder;
     const group = groups.get(key);
     if (group) group.push(entry);
     else groups.set(key, [entry]);

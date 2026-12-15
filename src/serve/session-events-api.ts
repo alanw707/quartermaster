@@ -1,3 +1,4 @@
+import { loadSettings } from "../settings.ts";
 import { prepareLibrary } from "./history.ts";
 import { listEntry, sessionList, summariseFile } from "../sessions.ts";
 import type { EndReason } from "../events.ts";
@@ -34,7 +35,7 @@ import type { UpdateState, Updates } from "./update-api.ts";
  */
 
 export type SessionListEvent =
-  | { type: "snapshot"; sessions: ServedListEntry[] }
+  | { type: "snapshot"; sessions: ServedListEntry[]; autoCollapseOutput?: boolean }
   | { type: "started"; session: ServedListEntry }
   | ({ type: "status"; id: string } & LiveStatus)
   | { type: "changed"; session: ServedListEntry }
@@ -74,7 +75,10 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
       start(controller) {
         const send = (event: SessionListEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         const list = sessionList();
-        send({ type: "snapshot", sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });
+        let autoCollapseOutput = false;
+        try { autoCollapseOutput = loadSettings().settings.desktop.autoCollapseOutput; }
+        catch { /* A broken config must not prevent access to session history. */ }
+        send({ type: "snapshot", ...(autoCollapseOutput ? { autoCollapseOutput } : {}), sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });
         // Let the snapshot reach the window before starting Git processes.
         // Drain recent folders first, with at most four lookups in flight.
         const waiting = new Set<string>();

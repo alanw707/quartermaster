@@ -8,6 +8,44 @@ function preference(key: string, fallback: number) {
 function save(key: string, value: number) {
   try { localStorage.setItem(key, String(value)); } catch { /* Private profile */ }
 }
+const composerKey = "qm.composer.lines";
+const clampLines = (lines: number) => Math.max(1, Math.min(8, Math.round(lines)));
+export const composerLines = signal(clampLines(preference(composerKey, 1)));
+
+/** Set the minimum height in lines. Wrapped drafts can still grow past it. */
+export function ComposerGrip() {
+  const start = useRef({ y: 0, lines: 1, step: 24 });
+  function resize(lines: number) {
+    const next = clampLines(lines);
+    if (next === composerLines.value) return;
+    composerLines.value = next;
+    save(composerKey, next);
+  }
+  return <div class="composer-grip" role="separator" aria-orientation="horizontal" tabIndex={0}
+    aria-label="Resize composer" aria-controls="field-message" title="Drag to resize · Double-click to reset"
+    aria-valuemin={1} aria-valuemax={8} aria-valuenow={composerLines.value}
+    aria-valuetext={composerLines.value === 1 ? "One line minimum" : composerLines.value + " lines minimum"}
+    onPointerDown={e => {
+      if (e.button !== 0) return;
+      const box = e.currentTarget.parentElement!.querySelector("textarea")!;
+      start.current = { y: e.clientY, lines: composerLines.value, step: parseFloat(getComputedStyle(box).lineHeight) || 24 };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }}
+    onPointerMove={e => {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      resize(start.current.lines + (start.current.y - e.clientY) / start.current.step);
+    }}
+    onDblClick={() => resize(1)}
+    onKeyDown={e => {
+      if (e.key === "ArrowUp") resize(composerLines.value + 1);
+      else if (e.key === "ArrowDown") resize(composerLines.value - 1);
+      else if (e.key === "Home" || e.key === "Enter") resize(1);
+      else if (e.key === "End") resize(8);
+      else return;
+      e.preventDefault();
+    }}/>;
+}
+
 export const collapsed = signal(preference("qm.nav.hidden", 0) === 1);
 export const expanded = signal(false);
 const left = signal(preference("qm.nav.width", 290));

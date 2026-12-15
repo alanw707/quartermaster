@@ -159,6 +159,7 @@ test("an older SKILL.md read renders as a skill invocation, not as a raw file re
   const card = work.locator(".card[data-tool='read']");
   expect(await card.locator("summary .tool-name").textContent()).toBe("Used skill");
   expect(await card.locator("summary .subject").textContent()).toBe("git-context-check");
+  expect(await card.locator(".tool-name").evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).color !== el.ownerDocument.defaultView!.getComputedStyle(el.parentElement!).color)).toBe(true);
   expect(await card.textContent()).not.toContain(path);
 }, 30_000);
 

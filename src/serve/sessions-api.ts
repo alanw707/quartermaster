@@ -1,6 +1,7 @@
 import { chainReport } from "../chain.ts";
 import { treeReport } from "../workers/tree-cost.ts";
-import { CannotDelete, deleteSession } from "../delete.ts";
+import { trashGroup, type TrashTarget } from "../workers/trash.ts";
+import { CannotDelete, checkDeletion, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
@@ -65,6 +66,56 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const record = await openRecord(params.id!, live, "summary");
     const tree = treeReport(record.session.id);
     return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
+  });
+
+  router.post("/api/session-trash", async ({ request }) => {
+    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown } | null;
+    const target = body?.target;
+    const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(id => typeof id === "string");
+    if (!body || !target || typeof target !== "object" ||
+        !("folder" in target ? typeof target.folder === "string" && target.folder : typeof target.chief === "string" && target.chief) ||
+        !strings(body.ids) || !body.ids.length || !strings(body.stop)) {
+      throw new ApiError(400, "Choose the sessions to move to Trash.");
+    }
+    const confirmed = new Set<string>(body.ids);
+    const stop = new Set<string>(body.stop);
+    const active = (id: string) => !!(live?.get(id) || live?.workerRunning(id));
+    const review = () => {
+      const group = trashGroup(sessionList().sessions, target);
+      if (group.length !== confirmed.size || group.some(e => !confirmed.has(e.id))) {
+        throw new ApiError(409, "The session list changed. Review the selection again.");
+      }
+      return group;
+    };
+    await prepareLibrary();
+    let moved = 0;
+    try {
+      const group = review();
+      // Check the entire selection before stopping any live Chiefs. Never resolve a missing ID as a prefix.
+      for (const { id } of group) {
+        if (active(id)) {
+          if (!stop.has(id)) throw new ApiError(409, "A session started running. Review the selection again.");
+        } else checkDeletion(id, { exact: true });
+      }
+      for (const { id } of group) {
+        const session = live?.get(id);
+        if (session && stop.has(id)) await session.end("user_exit");
+      }
+      const final = review();
+      for (const { id } of final) checkDeletion(id, { isRunning: active, exact: true });
+      for (const { id } of final) {
+        const deleted = deleteSession(id, { isRunning: active, deferCollection: true, exact: true });
+        moved++;
+        live?.deleted(deleted.id);
+      }
+      return json({ moved });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof CannotDelete && !moved) {
+        throw new ApiError(409, error.reason === "running" ? "A session is still running. Stop it before trying again." : "A session is no longer available.");
+      }
+      throw new ApiError(409, `Moved ${moved} of ${confirmed.size} sessions to Trash. Check the remaining sessions and try again.`);
+    }
   });
 
   router.delete("/api/sessions/:id",({ params }) => {

@@ -43,7 +43,7 @@ export type ToolInterface = (typeof TOOL_INTERFACES)[number];
 
 export type Settings = {
   /** User preference for the next desktop launch. */
-  desktop: { graphics: "smooth" | "system" };
+  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean };
   /** The provider `qm run` uses when `--provider` is left out; null for none. */
   provider: ProviderName | null;
   /** The model `qm run` uses when `--model` is left out; null for none. */
@@ -154,7 +154,7 @@ export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v 
 export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
-  desktop: { graphics: "smooth" },
+  desktop: { graphics: "smooth", autoCollapseOutput: false },
   provider: null,
   model: null,
   thinking: "medium",
@@ -207,7 +207,7 @@ const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
 const SCHEMA = {
-  desktop: { graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system" },
+  desktop: { autoCollapseOutput: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system" },
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
   thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
@@ -432,6 +432,10 @@ export function loadSettings(cwd?: string): LoadedSettings {
           unknown.push({ key: path, value, source, file });
           strangers.push(path);
         } else if (typeof node === "function") {
+          if (source === "project" && path === "desktop.autoCollapseOutput") {
+            notices.push("Ignored project desktop.autoCollapseOutput. Choose command output behavior in your user settings.");
+            continue;
+          }
           if (source === "project" && path === "desktop.graphics") {
             notices.push("Ignored project desktop.graphics. Choose graphics in your user settings.");
             continue;

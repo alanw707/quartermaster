@@ -191,7 +191,8 @@ test("a turn started outside the page's composer shows as working there too", as
   await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });
 
-test("a running command's card shows what it has printed so far, and its result replaces that", async () => {
+for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "auto-collapses when enabled" : "stays visible by default"}`, async () => {
+  if (auto) await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: true } }));
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
@@ -208,14 +209,23 @@ test("a running command's card shows what it has printed so far, and its result 
   await output.filter({ hasText: "10" }).waitFor();
   expect(await output.textContent()).toContain("first line");
   expect(await output.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2)).toBe(true);
+  const height = await output.evaluate(el => el.clientHeight);
+  expect(await output.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).scrollbarWidth)).toBe("none");
   await output.press("Control+Home");
+  // Reading the output should not require keeping keyboard focus on the preview.
+  await page.getByLabel("Message").focus();
   await output.filter({ hasText: "more output" }).waitFor();
   expect(await output.evaluate(el => el.scrollTop)).toBe(0);
   expect(await card.locator(".status").textContent()).toBe("running");
   expect(await card.locator("pre.output.live").textContent()).not.toContain("second line");
 
   await page.locator("#live").getByText("Done.").waitFor();
-  expect(await card.locator("pre.output.live").count()).toBe(0);
+  if (auto) expect(await card.locator("pre.output.live").count()).toBe(0);
+  else {
+    await output.filter({ hasText: "second line" }).waitFor({ timeout: 3000 });
+    expect(await output.evaluate(el => el.clientHeight)).toBe(height);
+    expect(await output.evaluate(el => el.scrollTop)).toBe(0);
+  }
   await page.keyboard.press("Control+o");
   expect(await card.locator("pre.output").first().textContent()).toContain("second line");
 });

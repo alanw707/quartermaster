@@ -82,6 +82,30 @@ async function openLive(): Promise<string> {
   return id;
 }
 
+test("the compact composer grows with a draft, resizes by keyboard and drag, and resets", async () => {
+  await openLive();
+  const field = composer();
+  const grip = page.getByRole("separator", { name: "Resize composer" });
+  const height = () => field.evaluate(el => el.clientHeight);
+  const initial = await height();
+  expect(initial).toBeLessThan(56);
+  await field.fill("line one\nline two\nline three");
+  expect(await height()).toBeGreaterThan(initial + 25);
+  await field.fill("");
+  expect(await height()).toBe(initial);
+  await grip.press("ArrowUp");
+  expect(await height()).toBeGreaterThan(initial + 10);
+  await grip.press("Home");
+  const { x, y, width } = (await grip.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + 6);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2, y - 60);
+  await page.mouse.up();
+  expect(await height()).toBeGreaterThan(initial + 30);
+  await grip.dblclick();
+  expect(await height()).toBe(initial);
+});
+
 // The session tab also includes the first prompt, which may contain “message”.
 const composer = () => page.getByRole("textbox", { name: "Message", exact: true });
 /**

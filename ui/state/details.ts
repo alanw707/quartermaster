@@ -6,6 +6,7 @@
  */
 import { signal } from "@preact/signals";
 
+export const autoCollapseOutput = signal(false);
 export const details = signal({ shown: false, seq: 0 });
 
 /** Ctrl+O pressed: every card to the other state. */

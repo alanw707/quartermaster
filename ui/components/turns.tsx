@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { thoughtLine } from "../format.ts";
 import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
+import { autoCollapseOutput } from "../state/details.ts";
 import { useOpen } from "./tool-card.tsx";
 
 /**
@@ -162,7 +163,8 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
   const anchor = !workNode ? null
     : active instanceof HTMLElement && workNode.contains(active) ? active
     : selected && workNode.contains(selected) ? selected
-    : workNode.querySelector<HTMLElement>("details[open]");
+    : workNode.querySelector<HTMLElement>("details[open]") ??
+      (!autoCollapseOutput.value && workNode.querySelector<HTMLElement>("pre.output.live"));
   const restore = workNode && workPosition && (anchor && workPosition(anchor) ||
     Array.from(workNode.querySelectorAll<HTMLElement>("details[open]"), workPosition).find(Boolean));
   useLayoutEffect(() => {
