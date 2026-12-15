@@ -59,6 +59,9 @@ export function outputProfile(events: readonly SessionEvent[]) {
         repeatedLines += sharedEdgeLines(args.oldText, args.newText);
         chars.oldText += escapedLength(args.oldText);
         chars.replacement += escapedLength(args.newText);
+      } else if (op === "edit" && typeof args.range === "string" && typeof args.newText === "string") {
+        edits++;
+        chars.replacement += escapedLength(args.newText);
       } else if (op === "write" && typeof args.content === "string") {
         chars.replacement += escapedLength(args.content);
       }

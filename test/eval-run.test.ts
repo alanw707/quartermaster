@@ -269,3 +269,28 @@ test("qm eval run from the command line: the suite runs, each trial's line is pr
   expect(bad.exitCode).toBe(1);
   expect(bad.stderr.toString()).toContain("--trials takes a whole number from 1 to 100");
 });
+
+test("trial accounting includes the worker's own output exactly once", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "delegate1", name: "delegate", input: { jobs: [{ brief: "Review the fixture" }] } }, usage: { input: 100, output: 10 } },
+    { chunks: ["Reviewed."], usage: { input: 200, output: 80 } },
+    { chunks: ["Done."], usage: { input: 300, output: 20 } },
+  );
+  const result = await runEvaluation({ suite: join(suite, "1-fixes"), provider: "anthropic", model: MODEL, runsDir, ...io() });
+  expect(result.ran).toBe(true);
+  if (!result.ran) return;
+  expect(result.run.trials[0]).toMatchObject({ accounting: { workers: 1, models: ["anthropic/" + MODEL], complete: true }, requests: 3, tokens: { output: 110 } });
+  expect(result.run.totals.tokens.output).toBe(110);
+}, 30_000);
+
+test("an explicit recovery prompt gets one correction turn after a required regression", async () => {
+  writeTask("recover", { prompt: "Fix it.", recoveryPrompt: "Correct the failed check.", checks: [absent("tidy", "stray.txt")] });
+  fake.script(...writesThenDone("stray.txt", "oops"), { chunks: ["Still broken."] });
+  const result = await runEvaluation({ suite: join(suite, "recover"), provider: "anthropic", model: MODEL,
+    overrides: { adaptiveThinking: true }, runsDir, ...io() });
+  if (!result.ran) throw new Error("not run");
+  expect(result.run.trials[0]).toMatchObject({ outcome: "regression", requests: 3, accounting: { revision } });
+  expect(fake.requests).toHaveLength(3);
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Correct the failed check.");
+  expect(fake.requests[2]!.json.thinking.budget_tokens).toBeGreaterThan(fake.requests[0]!.json.thinking.budget_tokens);
+}, 30_000);

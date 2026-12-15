@@ -1,3 +1,4 @@
+import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
@@ -29,7 +30,7 @@ import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, is
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE } from "./tools/file-op.ts";
-import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
+import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog, type ProviderLimitError } from "./retry.ts";
@@ -243,6 +244,7 @@ export class Session {
   readonly checkpoints: CheckpointStore;
   /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
   private readonly seen: SeenFiles;
+  private readonly compact?: CompactCalls;
   /** The scan around each shell command (ticket 02): in git only, undefined outside it. */
   private readonly shellScan: ShellScan | undefined;
   /** Each running call's tool and arguments, by call id, for the guard to read its result. */
@@ -412,6 +414,7 @@ export class Session {
   private baselineDue: boolean;
   /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
   private reportDue: boolean;
+  private readonly pendingChecks = new Set<string>();
   /** Why the running (or last) turn was asked to stop at its next boundary (`stopAfterStep`). */
   private stopAsked: string | undefined;
   /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
@@ -729,7 +732,10 @@ export class Session {
     this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
     // First: a config file that cannot be used stops the session before anything is made.
-    this.settings = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
+    const loaded = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
+    // Keep session-scoped opt-ins fixed, including the interface inherited by workers.
+    this.settings = recorded ? { ...loaded, settings: { ...loaded.settings, adaptiveThinking: recorded.adaptiveThinking,
+      tools: { ...loaded.settings.tools, interface: recorded.toolInterface } } } : loaded;
     this.projectFiles = [...this.settings.projectFiles];
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
     // A worker uses its chief's rules, wherever it works (ticket 03).
@@ -963,6 +969,14 @@ export class Session {
       const describe = (name: string) => descriptions[name]!;
       this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
     }
+    if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
+      const compact = this.compact = new CompactCalls(this.cwd, this.seen);
+      this.tools = this.tools.map(tool => {
+        const definition = recorded ? tool : compactDefinition(tool);
+        if (tool.name !== "edit" && tool.name !== "tasks") return definition;
+        return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
+      });
+    }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
       .map((prompt) => projectFileName("prompts", prompt.name));
@@ -1062,6 +1076,13 @@ export class Session {
     this.baselineDue = !earlier && this.access !== "read" && checks.baseline && checks.list.some((check) => check.required);
     // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
     this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
+    if (this.reportDue && earlier) {
+      for (let i = earlier.length - 1; i >= 0; i--) {
+        const event = earlier[i]!;
+        if (event.type === "checks_reported") break;
+        if (event.type === "check_run" && !event.baseline) this.pendingChecks.add(String(event.name));
+      }
+    }
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
@@ -1278,6 +1299,13 @@ export class Session {
     if (!this.reportDue) return undefined;
     this.reportDue = false;
     const reported = reportedVerdict(this.verdict());
+    if (this.settings.settings.adaptiveThinking && this.model.reasoning && this.thinking !== "off" &&
+        reported.checks.some(check => this.pendingChecks.has(check.name) && check.required && check.outcome === "fail-new" && !check.reused)) {
+      const supported = this.connection.thinkingLevels;
+      const next = supported.includes(this.thinking) && THINKING_LEVELS.slice(THINKING_LEVELS.indexOf(this.thinking) + 1).find(level => supported.includes(level));
+      if (next) reported.boost = { from: this.thinking, to: next };
+    }
+    this.pendingChecks.clear();
     this.record.append("checks_reported", { verdict: reported });
     const text = checksNoticeText(reported);
     return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
@@ -1557,7 +1585,12 @@ export class Session {
         const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
         const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
         const skillName = path && matchSkillRead(this.discoveredSkills, path)?.name;
-        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous, ...(skillName ? { skillName } : {}) };
+        let displayArgs = event.args;
+        if (this.compact) {
+          try { displayArgs = this.compact.expand(event.toolName, event.args); }
+          catch { /* prepareArguments rejects invalid selectors as ordinary tool errors. */ }
+        }
+        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: displayArgs, ...previous, ...(skillName ? { skillName } : {}) };
         this.record.append("tool_call", call);
         this.emit({ type: "tool_call", ...call });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
@@ -1660,10 +1693,13 @@ export class Session {
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
     this.fallbackNotes = [];
     // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
+    // A fallback may use different levels. Never carry a boost to another connection.
+    const initialConnection = this.connection;
+    const effort = () => this.connection === initialConnection ? report?.reported.boost?.to ?? this.thinking : this.thinking;
     const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
       model: this.model,
       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
-      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
+      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: effort() as Exclude<ThinkingSetting, "off"> } : {}),
       convertToLlm: (messages) => messages as Message[],
       // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
       transformContext: async (sent) => this.maskOld(sent),
@@ -1681,6 +1717,18 @@ export class Session {
         const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
         const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
         const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
+        if (this.compact && !changed && !full.isError) {
+          const details = result.details as { fileSha256?: string; items?: { content: string }[] } | undefined;
+          if (toolCall.name === "tasks" && details?.items) this.compact.rememberTasks(details.items);
+          const read = args as { path: string; offset?: number; limit?: number };
+          if (toolCall.name === "read" && details?.fileSha256 && (read.offset || read.limit)) {
+            const text = textOf(shown.content);
+            if (text === textOf(full.content) && text.length + 30 <= this.toolOutputCap) {
+              const tagged = this.compact.rememberRead(read.path, details.fileSha256, text);
+              return { ...shown, content: [{ type: "text", text: tagged }], isError: false };
+            }
+          }
+        }
         return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
@@ -2481,6 +2529,7 @@ export class Session {
     });
     if (concurrentJob) fields.concurrentJob = true;
     this.record.append("check_run", fields);
+    if (!baseline) this.pendingChecks.add(check.name);
     this.emit({ type: "check_run", ...fields });
     return fields.skipped || fields.missing ? undefined : fields.durationMs;
   }
@@ -2525,6 +2574,8 @@ export class Session {
 
 /** What a continued session runs on, as its record holds it (ticket 06). */
 type Recorded = {
+  adaptiveThinking: boolean;
+  toolInterface: import("./settings.ts").ToolInterface;
   /** The masking it was started with; null for off, and for a record from before masking. */
   masking: Masking | null;
   /** The history summarising it was started with (ADR-0028); null for off, and for a record from before it. */
@@ -2567,12 +2618,15 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   if (!Array.isArray(start.tools)) throw damaged("no tool definitions");
   const permissionLevel = String(start.permissionLevel);
   if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
+  const saved = start.settings as Partial<import("./settings.ts").Settings> | undefined;
   const startedFrom = events.find((event) => event.type === "started_from");
   // The tools behind the lookup: those at start, then those a late source's search added (ticket 08).
   const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : []);
   const lookup = [...names(start.lookup), ...events.filter((event) => event.type === "lookup_added").flatMap((event) => names(event.tools))];
   return {
     lookup,
+    adaptiveThinking: saved?.adaptiveThinking === true,
+    toolInterface: saved?.tools?.interface ?? "default",
     masking: recordedMasking(start),
     summarising: recordedSummarising(start),
     sessionId: start.sessionId,

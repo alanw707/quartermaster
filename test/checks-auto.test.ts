@@ -293,3 +293,50 @@ test("untracked shell edits followed by an excluded write still rerun the check"
   expect(s.verdict().verified).toBe(false);
   s.end("user_exit");
 });
+
+test("adaptive thinking raises only the correction turn and retains the chosen baseline", async () => {
+  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: [STATUS], thinking: "low", adaptiveThinking: true }));
+  fake.script(call("w1", "write", { path: "broken.txt", content: "oops\n" }), { chunks: ["Wrote it."] }, { chunks: ["Checked."] }, { chunks: ["Done."] });
+  const { s, record } = await session();
+  await s.turn("break it");
+  await s.turn("what now?");
+  await s.turn("thanks");
+  s.end("user_exit");
+  const verdict = record().find(e => e.type === "checks_reported")!.verdict;
+  expect(verdict).toMatchObject({ boost: { from: "low", to: "medium" } });
+  const budgets = fake.requests.map(r => r.json.thinking.budget_tokens);
+  expect(budgets[2]).toBeGreaterThan(budgets[1]);
+  expect(budgets[3]).toBe(budgets[1]);
+  expect(record().some(e => e.type === "model_changed")).toBe(false);
+});
+
+test("an unrelated passing subset does not repeat a boost for an earlier failure", async () => {
+  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: [STATUS, FINE], thinking: "low", adaptiveThinking: true }));
+  fake.script(call("w1", "write", { path: "broken.txt", content: "oops" }), { chunks: ["Changed."] }, { chunks: ["Checked."] }, { chunks: ["Done."] });
+  const { s, record } = await session();
+  await s.turn("break it");
+  await s.turn("inspect");
+  await s.runChecks({ names: ["fine"] });
+  await s.turn("now?");
+  s.end("user_exit");
+  const reports = record().filter(e => e.type === "checks_reported");
+  expect(reports).toHaveLength(2);
+  expect(reports[0]!.verdict).toHaveProperty("boost");
+  expect(reports[1]!.verdict).not.toHaveProperty("boost");
+});
+
+for (const enabled of [true, false]) test("continuation keeps initial optimization opt-in: " + enabled, async () => {
+  const configure = (on: boolean) => writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: [STATUS], thinking: "low", adaptiveThinking: on, tools: { interface: on ? "compact" : "default" } }));
+  configure(enabled);
+  fake.script(call("w1", "write", { path: "broken.txt", content: "oops" }), { chunks: ["Changed."] }, { chunks: ["Back."] });
+  const { s, record } = await session();
+  await s.turn("break it");
+  s.end("user_exit");
+  configure(!enabled);
+  const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+  await continued.turn("back");
+  continued.end("user_exit");
+  expect(continued.settings.settings.tools.interface).toBe(enabled ? "compact" : "default");
+  const report = record().find(e => e.type === "checks_reported")!;
+  expect(Boolean((report.verdict as { boost?: unknown }).boost)).toBe(enabled);
+});

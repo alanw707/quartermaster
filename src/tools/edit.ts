@@ -33,7 +33,9 @@ export function editTool(context: ToolContext): UndescribedTool<typeof parameter
       if (at < 0) {
         throw new Error(`The text to replace was not found in ${path}. The file was not changed. The text must match exactly, including whitespace and line endings.`);
       }
-      const count = before.split(oldText).length - 1;
+      // split misses overlapping occurrences (e.g. lines 1–2 and 2–3 in a/a/a).
+      let count = 1;
+      for (let next = before.indexOf(oldText, at + 1); next !== -1; next = before.indexOf(oldText, next + 1)) count++;
       if (count > 1) {
         throw new Error(`The text to replace occurs ${count} times in ${path}. The file was not changed. Give more of the surrounding text so that it occurs once.`);
       }

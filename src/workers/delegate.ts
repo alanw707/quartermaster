@@ -131,7 +131,9 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
       }
       if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
       // Resolved once for the call, so every worker of it is framed by the same text.
-      const framing = resolvePrompt(WORKER_PROMPT, host.cwd);
+      const standard = resolvePrompt(WORKER_PROMPT, host.cwd);
+      const framing = host.settings.settings.tools.interface === "compact" && standard.layer === "builtin"
+        ? resolvePrompt("WORKER-COMPACT.md", host.cwd) : standard;
       // One prompt at a time from this call's workers: the chief's client has one place to answer (ticket 03).
       // Reserve the whole batch synchronously. Concurrent calls cannot share slots.
       if (maxPerRun != null && reserved + jobs.length > maxPerRun) {
