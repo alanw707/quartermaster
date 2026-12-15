@@ -491,6 +491,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
         {m.expires && <span class="muted"> (until {m.expires})</span>}
       </div>
       <MemoryProvenance memory={m} />
+      {m.withheld && <p class="facts">{m.withheld.length ? "Automatic use withheld: " + m.withheld.join("; ") : "Eligible for automatic use"}</p>}
       {open && (
         <div class="memory-body">
           <p class="facts">
@@ -553,7 +554,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
                 )}
                 {!gone && !m.retired && (
                   <>
-                    <button type="button" onClick={() => call("/api/memory/verify", target)}>
+                    <button type="button" onClick={() => call("/api/memory/verify", { ...target, hash: m.hash }).catch(() => {})}>
                       Verify
                     </button>{" "}
                   </>
@@ -587,6 +588,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
 function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode: "edit" | "supersede"; onCancel: () => void; onSave: (changes: Record<string, unknown>) => Promise<unknown> }) {
   const [description, setDescription] = useState(m.description);
   const [type, setType] = useState(m.type);
+  const [expires, setExpires] = useState(m.expires ?? "");
   const [tags, setTags] = useState(m.tags.join(", "));
   const [body, setBody] = useState(m.body);
   const [files, setFiles] = useState(m.files.map((file: any) => file.path).join(", "));
@@ -596,7 +598,16 @@ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode: 
       aria-label={mode === "edit" ? `Edit ${m.id}` : `Supersede ${m.id}`}
       onSubmit={(event) => {
         event.preventDefault();
-        void onSave({ description, type, tags: tags.split(",").map((t: string) => t.trim()).filter(Boolean), body, files: files.split(",").map((f: string) => f.trim()).filter(Boolean) }).catch(() => {});
+        // An expiry-only change is not an endorsement of the text. In particular
+        // it must not clear a conflict or refresh a stale reference hash.
+        const changes: Record<string, unknown> = {};
+        if (description !== m.description) changes.description = description;
+        if (type !== m.type) changes.type = type;
+        if (expires !== (m.expires ?? "")) changes.expires = expires || null;
+        if (body !== m.body) changes.body = body;
+        if (tags !== m.tags.join(", ")) changes.tags = tags.split(",").map((t: string) => t.trim()).filter(Boolean);
+        if (files !== m.files.map((file: any) => file.path).join(", ")) changes.files = files.split(",").map((f: string) => f.trim()).filter(Boolean);
+        void onSave(changes).catch(() => {});
       }}
     >
       {mode === "supersede" && <p class="facts">A new memory replaces this one; this file stays, marked superseded, and leaves search and recall.</p>}
@@ -615,6 +626,10 @@ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode: 
       <p class="field">
         <label for={`tags-${m.id}`}>Tags</label>
         <input id={`tags-${m.id}`} size={40} value={tags} onInput={(event) => setTags(event.currentTarget.value)} />
+      </p>
+      <p class="field">
+        <label for={`expires-${m.id}`}>Use through (optional)</label>
+        <input id={`expires-${m.id}`} type="date" value={expires} onInput={event => setExpires(event.currentTarget.value)} />
       </p>
       <p class="field">
         <label for={`files-${m.id}`}>Files it is about</label>

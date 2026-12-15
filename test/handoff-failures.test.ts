@@ -68,9 +68,9 @@ const HANDOFF = [
 /** What the fixed rules build from the session the tests run: write notes.md, then reply. */
 const RULE_BUILT = [
   "## Goal\nwrite the notes",
-  "## Done so far\nWrote the notes.",
+  "## Done so far\nLast assistant report (unverified; recheck before relying on it):\nWrote the notes.",
   "## Decisions made",
-  "## Files involved\n- notes.md",
+  "## Files involved\nSuccessful write or edit calls (not proof of correctness):\n- notes.md",
   "## Next steps",
   "## Open questions",
 ].join("\n\n");
@@ -263,6 +263,8 @@ describe("ruleBuiltHandoff", () => {
   test("takes the first user message, the files written or edited, and the last reply outside drafting turns", () => {
     const events = [
       { type: "session_start" },
+      user("Unverified advice", { by: "memory" }),
+      user("Prior checks", { by: "quartermaster" }),
       user("rename the widget"),
       call("1", "write", "a.ts"), result("1"),
       call("2", "edit", "b.ts"), result("2"),
@@ -282,7 +284,7 @@ describe("ruleBuiltHandoff", () => {
     ] as unknown as SessionEvent[];
 
     expect(ruleBuiltHandoff(events)).toBe(
-      ["## Goal\nrename the widget", "## Done so far\nAll done.", "## Decisions made", "## Files involved\n- a.ts\n- b.ts", "## Next steps", "## Open questions"].join("\n\n"),
+      ["## Goal\nrename the widget", "## Done so far\nLast assistant report (unverified; recheck before relying on it):\nAll done.", "## Decisions made", "## Files involved\nSuccessful write or edit calls (not proof of correctness):\n- a.ts\n- b.ts", "## Next steps", "## Open questions"].join("\n\n"),
     );
   });
 
@@ -294,12 +296,17 @@ describe("ruleBuiltHandoff", () => {
       user(earlier),
       reply("Renamed it."),
     ] as unknown as SessionEvent[];
-    expect(ruleBuiltHandoff(events)).toStartWith("## Goal\nRename the widget.\n\n## Done so far\nRenamed it.\n\n");
+    expect(ruleBuiltHandoff(events)).toStartWith("## Goal\nRename the widget.\n\n## Done so far\nLast assistant report (unverified; recheck before relying on it):\nRenamed it.\n\n");
   });
 
-  test("leaves a section empty when the record has nothing for it", () => {
+  test("keeps a developer workflow request, not a preceding recall, as the goal", () => {
+    const events = [user("memory guess", { by: "memory" }), user("check failed", { by: "quartermaster", notice: "workflow" }), user("stage text", { by: "quartermaster", notice: "workflow", typed: "/workflow fix repair the build" })];
+    expect(ruleBuiltHandoff(events as unknown as SessionEvent[])).toStartWith("## Goal\n/workflow fix repair the build\n");
+  });
+
+  test("keeps evidence labels without inventing results for an empty record", () => {
     expect(ruleBuiltHandoff([{ type: "session_start" }] as unknown as SessionEvent[])).toBe(
-      ["## Goal", "## Done so far", "## Decisions made", "## Files involved", "## Next steps", "## Open questions"].join("\n\n"),
+      ["## Goal", "## Done so far\nLast assistant report (unverified; recheck before relying on it):", "## Decisions made", "## Files involved\nSuccessful write or edit calls (not proof of correctness):", "## Next steps", "## Open questions"].join("\n\n"),
     );
   });
 });

@@ -27,9 +27,9 @@ const HANDOFF = [
 
 const RULE_BUILT = [
   "## Goal\nfind the widget",
-  "## Done so far\nFound it in src/widget.ts.",
+  "## Done so far\nLast assistant report (unverified; recheck before relying on it):\nFound it in src/widget.ts.",
   "## Decisions made",
-  "## Files involved",
+  "## Files involved\nSuccessful write or edit calls (not proof of correctness):",
   "## Next steps",
   "## Open questions",
 ].join("\n\n");

@@ -3,6 +3,8 @@ import { basename, dirname, join } from "node:path";
 import { qmHome } from "../paths.ts";
 import { filesField, localDay, memoryFilesIn, memoryId, MEMORY_TYPES, parseMemory, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer, type MemoryType } from "./files.ts";
 import { MemoryIndex, type Match, type MemoryUse } from "./index.ts";
+import { recordVerification } from "./integrity.ts";
+import { sha256 } from "../requests.ts";
 import { rehashed } from "./provenance.ts";
 
 /**
@@ -124,9 +126,11 @@ export function approveMemory(layer: MemoryLayer, id: string, cwd: string | unde
 }
 
 /** The developer confirms a memory still holds: approved, verified today, its files' hashes as they are now, and any conflict cleared. */
-export function verifyMemory(layer: MemoryLayer, id: string, cwd: string | undefined, now = new Date()): Memory {
+export function verifyMemory(layer: MemoryLayer, id: string, cwd: string | undefined, now = new Date(), expectedHash?: string): Memory {
   const memory = readMemory(layer, id, cwd);
-  writeMemoryFile(memory.path, confirmed(memory, localDay(now)), rawFields(memory.path));
+  if (expectedHash !== undefined && expectedHash !== memory.hash) throw new MemoryEditError("Memory changed. Reload and review it before verifying.", 409);
+  const hash = writeMemoryFile(memory.path, confirmed(memory, localDay(now)), rawFields(memory.path));
+  if (expectedHash !== undefined) recordVerification(memory.path, hash);
   return refreshed(layer, id, cwd);
 }
 
@@ -235,11 +239,13 @@ export function memoryFileText(memory: Omit<Memory, "id" | "path" | "layer" | "h
 }
 
 /** Through a temporary file and a rename, so the index never reads half a file. */
-function writeMemoryFile(path: string, memory: Omit<Memory, "id" | "path" | "layer" | "hash">, extra: Record<string, unknown>): void {
+function writeMemoryFile(path: string, memory: Omit<Memory, "id" | "path" | "layer" | "hash">, extra: Record<string, unknown>): string {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, memoryFileText(memory, extra));
+  const text = memoryFileText(memory, extra);
+  writeFileSync(temporary, text);
   renameSync(temporary, path);
+  return sha256(text);
 }
 
 /** Bring the index up to date with the files, then read the memory back. */

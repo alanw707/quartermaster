@@ -70,7 +70,7 @@ export function memoryGetTool(host: MemoryHost = unavailable): UndescribedTool<t
       const { doc, marks } = found;
       const head =
         doc.kind === "handoff"
-          ? [`id: ${doc.id}`, `kind: handoff`, `description: ${doc.description}`]
+          ? [`id: ${doc.id}`, `kind: handoff`, `description: ${doc.description}`, "evidence: historical report"]
           : [
               `id: ${doc.id}`,
               `type: ${doc.type}`,

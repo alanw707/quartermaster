@@ -189,7 +189,7 @@ const WRITING_TOOLS = new Set(["write", "edit"]);
  * whole reply; Files involved each file a `write` or `edit` call changed,
  * once, in the order first touched. Drafting turns count for none of them. Decisions
  * made, Next steps and Open questions are left empty for the developer to
- * fill. A section with nothing in it is its heading alone.
+ * fill. The built-in template labels reports separately from successful calls.
  *
  * The text is `template` (the session's `HANDOFF-RULES.md`; the built-in one
  * by default) with `{{goal}}`, `{{doneSoFar}}` and `{{files}}` filled; a line
@@ -205,8 +205,10 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[], template = nor
   for (const event of events) {
     if (event.type === "user_message") {
       drafting = isHandoffRequest(event);
-      if (!drafting && goal === undefined) {
-        const text = contentText(event.message);
+      // Recall, extension prompts and operational notices may precede the developer.
+      const workflowRequest = event.notice === "workflow" && typeof event.typed === "string" ? event.typed.trim() : "";
+      if (!drafting && goal === undefined && (!event.by || event.by === "developer" || workflowRequest)) {
+        const text = workflowRequest || contentText(event.message);
         // A session started from a Handoff: its first message is that Handoff, whose Goal carries on.
         goal = startedFrom && text === String(startedFrom.text).trim() ? (sectionOf(text, "Goal") ?? text) : text;
       }

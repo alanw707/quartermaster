@@ -251,11 +251,12 @@ export function parseMemory(text: string, where: { path: string; layer: MemoryLa
 }
 
 /** The memory files in `dir` (`*.md`, not in subfolders), with their size, modification time and change time; none when the folder does not exist. */
-export function memoryFilesIn(dir: string): { path: string; size: number; mtimeMs: number; ctimeMs: number }[] {
+export function memoryFilesIn(dir: string, strict = false): { path: string; size: number; mtimeMs: number; ctimeMs: number }[] {
   let names: string[];
   try {
     names = readdirSync(dir);
-  } catch {
+  } catch (error) {
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return [];
   }
   const files: { path: string; size: number; mtimeMs: number; ctimeMs: number }[] = [];
@@ -265,7 +266,8 @@ export function memoryFilesIn(dir: string): { path: string; size: number; mtimeM
     try {
       const stats = statSync(path);
       if (stats.isFile()) files.push({ path, size: stats.size, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs });
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       // Gone since the folder was listed.
     }
   }
