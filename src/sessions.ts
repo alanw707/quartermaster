@@ -77,7 +77,7 @@ export function titleOf(events: readonly SessionEvent[]): string | undefined {
   return undefined;
 }
 
-// Only the history views use this projection. Parse every line, including
+// History and the request list share this projection. Parse every line, including
 // request captures, so corrupt records still take the strict diagnostics path.
 // Decoding one line at a time avoids widening an entire UTF-8 log to UTF-16.
 function readRecordTolerant(path: string) {
@@ -95,7 +95,13 @@ function readRecordTolerant(path: string) {
     if (!size) continue;
     try {
       const event = JSON.parse(line) as SessionEvent;
-      if (event.type !== "request") {
+      if (event.type === "request") {
+        // Preserve ordering for replies and retries without retaining request payloads.
+        const { type, seq, time, index, byteLength } = event;
+        const header = { type, seq, time, index, byteLength };
+        events.push(header);
+        bytes += Buffer.byteLength(JSON.stringify(header));
+      } else {
         events.push(event);
         bytes += size;
       }
@@ -182,10 +188,12 @@ export function forgetHistory(path: string) {
   summaries.delete(path);
 }
 
-/** Never use this for inspector, context, replay or resume. Request events are omitted. */
-export function cachedHistory(path: string, revision: string): ReadSession | undefined {
+/** Only the list needs request headers. Details, context, replay and resume require a full read. */
+export function cachedHistory(path: string, revision: string, mode: "history" | "request-list" = "history"): ReadSession | undefined {
   const saved = summaries.get(path);
-  if (saved?.revision === revision && saved.events) return { events: saved.events, summary: saved.summary };
+  if (saved?.revision !== revision || !saved.events) return undefined;
+  const events = mode === "history" ? saved.events.filter(e => e.type !== "request") : saved.events;
+  return { events, summary: saved.summary };
 }
 
 /** A session's summary from its record file, read tolerantly (as the session list reads it). */

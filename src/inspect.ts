@@ -985,9 +985,15 @@ function lookupBreakdown(text: string, event: SessionEvent | undefined, mcp: Map
  */
 export function inspectRequest(events: SessionEvent[], index: number): Inspection | undefined {
   const all = placements(events);
-  const place = all.find((p) => p.index === index);
+  const at = all.findIndex((p) => p.index === index);
+  const place = all[at];
   if (!place) return undefined;
-  const summary = summarise(all).find((s) => s.index === index)!;
+  // Match summarise's previous successful usage without formatting every other reply.
+  let prior: RequestSummary["tokens"] = null;
+  for (let i = at - 1; i >= 0 && !prior; i--) {
+    if (!all[i]!.failed) prior = reportedTokens(all[i]!);
+  }
+  const summary = summaryOf(place, prior);
   const analysis = analyse(events, place);
   if (!analysis.ok) {
     const { ok: _, ...why } = analysis;
@@ -1000,37 +1006,52 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
   const checked = checkMessagesInBody(events, place.event.seq, analysis.body, hasMcp(provenanceOf(events.find(e => e.type === "session_start"))));
   const handoff = handoffMessage(events);
+  // Keep first-match semantics even when a provider reuses a call ID.
+  const positions = new Map<number, readonly number[]>();
+  const bySeq = new Map<number, SessionEvent>();
+  const callsById = new Map<unknown, SessionEvent>();
+  const blockedById = new Map<unknown, SessionEvent>();
+  if (checked.ok) {
+    for (const m of checked.messages) {
+      if (!positions.has(m.position)) positions.set(m.position, m.events);
+    }
+    for (const e of events) {
+      if (!bySeq.has(e.seq)) bySeq.set(e.seq, e);
+      if (e.type === "tool_call" && !callsById.has(e.toolCallId)) callsById.set(e.toolCallId, e);
+      if (e.type === "permission" && e.how === "extension" && !blockedById.has(e.toolCallId)) blockedById.set(e.toolCallId, e);
+    }
+  }
   const sourceOf = (item: number | undefined) => {
     if (!checked.ok || item === undefined) return undefined;
-    const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
+    const seqs = positions.get(item) ?? [];
     const labels = seqs.flatMap((seq) => {
-      const event = events.find((e) => e.seq === seq);
-      return event ? sourceLabels(events, event, handoff) : [];
+      const event = bySeq.get(seq);
+      return event ? sourceLabels(blockedById, event, handoff) : [];
     });
     return labels.length > 0 ? [...new Set(labels)].join("; ") : undefined;
   };
   // What the developer typed, for a message an extension changed or a skill expanded.
   const typedOf = (item: number | undefined) => {
     if (!checked.ok || item === undefined) return undefined;
-    const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
+    const seqs = positions.get(item) ?? [];
     const typed = seqs.flatMap((seq) => {
-      const event = events.find((e) => e.seq === seq);
+      const event = bySeq.get(seq);
       return event?.type === "user_message" && typeof event.typed === "string" ? [event.typed] : [];
     });
     return typed.length > 0 ? typed.join("\n") : undefined;
   };
   // The tool calls a part made (a reply's) or answers (a result's), from the record's `tool_call` events.
   const callById = (id: unknown): RequestCall | undefined => {
-    const call = events.find((e) => e.type === "tool_call" && e.toolCallId === id);
+    const call = callsById.get(id);
     if (!call) return undefined;
     const via = typeof call.inner === "string";
     return { name: via ? (call.inner as string) : String(call.name), arguments: shortened(via ? (call.arguments as { arguments?: unknown } | undefined)?.arguments : call.arguments) };
   };
   const callsOf = (item: number | undefined) => {
     if (!checked.ok || item === undefined) return undefined;
-    const seqs = checked.messages.find((m) => m.position === item)?.events ?? [];
+    const seqs = positions.get(item) ?? [];
     const calls = seqs.flatMap((seq): RequestCall[] => {
-      const event = events.find((e) => e.seq === seq);
+      const event = bySeq.get(seq);
       if (event?.type === "tool_result") {
         const call = callById((event.message as { toolCallId?: unknown } | undefined)?.toolCallId);
         return call ? [call] : [];
@@ -1110,14 +1131,14 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
  * What a record message event says of its source (ticket 11): whose a user message is (the developer's
  * own is "you"), who changed a result, who blocked the call it answers.
  */
-function sourceLabels(events: SessionEvent[], event: SessionEvent, handoff: HandoffMessage | undefined): string[] {
+function sourceLabels(blockedById: ReadonlyMap<unknown, SessionEvent>, event: SessionEvent, handoff: HandoffMessage | undefined): string[] {
   if (event.type === "user_message") return [messageSource(event, handoff).label ?? "you"];
   if (event.type !== "tool_result") return [];
   const labels: string[] = [];
   const changedBy = event.changedBy;
   if (Array.isArray(changedBy) && changedBy.length > 0) labels.push(`result changed by ${changedBy.join(", ")}`);
   const callId = (event.message as { toolCallId?: unknown } | undefined)?.toolCallId;
-  const blocked = events.find((e) => e.type === "permission" && e.toolCallId === callId && e.how === "extension");
+  const blocked = blockedById.get(callId);
   if (blocked) labels.push(`call blocked by ${String(blocked.by)}`);
   return labels;
 }

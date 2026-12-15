@@ -53,6 +53,8 @@ test("a session's requests are listed with number, turn, byte length, whether ea
 
   core = await serve(box);
   const body = await core.json(`/api/sessions/${id}/requests`);
+  await core.json("/api/sessions");
+  expect(await core.json(`/api/sessions/${id}/requests`)).toEqual(body);
 
   const sent = fake.requests.map((r) => r.bytes.length);
   expect(body.requests.map(({ index, turn, byteLength, failed, retry }: any) => ({ index, turn, byteLength, failed, retry }))).toEqual([

@@ -136,7 +136,7 @@ export type OpenedRecord = ReadSession & { session: SessionListEntry };
  * record is shown. `session` is the one summary every per-session view
  * returns, `running` when `live` is running the session.
  */
-export async function openRecord(id: string, live?: LiveSessions, mode: "history" | "full" = "full"): Promise<OpenedRecord> {
+export async function openRecord(id: string, live?: LiveSessions, mode: "history" | "request-list" | "full" = "full"): Promise<OpenedRecord> {
   // A session id is letters, digits and dashes; anything else (a path) is no session.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
   let path: string;
@@ -148,7 +148,7 @@ export async function openRecord(id: string, live?: LiveSessions, mode: "history
   }
   try {
     const revision = recordRevision(path);
-    const history = mode === "history" ? cachedHistory(path, revision) : undefined;
+    const history = mode === "full" ? undefined : cachedHistory(path, revision, mode);
     const record = history ?? await sharedRead(path, revision);
     return { ...record, session: withStatus(listEntry(record.summary), live) };
   } catch (error) {
