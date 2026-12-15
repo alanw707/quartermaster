@@ -1,3 +1,4 @@
+import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
@@ -243,6 +244,7 @@ export class Session {
   readonly checkpoints: CheckpointStore;
   /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
   private readonly seen: SeenFiles;
+  private readonly compact?: CompactCalls;
   /** The scan around each shell command (ticket 02): in git only, undefined outside it. */
   private readonly shellScan: ShellScan | undefined;
   /** Each running call's tool and arguments, by call id, for the guard to read its result. */
@@ -963,6 +965,14 @@ export class Session {
       const describe = (name: string) => descriptions[name]!;
       this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
     }
+    if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
+      const compact = this.compact = new CompactCalls(this.cwd, this.seen);
+      this.tools = this.tools.map(tool => {
+        const definition = recorded ? tool : compactDefinition(tool);
+        if (tool.name !== "edit" && tool.name !== "tasks") return definition;
+        return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
+      });
+    }
     const handoffProjectFiles = Object.values(this.handoffPrompts)
       .filter((prompt) => prompt.layer === "project")
       .map((prompt) => projectFileName("prompts", prompt.name));
@@ -1557,7 +1567,12 @@ export class Session {
         const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
         const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
         const skillName = path && matchSkillRead(this.discoveredSkills, path)?.name;
-        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous, ...(skillName ? { skillName } : {}) };
+        let displayArgs = event.args;
+        if (this.compact) {
+          try { displayArgs = this.compact.expand(event.toolName, event.args); }
+          catch { /* prepareArguments rejects invalid selectors as ordinary tool errors. */ }
+        }
+        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: displayArgs, ...previous, ...(skillName ? { skillName } : {}) };
         this.record.append("tool_call", call);
         this.emit({ type: "tool_call", ...call });
         this.phase = { during: "tool", toolCallId: event.toolCallId };
@@ -1681,6 +1696,18 @@ export class Session {
         const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
         const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
         const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
+        if (this.compact && !changed && !full.isError) {
+          const details = result.details as { fileSha256?: string; items?: { content: string }[] } | undefined;
+          if (toolCall.name === "tasks" && details?.items) this.compact.rememberTasks(details.items);
+          const read = args as { path: string; offset?: number; limit?: number };
+          if (toolCall.name === "read" && details?.fileSha256 && (read.offset || read.limit)) {
+            const text = textOf(shown.content);
+            if (text === textOf(full.content) && text.length + 30 <= this.toolOutputCap) {
+              const tagged = this.compact.rememberRead(read.path, details.fileSha256, text);
+              return { ...shown, content: [{ type: "text", text: tagged }], isError: false };
+            }
+          }
+        }
         return { ...shown, isError: full.isError };
       },
       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.

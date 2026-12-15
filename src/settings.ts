@@ -38,7 +38,7 @@ export const SHELLS: readonly ShellName[] = ["powershell", "bash"];
 export const TOOL_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 /** The tool interfaces `tools.interface` chooses between (milestone 7B, ticket 05). */
-export const TOOL_INTERFACES = ["default", "short", "file"] as const;
+export const TOOL_INTERFACES = ["default", "short", "file", "compact"] as const;
 export type ToolInterface = (typeof TOOL_INTERFACES)[number];
 
 export type Settings = {
