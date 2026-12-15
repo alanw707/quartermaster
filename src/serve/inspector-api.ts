@@ -1,3 +1,4 @@
+import { outputProfile } from "../output-profile.ts";
 import { contextLimitOf } from "../context-report.ts";
 import { requestDetail, type DetailMode } from "./history-work.ts";
 import { allRequests, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
@@ -38,6 +39,11 @@ async function detail(id: string, n: number, mode: DetailMode, position?: number
  *                                           token figures are estimates
  */
 export function addInspectorRoutes(router: Router): void {
+  router.get("/api/sessions/:id/output-profile", async ({ params }) => {
+    const record = await openRecord(params.id!, undefined, "request-list");
+    return json(outputProfile(record.events));
+  });
+
   router.get("/api/sessions/:id/requests", async ({ params }) => {
     const record = await openRecord(params.id!, undefined, "request-list");
     return json({ requests: allRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });

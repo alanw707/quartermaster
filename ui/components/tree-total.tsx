@@ -1,3 +1,6 @@
+import { treeOutput } from "../../src/output-profile.ts";
+import type { CostReport } from "../../src/sessions.ts";
+import { count } from "../format.ts";
 import { Coverage } from "./coverage.tsx";
 import type { PriceCoverage } from "../../src/coverage.ts";
 /**
@@ -11,7 +14,7 @@ import { listed, openListed, statusWords, type ListEntry } from "../state/sessio
 import { treeOf, workerCount } from "../../src/workers/tree.ts";
 import { Link, useLoad } from "./common.tsx";
 
-type TreeSession = { depth: number; brief?: { job: number }; session: ListEntry; total: { costText: string } };
+type TreeSession = Pick<CostReport, "turns"> & { depth: number; brief?: { job: number }; session: ListEntry; total: CostReport["total"] };
 type Total = { text: string };
 type Tree = { coverage: PriceCoverage; root: string; sessions: TreeSession[]; totals: Total[]; unpriced: Total[] };
 
@@ -24,11 +27,14 @@ export function hasTree(id: string): boolean {
 export function TreeTotal({ id }: { id: string }) {
   const tree = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/tree`) as Promise<Tree>);
   if (!tree) return null;
+  const output = treeOutput(tree.sessions);
   const totals = [...tree.totals, ...tree.unpriced];
   return (
     <section id="tree-total">
       <h3>{`Session Tree: the chief and ${tree.sessions.length - 1} worker${tree.sessions.length === 2 ? "" : "s"}`}</h3>
       <details class="worker-cost-detail"><summary>Cost by worker</summary>
+      <p class="tree-output">{count(output.total)} recorded output tokens · {count(output.chief)} chief · {count(output.workers)} workers
+        {output.localTurns > 0 && " (includes local estimates)"}</p>
       <table class="tree-sessions">
         <thead>
           <tr>
@@ -50,7 +56,7 @@ export function TreeTotal({ id }: { id: string }) {
               </td>
               <td>{s.session.model ?? "?"}</td>
               <td>{statusWords(s.session)}</td>
-              <td>{s.total.costText}</td>
+              <td>{s.total.costText}<br />{count(s.total.tokens.output)} output tokens{s.turns.some(t => t.countedLocally) && " (includes estimates)"}</td>
             </tr>
           ))}
         </tbody>

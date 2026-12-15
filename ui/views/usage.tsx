@@ -1,3 +1,4 @@
+import { OutputDetails } from "../components/output-details.tsx";
 import { SessionSavings } from "../components/savings.tsx";
 import { Coverage } from "../components/coverage.tsx";
 /**
@@ -181,6 +182,7 @@ function UsageDetails({ id }: { id: string }) {
         <span>{cost.turns.length} {cost.turns.length === 1 ? "turn" : "turns"} · {tokens(all.output)} output tokens</span>
         <strong><CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} total={cost.total} /></strong>
       </p> : <p class="muted">Usage will appear after the first reply.</p>}
+      <OutputDetails key={id} id={id} />
       {cost.turns.length > 0 && <details class="usage-turns">
         <summary>Usage by turn</summary>
       <div class="usage-breakdown">
