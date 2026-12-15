@@ -80,7 +80,7 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 
 Every folder is trusted: a project's `.quartermaster/` files always apply, with no prompt. Their effect is recorded instead: each session's `session_start` lists the project files it used (`projectFiles`), and `qm run` prints a `Project files:` line when there are any.
 
-In the app, **Settings** (at the foot of the sidebar) edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
+In the app, **App menu → Settings** edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
 
 ## Desktop workspace
 

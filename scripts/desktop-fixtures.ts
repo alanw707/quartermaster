@@ -1,5 +1,6 @@
 /** Scripted services for the installed Windows app. All three endpoints stay on
  * loopback, including model discovery, sign-in and token refresh. */
+import { openSettingsPage } from "../test/settings-navigation.ts";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { startFakeCodex } from "../test/fake-codex.ts";
@@ -53,7 +54,7 @@ export function desktopFixture(box: Sandbox) {
   const [provider, model, server, limit] = providers.find(([id]) => id === name)!;
   console.log("Local fixture", provider, model);
   async function login(page: Page) {
-    await page.locator("#sidebar").getByRole("link", { name: "Providers", exact: true }).click();
+    await openSettingsPage(page, "Providers");
     await signIn(page, provider);
   }
   async function select(page: Page) {

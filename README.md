@@ -22,7 +22,7 @@ With Node.js 18 or later, you can also launch the desktop app from PowerShell wi
 npx @alanw707/quartermaster@latest
 ```
 
-1. Open **Providers** and connect an Anthropic API key, GitHub Copilot or Codex. Review [provider access and costs](docs/guide.md#providers-and-login) first. The Copilot and Codex integrations are unofficial.
+1. Open **App menu → Settings → Providers** and connect an Anthropic API key, GitHub Copilot or Codex. Review [provider access and costs](docs/guide.md#providers-and-login) first. The Copilot and Codex integrations are unofficial.
 2. Select **New session**, choose a project you trust, and pick a model. Project configuration applies automatically. Keep the default **Ask** permission level while getting started.
 3. Give the agent a small task. Try *“Trace how this project handles a failed request. Show the relevant files and suggest one test before editing.”*
 4. Open **Tools → Usage** to explore the token breakdown. Choose **Inspector** to see what a particular request contained.

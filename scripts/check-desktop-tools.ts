@@ -36,7 +36,6 @@ try {
     };
     const errors:string[]=[];
     page.on("pageerror", err=>errors.push(err.message));
-    await nav("Providers");
     await fixture.login(page);
     await nav("New session");
     await page.getByLabel("Project folder",{exact:true}).fill(box.work);

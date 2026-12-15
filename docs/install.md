@@ -64,7 +64,7 @@ The exe is not code-signed, so SmartScreen shows "Windows protected your PC". Ch
 
 ## 3. Sign in
 
-Open **Providers**, at the bottom of the sidebar, and log in. GitHub Copilot shows a device code to enter at GitHub's address. Codex opens your browser to sign in with ChatGPT; if a work browser cannot hand the sign-in back, paste the address it ended on. From a terminal, `qm login <provider>` does the same.
+Open **App menu → Settings → Providers** and log in. GitHub Copilot shows a device code to enter at GitHub's address. Codex opens your browser to sign in with ChatGPT; if a work browser cannot hand the sign-in back, paste the address it ended on. From a terminal, `qm login <provider>` does the same.
 
 Credentials, sessions and settings go in `%USERPROFILE%\.quartermaster`; set `QM_HOME` to put them elsewhere. Nothing is shared with any other machine.
 

@@ -1,4 +1,5 @@
 /** Installed Windows walkthrough. All provider traffic uses disposable local fixtures. */
+import { openSettingsPage } from "../test/settings-navigation.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { sandbox } from "../test/harness.ts";
@@ -21,7 +22,7 @@ try {
   const message = page.locator("#composer textarea[name=text]");
   try {
     page.setDefaultTimeout(8000);
-    await page.locator("#sidebar").getByRole("link", { name: "Providers" }).click();
+    await openSettingsPage(page, "Providers");
     await fixtures.signIn(page, "anthropic");
     await fixtures.signIn(page, "codex");
     await page.locator("#sidebar").getByRole("link", { name: "New session" }).click();

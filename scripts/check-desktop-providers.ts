@@ -3,6 +3,7 @@
  * Run bun scripts/check-desktop-providers.ts. All services and credentials
  * are local fixtures. The app itself runs twice, sharing an isolated home.
  */
+import { openSettingsPage } from "../test/settings-navigation.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -111,7 +112,7 @@ try {
         replies.push(response.text().catch(() => ""));
       }
     });
-    await link(page, "Providers").click();
+    await openSettingsPage(page, "Providers");
     for (const [provider] of providers) await signIn(page, provider);
     for (const entry of providers) restores.push(await exercise(page, entry));
     const texts = [...await Promise.all(replies), await page.content(), JSON.stringify(box.records())].join("\n");
@@ -124,7 +125,7 @@ try {
   const second = await launch();
   try {
     for (const restore of restores) await restore(second.page);
-    await link(second.page, "Providers").click();
+    await openSettingsPage(second.page, "Providers");
     for (const [provider] of providers) {
       const card = panel(second.page, provider);
       await button(card, "Log out").click();

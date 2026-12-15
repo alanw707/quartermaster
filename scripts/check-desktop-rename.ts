@@ -1,5 +1,6 @@
 /** On Windows, set QM_CLI to the extracted qm.exe beside quartermaster.exe.
  * Uses the real project TypeScript server, a local model fixture and a temporary home. */
+import { openSettingsPage } from "../test/settings-navigation.ts";
 import assert from "node:assert/strict";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +47,7 @@ try {
     const page = app.page;
     page.setDefaultTimeout(18_000);
     const link = (name: string) => page.locator("#sidebar").getByRole("link", { name, exact: true });
-    await link("Providers").click();
+    await openSettingsPage(page, "Providers");
     const card = page.locator('#providers [data-provider="anthropic"]');
     await card.getByRole("button", { name: "Log in", exact: true }).click();
     await card.getByLabel("Anthropic API key").fill("sk-ant-local-not-real");
