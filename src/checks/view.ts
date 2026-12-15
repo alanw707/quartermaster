@@ -2,7 +2,7 @@ import type { SessionEvent } from "../record.ts";
 import { changeTurns } from "../checkpoints/restore.ts";
 import { checkRunWords, type CheckRunEvent } from "./events.ts";
 import { resultWords, took } from "./words.ts";
-import { outcomeWords, verdict, type CheckOutcome, type Verdict, type VerdictOptions } from "./verdict.ts";
+import { outcomeWords, recordedChecks, verdict, type CheckOutcome, type Verdict, type VerdictOptions } from "./verdict.ts";
 
 /**
  * The verdict as the app and `qm verify` show it (milestone nine, ticket 05):
@@ -94,6 +94,11 @@ function changedTurns(events: readonly SessionEvent[]): { first: number; toolCal
  */
 export function verdictView(events: readonly SessionEvent[], options: VerdictOptions = {}, now: Verdict = verdict(events, options)): VerdictView {
   const turns = changedTurns(events);
+  // With no configured checks, all historical prefixes have the same outcome.
+  // Avoid copying and rescanning the whole record once per changing turn.
+  const noChecks = options.checks !== undefined ? options.checks.length === 0 :
+    !events.some(e => (e.type === "session_start" || e.type === "session_resumed") && recordedChecks([e]).list.length > 0);
+  const unchecked = noChecks && turns.length > 1 ? verdict([], { checks: [] }) : undefined;
   return {
     verified: now.verified,
     whyNot: now.whyNot,
@@ -112,7 +117,7 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
       const next = turns[n + 1];
       // An earlier turn is judged on the HEAD the record knew then; the last, as now.
       const { head: _head, ...rest } = options;
-      const then = next ? verdict(events.slice(0, next.first), rest) : now;
+      const then = next ? unchecked ?? verdict(events.slice(0, next.first), rest) : now;
       return { toolCallIds: turn.toolCallIds, verified: then.verified, whyNot: then.whyNot };
     }),
   };
