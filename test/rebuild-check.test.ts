@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { requestOverview } from "../src/inspect.ts";
+import { sha256 } from "../src/requests.ts";
 import { checkMessages, checkMessagesInBody, checkRecord } from "../src/rebuild-check.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -158,6 +160,9 @@ test("Copilot Chat Completions matches one ordered image message per tool-result
     { role: "tool", content: "No result provided" },
   ];
   const body = { messages: [...tools, imageMessage, literal] };
+  const raw = JSON.stringify(body);
+  const report = requestOverview([...record.slice(0, -1), { ...record.at(-1)!, index: 1, encoding: "raw", body: raw, hash: sha256(raw) }], 1);
+  expect(report?.verified && report.parts.flatMap(part => part.savingsSeqs ?? [])).toEqual([2, 3, 4]);
   expect(checkMessagesInBody(record, before, body, true)).toMatchObject({ ok: true, messages: [
     { events: [1] },
     { events: [2], tools: [{ seq: 2, toolCallId: "one" }] },

@@ -534,8 +534,6 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                 <td colSpan={6}>
                   <div id="part">
                     {shown.source && <p class="source">{`from ${shown.source}`}</p>}
-                    {/* Typed against sent (ticket 11): the part holds what was sent. */}
-                    {shown.typed !== undefined && <p class="typed meta">{`typed: ${shown.typed}`}</p>}
                     {(shown.category === "system_prompt" || shown.category === "tool_definitions") && (
                       <p class="muted">{shown.change === "same" ? "Unchanged since the previous request" :
                         shown.change === "changed" ? "Changed since the previous request" : "First occurrence at this position"}
@@ -573,7 +571,12 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
 
 function PartText({id, n, position, hash}: {id: string; n: number; position: number; hash: string}) {
   const part = useLoad(() => api(requestsPath(id, n) + "/parts/" + position));
-  return <pre>{!part ? "Loading…" : part.hash === hash ? part.text : "Request changed. Reopen the Inspector."}</pre>;
+  if (!part) return <p>Loading…</p>;
+  if (part.hash !== hash) return <p>Request changed. Reopen the Inspector.</p>;
+  return <>
+    {part.typed !== undefined && <p class="typed meta">{`typed: ${part.typed}`}</p>}
+    <pre>{part.text}</pre>
+  </>;
 }
 
 export function InspectorScreen({ id, n, embedded = false }: { id: string; n: number; embedded?: boolean }) {

@@ -1,4 +1,6 @@
-import { statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import type { SessionEvent } from "../record.ts";
 import { localCount } from "../inspect.ts";
 import { FileOutputStore, sha256Of } from "./output-store.ts";
@@ -16,54 +18,63 @@ function add(to: Reduction, delta: Reduction, sign = 1) {
   to.missing += sign * delta.missing;
 }
 
-// Text only. The original and replacement always use the same estimator.
+// Text only. Each intermediate size is shared by both steps that use it.
 // Charge a reduction once per subsequent request, never once per cache hit.
 export function contextSavings(events: SessionEvent[], directory: string, request?: number): Savings {
   const result: Savings = { ...empty(), requests: 0, bySeq: {}, approximateSize: false };
   const store = new FileOutputStore(directory);
   const masks = masksInForce(events);
   const active = new Map<number, Reduction>();
-  const tools = new Map<string, { seq: number; text: string }>();
+  const tools = new Map<string, { seq: number; size: number }>();
   const messages: SessionEvent[] = [];
   const running = empty();
   // A denominator is meaningful only with intact originals and no summary
   // merging tool and conversation text. Bound work on very long histories.
-  let previewTokens = 0, totalPreviews = 0, textBudget = 2_000_000;
+  let previewTokens = 0, totalPreviews = 0;
   const maskIds = new Set<string>();
-  const counts = new Map<string, number>();
+  const sizes = new Map<number, number>();
+  const originals = new Map<string, number | undefined>();
   let remaining = 2_000_000;
-  const tokens = (text: string) => localCount(text, "saving:" + sha256Of(text));
-  function difference(full: string, sent: string) {
-    if (full === sent) return 0;
-    if (full.length + sent.length > Math.min(remaining, 256_000)) {
+  let readBudget = 64 * 1024 * 1024;
+  // Give each intermediate text one weight. Subtract that same weight when
+  // replacing it, even if the tokenizer budget has since run out.
+  function measure(text: string) {
+    if (text.length > Math.min(remaining, 256_000)) {
       result.approximateSize = true;
-      return estimate(full.length) - estimate(sent.length);
+      return estimate(text.length);
     }
-    remaining -= full.length + sent.length;
-    return tokens(full) - tokens(sent);
+    remaining -= text.length;
+    return localCount(text, "saving:" + sha256Of(text));
   }
-  function preview(shown: any, text: string, delta: Reduction) {
-    if (!shown) { delta.missing++; return; }
-    if (sha256Of(text) === shown.sha256) return;
-    const hash = shown.sha256;
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) { delta.missing++; return; }
-    const key = hash + sha256Of(text);
-    const cached = counts.get(key);
-    if (cached !== undefined) { delta.preview = cached; return; }
+  function original(hash: string): number | undefined {
+    if (originals.has(hash)) return originals.get(hash);
+    originals.set(hash, undefined);
     try {
-      // Do not follow paths in session records. Keep giant outputs out of memory.
-      const bytes = statSync(store.pathOf(hash)).size;
-      if (bytes > 1_000_000 && Number.isSafeInteger(shown.chars) && shown.chars >= 0 && shown.chars <= bytes) {
+      const path = store.pathOf(hash);
+      const bytes = statSync(path).size;
+      if (bytes > readBudget) return;
+      readBudget -= bytes;
+      let size: number;
+      if (bytes > 1_000_000) {
+        const chars = verifiedLength(path, hash, bytes);
+        if (chars === undefined) return;
         result.approximateSize = true;
-        delta.preview = estimate(shown.chars) - estimate(text.length);
+        size = estimate(chars);
       } else {
-        if (bytes > 1_000_000) { delta.missing++; return; }
         const full = store.get(hash);
-        if (full === undefined || sha256Of(full) !== hash) { delta.missing++; return; }
-        delta.preview = difference(full, text);
+        if (full === undefined || sha256Of(full) !== hash) return;
+        size = measure(full);
       }
-      counts.set(key, delta.preview);
-    } catch { delta.missing++; }
+      originals.set(hash, size);
+      return size;
+    } catch { return; }
+  }
+  function preview(hash: unknown, text: string, size: number, delta: Reduction) {
+    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) { delta.missing++; return; }
+    if (sha256Of(text) === hash) return;
+    const full = original(hash);
+    if (full === undefined) delta.missing++;
+    else delta.preview = full - size;
   }
   function mask(id: string) {
     const tool = tools.get(id);
@@ -72,7 +83,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     const delta = active.get(tool.seq);
     if (!delta) return;
     maskIds.add(id);
-    delta.reference = difference(tool.text, line);
+    delta.reference = tool.size - measure(line);
     running.reference += delta.reference;
   }
   let covered = 0, prefix = 0, lastSummary: number | undefined;
@@ -83,14 +94,13 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
       const text = textOf(m);
       if (!text && !m?.details?.shown) continue;
       const delta = empty();
-      preview(m?.details?.shown, text, delta);
-      textBudget -= text.length;
-      if (textBudget >= 0 && text.length <= 256_000 && !result.approximateSize && lastSummary === undefined) {
-        previewTokens += tokens(text);
-      } else textBudget = -1;
+      const size = measure(text);
+      sizes.set(e.seq, size);
+      preview(m?.details?.shown?.sha256, text, size, delta);
+      previewTokens += size;
       active.set(e.seq, delta);
       add(running, delta);
-      tools.set(m?.toolCallId, { seq: e.seq, text });
+      tools.set(m?.toolCallId, { seq: e.seq, size });
     } else if (e.type === "context_masked" && Array.isArray(e.toolCallIds)) {
       for (const id of e.toolCallIds) mask(String(id));
     } else if (e.type === "history_summarised" && typeof e.text === "string") {
@@ -109,9 +119,9 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
           combined.missing += delta.missing;
           active.delete(item.seq);
         }
-        prefix += tokens(textOf(item.message));
+        prefix += sizes.get(item.seq) ?? measure(textOf(item.message));
       }
-      combined.summary = prefix - tokens(e.text);
+      combined.summary = prefix - measure(e.text);
       lastSummary = e.seq;
       active.set(e.seq, combined);
       add(running, combined);
@@ -125,7 +135,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
       }
     }
   }
-  if (textBudget >= 0 && totalPreviews && lastSummary === undefined && !result.missing && !result.approximateSize) {
+  if (totalPreviews && lastSummary === undefined && !result.missing && !result.approximateSize) {
     result.toolText = { original: totalPreviews + result.preview, sent: totalPreviews - result.reference };
   }
   return result;
@@ -136,4 +146,24 @@ function textOf(message: any): string {
   if (!Array.isArray(message?.content) || ["error", "aborted"].includes(message.stopReason)) return "";
   return message.content.map((block: any) => block.type === "text" ? block.text :
     block.type === "toolCall" ? JSON.stringify(block.arguments) : "").join("");
+}
+
+// Verify long outputs a chunk at a time. Never trust the length or path in a record.
+function verifiedLength(path: string, hash: string, bytes: number) {
+  const fd = openSync(path, "r");
+  try {
+    const digest = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    const decoder = new StringDecoder("utf8");
+    let chars = 0;
+    for (let offset = 0; offset < bytes;) {
+      const n = readSync(fd, buffer, 0, Math.min(buffer.length, bytes - offset), offset);
+      if (!n) return;
+      const chunk = buffer.subarray(0, n);
+      digest.update(chunk);
+      chars += decoder.write(chunk).length;
+      offset += n;
+    }
+    if (digest.digest("hex") === hash) return chars + decoder.end().length;
+  } finally { closeSync(fd); }
 }

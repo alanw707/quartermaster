@@ -1,12 +1,13 @@
 import { contextLimitOf } from "../context-report.ts";
-import { allRequests, inspectRequest, partText, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
+import { requestDetail, type DetailMode } from "./history-work.ts";
+import { allRequests, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 import { findRecord } from "../reprint.ts";
 import { recordRevision } from "../sessions.ts";
 import { historyRead } from "./history.ts";
 
-async function detail(id: string, n: number, mode: "raw" | "inspect" | "overview" | "part", position?: number) {
+async function detail(id: string, n: number, mode: DetailMode, position?: number) {
   if (/^[A-Za-z0-9_-]+$/.test(id)) {
     try {
       const path = findRecord(id);
@@ -15,8 +16,7 @@ async function detail(id: string, n: number, mode: "raw" | "inspect" | "overview
     } catch { /* use normal API errors below */ }
   }
   const record = await openRecord(id);
-  if (mode === "part") return partText(record.events, n, position!);
-  return mode === "raw" ? rawRequest(record.events, n) : inspectRequest(record.events, n);
+  return requestDetail(record.events, n, mode, position);
 }
 
 /**

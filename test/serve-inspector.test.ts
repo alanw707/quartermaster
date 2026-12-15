@@ -101,6 +101,18 @@ test("a request is split into its parts, each with its category and marked new, 
   const first = await core.json(`/api/sessions/${id}/requests/1`);
   const second = await core.json(`/api/sessions/${id}/requests/2`);
 
+  const overview = await core.json(`/api/sessions/${id}/requests/2/overview`);
+  for (const part of overview.parts) {
+    expect(part).not.toHaveProperty("text");
+    expect(part).not.toHaveProperty("typed");
+    for (const section of part.breakdown ?? []) expect(section).not.toHaveProperty("text");
+  }
+  for (const i of [2, 4]) {
+    const part = await core.json(`/api/sessions/${id}/requests/2/parts/${i}`);
+    expect(part.text).toEqual(second.parts[i].text);
+    expect(part.typed).toEqual(second.parts[i].typed);
+    expect(part.hash).toEqual(overview.parts[i].hash);
+  }
   expect(first).toMatchObject({ index: 1, turn: 1, verified: true, wire: "anthropic-messages" });
   expect(first.parts.map((p: any) => [p.category, p.change])).toEqual([
     ["system_prompt", "new"],

@@ -49,3 +49,29 @@ test("savings count each request once, replace masks inside summaries and ignore
     expect(contextSavings(events, dir, 2)).toMatchObject({ missing: 1, preview: 0 });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("large output savings survive preview changes and reject same-length corrupted originals", () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-large-"));
+  try {
+    const full = "abc🌱".repeat(160_000);
+    const shown = new FileOutputStore(dir).put(full);
+    function report(text: string) {
+      const events = [
+        { type: "tool_result", message: { role: "toolResult", toolName: "read", toolCallId: "read1",
+          details: { shown }, content: [{ type: "text", text }] } },
+        { type: "context_masked", toolCallIds: ["read1"] },
+        { type: "request", index: 1 },
+        { type: "history_summarised", text: "end", range: { messages: 1 } },
+        { type: "request", index: 2 },
+      ].map((event, seq) => ({ ...event, seq, time: "" }));
+      return contextSavings(events, dir);
+    }
+    const a = report("a".repeat(20_000));
+    const b = report("a short preview");
+    expect(a.approximateSize).toBe(true);
+    expect(a.missing).toBe(0);
+    expect(a.preview + a.reference + a.summary).toBe(b.preview + b.reference + b.summary);
+    writeFileSync(shown.path, "z" + full.slice(1));
+    expect(report("a short preview")).toMatchObject({ missing: 2, preview: 0 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
