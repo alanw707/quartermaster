@@ -26,7 +26,8 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
-const TURNS = 200;
+// Opt into the 10,000-entry stress case locally with QM_PERF_LONG=1.
+const TURNS = process.env.QM_PERF_LONG === "1" ? 1000 : 200;
 const desktop = process.env.QM_PERF_DESKTOP === "1";
 const SCALE = process.env.CI && !desktop ? 2 : 1;
 const OPEN_MS = 1000 * SCALE;
@@ -132,9 +133,9 @@ afterAll(async () => {
   box?.cleanup();
 });
 
-test("a session of 2,000 entries opens to its last turn in under a second", async () => {
+test(`a session of ${TURNS * 10} entries opens to its last turn in under a second`, async () => {
   const exchange = (await sessionView(big)).exchange;
-  expect(exchange.length).toBeGreaterThanOrEqual(2000);
+  expect(exchange.length).toBeGreaterThanOrEqual(TURNS * 10);
   if ("open" in core) await page.goto(core.open);
   const link = page.locator(`#sidebar [data-session="${big}"]`).getByRole("link");
   await link.waitFor();
@@ -169,6 +170,10 @@ test("scrolling from top to bottom has no frame over 50 ms", async () => {
     });
   })`)) as number;
   console.log(`worst frame while scrolling: ${Math.round(worst)} ms`);
+  if (TURNS === 1000) {
+    // Keep the late verification update in the scenario even on a slow machine.
+    await page.locator("#live .turn p.not-verified").nth(TURNS - 1).waitFor({ timeout: 10000 });
+  }
   expect(worst).toBeLessThan(FRAME_MS);
 }, 60_000);
 
@@ -267,8 +272,9 @@ test("a burst of split Markdown in the large session settles exactly without los
   expect(await input.inputValue()).toBe("Keep my draft");
 }, 60000);
 
-test("reading back, typing and interrupting during a long reply in the 2,000-entry session", async () => {
+test(`reading back, typing and interrupting during a long reply in the ${TURNS * 10}-entry session`, async () => {
   await page.locator(`#sidebar [data-session="${big}"]`).getByRole("link").click();
+  if (TURNS === 1000) await page.locator("#live .turn p.not-verified").nth(TURNS - 1).waitFor({ timeout: 10000 });
   const before = fake.requests.length;
   const lines = Array.from({ length: 900 }, (_, i) => `const line${i} = "a long line of code";\n`);
   let sent = 0;

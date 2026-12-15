@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SessionEvent } from "../src/record.ts";
 import { definitionHash, fileStateOf, lastKnownHead } from "../src/checks/events.ts";
+import { verdictView } from "../src/checks/view.ts";
 import { verdict } from "../src/checks/verdict.ts";
 import type { CheckConfig } from "../src/checks/config.ts";
 
@@ -33,6 +34,21 @@ function record(checks: CheckConfig[], knownFailures: string[] = []) {
     add,
   };
 }
+
+test("historical marks use the checks from that turn even when a resume removes them", () => {
+  const r = record([check("build")]);
+  r.add("file_changed", { toolCallId: "first", logicalTurn: 1, path: "a", after: "hash" });
+  r.add("file_changed", { toolCallId: "second", logicalTurn: 2, path: "b", after: "hash" });
+  r.add("session_resumed", { checks: { list: [] } });
+  r.add("file_changed", { toolCallId: "last", logicalTurn: 3, path: "c", after: "hash" });
+  const turns = verdictView(r.events).turns;
+  expect(turns[0]!.whyNot).toEqual(verdict(r.events.slice(0, 3)).whyNot);
+  expect(turns[0]!.whyNot).not.toEqual(["no checks configured"]);
+  expect(turns[1]!.whyNot).toEqual(["no checks configured"]);
+  const without = verdictView(r.events, { checks: [] }).turns;
+  expect(without.map(t => t.whyNot)).toEqual(Array(3).fill(["no checks configured"]));
+  expect(without.map(t => t.toolCallIds)).toEqual([["first"], ["second"], ["last"]]);
+});
 
 const outcomes = (events: SessionEvent[]) => Object.fromEntries(verdict(events).checks.map((c) => [c.name, c.outcome]));
 

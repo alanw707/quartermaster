@@ -69,7 +69,7 @@ export function Live({ session }: { session: LiveSession }) {
       <div class="live-foot">
         <div class="foot-line">
           {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}
-          <VerificationFoot view={session.verdict.value} session={session} />
+          <LiveVerification session={session} />
           <JumpLatest jump={jump} />
           {/* Only once there is a card to open. */}
           {hasCards(session.entries.value) && (
@@ -236,10 +236,50 @@ const keyOf = (entry: LiveEntry) => {
 const scrolls = ((globalThis as any).qmScrolls ??= { up: 0, down: 0 }) as { up: number; down: number };
 const GESTURE_MS = 300;
 
-/** The last turn's section: the one a message just sent starts. */
+// Verdict requests complete after the first paint. Subscribe only the footer and
+// individual turn marks, so a response never rebuilds the full conversation.
+function LiveVerification({ session }: { session: LiveSession }) {
+  return <VerificationFoot view={session.verdict.value} session={session} />;
+}
+
+type Mark = ReturnType<typeof notVerifiedMark>;
+type MarkList = { current: Mark; mounted: Set<Signal<Mark>> };
+
+// A late verdict can add thousands of notes. Apply the newest marks first and
+// spread older layout changes over frames. A newer result supersedes the queue.
+function useLiveMarks(session: LiveSession) {
+  const marks = useMemo<MarkList>(() => ({ current: undefined, mounted: new Set() }), [session]);
+  useLayoutEffect(() => {
+    let frame = 0;
+    const unsubscribe = session.verdict.subscribe(view => {
+      cancelAnimationFrame(frame);
+      const render = notVerifiedMark(view);
+      marks.current = render;
+      const pending = Array.from(marks.mounted);
+      const flush = () => {
+        for (let n = 0; n < 40 && pending.length; n++) pending.pop()!.value = render;
+        if (pending.length) frame = requestAnimationFrame(flush);
+      };
+      flush();
+    });
+    return () => { unsubscribe(); cancelAnimationFrame(frame); };
+  }, [session, marks]);
+  return marks;
+}
+
+function LiveMark({ marks, rows }: { marks: MarkList; rows: readonly Row[] }) {
+  const mark = useSignal<Mark>(marks.current);
+  useLayoutEffect(() => {
+    marks.mounted.add(mark);
+    mark.value = marks.current;
+    return () => { marks.mounted.delete(mark); };
+  }, [marks, mark]);
+  return <>{mark.value?.(rows)}</>;
+}
 
 /** Follow streamed output until the reader scrolls back. */
 function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void) | undefined> }) {
+  const marks = useLiveMarks(session);
   const entries = session.entries.value;
   const busy = session.busy.value;
   const scroller = useRef<HTMLDivElement>(null);
@@ -343,7 +383,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
         <div class="exchange-content" ref={content}>
           {session.running && !busy && !entries.length && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
           <EarlierMessages from={session.session.autoFrom}/>
-          <Turns rows={rows} running={busy} mark={notVerifiedMark(session.verdict.value)} workPosition={workPosition} />
+          <Turns rows={rows} running={busy} mark={turn => turn.some(row => row.callId !== undefined) && <LiveMark marks={marks} rows={turn} />} workPosition={workPosition} />
         </div>
       </div>
     </div>
