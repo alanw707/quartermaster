@@ -563,9 +563,15 @@ test("workspace dividers, collapse and maximize preserve the project preview and
     await page.mouse.up();
     expect(await size(target)).toBeGreaterThan(initial+32);
   }
-  await click("Collapse sessions");
+  expect(await page.locator(".sidebar-toggle").count()).toBe(1);
+  const collapse = page.locator("#sidebar").getByRole("button", { name: "Collapse sessions" });
+  await collapse.press("Enter");
   expect(await page.locator("#sidebar").isVisible()).toBe(false);
-  await click("Expand sessions");
+  const expand = page.locator(".window-bar").getByRole("button", { name: "Expand sessions" });
+  await expand.and(page.locator(":focus")).waitFor();
+  expect(await page.locator(".sidebar-toggle").count()).toBe(1);
+  await expand.press("Enter");
+  await collapse.and(page.locator(":focus")).waitFor();
   const before=await size("#drawer");
   mkdirSync(join(box.work,"docs"));
   writeFileSync(join(box.work,"docs","Guide.md"),"# Local guide\n\n<script>alert(1)</script>");
