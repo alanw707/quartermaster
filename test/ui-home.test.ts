@@ -30,13 +30,17 @@ test("switch modes without losing the folder or draft; send once and promote exp
     await page.getByText("Let's plan.", { exact: true }).waitFor();
     expect(fake.requests).toHaveLength(1);
     await page.setViewportSize({width:320,height:640});
-    const summary = page.locator("#composer .saved-draft summary");
-    await summary.focus();
-    await summary.press("Enter");
+    const toggle = button("Saved draft");
+    await toggle.focus();
+    await toggle.press("Enter");
     await button("Save draft locally").waitFor();
-    const rect = await summary.boundingBox();
-    expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
-    await summary.press("Enter");
+    for (const control of [toggle, page.getByRole("region", { name: "Saved draft" })]) {
+      const rect = await control.boundingBox();
+      expect(rect!.x).toBeGreaterThanOrEqual(0);
+      expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
+    }
+    await toggle.press("Enter");
+    expect(await toggle.getAttribute("aria-expanded")).toBe("false");
     await page.setViewportSize({width:1280,height:800});
     expect(await button("Hand off").count()).toBe(0);
     await button("Start project work").click();
