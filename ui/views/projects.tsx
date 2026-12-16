@@ -130,7 +130,7 @@ export function MaintenanceView() {
     <p class="muted">Based on last session end. Hides older entries from the sidebar without deleting anything. Search or open Sessions to see older work. Pinned, open and worker conversations stay visible.</p>
     {error && <p role="alert" class="error">{error}</p>}
     <h3>Linked folders</h3>
-    {inventory.folders.map((folder: {path:string;available:boolean}) => <p key={folder.path}>{folder.path} · {folder.available ? "Available" : "Unavailable — check the drive or relink"}</p>)}
+    {inventory.folders.map((folder: {path:string;status:string}) => <p key={folder.path}>{folder.path} · {folder.status}</p>)}
     <button onClick={() => go({view:"projects"})}>Manage project links</button>
     <h3>Worktrees</h3>
     <pre class="story-text">{inventory.worktrees}</pre>

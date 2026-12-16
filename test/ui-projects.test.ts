@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { chromium } from "playwright-core";
 import { join } from "node:path";
-import { mkdirSync, existsSync } from "node:fs";
+import { mkdirSync, existsSync, renameSync } from "node:fs";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 
@@ -25,7 +25,7 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     await navigate("Projects");
     await page.getByLabel("Project name").fill("Payments");
     await button("Create project").click();
-    await page.getByLabel("Story", {exact:true}).fill("Review the billing API");
+    await page.getByLabel("Story", {exact:true}).fill("Goal: Review the billing API");
     await page.getByLabel("Source", {exact:true}).fill("billing-123");
     await page.getByLabel("Project name").fill("Support");
     await button("Create project").click();
@@ -40,9 +40,9 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     await button("Add story").click();
     await button("Refresh projects and keep drafts").click();
     await project.locator("option", {hasText:"Partner"}).waitFor({state:"attached"});
-    expect(await page.getByLabel("Story", {exact:true}).inputValue()).toBe("Review the billing API");
+    expect(await page.getByLabel("Story", {exact:true}).inputValue()).toBe("Goal: Review the billing API");
     await button("Add story").click();
-    await page.getByText("Review the billing API",{exact:true}).waitFor();
+    await page.getByText("Goal: Review the billing API",{exact:true}).waitFor();
     for (const path of [box.work,second]) {
       await page.getByLabel("Folder path").fill(path);
       await button("Link folder").click();
@@ -53,7 +53,8 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     expect(await page.getByLabel("Project folder", {exact:true}).inputValue()).toBe(second);
     await button("Start").click();
     await page.locator("#composer textarea").waitFor();
-    expect(await page.locator("#composer textarea").inputValue()).toBe("Review the billing API");
+    expect(await page.locator("#composer textarea").inputValue()).toBe("Story (reference only):\nGoal: Review the billing API");
+    expect(await page.locator("#goal-preview").count()).toBe(0);
     expect(fake.requests.length).toBe(0);
     await navigate("Storage & maintenance");
     await page.getByLabel(/Show ended conversations/).selectOption("30");
@@ -73,3 +74,24 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     expect((await core.json("/api/sidebar")).archiveDays).toBe(30);
   } finally { await browser.close(); await core.stop(); await fake.stop(); box.cleanup(); }
 }, 40000);
+
+test("relink follows the same moved folder, not an unrelated directory", async () => {
+  const box = sandbox();
+  const core = await serve(box);
+  try {
+    const original = join(box.work, "original");
+    const moved = join(box.work, "moved");
+    mkdirSync(original);
+    const send = (input:object) => core.api("/api/projects", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(input)});
+    const response = await send({action:"create",revision:0,name:"Example"});
+    const project = (await response.json() as any).projects[0].id;
+    expect((await send({action:"link",revision:1,project,path:original})).status).toBe(200);
+    renameSync(original,moved);
+    const inventory = await core.json("/api/maintenance");
+    expect(inventory.folders[0].status).toContain("Path not found");
+    const relink = (path:string) => send({action:"link",revision:2,project,previous:original,path});
+    expect((await relink(box.work)).status).toBe(409);
+    expect((await relink(moved)).status).toBe(200);
+    expect((await core.json("/api/projects")).projects[0].folders).toEqual([moved]);
+  } finally {await core.stop();box.cleanup();}
+},20000);

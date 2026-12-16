@@ -76,7 +76,8 @@ export function NewSessionView() {
             if (project?.story) {
               try {
                 const live = await openSession(started.id);
-                if (!live.draft.value) live.draft.value = project.storyText ?? "";
+                // Imported text is reference material, never a slash command or goal shortcut.
+                if (!live.draft.value && project.storyText) live.draft.value = "Story (reference only):\n" + project.storyText;
                 await post("/api/projects", { action: "attach", project: project.projectId, revision: project.revision, story: project.story, session: started.id });
               } catch (e) {
                 problem.value = "Session started but not linked. Open it from the sidebar and link manually. " + messageOf(e);

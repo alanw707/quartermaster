@@ -49,8 +49,14 @@ test("switch modes without losing the folder or draft; send once and promote exp
     await openSettingsPage(page, "Settings");
     const search = page.getByRole("searchbox", {name: "Search settings"});
     await search.fill("refresh skills");
-    await button("Open Skills").waitFor();
+    await button("Open Skills").click();
+    await page.locator("#refresh-skills:focus").waitFor();
+    await search.fill("memory search");
+    await search.press("Enter");
+    await button("Open Memory").click();
+    await page.locator("#memory-search:focus").waitFor();
     await search.fill("mcp refresh");
+    await search.press("Enter");
     await button("Open MCP").waitFor();
     await search.fill("sk-ant-test-0000-not-a-real-key");
     expect(await page.getByRole("group", {name:"Matching sections"}).count()).toBe(0);
