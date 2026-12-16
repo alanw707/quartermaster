@@ -81,15 +81,17 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   await composer.press("Enter");
   await live.getByText("Second 19.").waitFor();
   // The new text may already be in the DOM one frame before ResizeObserver runs.
-  await page.waitForFunction(() => {
+  const waitForBottom = () => page.waitForFunction(() => {
     const log = (globalThis as any).document.querySelector("#live");
     return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
   }, undefined, { timeout: 2500 });
+  await waitForBottom();
   const at = await scrollTop();
   expect(await bottomGap()).toBeLessThanOrEqual(2);
   fake.release();
   await live.getByText("More 29.").waitFor();
-  await Bun.sleep(300);
+  await page.locator(".working-line.last").waitFor();
+  await waitForBottom();
   expect(await scrollTop()).toBeGreaterThan(at);
   expect(await bottomGap()).toBeLessThanOrEqual(2);
   // The head and the composer never moved: only the Exchange scrolls.
@@ -106,11 +108,12 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
 
   // Scrolled up to read: a turn started elsewhere does not move the view.
   await scrollTo(0);
-  await Bun.sleep(200);
+  await jump.waitFor();
   fake.script({ chunks: [lines("Third")] });
   expect((await post(`/api/sessions/${id}/messages`, { text: "once more" })).status).toBe(202);
   await live.getByText("Third 59.").waitFor();
-  await Bun.sleep(300);
+  await page.locator(".working-line.last").waitFor();
+  await jump.waitFor();
   expect(await scrollTop()).toBe(0);
 
   // Manually reaching the bottom resumes following even for externally started turns.
@@ -119,12 +122,13 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   fake.script({ chunks: [lines("Fourth")] });
   expect((await post(`/api/sessions/${id}/messages`, { text: "continue" })).status).toBe(202);
   await live.getByText("Fourth 59.").waitFor();
-  await Bun.sleep(300);
+  await page.locator(".working-line.last").waitFor();
+  await waitForBottom();
   expect(await bottomGap()).toBeLessThanOrEqual(2);
 
   // Switching away and back keeps where the Exchange was.
   await scrollTo(400);
-  await Bun.sleep(100);
+  await jump.waitFor();
   await openSettingsPage(page, "Settings");
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await live.getByText("Fourth 59.").waitFor();

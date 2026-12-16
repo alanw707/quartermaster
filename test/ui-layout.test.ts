@@ -639,9 +639,10 @@ test("only the panes scroll: the page stays put with a long conversation scrolle
   await page.evaluate("document.getElementById('live').scrollTop = 0");
   // The hidden "you" and "model" labels stay inside the view, so the page has nothing to scroll (0.4.7).
   expect(await page.evaluate("document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight")).toBe(0);
-  await page.mouse.move(100, 500);
+  const live = page.locator("#live");
+  await live.hover();
   await page.mouse.wheel(0, 2000);
-  await page.waitForTimeout(100);
+  await page.waitForFunction(() => (globalThis as any).document.querySelector("#live").scrollTop > 0);
   expect(await page.evaluate("window.scrollY")).toBe(0);
 });
 

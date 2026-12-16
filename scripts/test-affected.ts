@@ -51,19 +51,37 @@ export function affected(changes: string[], files: string[], deep = false): stri
   return [...selected].sort();
 }
 
+/** Bound the optional early pass by historical runtime. The six shards still run every file. */
+export function earlyTests(selected: string[], changes: string[], timings: Record<string, number>) {
+  const changed = new Set(changes);
+  const duration = (f: string) => timings[f] ?? 10_000;
+  const ordered = [...selected].sort((a, b) => Number(changed.has(b)) - Number(changed.has(a)) || duration(a) - duration(b));
+  const early: string[] = [];
+  let remaining = 60_000;
+  for (const file of ordered) {
+    if (early.length && duration(file) > remaining) continue;
+    early.push(file);
+    remaining -= duration(file);
+  }
+  return early;
+}
+
 if (import.meta.main) {
   process.chdir(resolve(import.meta.dir, ".."));
   const args = Bun.argv.slice(2);
   const list = args.includes("--list");
-  const manual = args.filter(x => x !== "--list" && x !== "--deep");
+  const pr = args.includes("--pr");
+  const manual = args.filter(x => !["--list", "--deep", "--pr"].includes(x));
   const split = (s: string) => s.split("\0").filter(Boolean);
-  const base = Bun.spawnSync(["git", "merge-base", "HEAD", "origin/main"]).stdout.toString().trim() || "HEAD";
-  const untracked = split(git("ls-files", "--others", "--exclude-standard", "-z"));
+  const base = pr ? "HEAD^1" : Bun.spawnSync(["git", "merge-base", "HEAD", "origin/main"]).stdout.toString().trim() || "HEAD";
+  const untracked = pr ? [] : split(git("ls-files", "--others", "--exclude-standard", "-z"));
   const changes = manual.length ? manual.map(f => f.replaceAll("\\", "/").replace(/^\.\//, "")) :
-    [...split(git("diff", "--name-only", "--no-renames", "-z", base)), ...untracked];
+    [...split(git("diff", "--name-only", "--no-renames", "-z", base, ...(pr ? ["HEAD"] : []))), ...untracked];
   const removed = new Set(split(git("ls-files", "--deleted", "-z")));
   const files = [...split(git("ls-files", "-z")), ...untracked].filter(f => !removed.has(f));
-  const selected = affected(changes, files, args.includes("--deep"));
+  const candidates = affected(changes, files, args.includes("--deep"));
+  const selected = pr ? earlyTests(candidates, changes, JSON.parse(readFileSync(".github/test-timings.json", "utf8")).files) : candidates;
+  if (pr) console.log(`Early pass selects ${selected.length} of ${candidates.length} affected files. All files run in the matrix.`);
   console.log(selected.join("\n") || "No affected tests found.");
   if (!list && selected.length) {
     if (selected.length === files.filter(f => /^test\/.*\.test\.tsx?$/.test(f)).length)

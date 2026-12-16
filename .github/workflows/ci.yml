@@ -24,7 +24,7 @@ jobs:
       verified: ${{ steps.check.outputs.verified }}
       docs: ${{ steps.paths.outputs.docs }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -41,6 +41,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/verified-ci.mjs
 
+  # Extra early feedback in parallel. The independent matrix below always runs in full.
+  affected:
+    needs: previous
+    if: github.event_name == 'pull_request' && needs.previous.outputs.docs != 'true' && !startsWith(github.head_ref, 'release/')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run test:affected --pr
+        env:
+          QM_CLI: dist/qm.exe
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+
   test:
     needs: previous
     if: ${{ !cancelled() && needs.previous.outputs.verified != 'true' && needs.previous.outputs.docs != 'true' }}
@@ -50,12 +72,12 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: windows-bun-1.4.5-${{ hashFiles('bun.lock', 'patches/**') }}
@@ -75,11 +97,27 @@ jobs:
           TMP: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
 
+  triage:
+    needs: [previous, affected, test]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun scripts/ci-failures.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # Require this job on main. A failed or cancelled dependency must block merging.
   merge-check:
     name: Quartermaster CI
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [previous, test]
+    needs: [previous, affected, test]
     runs-on: ubuntu-latest
     steps:
       - name: Verify the expected test result
@@ -87,8 +125,15 @@ jobs:
           PREVIOUS: ${{ needs.previous.result }}
           DOCS: ${{ needs.previous.outputs.docs }}
           TESTS: ${{ needs.test.result }}
+          EARLY: ${{ needs.affected.result }}
+          RELEASE: ${{ startsWith(github.head_ref, 'release/') }}
         run: |
           test "$PREVIOUS" = success
+          if [ "$DOCS" = true ] || [ "$RELEASE" = true ]; then
+            test "$EARLY" = skipped
+          else
+            test "$EARLY" = success
+          fi
           if [ "$DOCS" = true ]; then
             test "$TESTS" = skipped
           else

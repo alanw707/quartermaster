@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blobReferences, removeUnreferencedBlobs, unreferencedBlobs } from "../src/checkpoints/gc.ts";
+import { BLOB_GRACE_MS, blobReferences, removeUnreferencedBlobs, unreferencedBlobs } from "../src/checkpoints/gc.ts";
 import { sha256 } from "../src/checkpoints/store.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -30,7 +30,9 @@ afterEach(async () => {
 
 const h = (text: string) => sha256(text);
 const event = (seq: number, type: string, fields: Record<string, unknown>) => ({ seq, time: "2026-12-11T00:00:00.000Z", type, ...fields }) as SessionEvent;
-const HOUR_AGO = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+// Exact seconds avoid fractional NTFS mtimes racing a millisecond clock.
+const NOW = Date.UTC(2025, 0, 1);
+const HOUR_AGO = (NOW - 2 * BLOB_GRACE_MS) / 1000;
 
 /** Put `texts` as blobs of `project` under `home`, aged past the grace period unless `fresh`. */
 function blobs(home: string, project: string, texts: string[], fresh = false): void {
@@ -39,7 +41,8 @@ function blobs(home: string, project: string, texts: string[], fresh = false): v
   for (const text of texts) {
     const file = join(folder, h(text));
     writeFileSync(file, text);
-    if (!fresh) utimesSync(file, HOUR_AGO, HOUR_AGO);
+    const stamp = fresh ? NOW / 1000 : HOUR_AGO;
+    utimesSync(file, stamp, stamp);
   }
 }
 
@@ -69,9 +72,12 @@ test("unreferenced blobs are those no given record names, past the grace period;
   const live = record(join(root, "live.jsonl"), [event(0, "file_changed", { path: "a", before: null, after: h("kept") })]);
   const trashed = record(join(root, "trashed.jsonl"), [event(0, "workspace", { dirty: [{ path: "b", sha256: h("trashed") }] })]);
 
-  expect(unreferencedBlobs(home, "p1", [live, trashed])).toEqual([h("orphan")]);
+  expect(unreferencedBlobs(home, "p1", [live, trashed], { now: NOW })).toEqual([h("orphan")]);
   // A fresh blob may be a running session's change not recorded yet; with no grace it goes too.
-  expect(unreferencedBlobs(home, "p1", [live, trashed], { graceMs: 0 }).sort()).toEqual([h("orphan"), h("fresh")].sort());
+  expect(unreferencedBlobs(home, "p1", [live, trashed], { now: NOW, graceMs: 0 }).sort()).toEqual([h("orphan"), h("fresh")].sort());
+  const atAge = (age: number) => unreferencedBlobs(home, "p1", [live, trashed], { now: NOW + age });
+  expect(atAge(BLOB_GRACE_MS - 1)).not.toContain(h("fresh"));
+  expect(atAge(BLOB_GRACE_MS)).toContain(h("fresh"));
   // A record that cannot be read: nothing is safe to remove.
   const broken = join(root, "broken.jsonl");
   writeFileSync(broken, "{not json\n{\"seq\":1}\n");
@@ -79,7 +85,7 @@ test("unreferenced blobs are those no given record names, past the grace period;
   // A project with no store: nothing.
   expect(unreferencedBlobs(home, "nope", [live])).toEqual([]);
 
-  expect(removeUnreferencedBlobs(home, "p1", [live, trashed])).toEqual([h("orphan")]);
+  expect(removeUnreferencedBlobs(home, "p1", [live, trashed], { now: NOW })).toEqual([h("orphan")]);
   expect(readdirSync(join(home, "checkpoints", "p1", "blobs")).sort()).toEqual([h("kept"), h("trashed"), h("fresh")].sort());
   // Another project's blobs are never looked at.
   expect(readdirSync(join(home, "checkpoints", "p2", "blobs"))).toEqual([h("other")]);
