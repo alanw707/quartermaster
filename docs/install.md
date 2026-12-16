@@ -20,13 +20,13 @@ This opens the app once without installing it. Keep the `@latest`: npx caches wh
 npm install -g @alanw707/quartermaster
 ```
 
-The exes come from npm as `@alanw707/quartermaster-win32-x64`, an optional dependency the launcher package names, so a company npm mirror works the same as the public registry. Nothing is fetched from github.com. Files npm writes carry no download mark, so SmartScreen does not prompt.
+The exes come from npm as `@alanw707/quartermaster-win32-x64`, a required dependency pinned to the launcher version, so a company npm mirror works the same as the public registry. Nothing is fetched from github.com. Files npm writes carry no download mark, so SmartScreen does not prompt.
 
 An npm install updates itself (see **Update** below). `qm --version` shows the version you have. To uninstall, run `npm uninstall -g @alanw707/quartermaster` (see **Uninstall** for your data).
 
 If something goes wrong:
 
-- **The platform package is missing:** npm was told to skip optional dependencies (`--omit=optional`, or `omit=optional` in `.npmrc`). Reinstall without that.
+- **The platform package is missing:** Check that your registry or mirror serves both packages at the same version, then reinstall. Older launchers also skipped binaries when optional dependencies were disabled.
 - **`EBADPLATFORM` or no exes:** the machine is not Windows x64. Quartermaster is built for Windows x64 only.
 - **A 404 or `E401` behind a company registry:** the mirror may not carry the `@alanw707` scope yet. Ask for it to be added, or install one time from the public registry with `--registry https://registry.npmjs.org`.
 
@@ -112,7 +112,7 @@ The App workflow checks the tag, builds once and uploads the Windows package. A 
 
 For a failure, inspect `gh run view RUN_ID --log-failed`. After resolving a transient problem, use `gh run rerun RUN_ID --failed` to reuse a successful build within the same run. A full rerun, expired artifact or changed source requires a new build. If the same failure repeats, investigate before retrying.
 
-The workflow publishes `@alanw707/quartermaster-win32-x64` first, so the launcher never names a platform package that is not there yet. A version such as `0.2.0-rc.1` goes to npm under the `next` dist-tag, so `@latest` stays on the last full release. A version that is already on npm cannot be published again: if a release fails after the npm step, bump the version instead of moving the tag.
+The workflow installs the published Windows package before publishing the launcher, then installs the launcher separately. Both installs must match the built executables before GitHub announces the release. If registry propagation exceeds 45 minutes, retry the failed job with the original artifacts. Never move a published tag. Prereleases use the `next` dist-tag instead of `latest`.
 
 Both packages use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) through GitHub Actions OIDC. In each package’s npm settings, the trusted publisher must match owner `alanw707`, repository `quartermaster`, workflow filename `app.yml` and environment `npm-publish`. Enable direct `npm publish` for each package. The GitHub environment allows only tags matching `v*`. The publish job uses a GitHub-hosted Windows runner, Node.js 24, npm 11.5.1 or later and `id-token: write`. No persistent npm credential is required.
 
