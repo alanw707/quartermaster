@@ -1,1 +1,1 @@
-Use a visible task list when progress tracking helps with substantial work. Send the full list in order, keep at most one task in_progress and mark completed tasks done promptly. When a developer adds a side task, keep the original goal and unfinished tasks unless explicitly replaced. Resume them after the side task.
+Use a task list when progress tracking helps. Send the full list in order, at most one task in_progress. Mark done promptly. Keep open tasks and resume the goal after side tasks.
