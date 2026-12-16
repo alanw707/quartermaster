@@ -17,14 +17,14 @@ export type Route =
   | { view: "sessions" }
   | { view: "session"; id: string }
   | { view: "live"; id: string }
-  | { view: "new"; chat?: boolean; fromChat?: string; folder?: string; story?: string; projectId?: string; revision?: number; storyText?: string }
+  | { view: "new"; chat?: boolean; fromChat?: string; folder?: string; story?: { id: string; projectId: string; revision: number; text: string } }
   | { view: "reprice"; id: string }
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }
   | { view: "suggestions" }
   | { view: "settings" }
   /** The logins; `provider` is the one a "log in" link came for, shown first in view. */
-  | { view: "providers"; provider?: string }
+  | { view: "providers"; provider?: string; returnTo?: Extract<Route, { view: "new" }> }
   | { view: "error"; message: string }
   | { view: "none" };
 

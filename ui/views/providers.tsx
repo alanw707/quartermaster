@@ -6,7 +6,7 @@
  * - Codex opens the browser and the core takes the browser's return; the
  *   address the browser ended on can be pasted instead.
  */
-import { go } from "../state/route.ts";
+import { go, route } from "../state/route.ts";
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { Field, useLoad } from "../components/common.tsx";
@@ -16,6 +16,8 @@ const TITLES: Record<string, string> = { anthropic: "Anthropic", copilot: "GitHu
 const titleOf = (name: string) => TITLES[name] ?? name;
 
 export function ProvidersView({ provider }: { provider?: string }) {
+  const current = route.value.route;
+  const back = current.view === "providers" ? current.returnTo : undefined;
   const state = useLoad(() => new ProvidersState().load());
   useEffect(() => () => state?.dispose(), [state]);
   useEffect(() => {
@@ -25,7 +27,7 @@ export function ProvidersView({ provider }: { provider?: string }) {
   return (
     <>
       <h2>Providers</h2>
-      {provider && state.entries.value.some(p => p.name === provider && p.loggedIn) && <button type="button" onClick={() => go({view: "new"})}>Back to new session</button>}
+      {(back || (provider && state.entries.value.some(p => p.name === provider && p.loggedIn))) && <button type="button" onClick={() => go(back ?? {view: "new"})}>Back to new session</button>}
       <p class="facts">Logins are kept in this machine's credentials file, shared with the qm command line.</p>
       <div id="providers">
         {state.entries.value.map((entry) => (

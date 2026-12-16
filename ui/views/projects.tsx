@@ -75,7 +75,7 @@ function Organizer({ initial }: { initial: Projects }) {
             <button onClick={() => void save("toggle", {story:story.id})}>{story.done ? "Reopen" : "Mark done"}</button>
             {story.sessions.map(id => <div key={id}><SessionLink id={id} status={entryOf(id)?.status}/></div>)}
             {!story.done && <>
-              {p.folders.map(folder => <button key={folder} onClick={() => go({view:"new", folder, story:story.id, projectId:p.id, revision:data.revision, storyText:story.text})}>Work in {folder}</button>)}
+              {p.folders.map(folder => <button key={folder} onClick={() => go({view:"new", folder, story: { id:story.id, projectId:p.id, revision:data.revision, text:story.text }})}>Work in {folder}</button>)}
               <form onSubmit={submit("attach")}><input type="hidden" name="story" value={story.id}/>
                 <select name="session" aria-label="Existing conversation" required><option value="">Choose a session</option>
                   {listed.value.filter(e => !e.brief && !story.sessions.includes(e.id)).map(e => <option key={e.id} value={e.id}>{sessionName(e.id)}</option>)}
