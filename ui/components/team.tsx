@@ -49,7 +49,9 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   };
   const connected = useRef(false);
   if (!session.awaitingSnapshot.value) connected.current = true;
-  else if (connected.current) return <div class="team-status" role="status">Reconnecting… Activity may be out of date.</div>;
+  const reconnecting = session.awaitingSnapshot.value && connected.current;
+  const warning = reconnecting && <span class="team-status" role="status">Reconnecting… Activity may be out of date.</span>;
+  const visible = useRef<string[]>([]);
 
   const last = session.busy.value ? session.entries.value.at(-1) : undefined;
   const result = last?.kind === "exchange" && last.item.kind === "tool_result" ? last.item : undefined;
@@ -57,33 +59,39 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   const wait = last?.kind === "tool" && last.name === "job" ? last.arguments as { id?: number; wait?: number } : undefined;
   // While the Workers tab is visible, its TeamMap owns activity and history.
   // Keep the component mounted so returning to the card doesn't undo dismissal.
-  if (showInDrawer) return null;
+  if (showInDrawer) return warning || null;
 
   const agents = [...session.workers.value.values()].filter(w => w.state === "running");
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
   const total = agents.length + jobs.length;
   // Completed work belongs in history, not in the main interface. The card is
   // transient: once the last active worker or command ends, it disappears.
-  if (!total) return processing ? <div role="status" class="team-status">Processing results…</div> : null;
+  if (!total) {
+    visible.current = [];
+    return warning || (processing ? <div role="status" class="team-status">Processing results…</div> : null);
+  }
 
   const briefLine = (text: string | undefined) => {
     const line = text?.trim().split("\n")[0] ?? "";
     return line.length > 96 ? `${line.slice(0, 93).trimEnd()}…` : line;
   };
-  const workers = agents.slice(0, 2).map(a => ({
+  const workers = agents.map(a => ({
     key: a.workerId,
     label: briefLine(a.activity?.brief) || `Worker ${a.job}`,
     detail: a.activity?.action || a.model,
     start: a.activity?.started,
   }));
-  const commands = jobs.slice(0, 2).map(j => ({
+  const commands = jobs.map(j => ({
     key: `job-${j.id}`,
     label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
     detail: wait?.wait && wait.id === j.id ? `Waiting for command #${j.id}` : `Command #${j.id}`,
     start: j.startedAt,
   }));
-  // Give both kinds room in the wide card, even when one has several entries.
-  const tasks = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)].slice(0, 2);
+  // A follow-up can start more work. Only fill slots vacated by finished tasks.
+  const candidates = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)];
+  const retained = visible.current.flatMap(key => candidates.find(t => t.key === key) ?? []);
+  const tasks = [...retained, ...candidates.filter(t => !visible.current.includes(t.key))].slice(0, 2);
+  visible.current = tasks.map(t => t.key);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
     <span class="activity-heading"><Beacon active /><strong>Activity · {total} active</strong></span>
     <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}</span>
@@ -91,7 +99,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
       <span class="activity-label" title={task.label}>{task.label}</span>
       <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>
     </span>)}</span>
-    <span class="activity-link">View details ›</span>
+    <span class="activity-link">{warning || "View details ›"}</span>
   </button>;
 }
 

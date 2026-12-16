@@ -346,6 +346,34 @@ test("a missing heartbeat after simulated sleep refreshes the snapshot without s
   expect(fake.requests).toHaveLength(0);
 }, 15000);
 
+test("a follow-up starting a worker keeps both visible commands until one finishes", async () => {
+  const command = (id: string) => ({ chunks: [], toolUse: { id, name: "shell", input: {
+    command: `while (-not (Test-Path '${id}.txt')) { Start-Sleep -Milliseconds 100 }`, timeout: 1,
+  } } });
+  fake.script(
+    command("first"), command("second"), { chunks: ["Jobs started."] },
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the index" }] } } },
+    { chunks: ["Reviewing ", "done."], holdLast: true },
+    { chunks: ["Review complete."] },
+  );
+  await openLive("yolo");
+  await enter("start checks");
+  await page.locator(".working-line.last").waitFor();
+  const card = page.locator(".activity-card");
+  const labels = card.locator(".activity-label");
+  const before = await labels.allTextContents();
+  expect(before).toHaveLength(2);
+  await enter("also review the index");
+  await card.filter({ hasText: "3 active" }).waitFor();
+  expect(await labels.allTextContents()).toEqual(before);
+  await Bun.write(`${box.work}/first.txt`, "done");
+  await card.filter({ hasText: "Review the index" }).waitFor();
+  expect(await labels.allTextContents()).toContain(before[1]!);
+  await Bun.write(`${box.work}/second.txt`, "done");
+  fake.release();
+  await card.waitFor({ state: "detached" });
+}, 30000);
+
 test("Activity distinguishes a job wait from processing the completed result without steering", async () => {
   fake.script(
     { chunks: [], toolUse: { id: "start", name: "shell", input: {
