@@ -59,5 +59,9 @@ test("switch modes without losing the folder or draft; send once and promote exp
     await search.fill("permission rules");
     await button("Open Permissions").click();
     await page.locator('#settings [aria-pressed=true]', { hasText: "Permissions" }).waitFor();
+    await search.fill("memory integrity");
+    await search.press("Enter");
+    await page.locator('#settings-table tr[data-key="memory.integrity"]').waitFor();
+    expect(await search.inputValue()).toBe("memory integrity");
   } finally { await browser.close(); await core.stop(); await fake.stop(); box.cleanup(); }
 }, 35000);

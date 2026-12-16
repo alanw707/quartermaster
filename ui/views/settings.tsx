@@ -95,6 +95,7 @@ export function SettingsView() {
       () => setRecent([]),
     );
   }, []);
+  const [search, setSearch] = useState("");
   const section = settingsSection.value;
   const cwd = settingsFolder.value;
   return (
@@ -131,7 +132,16 @@ export function SettingsView() {
           </button>
         ))}
       </div>
-      {section === "general" && <General key={cwd} cwd={cwd} />}
+      {section !== "general" && <form class="settings-search" onSubmit={event => {
+        event.preventDefault();
+        settingsSection.value = "general";
+      }}>
+        <input type="search" aria-label="Search settings" placeholder="Search all settings" value={search}
+          onInput={event => setSearch(event.currentTarget.value)}
+          onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
+        <button type="submit">Find settings</button>
+      </form>}
+      {section === "general" && <General key={cwd} cwd={cwd} search={search} setSearch={setSearch} />}
       {section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
       {section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
       {section === "extensions" && <Extensions key={cwd} cwd={cwd} />}
@@ -179,8 +189,7 @@ function settingGroup(key: string) {
   return "Automation";
 }
 
-function General({ cwd }: { cwd: string }) {
-  const [search, setSearch] = useState("");
+function General({ cwd, search, setSearch }: { cwd: string; search: string; setSearch: (value:string) => void }) {
   const [group, setGroup] = useState("Everyday");
   const config = useFresh<any>(`/api/config${query(cwd)}`);
   if (config.error) return <ErrorLine message={config.error} />;
