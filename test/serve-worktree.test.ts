@@ -92,7 +92,8 @@ test("a session started with workIn worktree works in a new worktree on its own 
     { chunks: ["Done."] },
   );
   const head = git(box.work, "rev-parse", "HEAD");
-  const inTree = await start({ workIn: "worktree" });
+  expect((await start({ workIn: "folder" })).session.cwd).toBe(box.work);
+  const inTree = await start();
   const short = inTree.id.split("-").at(-1)!;
   const path = join(box.home, "worktrees", `work-${short}`);
   expect(inTree.session.cwd).toBe(path);

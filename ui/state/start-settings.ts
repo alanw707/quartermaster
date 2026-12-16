@@ -185,8 +185,8 @@ export class StartForm {
       permissionLevel: this.permissionLevel.value,
       ...(thinking !== undefined ? { thinking } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
-      // Only where the choice was offered: a folder outside git always works in itself.
-      ...(this.workInOffer.value ? { workIn: this.workIn.value } : {}),
+      // Recheck an untouched folder at launch; never downgrade a promised worktree.
+      ...(this.workInFor === this.cwd.value.trim() && this.workInOffer.value && (this.touched.workIn || this.workIn.value === "worktree") ? { workIn: this.workIn.value } : {}),
     };
   }
 }
