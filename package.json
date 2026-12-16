@@ -1,6 +1,6 @@
 {
   "name": "quartermaster",
-  "version": "0.4.31",
+  "version": "0.5.0",
   "private": true,
   "license": "MIT",
   "type": "module",
