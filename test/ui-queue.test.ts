@@ -295,6 +295,57 @@ test("Stop racing a delayed failed Send cannot leave an idle composer locked", a
   expect(fake.requests).toHaveLength(1);
 }, 20000);
 
+test("a late idle response cannot release a newer Stop", async () => {
+  await openLive();
+  fake.script({ chunks: ["First", " done"], holdLast: true }, { chunks: ["Second", " done"], holdLast: true });
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route("**/interrupt", async route => {
+    if (++count === 1) {
+      started.resolve();
+      await first.promise;
+      await route.fulfill({ json: { outcome: "idle" } });
+    } else {
+      await second.promise;
+      await route.continue();
+    }
+  });
+  const stop = page.locator(".stop-turn");
+  try {
+    await enter("one");
+    await page.getByText("First", { exact: true }).waitFor();
+    await stop.click();
+    await started.promise;
+    fake.release();
+    await stop.waitFor({ state: "detached" });
+    await enter("two");
+    await page.getByText("Second", { exact: true }).waitFor();
+    await stop.click();
+    const answer = page.waitForResponse(r => r.url().endsWith("/interrupt"));
+    first.resolve();
+    await (await answer).finished();
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    expect(await page.locator(".stop-turn:disabled").count()).toBe(1);
+  } finally {
+    first.resolve();
+    second.resolve();
+  }
+  await stop.waitFor({ state: "detached" });
+}, 20000);
+
+test("a missing heartbeat after simulated sleep refreshes the snapshot without sending the draft", async () => {
+  await page.clock.install();
+  const id = await openLive();
+  await composer().fill("after wake");
+  const snapshot = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${id}/events`), { timeout: 5000 });
+  await page.clock.fastForward(36_000);
+  expect((await snapshot).status()).toBe(200);
+  expect(await composer().inputValue()).toBe("after wake");
+  expect(fake.requests).toHaveLength(0);
+}, 15000);
+
 test("separate stream outages recover more than three times without resending the turn", async () => {
   await page.addInitScript(`{
     const fetch = window.fetch;

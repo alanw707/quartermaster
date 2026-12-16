@@ -287,8 +287,9 @@ export class LiveSession {
     }).catch(async (error) => {
       if (this.stop.signal.aborted) return;
       // Restore subscriptions, never replay messages or interruption requests.
-      if (this.running && retries < 3 && !(error instanceof ApiProblem && error.status !== 409)) {
-        const delay = 250 * 2 ** retries;
+      const transient = !(error instanceof ApiProblem) || error.status === 409 || error.status >= 500;
+      if (this.running && transient) {
+        const delay = 250 * 2 ** Math.min(retries, 5);
         setTimeout(() => {
           if (this.running && !this.stop.signal.aborted) this.follow(retries + 1);
         }, delay);
@@ -1132,19 +1133,21 @@ export class LiveSession {
     }
   }
 
+  private interruptId = 0;
   readonly stopping = signal(false);
   async interrupt(): Promise<void> {
     if (this.stopping.peek()) return;
+    const id = ++this.interruptId;
     this.stopping.value = true;
     try {
       const { outcome } = await post(`${this.base}/interrupt`, {});
-      // An idle core will never send turn_ended for this Stop. Do not let a late
-      // acknowledgement undo a newer turn which has already cleared this latch.
-      if (outcome === "idle" && this.stopping.peek()) {
+      // An idle core will never send turn_ended. Only release this request's latch.
+      if (id === this.interruptId && outcome === "idle" && this.stopping.peek()) {
         this.stopping.value = false;
         if (!this.submitting.peek() && this.run.peek()?.status !== "running") this.busy.value = false;
       }
     } catch (error) {
+      if (id !== this.interruptId || !this.stopping.peek()) return;
       this.stopping.value = false;
       this.say(error);
     }

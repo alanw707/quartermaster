@@ -14,7 +14,9 @@ export function liveChannels(router: Router) {
   router.get("/api/live/events", ({ request }) => {
     const id = crypto.randomUUID();
     const listeners = new Map<string, () => void>();
+    let heartbeat: ReturnType<typeof setInterval>;
     const close = () => {
+      clearInterval(heartbeat);
       channels.delete(id);
       for (const stop of listeners.values()) stop();
       listeners.clear();
@@ -28,6 +30,8 @@ export function liveChannels(router: Router) {
           if (event.type === "session_ended") listeners.delete(subscription);
         } });
         request.signal.addEventListener("abort", close, { once: true });
+        // Repeat the handshake while idle so a half-open connection is detectable.
+        heartbeat = setInterval(() => write({ channel: id }), 10_000);
         write({ channel: id });
       },
       cancel: close,

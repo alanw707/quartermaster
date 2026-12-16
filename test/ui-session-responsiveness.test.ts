@@ -23,6 +23,19 @@ for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a lon
       { chunks: ["Other reply", " never finished"], holdLast: true },
       { chunks: ["Recovered."] },
     );
+    if (tabs === 10) await page.addInitScript(`{
+      const original = window.fetch;
+      let offlineUntil = 0;
+      window.fetch = function(input, init) {
+        if (input === '/api/live/events') {
+          if (Date.now() < offlineUntil) return Promise.reject(new TypeError('offline'));
+          const drop = new AbortController();
+          window.dropLiveStream = () => { offlineUntil = Date.now() + 2500; drop.abort(); };
+          init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
+        }
+        return original.call(window, input, init);
+      };
+    }`);
     await page.goto(core.open);
     for (let i = 0; i < tabs; i++) {
       const response = await post("/api/sessions", { provider:"anthropic", model:"claude-sonnet-4-5", cwd:box.work, permissionLevel:"yolo", workIn:"folder" });
@@ -38,6 +51,16 @@ for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a lon
         await page.locator("#live .tool pre").filter({ hasText: "watching" }).first().waitFor({timeout:8000});
       }
     }
+    expect(channels).toBe(1);
+    if (tabs === 10) {
+      const restored = new Set<string>();
+      page.on("response", r => {
+        for (const id of ids) if (r.ok() && r.url().endsWith(`/api/sessions/${id}/events`)) restored.add(id);
+      });
+      await page.evaluate("window.dropLiveStream()");
+      for (let i = 0; i < 110 && restored.size < tabs; i++) await page.waitForTimeout(100);
+      expect(restored.size).toBe(tabs);
+    }
     await field.fill("independent");
     await field.press("Enter");
     await page.getByText("Other reply", {exact:true}).waitFor();
@@ -49,7 +72,7 @@ for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a lon
     await page.getByText("Recovered.", {exact:true}).waitFor();
     expect(fake.requests).toHaveLength(3);
     expect(await item(ids[0]!).locator(".status").textContent()).toBe("running");
-    expect(channels).toBe(1);
+    expect(channels).toBe(tabs === 10 ? 2 : 1);
     await page.locator(`#tabs [data-session="${ids[0]}"] button[aria-pressed]`).click();
     await page.locator(".stop-turn").click();
     await item(ids[0]!).locator(".status", {hasText:"idle"}).waitFor();

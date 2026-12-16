@@ -10,14 +10,22 @@ function connect() {
   const stop = new AbortController();
   const ready = Promise.withResolvers<string>();
   const tabs = new Map<string, Receiver>();
-  const channel = { stop, ready: ready.promise, tabs };
-  const end = (error: unknown) => {
+  const channel = { stop, ready: ready.promise, tabs, end };
+  let deadline: ReturnType<typeof setTimeout>;
+  function end(error: unknown) {
+    clearTimeout(deadline);
     if (shared === channel) shared = undefined;
     ready.reject(error);
     for (const receiver of tabs.values()) receiver.fail(error);
     stop.abort();
-  };
+  }
+  function watch() {
+    clearTimeout(deadline);
+    deadline = setTimeout(() => end(new Error("Live session stream timed out")), 35_000);
+  }
+  watch();
   void stream<Frame>("/api/live/events", frame => {
+    watch();
     if ("channel" in frame) ready.resolve(frame.channel);
     else tabs.get(frame.subscription)?.receive(frame.event);
   }, stop.signal, raw => raw as Frame).then(() => end(new Error("Live session stream disconnected")), end);
@@ -56,9 +64,13 @@ export function followTab(path: string, signal: AbortSignal, apply: (value: unkn
       channel.stop.abort();
     } else {
       // Wait for registration before removing it, including a close during fetch.
-      void registered.then(id => {
-        if (id && !channel.stop.signal.aborted) return api(`/api/live/${id}/${key}`, { method: "DELETE" });
-      }).catch(() => {});
+      // Even a lost registration response may have installed a listener. If
+      // removal fails, recycle the stream so the core drops all its listeners.
+      void registered.catch(() => channel.ready).then(id => {
+        if (id && !channel.stop.signal.aborted) {
+          return api(`/api/live/${id}/${key}`, { method: "DELETE", signal: AbortSignal.timeout(10_000) });
+        }
+      }).catch(channel.end);
     }
   });
 }
