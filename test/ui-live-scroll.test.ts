@@ -301,12 +301,17 @@ test("while a command runs, its card says running and the turn's line says what 
 test("auto-collapse never flashes a full height preview for a brief burst of output", async () => {
   await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: true } }));
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.clock.install();
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
   const { id } = (await response.json()) as { id: string };
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await page.locator("#composer textarea").waitFor();
-  fake.script({ chunks: [], toolUse: { id: "brief", name: "shell", input: { command: "1..10; Start-Sleep -Milliseconds 380" } } }, { chunks: ["Done."] });
+  // A shell sleep measures wall time, not time from first progress to exit. CI can
+  // spend longer than the entire preview grace period just shutting down PowerShell.
+  // Keep the UI clock under test control; let the real command finish at any speed.
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  fake.script({ chunks: [], toolUse: { id: "brief", name: "shell", input: { command: "1..10; Start-Sleep -Milliseconds 900" } } }, { chunks: ["Done."] });
   await page.evaluate(`{
     const live = document.querySelector("#live");
     new MutationObserver(() => {
@@ -314,7 +319,14 @@ test("auto-collapse never flashes a full height preview for a brief burst of out
     }).observe(live, { subtree: true, childList: true });
   }`);
   await post(`/api/sessions/${id}/messages`, { text: "quick command" });
-  await page.locator("#live").getByText("Done.").waitFor();
+  const done = page.locator("#live").getByText("Done.");
+  for (let i = 0; i < 100 && !await done.isVisible(); i++) {
+    await Bun.sleep(100);
+    await page.clock.runFor(3);
+  }
+  expect(await done.isVisible()).toBe(true);
+  await page.clock.runFor(500);
+  await page.clock.resume();
   expect(await page.locator("#live").getAttribute("data-flashed")).toBeNull();
   await page.keyboard.press("Control+o");
   expect(await page.locator("#live pre.output").first().textContent()).toContain("10");
