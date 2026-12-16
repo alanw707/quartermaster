@@ -65,7 +65,11 @@ export default function retro(qm: ExtensionApi): void {
   };
 
   /** The message of nearest memories, sent before the retrospective's instruction. */
-  const sendNearest = () => qm.sendMessage(nearestMemories(cwd, qm.record.events()), { deliverAs: "nextTurn" });
+  const sendNearest = () => {
+    // This list includes even expired removal candidates. Never bypass the
+    // automatic recall policy; explicit tool reads still include warnings.
+    if (!qm.settings.memory.integrity) qm.sendMessage(nearestMemories(cwd, qm.record.events()), { deliverAs: "nextTurn" });
+  };
 
   qm.registerCommand("retro", {
     description: "Look back on the session: propose what to remember and what to change",

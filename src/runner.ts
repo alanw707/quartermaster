@@ -2021,7 +2021,7 @@ export class Session {
 
   /**
    * Record an extension's Improvement Proposals (ticket 10), each as an `improvement_proposal`
-   * `by` it, numbered `p1`, `p2`, ... in the session. With `retro.autoApply`, each is accepted at
+   * `by` it, numbered `p1`, `p2`, ... in the session. With `retro.autoApply` and integrity off, each is accepted at
    * once: its file written and a `proposal_decision` `by: "autoApply"` recorded; one that cannot be
    * applied is left waiting, with a warning.
    */
@@ -2032,7 +2032,7 @@ export class Session {
       this.record.append("improvement_proposal", proposal);
       return proposal;
     });
-    if (this.settings.settings.retro.autoApply && recorded.length > 0) {
+    if (this.settings.settings.retro.autoApply && !this.settings.settings.memory.integrity && recorded.length > 0) {
       for (const proposal of recorded) {
         try {
           const written = applyProposal(proposal);

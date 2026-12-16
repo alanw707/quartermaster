@@ -3,7 +3,8 @@ import { sha256 } from "../requests.ts";
 import type { SessionEvent } from "../record.ts";
 import { qmHome } from "../paths.ts";
 import { MemoryIndex, type IndexedDoc, type Match, type MemoryKind } from "./index.ts";
-import { hashFiles, marksOf, memoryFlags, type MemoryFlags } from "./provenance.ts";
+import { integrityIssues } from "./integrity.ts";
+import { hashFiles, marksOf, memoryFlags, staleReasons, type MemoryFlags } from "./provenance.ts";
 
 /**
  * What a session knows of memory (ADR-0015), every piece recorded:
@@ -106,9 +107,8 @@ export function recallText(matches: readonly Match[], flags?: FlagsByPath): stri
   return `Memories that may bear on the next message (read one whole with memory_get):\n${lines.join("\n")}`;
 }
 
-// Recall is on the message path. Check only the selected descriptions against
-// their source bytes. Explicit search refreshes the folders for new decisions.
-function stillCurrent(match: Match): boolean {
+// Compare the bytes of a selected note even if the file metadata is unchanged.
+function stillCurrent(match: IndexedDoc): boolean {
   try {
     return sha256(readFileSync(match.path, "utf8")) === match.hash;
   } catch {
@@ -121,6 +121,7 @@ export type SessionMemoryOptions = {
   /** The Quartermaster home holding the memory folder, the sessions and the index. Defaults to `qmHome()`. */
   home?: string;
   /** `memory.recall` and `memory.recallCount`. */
+  integrity?: boolean;
   recall: boolean;
   recallCount: number;
   /** A continued session's record: what it has seen is read from it. */
@@ -142,18 +143,20 @@ export class SessionMemory {
   /** Warning lines (unreadable memory files, an index that could not be opened), for a client to show once. */
   readonly notices: string[] = [];
 
+  private readonly integrity: boolean;
   private readonly recallEnabled: boolean;
   private readonly recallCount: number;
 
   constructor(options: SessionMemoryOptions) {
     // `earlier` is scanned once to reconstruct seen memory IDs. Do not retain the
     // full session record: restored records can be hundreds of megabytes.
+    this.integrity = options.integrity === true;
     this.recallEnabled = options.recall;
     this.recallCount = options.recallCount;
     this.cwd = options.cwd;
     this.home = options.home ?? qmHome();
     try {
-      this.notices.push(...this.withIndex((index) => index.refresh(this.cwd)).notices);
+      this.notices.push(...this.withIndex((index) => index.refresh(this.cwd, { verifyFiles: this.integrity })).notices);
       this.usable = true;
     } catch (error) {
       this.usable = false;
@@ -178,8 +181,32 @@ export class SessionMemory {
   /** Select startup memory without marking anything seen; the system prompt may omit it. */
   selectStartup(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
     if (!this.usable) return memoryPromptText([]);
-    const docs = this.withIndex((index) => index.listed(this.cwd, now));
-    return memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
+    return this.withIndex(index => {
+      const docs = index.listed(this.cwd, now);
+      const candidates = pinsOnly ? docs.filter(doc => doc.pinned) : docs;
+      if (this.integrity) return memoryPromptText(this.trusted(candidates, index, now));
+      return memoryPromptText(candidates, this.flags(docs, now));
+    });
+  }
+
+  private trusted<T extends IndexedDoc>(docs: T[], index: MemoryIndex, now = new Date(), limit = Infinity): T[] {
+    if (!docs.length) return [];
+    const accepted: T[] = [];
+    // Reject unreviewed notes before doing any I/O on the files they name.
+    const sources = index.conflictSources(this.cwd, now);
+    const memories = docs.filter((doc): doc is T & { layer: "user" | "project" } => doc.kind === "memory" && !!doc.layer);
+    const flags = memoryFlags(memories, new Map(), now, sources);
+    for (const doc of memories) {
+      if (integrityIssues(doc, flags.get(doc.path), now, this.home).length || !stillCurrent(doc)) continue;
+      if (doc.files.length && staleReasons(doc, hashFiles([doc]), now).length) continue;
+      accepted.push(doc);
+      if (accepted.length === limit) break;
+    }
+    return accepted;
+  }
+
+  private warnings(doc: IndexedDoc, flags: MemoryFlags | undefined, now: Date): string[] {
+    return this.integrity ? integrityIssues(doc, flags, now, this.home) : marksOf(flags);
   }
 
   /** Only bodies included in the recorded system prompt count as seen at startup. */
@@ -204,13 +231,15 @@ export class SessionMemory {
   recall(text: string, now?: Date): Recall | undefined {
     if (!this.usable || !this.recallEnabled || this.recallCount < 1) return undefined;
     return this.withIndex((index) => {
-      const matches = index.search(text, { cwd: this.cwd, kind: "memory", limit: 50, now })
-        // Eligibility is relevance alone; strength only orders what is eligible.
-        .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
-        .slice(0, this.recallCount)
-        .filter(stillCurrent);
+      if (this.integrity) index.refresh(this.cwd, { filesOnly: true, verifyFiles: true });
+      const candidates = index.search(text, { cwd: this.cwd, kind: "memory", limit: this.integrity ? 100 : 50, now })
+        .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id));
+      if (!candidates.length) return undefined;
+      // Apply policy before the result limit: a strong but rejected note must not
+      // displace a lower-ranked verified one. Keep default-mode work bounded.
+      const matches = this.integrity ? this.trusted(candidates, index, now, this.recallCount) : candidates.slice(0, this.recallCount).filter(stillCurrent);
+      const flags = this.integrity ? undefined : this.flags(matches, now, index);
       if (!matches.length) return undefined;
-      const flags = this.flags(matches, now, index);
       for (const match of matches) this.seen.add(match.id);
       return { text: recallText(matches, flags), memories: matches.map((match) => ref(match, flags)) };
     });
@@ -233,8 +262,11 @@ export class SessionMemory {
       const now = new Date();
       const matches = index.search(query, { cwd: this.cwd, kind, limit: 10, now });
       if (kind === "handoff" || !matches.length) return matches;
-      const flags = flagsOf(matches, now, index.conflictSources(this.cwd, now));
-      return matches.map((match) => ({ ...match, ...ref(match, flags) }));
+      const flags = this.flags(matches, now, index);
+      return matches.map(match => {
+        const marks = this.warnings(match, flags?.get(match.path), now);
+        return marks.length ? { ...match, marks } : match;
+      });
     });
   }
 
@@ -246,8 +278,8 @@ export class SessionMemory {
       const now = new Date();
       const found = index.get(id, this.cwd, now);
       if (!found || "gone" in found || found.doc.kind === "handoff") return found;
-      const flags = flagsOf([found.doc], now, index.conflictSources(this.cwd, now));
-      const marks = marksOf(flags.get(found.doc.path));
+      const flags = this.flags([found.doc], now, index);
+      const marks = this.warnings(found.doc, flags?.get(found.doc.path), now);
       this.seen.add(found.doc.id);
       return marks.length ? { ...found, marks } : found;
     });

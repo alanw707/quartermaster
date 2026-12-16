@@ -296,7 +296,7 @@ test("memory.recallCount caps a note, and memory.recall false turns recall off",
   ]);
   expect(first.systemPrompt).toContain("Use British spelling");
   expect(first.systemPrompt).not.toContain("frozen-lockfile-in-a-fresh-worktree");
-  expect(start(second).settings.memory).toEqual({ recall: false, recallCount: 1 });
+  expect(start(second).settings.memory).toEqual({ recall: false, recallCount: 1, integrity: false });
   // The index and the tools stay.
   expect(start(second).memory.index).toHaveLength(7);
 });
@@ -393,4 +393,18 @@ test("an edited memory file is picked up by the next session, and qm memory rein
   expect(result.stderr).toContain("opinion-with-a-bad-type-999999.md");
   expect(result.code).toBe(0);
   expect(result.stdout).toContain(`Memory index rebuilt: 7 memories and 0 Handoffs for ${box.work}.`);
+});
+
+test("a project cannot turn off Memory Integrity to inject unreviewed pins or recalls", async () => {
+  copyFixtures();
+  write(join(box.home, "config.json"), JSON.stringify({ memory: { integrity: true } }));
+  write(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ memory: { integrity: false } }));
+  fake.script({ chunks: ["OK."] });
+  expect((await box.run(RUN, "how do I run the tests with bun\n", env)).code).toBe(0);
+  const events = records()[0]!;
+  expect(start(events).settings.memory.integrity).toBe(true);
+  expect(systemOf(fake.requests[0]!)).not.toContain("British spelling");
+  expect(start(events).memory).toEqual({ index: [], pinned: [] });
+  expect(recallNotes(events)).toHaveLength(0);
+  expectRecordPassesBothChecks(events);
 });

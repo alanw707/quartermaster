@@ -99,7 +99,7 @@ export type Settings = {
    */
   summarisers: string[];
   /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
-  memory: { recall: boolean; recallCount: number };
+  memory: { recall: boolean; recallCount: number; integrity: boolean };
   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
   extensions: { off: string[] };
   /** Self-update of an npm install. `check`: ask the npm registry for a newer version at launch and every few hours (QM_UPDATE_CHECK=0 turns it off too). */
@@ -173,7 +173,7 @@ export const DEFAULT_SETTINGS: Settings = {
   masking: DEFAULT_MASKING_SETTINGS,
   history: DEFAULT_HISTORY_SETTINGS,
   summarisers: [],
-  memory: { recall: true, recallCount: 3 },
+  memory: { recall: true, recallCount: 3, integrity: false },
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
   updates: { check: true },
@@ -260,6 +260,7 @@ const SCHEMA = {
   memory: {
     recall: boolean,
     recallCount: positiveInteger,
+    integrity: boolean,
   },
   extensions: {
     off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
@@ -436,6 +437,10 @@ export function loadSettings(cwd?: string): LoadedSettings {
           unknown.push({ key: path, value, source, file });
           strangers.push(path);
         } else if (typeof node === "function") {
+          if (source === "project" && path === "memory.integrity") {
+            notices.push("Ignored project memory.integrity. Choose Memory Integrity in your user settings.");
+            continue;
+          }
           if (source === "project" && path === "desktop.autoCollapseOutput") {
             notices.push("Ignored project desktop.autoCollapseOutput. Choose command output behavior in your user settings.");
             continue;

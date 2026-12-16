@@ -24,7 +24,7 @@ export async function openTurns(page: { evaluate(script: string): Promise<unknow
  */
 export const BUILTIN_HANDOFF_INSTRUCTION = {
   source: "builtin",
-  hash: "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67",
+  hash: "sha256:38779c75e9c43b3eb36aecce0b2d4537fccae6dd76505e2ff7923a267cb35112",
 };
 
 /** A throwaway Quartermaster home and working folder for one test. */

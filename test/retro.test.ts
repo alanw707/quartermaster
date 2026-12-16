@@ -231,3 +231,13 @@ test("a reply without a usable block records nothing and says so", async () => {
   expect(ofType(box.records()[0]!, "improvement_proposal")).toEqual([]);
   expect(result.stderr).toContain("[retro] warning: the retrospective's reply held no proposals block; nothing was recorded.");
 });
+
+test("Memory Integrity keeps proposals pending and omits automatic retrospective memory lists", async () => {
+  writeConfig({ memory: { recall: false, integrity: true }, retro: { autoApply: true } });
+  fake.script({ chunks: ["Renamed."] }, { chunks: [proposalsBlock([PROPOSALS[0], PROPOSALS[4]])] });
+  expect((await box.run(RUN, "rename the widget\n/retro\n", env)).code).toBe(0);
+  const events = box.records()[0]!;
+  expect(ofType(events, "improvement_proposal")).toHaveLength(2);
+  expect(ofType(events, "proposal_decision")).toHaveLength(0);
+  expect(JSON.stringify(fake.requests[1]!.json.messages)).not.toContain("use-bun-1a2b3c");
+});

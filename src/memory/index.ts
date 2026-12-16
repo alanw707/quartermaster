@@ -247,10 +247,11 @@ export class MemoryIndex {
   /**
    * Bring the index up to date for a session in `cwd`: the user's memory
    * folder, the project's, and unless filesOnly, every session record. checkId
-   * forces a byte check of the requested memory. Returns a notice for each
+   * forces a byte check of the requested memory. verifyFiles also checks all
+   * potential incoming conflicts and propagates I/O failures. Returns a notice for each
    * memory file left out for bad frontmatter.
    */
-  refresh(cwd: string, options: { filesOnly?: boolean; checkId?: string } = {}): { notices: string[] } {
+  refresh(cwd: string, options: { filesOnly?: boolean; checkId?: string; verifyFiles?: boolean } = {}): { notices: string[] } {
     const dirs: [string, MemoryLayer][] = [
       [userMemoryDir(this.home), "user"],
       [projectMemoryDir(cwd), "project"],
@@ -259,7 +260,7 @@ export class MemoryIndex {
     if (pathKey(dirs[0]![0]) === pathKey(dirs[1]![0])) dirs.pop();
     // IMMEDIATE: a session that reads and then writes waits for another one writing, instead of failing at once.
     this.db.transaction(() => {
-      for (const [dir, layer] of dirs) this.refreshDir(dir, layer, options.checkId);
+      for (const [dir, layer] of dirs) this.refreshDir(dir, layer, options.checkId, options.verifyFiles);
       // An explicit lookup sees direct edits without re-reading active transcripts
       // or changing session strengths between calls.
       if (!options.filesOnly) this.refreshRecords();
@@ -272,25 +273,28 @@ export class MemoryIndex {
     return { notices: bad.map(({ path, problem }) => `warning: the memory file ${path} ${problem}; it was left out.`) };
   }
 
-  private refreshDir(dir: string, layer: MemoryLayer, checkId?: string): void {
+  private refreshDir(dir: string, layer: MemoryLayer, checkId?: string, verifyFiles = false): void {
     const dirKey = pathKey(dir);
     const scope = layer === "user" ? USER_SCOPE : dirKey;
     type Known = Pick<DocRow, "rowid" | "path" | "id" | "size" | "mtime" | "ctime" | "hash">;
     const rows = this.db.query("SELECT rowid, path, id, size, mtime, ctime, hash FROM docs WHERE dir = ?").all(dirKey) as Known[];
     const known = new Map(rows.map((row) => [pathKey(row.path), row]));
-    for (const file of memoryFilesIn(dir)) {
+    for (const file of memoryFilesIn(dir, verifyFiles)) {
       // By the path as Windows compares it: a session may name the same folder in other letter case.
       const row = known.get(pathKey(file.path));
       known.delete(pathKey(file.path));
-      if (row && row.id !== checkId && row.size === file.size && row.mtime === file.mtimeMs && row.ctime === file.ctimeMs) continue;
+      const unchanged = row && row.size === file.size && row.mtime === file.mtimeMs && row.ctime === file.ctimeMs;
+      if (!verifyFiles && unchanged && row.id !== checkId) continue;
       let text: string;
       try {
         text = readFileSync(file.path, "utf8");
-      } catch {
+      } catch (error) {
+        if (verifyFiles) throw error;
         if (row) this.remove(row.rowid);
         continue;
       }
       if (row && row.hash === sha256(text)) {
+        if (unchanged) continue;
         this.db.query("UPDATE docs SET size = ?, mtime = ?, ctime = ? WHERE rowid = ?").run(file.size, file.mtimeMs, file.ctimeMs, row.rowid);
         continue;
       }

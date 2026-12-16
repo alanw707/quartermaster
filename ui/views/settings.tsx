@@ -153,7 +153,7 @@ const settingNames: Record<string, string> = {
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
   "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
-  "workers.enabled": "Allow delegation", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
+  "workers.enabled": "Allow delegation", "memory.integrity": "Memory Integrity", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
   "history.keep": "Recent turns to keep", "history.summarise": "Summarize older turns", "masking.on": "Shorten older tool results",
   "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
   "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",
@@ -254,7 +254,7 @@ function draftOf(row: SettingRow) {
 function Row({ row, cwd, onSaved, hidden, active }: {
   row: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
 }) {
-  const personal = row.key === "models.auto" || row.key.startsWith("desktop.");
+  const personal = row.key === "memory.integrity" || row.key === "models.auto" || row.key.startsWith("desktop.");
   const [draft, setDraft] = useState(() => draftOf(row));
   const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
   const [problem, setProblem] = useState<string>();
@@ -334,6 +334,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
           )}
           {notice && <span role="status" class="muted">{notice}</span>}
         </div>
+        {row.key === "memory.integrity" && <p class="setting-help">Only automatically use locally verified, current memories without conflicts. Verify notes in Memory. Proposals require review, even with auto-apply on. Start a new session to apply.</p>}
         {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
         {row.key === "tools.interface" && <p class="setting-help">Compact lets new sessions reuse numbered read ranges and update task status without repeating titles.</p>}
         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}

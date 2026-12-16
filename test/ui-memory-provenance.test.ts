@@ -141,3 +141,31 @@ test("the Memory view's columns and flags; an outdated decision traced to its se
   // Approved today: its age is counted from the approval, so it is no longer stale.
   expect(await col("old-habit-222222", "flags").textContent()).toBe("none");
 }, 60_000);
+
+test("Memory Integrity requires local review of the displayed revision and allows explicit expiry", async () => {
+  const id = "fact-222222";
+  write(join(box.home, "config.json"), JSON.stringify({ memory: { integrity: true } }));
+  write(projectFile(id), "---\ndescription: Widget policy\ntype: project\npinned: true\n---\nPrefer the checked implementation.\n");
+  core = await serve(box);
+  page = await browser.newPage();
+  await page.goto(core.open);
+  await openSettingsPage(page, "Settings");
+  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  await page.locator(".settings-sections").getByRole("button", { name: "Memory", exact: true }).click();
+  const row = page.locator('[data-memory="fact-222222"]');
+  await row.getByText(/Automatic use withheld: .*needs local verification/).waitFor({ timeout: 5000 });
+  await row.getByRole("button", { name: "Widget policy" }).click();
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await row.getByLabel("Use through (optional)").fill("2099-12-31");
+  await row.getByRole("button", { name: "Save", exact: true }).click();
+  await row.getByText("(until 2099-12-31)").waitFor({ timeout: 5000 });
+  expect(readFileSync(projectFile(id), "utf8")).not.toMatch(/^(approved|verified):/m);
+  await row.getByRole("button", { name: "Verify", exact: true }).click();
+  await row.getByText("Eligible for automatic use").waitFor({ timeout: 5000 });
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await row.getByLabel("Use through (optional)").fill("2020-01-01");
+  await row.getByRole("button", { name: "Save", exact: true }).click();
+  await row.getByText(/Automatic use withheld: .*expired/).waitFor({ timeout: 5000 });
+  expect(readFileSync(projectFile(id), "utf8")).toContain("expires: 2020-01-01");
+}, 30_000);

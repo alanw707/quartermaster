@@ -38,3 +38,7 @@ Handoffs are searchable but never recalled automatically.
 ## Amendment (2026-12-11, milestone thirteen)
 
 Memory gains provenance; see ADR-0027. The frontmatter adds `source` (session ids; an older `fromSession` is read as one), `approved`, `verified`, `files` (path to hash), `conflict` and `retired`. A retired memory leaves the index, recall and search as a superseded one does, and stays on disk. The `{{memory}}` lines and recall notes mark a memory "unapproved", "may be stale" or "in conflict", and the recorded refs carry the marks (`marks`). Recall is still deterministic for the same files, message and day: a mark depends also on the day and on the hashes of the files a memory names, both of which the record shows through the marks.
+
+## Optional local verification
+
+[Memory Integrity](../memory-integrity.md) is a personal policy. Only the user's setting can enable or disable it. When enabled, local verification receipts under the Quartermaster home restrict automatic injection; the receipt stores a hash, not the memory text. Losing the receipt requires another Verify. An earlier approval, agent-supplied dates or high retrieval strength cannot replace it. Explicit inspection remains available with warnings, and retrospective proposals stay pending. The recorded prompt and retrieval events, not today's receipt, remain the source for replay.

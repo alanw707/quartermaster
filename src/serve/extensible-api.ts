@@ -5,9 +5,10 @@ import { readCatalogue } from "../mcp/catalogue.ts";
 import { McpServers } from "../mcp/client.ts";
 import { loadMcpConfig, projectMcpPath, userMcpPath, type McpServer } from "../mcp/config.ts";
 import { approveMemory, deleteMemory, editMemory, listMemories, memoryUses, MemoryEditError, readMemory, retireMemory, searchMemories, supersedeMemory, verifyMemory, type MemoryChanges } from "../memory/edit.ts";
+import { integrityIssues } from "../memory/integrity.ts";
 import { hashFiles, memoryFlags, type MemoryFlags } from "../memory/provenance.ts";
 import type { MemoryUse } from "../memory/index.ts";
-import { projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
+import { localDay, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
 import { qmHome } from "../paths.ts";
 import { defaultOf, loadSettings, readConfig, valueAt, writeSetting, type LoadedSettings, type SettingKey } from "../settings.ts";
 import { discoverSkills, skillRoots } from "../skills.ts";
@@ -268,12 +269,18 @@ const shownMemory = (memory: Memory, flags?: MemoryFlags, uses?: MemoryUse[]) =>
 export function memoryView(cwd: string | undefined, query?: string) {
   const listed = listMemories(cwd);
   const memories = listed.flatMap((entry) => (entry.memory ? [entry.memory] : []));
-  const flags = memoryFlags(memories, hashFiles(memories), new Date());
+  const now = new Date();
+  const integrity = loadSettings(cwd).settings.memory.integrity;
+  const today = localDay(now);
+  const flags = memoryFlags(memories, hashFiles(memories), now, memories.filter(m => !m.expires || m.expires >= today));
   const uses = memoryUses(cwd);
   return {
     cwd: cwd ?? null,
     folders: { user: userMemoryDir(), ...(cwd ? { project: projectMemoryDir(cwd) } : {}) },
-    memories: memories.map((memory) => shownMemory(memory, flags.get(memory.path), uses.get(memory.id) ?? [])),
+    memories: memories.map((memory) => ({
+      ...shownMemory(memory, flags.get(memory.path), uses.get(memory.id) ?? []),
+      ...(integrity ? { hash: memory.hash, withheld: integrityIssues(memory, flags.get(memory.path), now) } : {}),
+    })),
     problems: listed.flatMap((entry) => (entry.memory ? [] : [{ path: entry.path, layer: entry.layer, problem: entry.problem }])),
     ...(query ? { matches: searchMemories(query, cwd).map((match) => ({ id: match.id, layer: match.layer, score: match.score })) } : {}),
   };
@@ -343,10 +350,11 @@ export function addExtensibleRoutes(router: Router): void {
       const cwd = folderOf(body.cwd);
       const layer = memoryLayerOf(body.layer);
       const id = String(body.id);
+      const expected = action === "verify" && loadSettings(cwd).settings.memory.integrity ? String(body.hash ?? "") : undefined;
       return json(
         shownMemory(
           memoryCall(() =>
-            action === "approve" ? approveMemory(layer, id, cwd) : action === "verify" ? verifyMemory(layer, id, cwd) : retireMemory(layer, id, cwd, body.retired !== false),
+            action === "approve" ? approveMemory(layer, id, cwd) : action === "verify" ? verifyMemory(layer, id, cwd, new Date(), expected) : retireMemory(layer, id, cwd, body.retired !== false),
           ),
         ),
       );
