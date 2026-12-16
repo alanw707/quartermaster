@@ -346,13 +346,65 @@ test("a missing heartbeat after simulated sleep refreshes the snapshot without s
   expect(fake.requests).toHaveLength(0);
 }, 15000);
 
+test("a follow-up starting a worker keeps both visible commands until one finishes", async () => {
+  const command = (id: string) => ({ chunks: [], toolUse: { id, name: "shell", input: {
+    command: `while (-not (Test-Path '${id}.txt')) { Start-Sleep -Milliseconds 100 }`, timeout: 1,
+  } } });
+  fake.script(
+    command("first"), command("second"), { chunks: ["Jobs started."] },
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the index" }] } } },
+    { chunks: ["Reviewing ", "done."], holdLast: true },
+    { chunks: ["Review complete."] },
+  );
+  await openLive("yolo");
+  await enter("start checks");
+  await page.locator(".working-line.last").waitFor();
+  const card = page.locator(".activity-card");
+  const labels = card.locator(".activity-label");
+  const before = await labels.allTextContents();
+  expect(before).toHaveLength(2);
+  await enter("also review the index");
+  await card.filter({ hasText: "3 active" }).waitFor();
+  expect(await labels.allTextContents()).toEqual(before);
+  await Bun.write(`${box.work}/first.txt`, "done");
+  await card.filter({ hasText: "Review the index" }).waitFor();
+  expect(await labels.allTextContents()).toContain(before[1]!);
+  await Bun.write(`${box.work}/second.txt`, "done");
+  fake.release();
+  await card.waitFor({ state: "detached" });
+}, 30000);
+
+test("Activity distinguishes a job wait from processing the completed result without steering", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "start", name: "shell", input: {
+      command: "while (-not (Test-Path 'finish.txt')) { 'progress'; Start-Sleep -Milliseconds 500 }", timeout: 1,
+    } } },
+    { chunks: [], toolUse: { id: "poll", name: "job", input: { id: 1, wait: 240 } } },
+    { chunks: ["Finished."], holdLast: true },
+  );
+  await openLive("yolo");
+  await enter("run checks");
+
+  const activity = page.locator(".activity-card");
+  await activity.filter({ hasText: /\d+s · Waiting for command #1/ }).click();
+  await page.locator(".team-map time[datetime]").first().waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await activity.waitFor();
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  await page.getByText("Processing results…", {exact:true}).waitFor({ timeout: 5000 });
+  expect(await activity.count()).toBe(0);
+  fake.release();
+  await page.locator(".working-line.last").waitFor();
+  expect(fake.requests).toHaveLength(3);
+}, 30000);
+
 test("separate stream outages recover more than three times without resending the turn", async () => {
   await page.addInitScript(`{
     const fetch = window.fetch;
-    window.fetch = function(input, init) {
+    window.fetch = async function(input, init) {
       if (input === "/api/live/events") {
         const drop = new AbortController();
-        window.dropLiveStream = () => drop.abort();
+        window.dropLiveStream = () => drop.abort(); if (window.pauseReconnect) await window.pauseReconnect;
         init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
       }
       return fetch.call(window, input, init);
@@ -365,8 +417,12 @@ test("separate stream outages recover more than three times without resending th
   await composer().fill("new draft");
   for (let i = 0; i < 4; i++) {
     const snapshot = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${id}/events`), {timeout:3500});
-    await page.evaluate("window.dropLiveStream()");
+    const reconnecting = page.getByText(/Reconnecting… Activity/);
+    await page.evaluate("window.pauseReconnect = new Promise(resolve => window.resumeStream = resolve); window.dropLiveStream()");
+    await reconnecting.waitFor({ timeout: 2000 });
+    await page.evaluate("window.resumeStream()");
     expect((await snapshot).status()).toBe(200);
+    await reconnecting.waitFor({ state: "hidden", timeout: 2500 });
     await page.getByText("Still working", {exact:true}).waitFor({timeout:2500});
     expect(await composer().inputValue()).toBe("new draft");
   }

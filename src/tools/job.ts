@@ -23,6 +23,7 @@ type Job = {
   id: number;
   command: string;
   startedAt: number;
+  lastOutputAt?: number;
   /** Output since the last poll, both pipes in the order it arrived. */
   unread: string;
   /** Characters dropped from the start of `unread`. */
@@ -48,7 +49,7 @@ export type Adopted = {
   kill(): void;
 };
 
-export type JobStatus = { output?: string; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
+export type JobStatus = { output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
 
 /** Derive a short purpose from the whole script, not its truncated first line. No model call. */
 export function jobPurpose(command: string): string {
@@ -81,8 +82,8 @@ export class Jobs {
 
   snapshot(): JobStatus[] {
     return [...this.jobs.values()]
-      .map(({ id, command, startedAt, endedAt, exitCode, stopped }) =>
-        ({ id, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
+      .map(({ id, command, startedAt, lastOutputAt, endedAt, exitCode, stopped }) =>
+        ({ id, lastOutputAt, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
   }
 
   // An interrupt kills foreground processes. Steering only releases the wait.
@@ -165,6 +166,7 @@ export class Jobs {
     return {
       id: job.id,
       heard: (piece) => {
+        if (piece) job.lastOutputAt = Date.now();
         if (this.onChange) {
           this.previews.set(job.id, ((this.previews.get(job.id) ?? "") + piece).slice(-500));
           this.publishTimer ??= setTimeout(() => {
