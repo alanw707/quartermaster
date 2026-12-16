@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { filesField, localDay, MEMORY_TYPES, memoryId, parseMemory, projectMemoryDir, readMemoryFile, userMemoryDir, withFrontmatter, type MemoryFileRef, type MemoryLayer, type MemoryType } from "./memory/files.ts";
+import { canVerify, reviewMemory } from "./proposal-review.ts";
+import { recordVerification } from "./memory/integrity.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { qmHome, sessionsDir } from "./paths.ts";
 import { projectPromptsDir, userPromptsDir } from "./prompts.ts";
@@ -35,7 +37,7 @@ import { skillRoots, SKILL_FILE } from "./skills.ts";
  *
  * Accepting writes the file and brings the memory index up to date, as a memory written by
  * hand would be on the next session's start. A memory the developer accepts (added, updated or
- * superseding) is written `approved` and `verified` that day; one applied by `retro.autoApply`
+ * superseding) is approved; only explicit verification issues a local receipt; one applied by `retro.autoApply`
  * is not, and is recalled marked "unapproved".
  */
 
@@ -205,6 +207,7 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
       if (!id || !found) return `names no memory a session here has${id ? ` ("${id}")` : ""}`;
       const read = readMemoryFile(found.path, found.layer);
       if ("problem" in read) return `names a memory whose file ${read.problem}`;
+      if ((item.action === "update" || item.action === "supersede") && (read.memory.retired || read.memory.supersededBy)) return "names an inactive memory";
       return { id, path: found.path, memory: read.memory, text: readFileSync(found.path, "utf8") };
     };
 
@@ -222,7 +225,10 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
           problems.push(`${n} (add) would write ${target}, which exists`);
           break;
         }
-        drafts.push({ kind: "memory_add", target, after: memoryFileText(made.fields, made.body), memoryId: id, ...why(item) });
+        const after = memoryFileText(made.fields, made.body);
+        if (!drafts.some(draft => draft.target === target && draft.after === after)) {
+          drafts.push({ kind: "memory_add", target, after, memoryId: id, ...why(item) });
+        }
         break;
       }
       case "update": {
@@ -239,11 +245,15 @@ export function draftProposals(items: readonly unknown[], context: ProposalConte
           pinned: memory.pinned,
           tags: memory.tags,
           ...(memory.created ? { created: memory.created } : {}),
-          ...(memory.expires ? { expires: memory.expires } : {}),
+          expires: typeof item.expires === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expires) ? item.expires : memory.expires,
           source: memory.source.includes(sessionId) ? memory.source : [...memory.source, sessionId],
           files: proposedFiles(item.files, cwd, memory.layer) ?? memory.files,
         };
-        drafts.push({ kind: "memory_update", target: old.path, before: old.text, after: memoryFileText(fields, body), memoryId: old.id, ...why(item) });
+        // Repeating an existing lesson should not create work or invalidate its receipt.
+        if (memory.body === body && fields.description === memory.description && fields.expires === memory.expires &&
+            JSON.stringify(fields.files) === JSON.stringify(memory.files)) break;
+        const after = withFrontmatter(memoryFileText(fields, body), { conflict: memory.conflict });
+        drafts.push({ kind: "memory_update", target: old.path, before: old.text, after, memoryId: old.id, ...why(item) });
         break;
       }
       case "supersede": {
@@ -353,16 +363,29 @@ function markedSuperseded(textOf: string, by: string): string {
  * place of the proposed text). Refuses (409) when the files are no longer as
  * proposed. Returns each file written and its hash, null for one removed.
  */
-export function applyProposal(proposal: Proposal, edited?: string, options: { approvedOn?: string } = {}): { path: string; hash: string | null }[] {
+export function applyProposal(proposal: Proposal, edited?: string, options: { approvedOn?: string; verify?: boolean } = {}): { path: string; hash: string | null }[] {
   const given = edited ?? proposal.after;
-  // The developer's acceptance of what a memory says is its approval and verification.
-  const stamped = options.approvedOn !== undefined && (proposal.kind === "memory_add" || proposal.kind === "memory_update" || proposal.kind === "memory_supersede");
+  const stamped = canVerify(proposal);
   const isMemory = proposal.kind !== "file_edit";
   if (isMemory && proposal.kind !== "memory_remove") {
     const parsed = parseMemory(given, { path: proposal.target, layer: "project" });
     if ("problem" in parsed) throw new ProposalError(400, `the memory file would not be usable: it ${parsed.problem}`);
   }
-  const after = stamped ? withFrontmatter(given, { approved: options.approvedOn, verified: options.approvedOn }) : given;
+  const after = stamped ? withFrontmatter(given, { approved: options.approvedOn, verified: options.verify ? options.approvedOn : undefined }) : given;
+  if (stamped) {
+    const where = { path: proposal.target, layer: "project" } as const;
+    const parsed = parseMemory(after, where);
+    if ("problem" in parsed || parsed.memory.verified !== (options.verify ? options.approvedOn : undefined) || parsed.memory.approved !== options.approvedOn) {
+      throw new ProposalError(400, "Invalid approval or verification metadata");
+    }
+    if (proposal.before && (proposal.kind === "memory_update" || proposal.kind === "memory_supersede")) {
+      const old = parseMemory(proposal.before, where);
+      if ("memory" in old && (old.memory.retired || old.memory.supersededBy)) throw new ProposalError(409, "This memory is no longer active.");
+      if ("memory" in old && old.memory.conflict && JSON.stringify(old.memory.conflict) !== JSON.stringify(parsed.memory.conflict)) {
+        throw new ProposalError(409, "Resolve this conflict in Memory first.");
+      }
+    }
+  }
   const now = current(proposal.target);
   if (proposal.kind === "memory_add" || proposal.kind === "memory_supersede") {
     if (now !== undefined) throw new ProposalError(409, `${proposal.target} exists already; it was written after the proposal was made`);
@@ -375,7 +398,7 @@ export function applyProposal(proposal: Proposal, edited?: string, options: { ap
     if (old !== proposal.before) throw new ProposalError(409, `${proposal.supersedes.path} has changed since the proposal was made`);
     const marked = markedSuperseded(old!, proposal.memoryId!);
     mkdirSync(dirname(proposal.target), { recursive: true });
-    writeFileSync(proposal.target, after);
+    writeFileSync(proposal.target, after, { flag: "wx" });
     writeFileSync(proposal.supersedes.path, marked);
     written.push({ path: proposal.target, hash: hashOf(after) }, { path: proposal.supersedes.path, hash: hashOf(marked) });
   } else if (proposal.kind === "memory_remove") {
@@ -383,7 +406,7 @@ export function applyProposal(proposal: Proposal, edited?: string, options: { ap
     written.push({ path: proposal.target, hash: null });
   } else {
     mkdirSync(dirname(proposal.target), { recursive: true });
-    writeFileSync(proposal.target, after);
+    writeFileSync(proposal.target, after, { flag: proposal.kind === "memory_add" ? "wx" : "w" });
     written.push({ path: proposal.target, hash: hashOf(after) });
   }
   return written;
@@ -456,7 +479,7 @@ export function pendingProposals(): PendingProposal[] {
  * running, a proposal already decided or files changed since (409), or an
  * edit that makes an unusable memory file (400).
  */
-export function decideProposal(sessionId: string, proposalId: string, decision: Decision, edited?: string): SessionEvent {
+function pendingDecision(sessionId: string, proposalId: string) {
   const path = join(sessionsDir(), `${sessionId}.jsonl`);
   if (!/^[A-Za-z0-9-]+$/.test(sessionId) || !existsSync(path)) throw new ProposalError(404, `no session ${sessionId}`);
   const events = readEvents(path);
@@ -466,10 +489,38 @@ export function decideProposal(sessionId: string, proposalId: string, decision: 
   if (events.some((event) => event.type === "proposal_decision" && event.proposalId === proposalId)) {
     throw new ProposalError(409, `proposal ${proposalId} of session ${sessionId} has been decided already`);
   }
-  const written = decision === "accepted" ? applyProposal(proposal, edited, { approvedOn: localDay() }) : undefined;
+  const cwd = events.find(each => each.type === "session_start")?.cwd;
+  if (typeof cwd !== "string") throw new ProposalError(409, "Session folder unavailable");
+  return { events, proposal, cwd };
+}
+
+export function reviewProposal(sessionId: string, proposalId: string, edited?: string) {
+  const { proposal, cwd } = pendingDecision(sessionId, proposalId);
+  if (!canVerify(proposal)) throw new ProposalError(400, "Only memory additions, updates and replacements can be verified");
+  return reviewMemory(proposal, cwd, edited);
+}
+
+export function decideProposal(sessionId: string, proposalId: string, decision: Decision, edited?: string, token?: string): SessionEvent {
+  const { events, proposal, cwd } = pendingDecision(sessionId, proposalId);
+  const verify = token !== undefined;
+  const approvedOn = localDay();
+  if (verify) {
+    if (!canVerify(proposal) || decision !== "accepted") throw new ProposalError(400, "Not a verifiable acceptance");
+    if (reviewMemory(proposal, cwd, edited).token !== token) throw new ProposalError(409, "Review changed. Check the memory and its evidence again.");
+  }
+  const written = decision === "accepted" ? applyProposal(proposal, edited, { approvedOn, verify }) : undefined;
+  let verification: "verified" | "failed" | undefined;
+  if (verify && written?.[0]?.hash) {
+    try {
+      recordVerification(proposal.target, written[0].hash);
+      verification = "verified";
+    } catch { verification = "failed"; }
+  }
   const record = new SessionRecord(sessionId, events.at(-1)!.seq + 1);
-  const event = record.append("proposal_decision", decisionFields(proposal, decision, "developer", decision === "accepted" ? edited : undefined, written));
-  const cwd = events.find((each) => each.type === "session_start")?.cwd;
+  const event = record.append("proposal_decision", {
+    ...decisionFields(proposal, decision, "developer", decision === "accepted" ? edited : undefined, written),
+    ...(verification ? { verification } : {}),
+  });
   if (written && proposal.kind !== "file_edit" && typeof cwd === "string") refreshIndex(cwd);
   return event;
 }

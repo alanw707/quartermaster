@@ -238,7 +238,7 @@ test("{{memory}} and a recall note mark unapproved, stale and conflicting memori
 
 // ------------------------------------------------------------ writers
 
-test("a retrospective's proposals carry the session as source and the files hashed; the developer's acceptance stamps approved and verified", () => {
+test("a retrospective's proposals carry the session as source and the files hashed; the developer's acceptance only stamps approved", () => {
   write(join(work, "src", "w.ts"), "export const w = 1;\n");
   write(projectFile("use-bun-1a2b3c"), '---\ndescription: "Run the widget tests with bun"\ntype: "project"\nsource: ["s-old"]\napproved: "2026-11-01"\n---\n\nbun test\n');
   const { drafts, problems } = draftProposals(
@@ -262,7 +262,8 @@ test("a retrospective's proposals carry the session as source and the files hash
   const text = readFileSync(add!.target, "utf8");
   expect(written).toEqual([{ path: add!.target, hash: sha256(text) }]);
   const read = parseMemory(text, { path: add!.target, layer: "project" });
-  expect("memory" in read && read.memory).toMatchObject({ source: ["s-new"], approved: "2026-12-11", verified: "2026-12-11" });
+  expect("memory" in read && read.memory).toMatchObject({ source: ["s-new"], approved: "2026-12-11" });
+  expect(text).not.toContain("verified:");
 
   // Applied without the developer (retro.autoApply): not approved.
   const auto = { ...update!, id: "p2", by: "retro" } as Proposal;

@@ -6,6 +6,10 @@ A remembered conclusion is a lead, not authority. A developer can confirm a usef
 
 In General settings search **Memory Integrity** and enable it in your user file (`memory.integrity`). It is off by default for compatibility. Open Memory, inspect the source and referenced files, then use **Verify** on notes you want eligible for automatic use. **Approve** alone is not verification. Edit the expiry date for temporary advice. Start a fresh session to rebuild its system prompt. Disable the setting to return to warning-only recall. No migration is needed.
 
+### Reviewing a retrospective
+
+In **Proposals**, check the source session, proposed rationale and diff. File references are checked automatically, including after edits. Matching hashes mean the files have not changed, not that the proposed lesson is true. **Accept & Verify** saves and locally verifies the displayed revision in one step. **Accept only** saves without granting automatic use under Memory Integrity. Reject writes nothing. Conflicts, expiry or changed evidence prevent one-click verification. If a receipt could not be saved, verify the saved note in Memory rather than accepting it twice.
+
 Run `/workflow memory-integrity` in a new session in this repository to plan a change, implement it and challenge it. The project workflow uses the configured typecheck and developer gates; the affected suite is an explicit review step.
 
 ## Design and acceptance criteria
