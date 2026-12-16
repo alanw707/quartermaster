@@ -114,7 +114,12 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   await tests.locator(".check-outcome", { hasText: "stale" }).waitFor();
   const outcome = drawer.getByRole("region", {name:"Session outcome"});
   expect(await outcome.textContent()).toContain("Checks stale");
-  await outcome.getByRole("button", {name:"Review changes"}).click();
+  expect(await outcome.getByRole("button", {name:"Review changes"}).isVisible()).toBe(true);
+  await tests.getByRole("button", {name:"Session cost and usage"}).click();
+  expect(await drawer.locator("#analysis-view").inputValue()).toBe("usage");
+  await footLine().click();
+  await tests.getByRole("button", {name:"Session diffs and restore previews"}).click();
+  await drawer.getByRole("button", { name: "Restore file fixed.txt" }).waitFor({ timeout: 5000 });
   expect(await drawer.locator("#analysis-view").inputValue()).toBe("changes");
   await footLine().click();
 
