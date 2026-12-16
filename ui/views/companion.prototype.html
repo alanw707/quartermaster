@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Quartermaster · Companion prototype</title>
+<style>body{color-scheme:dark;background:#151719;color:#eaeff3;font:16px/1.55 system-ui;max-width:36rem;margin:auto;padding:1.1rem}h1{font-size:1.4rem}h2{font-size:1rem}small,button[aria-pressed=true]{color:#64e4c4}article{border:1px solid #535e65;padding:1rem;border-radius:12px}button{font:inherit;border:1px solid #535e65;background:#25292b;padding:.55rem .8rem;margin:3px;border-radius:8px}button:not(:disabled){cursor:pointer}button:focus-visible{outline:2px solid #64e4c4}strong{color:#64e4c4}</style>
+<main><small>OFFLINE PROTOTYPE · SIMULATED DATA</small><h1>Check in on a session</h1>
+<p>Can you tell whether a session needs you without sharing its messages? Try a sleeping computer or a revoked phone. All decisions stay on the desktop.</p>
+<article aria-live="polite" id="state"></article><h2>Try any action</h2><div id="actions"></div><h2>Walkthroughs</h2><nav id="tabs"></nav><p id="description"></p><div id="steps"></div></main>
+<script>
+const initial = () => ({paired:false,online:true,blocked:false,last:null,revision:0});
+function next(s,action) {
+  const n={...s};
+  if(action==='Pair on desktop' && n.online) n.paired=true;
+  if(action==='Revoke phone') {n.paired=false;n.last=null;}
+  if(action==='Host sleeps') n.online=false;
+  if(action==='Reconnect') n.online=true;
+  if(action==='Request approval' && n.online) n.blocked=true;
+  if(action==='Resolve on desktop' && n.online) n.blocked=false;
+  if(n.paired && n.online) {n.last=n.blocked?'Needs desktop approval':'Running';n.revision++;}
+  return n;
+}
+</script><script>
+const $=id=>document.getElementById(id);
+let state=initial();
+function draw(){const live=state.online&&state.paired;
+$('state').innerHTML=`Phone: ${state.paired?'Paired':'Not paired'} · Desktop: ${state.online?'Online':'Offline'}<h2>${state.paired?'Payments · Session 1':'No session visible'}</h2><strong>${state.paired?(live?'Live: ':'Stale: ')+state.last:'Pair locally to see progress'}</strong><p>${state.paired?'Last snapshot #'+state.revision:'No snapshot'}</p>`;}
+const actions=['Pair on desktop','Request approval','Host sleeps','Reconnect','Resolve on desktop','Revoke phone'];
+const scenarios=[['Review','Watch the phone report a decision that only the desktop can resolve.',[0,1,4]],['Offline','The last update must be labelled stale while disconnected.',[0,2,3]],['Revocation','Reconnecting must not restore a revoked session.',[0,1,5,2,3]]];
+function button(parent,text,click){const b=document.createElement('button');b.textContent=text;b.onclick=click;$(parent).append(b);return b;}
+function act(i){state=next(state,actions[i]);draw();}
+actions.forEach((label,i)=>button('actions',label,()=>{act(i);$('steps').replaceChildren();$('description').textContent='Choose a walkthrough to restart.';}));
+function start(i){state=initial();draw();$('steps').replaceChildren();[...$('tabs').children].forEach((b,n)=>b.setAttribute('aria-pressed',n===i));$('description').textContent=scenarios[i][1];scenarios[i][2].forEach((id,n)=>{const b=button('steps',`${n+1}. ${actions[id]}`,()=>{act(id);b.disabled=true;if(b.nextElementSibling)b.nextElementSibling.disabled=false;});b.disabled=n!==0;});}
+scenarios.forEach(([name],i)=>button('tabs',name,()=>start(i)));start(0);
+</script></html>
