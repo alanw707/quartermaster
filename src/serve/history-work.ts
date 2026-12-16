@@ -1,3 +1,4 @@
+import { trashPreview } from "./trash-preview.ts";
 import { DamagedRecordError } from "../record.ts";
 import { outputProfile } from "../output-profile.ts";
 import { contextReport } from "../context-report.ts";
@@ -18,9 +19,11 @@ export const reportModes = ["savings", "tool-costs", "output-profile"] as const;
 export type ReportMode = typeof reportModes[number];
 
 export type HistoryWork = { mode: "index"; paths: string[] } |
+  { mode: "trash-preview"; home: string; ids: string[] } |
   { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number };
 
 export function executeHistory(work: HistoryWork) {
+  if (work.mode === "trash-preview") return trashPreview(work.home, work.ids);
   if (work.mode === "index") {
     for (const path of work.paths) {
       try { indexedSession(path); } catch { /* the caller rechecks the directory for concurrent deletions */ }

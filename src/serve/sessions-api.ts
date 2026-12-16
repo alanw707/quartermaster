@@ -1,3 +1,4 @@
+import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
 import { treeReport } from "../workers/tree-cost.ts";
 import { trashGroup, type TrashTarget } from "../workers/trash.ts";
@@ -66,6 +67,16 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     const record = await openRecord(params.id!, live, "summary");
     const tree = treeReport(record.session.id);
     return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
+  });
+
+  router.post("/api/session-trash/preview", async ({ request }) => {
+    const ids = (await request.json().catch(() => null) as { ids?: unknown } | null)?.ids;
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string" && /^[a-z0-9_-]+$/i.test(id))) {
+      throw new ApiError(400, "Choose sessions to preview.");
+    }
+    const report = await historyRead({ mode: "trash-preview", home: qmHome(), ids });
+    if (!report) throw new ApiError(503, "Could not verify storage dependencies.");
+    return json(report);
   });
 
   router.post("/api/session-trash", async ({ request }) => {

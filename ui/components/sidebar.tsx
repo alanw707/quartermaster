@@ -9,6 +9,8 @@
  * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
+import { post } from "../api.ts";
+import type { trashPreview as previewStorage } from "../../src/serve/trash-preview.ts";
 import { localTime, messageOf } from "../format.ts";
 import { splitLinks, trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
 import { signal } from "@preact/signals";
@@ -305,6 +307,29 @@ function askTrash(target: TrashTarget, name: string, entries = trashGroup(listed
   if (entries.length) trashPreview.value = { target, name, entries };
 }
 
+function StorageImpact({ ids }: { ids: string[] }) {
+  const [report, setReport] = useState<ReturnType<typeof previewStorage>>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <div>
+    <button type="button" disabled={busy} onClick={async () => {
+      setBusy(true);
+      setError("");
+      setReport(undefined);
+      try { setReport(await post("/api/session-trash/preview", { ids })); }
+      catch (e) { setError(messageOf(e)); }
+      finally { setBusy(false); }
+    }}>{busy ? "Checking storage…" : report ? "Refresh storage preview" : "Preview storage"}</button>
+    {error && <p role="alert">{error}</p>}
+    {report && <div role="status">
+      <p>Saved drafts: {report.drafts} · Output files: {report.outputs} · Recorded checks: {report.checks}</p>
+      <p>Checkpoint references: {report.checkpoints} · Also referenced elsewhere: {report.shared}</p>
+      <p>{report.bytes.toLocaleString()} logical bytes. Moving to Trash does not free this space.</p>
+      {report.unknown > 0 && <p class="discard-warning">Incomplete preview: {report.unknown} entries could not be verified.</p>}
+    </div>}
+  </div>;
+}
+
 /** Keep confirmation mounted across live-to-ended transitions and sidebar reordering. */
 function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -342,6 +367,8 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
     {split.workers > 0 && <p class="discard-warning">This separates {split.workers} worker session{split.workers === 1 ? "" : "s"} from the chief.</p>}
     {live > 0 && <p class="discard-warning">This stops {live === 1 ? "the active session" : `${live} active sessions`} and any running work.</p>}
     {hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
+    {selected.some(e => sidebar.value.pins.includes(conversationKey(e))) && <p class="discard-warning">Includes a pinned conversation.</p>}
+    <StorageImpact key={selected.map(e => e.id).join(",")} ids={selected.map(e => e.id)} />
     {error && <p role="alert" class="error">{error}</p>}
     <div class="answer">
       <button type="button" autofocus disabled={pending} onClick={() => modal.current?.close()}>Cancel</button>
