@@ -97,6 +97,32 @@ function seed(id: string, cwd: string, link?: Record<string, unknown>) {
 const childOf = (chief: string) => ({ kind: "brief", chief, job: 1, toolCallId: "delegate" });
 const inTrash = (id: string) => existsSync(join(box.home, "trash", "sessions", id + ".jsonl"));
 
+test("preview checks selected sidecars and clears stale totals without moving anything", async () => {
+  seed("parent", box.work);
+  seed("child", box.work, childOf("parent"));
+  const dir = join(box.home, "sessions");
+  writeFileSync(join(dir, "child.draft.txt"), "private text");
+  mkdirSync(join(dir, "parent.outputs"));
+  writeFileSync(join(dir, "parent.outputs", "output.txt"), "private output");
+  await open();
+  const item = page.locator('#sidebar [data-session="parent"]');
+  await item.hover();
+  await item.locator(".delete-session").click();
+  const modal = page.getByRole("dialog", { name: "Delete session?" });
+  const preview = modal.getByRole("button", { name: "Preview storage" });
+  await preview.click();
+  await modal.getByText(/Saved drafts: 0 · Output files: 1/).waitFor();
+  await modal.getByRole("checkbox").check();
+  expect(await modal.getByText(/Saved drafts: 0/).count()).toBe(0);
+  await preview.click();
+  await modal.getByText(/Saved drafts: 1 · Output files: 1/).waitFor();
+  expect(await modal.textContent()).not.toContain("private");
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  expect(inTrash("parent")).toBe(false);
+  expect(existsSync(join(dir, "child.draft.txt"))).toBe(true);
+  expect((await post("/api/session-trash/preview", { ids: ["../outside"] })).status).toBe(400);
+}, 30000);
+
 test("Chief deletion keeps workers by default and offers all nested workers across worktrees", async () => {
   for (const root of ["keep", "all"]) {
     seed(root, box.work);

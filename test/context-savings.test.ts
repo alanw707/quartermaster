@@ -8,6 +8,31 @@ import { contextSavings } from "../src/context/savings.ts";
 import { FileOutputStore } from "../src/context/output-store.ts";
 import { masksInForce } from "../src/context/masking.ts";
 
+test("session usage matches known reductions to reported attempts and counts cached tokens once", () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-savings-"));
+  try {
+    const full = "contents ".repeat(200);
+    const shown = new FileOutputStore(dir).put(full);
+    const events = [
+      { type: "tool_result", message: { toolCallId: "a", details: { shown }, content: "short" } },
+      { type: "tool_result", message: { toolCallId: "b", content: "missing original" } },
+      { type: "request", index: 1 },
+      { type: "request_failed", request: 1, sent: false },
+      { type: "request", index: 2 },
+      { type: "request_failed", request: 2, sent: true },
+      { type: "request", index: 3 },
+      { type: "assistant_message", message: { usage: { input: 30, cacheRead: 50, cacheWrite: 20, output: 10 } } },
+      { type: "request", index: 4 },
+      { type: "assistant_message", message: { usage: { input: 0, output: 0 } } },
+    ].map((event, seq) => ({ ...event, seq, time: "" }));
+    const saved = encode(full).length - encode("short").length;
+    const result = contextSavings(events, dir);
+    expect(result).toMatchObject({ requests: 3, missing: 3, preview: saved * 3 });
+    expect(result.usage).toEqual({ requests: 1, input: 30, cached: 50, written: 20, output: 10, saved, cacheReported: true });
+    expect(contextSavings(events.slice(0, 7), dir).usage?.requests).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("savings count each request once, replace masks inside summaries and ignore future transformations", () => {
   const dir = mkdtempSync(join(tmpdir(), "qm-reductions-"));
   try {

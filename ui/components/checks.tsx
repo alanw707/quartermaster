@@ -116,7 +116,7 @@ export function ChecksPanel({ id }: { id: string }) {
       {view.checks.length > 0 && (
         <ul class="checks-list" aria-label="Checks">
           {view.checks.map((check) => (
-            <CheckRow key={check.name} id={id} check={check} />
+            <CheckRow key={check.name} id={id} check={check} changed={view.changed} />
           ))}
         </ul>
       )}
@@ -124,7 +124,7 @@ export function ChecksPanel({ id }: { id: string }) {
   );
 }
 
-function CheckRow({ id, check }: { id: string; check: CheckView }) {
+function CheckRow({ id, check, changed }: { id: string; check: CheckView; changed: boolean }) {
   const { latest, baseline } = check;
   return (
     <li class={`check-row ${check.outcome}`} data-check={check.name}>
@@ -136,6 +136,12 @@ function CheckRow({ id, check }: { id: string; check: CheckView }) {
       </div>
       <code class="check-command">{check.command}</code>
       <p class="check-baseline muted">{baseline ? `Baseline: ${resultWords(baseline)}${baseline === latest || sameRun(baseline, latest) ? " (the latest run)" : ""}` : "No baseline"}</p>
+      {check.outcome !== "pass" && <div class="review-outcome" role="group" aria-label={`Evidence for ${check.name}`}>
+        {changed && <button type="button" class="link" onClick={() => drawerTab.value = "changes"}>
+          Session diffs and restore previews
+        </button>}
+        <button type="button" class="link" onClick={() => drawerTab.value = "usage"}>Session cost and usage</button>
+      </div>}
       {latest?.visual && <CheckEvidence id={id} visual={latest.visual} />}
       {latest?.outputRef && <FoldedOutput id={id} run={latest} label="Output" />}
       {baseline?.outputRef && !sameRun(baseline, latest) && <FoldedOutput id={id} run={baseline} label="Baseline output" />}

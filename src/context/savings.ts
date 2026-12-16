@@ -2,14 +2,15 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type { SessionEvent } from "../record.ts";
-import { localCount } from "../inspect.ts";
+import { localCount, reportedUsageByRequest } from "../inspect.ts";
 import { FileOutputStore, sha256Of } from "./output-store.ts";
 import { masksInForce } from "./masking.ts";
 import { isMessageEvent } from "./summary.ts";
 import { estimate } from "./size.ts";
 
 export type Reduction = { preview: number; reference: number; summary: number; missing: number };
-export type Savings = Reduction & { toolText?: { original: number; sent: number }; requests: number; bySeq: Record<number, Reduction>; approximateSize: boolean };
+type Usage = { requests: number; input: number; output: number; cached: number; written: number; cacheReported: boolean; saved: number };
+export type Savings = Reduction & { usage?: Usage; toolText?: { original: number; sent: number }; requests: number; bySeq: Record<number, Reduction>; approximateSize: boolean };
 const empty = (): Reduction => ({ preview: 0, reference: 0, summary: 0, missing: 0 });
 function add(to: Reduction, delta: Reduction, sign = 1) {
   to.preview += sign * delta.preview;
@@ -22,6 +23,10 @@ function add(to: Reduction, delta: Reduction, sign = 1) {
 // Charge a reduction once per subsequent request, never once per cache hit.
 export function contextSavings(events: SessionEvent[], directory: string, request?: number): Savings {
   const result: Savings = { ...empty(), requests: 0, bySeq: {}, approximateSize: false };
+  // A single-request projection ends at its request header, before the reply.
+  const reported = request === undefined ? reportedUsageByRequest(events) : undefined;
+  const unsent = new Set(events.filter(e => e.type === "request_failed" && e.sent === false).map(e => Number(e.request)));
+  if (reported) result.usage = { requests: 0, input: 0, output: 0, cached: 0, written: 0, cacheReported: true, saved: 0 };
   const store = new FileOutputStore(directory);
   const masks = masksInForce(events);
   const active = new Map<number, Reduction>();
@@ -126,7 +131,21 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
       active.set(e.seq, combined);
       add(running, combined);
     } else if (e.type === "request" && (request === undefined || request === e.index)) {
+      if (unsent.has(Number(e.index))) continue;
       result.requests++;
+      // Keep the numerator and denominator on the same set of attempts. A
+      // retry without usage is not a zero-token response.
+      const tokens = reported?.get(e.seq);
+      const usage = result.usage;
+      if (usage && tokens && tokens.sent > 0) {
+        usage.requests++;
+        usage.input += tokens.input;
+        usage.output += tokens.output;
+        usage.cached += tokens.cached;
+        usage.written += tokens.written;
+        usage.cacheReported &&= tokens.cacheReported;
+        usage.saved += running.preview + running.reference + running.summary;
+      }
       totalPreviews += previewTokens;
       add(result, running);
       if (request !== undefined) {
