@@ -140,6 +140,16 @@ function reportedTokens(p: Placement): RequestSummary["tokens"] {
   return { sent, input: t.input, cached: t.cacheRead, written: t.cacheWrite, output: t.output, cacheReported: p.cacheReported };
 }
 
+/** Same response boundaries as the Inspector, without formatting any tool arguments. */
+export function reportedUsageByRequest(events: readonly SessionEvent[]) {
+  return new Map(placements(events).map(p => {
+    const usage = p.response?.usage;
+    const valid = usage && [usage.input, usage.output, usage.cacheRead ?? 0, usage.cacheWrite ?? 0]
+      .every(n => Number.isSafeInteger(n) && n >= 0);
+    return [p.event.seq, valid ? reportedTokens(p) : null] as const;
+  }));
+}
+
 function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSummary {
   const tokens = reportedTokens(p);
   const content: unknown[] = Array.isArray(p.response?.content) ? p.response!.content : [];
