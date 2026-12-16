@@ -222,6 +222,7 @@ export class LiveSession {
   readonly record: string;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
+  turnStartedAt?: number;
   private readonly session: Session;
   get chatOnly() { return this.session.chatOnly; }
   get budgets() {
@@ -300,6 +301,8 @@ export class LiveSession {
   constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged"> & Partial<Pick<LiveSessions, "workerStarted" | "workersReported">>) {
     const made = make({
       onEvent: (event) => {
+        if (event.type === "turn_started") this.turnStartedAt = Date.now();
+        if (event.type === "turn_ended") this.turnStartedAt = undefined;
         // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
         // `track` marks the session busy; `track` clears it too and tells both at once, so it is told here only mid-run
         // (a drafting or auto-continued turn after the one tracked).

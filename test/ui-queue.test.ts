@@ -269,3 +269,59 @@ test("repeated steering keeps workers alive until Stop and returns queued text",
   expect(fake.requests).toHaveLength(5);
   expect(lastUserText(4)).toBe("try again");
 }, 30000);
+
+test("Stop racing a delayed failed Send cannot leave an idle composer locked", async () => {
+  const id = await openLive();
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/messages", async route => {
+    pending.resolve();
+    await release.promise;
+    await route.fulfill({ status: 503, json: { error: "Send unavailable" } });
+  }, { times: 1 });
+  try {
+    await enter("keep this draft");
+    await pending.promise;
+    const answer = page.waitForResponse(r => r.url().endsWith("/interrupt"));
+    await page.locator(".stop-turn").click();
+    expect((await (await answer).json()).outcome).toBe("idle");
+    await page.locator(`#sidebar [data-session="${id}"] .status`, { hasText: "idle" }).waitFor();
+  } finally { release.resolve(); }
+  await page.getByText("Send unavailable", {exact:false}).first().waitFor();
+  expect(await composer().inputValue()).toBe("keep this draft");
+  fake.script({ chunks: ["Back online."] });
+  await composer().press("Enter");
+  await page.getByText("Back online.", {exact:true}).waitFor({timeout:3000});
+  expect(fake.requests).toHaveLength(1);
+}, 20000);
+
+test("separate stream outages recover more than three times without resending the turn", async () => {
+  await page.addInitScript(`{
+    const fetch = window.fetch;
+    window.fetch = function(input, init) {
+      if (input === "/api/live/events") {
+        const drop = new AbortController();
+        window.dropLiveStream = () => drop.abort();
+        init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
+      }
+      return fetch.call(window, input, init);
+    };
+  }`);
+  fake.script({chunks:["Still working", " and done."], holdLast:true});
+  const id = await openLive();
+  await enter("begin");
+  await page.getByText("Still working", {exact:true}).waitFor();
+  await composer().fill("new draft");
+  for (let i = 0; i < 4; i++) {
+    const snapshot = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${id}/events`), {timeout:3500});
+    await page.evaluate("window.dropLiveStream()");
+    expect((await snapshot).status()).toBe(200);
+    await page.getByText("Still working", {exact:true}).waitFor({timeout:2500});
+    expect(await composer().inputValue()).toBe("new draft");
+  }
+  fake.release();
+  await page.getByText("Still working and done.", {exact:true}).waitFor({timeout:3500});
+  await page.locator(".working-line.last", {hasText:/Last turn/}).waitFor({timeout:3500});
+  expect(fake.requests).toHaveLength(1);
+  expect(await composer().inputValue()).toBe("new draft");
+},30000);
