@@ -324,3 +324,30 @@ test("compact selectors require normal edit approval, with actual old text in th
   expect(readFileSync(join(box.work, path), "utf8")).toBe(text);
   expect(resultOf(box.records()[0]!, "edit").isError).toBe(true);
 });
+
+test("compact plan accepts whitespace between codes without changing task order or replay", async () => {
+  useInterface("compact");
+  const items = Array.from({ length: 8 }, (_, i) => ({ content: `Task ${i + 1}`, status: "pending" }));
+  const statuses = "ddd wpppp";
+  fake.script(
+    call("empty", "tasks", { statuses }),
+    call("initial", "tasks", { items }),
+    call("mixed", "tasks", { items, statuses }),
+    call("short", "tasks", { statuses: "ddd wppp" }),
+    call("bad", "tasks", { statuses: "ddd xpppp" }),
+    call("spaced", "tasks", { statuses }),
+    call("padded", "tasks", { statuses: "\tddd\nwpppp\r\n" }),
+    { chunks: ["Done."] },
+  );
+  expect((await box.run([...RUN, "--permissions", "allow-edits"], "plan\n", env)).code).toBe(0);
+  const events = box.records()[0]!;
+  for (const id of ["empty", "mixed", "short", "bad"]) expect(resultOf(events, id).isError).toBe(true);
+  for (const id of ["spaced", "padded"]) {
+    const result = resultOf(events, id);
+    expect(result.isError).toBe(false);
+    expect(result.details.items).toEqual(items.map((item, i) => ({ ...item, status: i < 3 ? "done" : i === 3 ? "in_progress" : "pending" })));
+  }
+  const generated = events.flatMap(e => e.type === "assistant_message" ? (e.message as any).content : [])
+    .find(part => part.type === "toolCall" && part.id === "spaced");
+  expect(generated.arguments).toEqual({ statuses });
+}, 30000);
