@@ -110,13 +110,13 @@ try {
     assert.equal(from.sessionId, first[0]!.sessionId);
     assert.equal(from.autoContinueCount, 1);
     assert.equal(await input.inputValue(), draft);
-    const picker = page.getByRole("combobox", { name: "Switch open session" });
-    await picker.selectOption(String(first[0]!.sessionId));
-    await page.locator("#handoff-started").getByRole("link", { name: String(next[0]!.sessionId) }).click();
-    await ready();
+    // Auto-continue replaces the tab; the earlier exchange stays in the same conversation.
+    await page.locator("#live").getByText("Plan the rename and check the widget.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#tabs .tab").count(), 1);
+    assert.equal(await page.locator("#tabs .current").getAttribute("data-session"), next[0]!.sessionId);
     assert.equal(await input.inputValue(), draft);
     assert(!server.requests.some(request => JSON.stringify(request.json).includes(draft)));
-    console.log("Unsent text survived auto-continue and a round trip to the earlier tab.");
+    console.log("Unsent text survived auto-continue while earlier messages stayed visible.");
     assert(next.some(e => e.type === "user_message" && e.by === "tasks"));
     assert(messages(-1).includes("[in progress] Rename it"));
     assert(messages(-1).includes("[pending] Run the tests"));
