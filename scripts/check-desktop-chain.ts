@@ -153,7 +153,7 @@ try {
     assert((await added.locator("table.diff tr.add").allTextContents()).join("\n").includes(proposal.body));
     assert(!existsSync(target));
     if (process.env.QM_CHECK_PREVIEW) await page.screenshot({ path: process.env.QM_CHECK_PREVIEW });
-    await added.getByRole("button", { name: "Accept", exact: true }).click();
+    await added.getByRole("button", { name: "Accept & Verify", exact: true }).click();
     await added.waitFor({ state: "detached" });
     const text = readFileSync(target, "utf8");
     assert(text.includes(proposal.body));

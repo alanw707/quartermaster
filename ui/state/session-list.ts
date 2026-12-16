@@ -19,6 +19,7 @@ import type { TreeNode } from "../../src/workers/tree.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = {
+  endedAt?: string;
   id: string;
   started?: string;
   provider?: string;
@@ -229,6 +230,10 @@ export function followSessionList(): void {
 
 /** The list's entry for a session, if listed. */
 /** A stable name across automatic continuations. IDs remain internal routing keys. */
+export function needsAttention(e: ListEntry) {
+  return e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
+}
+
 export function sessionName(id: string, fallback?: ListEntry) {
   const entry = entryOf(id) ?? fallback;
   if (!entry) return "Conversation";

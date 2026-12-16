@@ -337,3 +337,27 @@ test("a session's row is titled by its first message, with its model and its sta
   await item(id).locator(".title", { hasText: "tidy the readme" }).waitFor();
   expect(await item(id).locator(".title").textContent()).toBe("tidy the readme");
 }, 30_000);
+
+test("history filter uses latest end, keeps pins and makes hidden records searchable without deleting them", async () => {
+  const sessions = join(box.home, "sessions");
+  const now = Date.now();
+  for (const id of ["recent", "older", "favorite"]) {
+    seed(id, box.work);
+    const rows = [
+      {type:"session_start", sessionId:id, cwd:box.work, model:"test"},
+      {type:"user_message",message:{content:id}},
+      {type:"session_end",reason:"user_exit"},
+    ];
+    writeFileSync(join(sessions, id + ".jsonl"), rows.map((e,seq) => JSON.stringify({ ...e, seq, time:new Date(now - (id === "recent" && seq === 2 ? 0 : 60) * 86400000).toISOString() })).join("\n") + "\n");
+  }
+  writeFileSync(join(box.home,"sidebar.json"), JSON.stringify({ archiveDays:30, sessions:{}, folders:{}, pins:["favorite"] }));
+  await open();
+  const row = (id:string) => page.locator('#sidebar li[data-session="' + id + '"]');
+  await page.getByRole("button",{name:"1 older · View history"}).waitFor();
+  expect(await row("older").count()).toBe(0);
+  expect(await row("recent").count()).toBe(1);
+  expect(await row("favorite").count()).toBeGreaterThan(0);
+  await page.locator("#find-session").fill("older");
+  await row("older").waitFor();
+  expect(existsSync(join(sessions, "older.jsonl"))).toBe(true);
+}, 30000);

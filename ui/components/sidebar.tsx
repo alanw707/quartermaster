@@ -19,6 +19,7 @@ import {
   foldersGit,
   gitWords,
   listed,
+  needsAttention,
   listKnown,
   statusWords,
   conversations,
@@ -42,7 +43,7 @@ export function Sidebar() {
   const [attention, setAttention] = useState(false);
   const all = conversations(listed.value);
   const prefs = sidebar.value;
-  const waiting = (e: ListEntry) => e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
+  const waiting = needsAttention;
   const needs = all.filter(waiting).length;
   const filtering = !!query || attention;
   const cutoff = Date.now() - (prefs.archiveDays ?? 0) * 86400000;
@@ -50,7 +51,7 @@ export function Sidebar() {
   const entries = filtering || !prefs.archiveDays ? all : all.filter(e =>
     e.status !== "ended" || e.brief || e.from || e.autoFrom || waiting(e) || protectedIds.has(e.id) ||
     openSessions.value.has(e.id) || e.id === currentSessionId.value || prefs.pins.includes(conversationKey(e)) ||
-    !e.started || !(Date.parse(e.started) < cutoff));
+    !e.endedAt || !(Date.parse(e.endedAt) < cutoff));
   const matches = (entry: ListEntry) => (!attention || waiting(entry)) && [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
     .some(value => value?.toLowerCase().includes(query));
   // Keep workers with their parent even when the title filter hides other projects.

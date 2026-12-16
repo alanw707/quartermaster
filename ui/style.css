@@ -1930,3 +1930,12 @@ button.open-external:hover {background:var(--accent-soft)}
 .story-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 
 .needs-review { margin:.25rem var(--s-2); color:var(--accent); text-align:left; }
+
+/* Medium split panes can fit value + source together. Keep the editor full-width. */
+@container preferences (min-width: 36rem) and (max-width: 48rem) {
+  #settings-table tr[data-key]:not([hidden]) { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; padding-block:.35rem; gap:.125rem .5rem; }
+  #settings-table tr[data-key] td { padding-block:.125rem; }
+  #settings-table tr[data-key] td.value { grid-column:2; grid-row:1; margin:0; }
+  #settings-table tr[data-key] td:nth-child(3) { grid-column:3; }
+  #settings .settings-sections button, #settings .setting-groups button { padding-inline:.375rem; }
+}

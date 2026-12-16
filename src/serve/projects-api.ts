@@ -40,7 +40,7 @@ export function addProjectRoutes(router: Router) {
     const input = await request.json() as Record<string, unknown>;
     if (!input || typeof input !== "object") throw new ApiError(400, "Expected a project change.");
     const data = read();
-    if (data.revision !== input.revision) throw new ApiError(409, "Projects changed. Refresh before saving.");
+    if (data.revision !== input.revision) return json({ error: "Projects changed. Refresh before saving.", reason: "stale-projects" }, 409);
     if (input.action === "home") data.home = folder(input.path);
     else if (input.action === "create") {
       const name = field(input.name, 120);

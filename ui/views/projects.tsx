@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { api, post } from "../api.ts";
+import { api, ApiProblem, post } from "../api.ts";
 import { useLoad, SessionLink } from "../components/common.tsx";
 import { messageOf } from "../format.ts";
 import { go } from "../state/route.ts";
@@ -16,7 +16,23 @@ function Organizer({ initial }: { initial: Projects }) {
   const [selected, select] = useState(initial.projects[0]?.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [stale, setStale] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, { text: string; source: string }>>({});
   const p = data.projects.find(item => item.id === selected);
+  const draft = selected && drafts[selected] || { text: "", source: "" };
+  function edit(fields: Partial<typeof draft>) {
+    if (selected) setDrafts(current => ({ ...current, [selected]: { ...draft, ...fields } }));
+  }
+  async function refresh() {
+    setBusy(true);
+    try {
+      const next = await api<Projects>("/api/projects");
+      setData(next);
+      setStale(false);
+      setError(undefined);
+    } catch (e) { setError(messageOf(e)); }
+    finally { setBusy(false); }
+  }
   async function save(action: string, values: Record<string, unknown>, form?: HTMLFormElement) {
     if (busy) return;
     setBusy(true);
@@ -25,8 +41,12 @@ function Organizer({ initial }: { initial: Projects }) {
       const next = await post("/api/projects", { revision: data.revision, project: selected, action, ...values }) as Projects;
       setData(next);
       if (action === "create") select(next.projects[0]!.id);
+      if (action === "story") edit({ text: "", source: "" });
       form?.reset();
-    } catch (e) { setError(messageOf(e)); }
+    } catch (e) {
+      setError(messageOf(e));
+      setStale(e instanceof ApiProblem && e.body.reason === "stale-projects");
+    }
     finally { setBusy(false); }
   }
   const submit = (action: string) => (event: SubmitEvent) => {
@@ -40,13 +60,14 @@ function Organizer({ initial }: { initial: Projects }) {
     <fieldset disabled={busy}>
       <form onSubmit={submit("create")}><input name="name" aria-label="Project name" required maxLength={120} placeholder="Project name"/><button>Create project</button></form>
       {error && <p role="alert" class="error">{error}</p>}
+      {stale && <button onClick={refresh}>Refresh projects and keep drafts</button>}
       {p && <>
-        <label>Project <select value={selected} onChange={e => select(e.currentTarget.value)}>{data.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Project <select aria-label="Project" value={selected} onChange={e => select(e.currentTarget.value)}>{data.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <div key={p.id}>
           <h3>Stories</h3>
           <form onSubmit={submit("story")}>
-            <textarea name="text" aria-label="Story" rows={3} placeholder="Paste a story and acceptance criteria" required maxLength={32000}/>
-            <input name="source" aria-label="Source" placeholder="Optional ticket ID or URL"/><button>Add story</button>
+            <textarea name="text" value={draft.text} onInput={e => edit({text:e.currentTarget.value})} aria-label="Story" rows={3} placeholder="Paste a story and acceptance criteria" required maxLength={32000}/>
+            <input name="source" value={draft.source} onInput={e => edit({source:e.currentTarget.value})} aria-label="Source" placeholder="Optional ticket ID or URL"/><button>Add story</button>
           </form>
           {p.stories.map(story => <article key={story.id}>
             <p class="story-text">{story.text}</p>
@@ -90,7 +111,7 @@ export function MaintenanceView() {
     <p>{inventory.records} session records · {(inventory.bytes / 1048576).toFixed(1)} MiB, excluding outputs and checkpoints.</p>
     {inventory.unknown > 0 && <p role="alert">Size unavailable for {inventory.unknown} records.</p>}
     <h3>Sidebar history</h3>
-    <label>Show ended conversations started within {" "}
+    <label>Show ended conversations active within {" "}
       <select value={sidebar.value.archiveDays ?? 0} onChange={event => {
         setError(undefined);
         void saveSidebar("archiveDays", "history", Number(event.currentTarget.value)).catch(e => setError(messageOf(e)));
@@ -99,7 +120,7 @@ export function MaintenanceView() {
         {[30,90,180].map(n => <option key={n} value={n}>{n} days</option>)}
       </select>
     </label>
-    <p class="muted">A reversible sidebar filter, not deletion. Search or open Sessions to see older work. Pinned, open and worker conversations stay visible.</p>
+    <p class="muted">Based on last session end. Hides older entries from the sidebar without deleting anything. Search or open Sessions to see older work. Pinned, open and worker conversations stay visible.</p>
     {error && <p role="alert" class="error">{error}</p>}
     <h3>Linked folders</h3>
     {inventory.folders.map((folder: {path:string;available:boolean}) => <p key={folder.path}>{folder.path} · {folder.available ? "Available" : "Unavailable — check the drive or relink"}</p>)}

@@ -26,6 +26,21 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     await page.getByLabel("Project name").fill("Payments");
     await button("Create project").click();
     await page.getByLabel("Story", {exact:true}).fill("Review the billing API");
+    await page.getByLabel("Source", {exact:true}).fill("billing-123");
+    await page.getByLabel("Project name").fill("Support");
+    await button("Create project").click();
+    const project = page.getByLabel("Project", {exact:true});
+    await project.locator("option", {hasText:"Support"}).waitFor({state:"attached"});
+    expect(await page.getByLabel("Story", {exact:true}).inputValue()).toBe("");
+    await project.selectOption({label:"Payments"});
+    expect(await page.getByLabel("Source", {exact:true}).inputValue()).toBe("billing-123");
+    const revision = (await core.json("/api/projects")).revision;
+    const concurrent = await core.api("/api/projects", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({action:"create", revision, name:"Partner"})});
+    expect(concurrent.ok).toBe(true);
+    await button("Add story").click();
+    await button("Refresh projects and keep drafts").click();
+    await project.locator("option", {hasText:"Partner"}).waitFor({state:"attached"});
+    expect(await page.getByLabel("Story", {exact:true}).inputValue()).toBe("Review the billing API");
     await button("Add story").click();
     await page.getByText("Review the billing API",{exact:true}).waitFor();
     for (const path of [box.work,second]) {
@@ -47,7 +62,7 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     await core.stop();
     core = await serve(box);
     const state = await core.json("/api/projects");
-    const p = state.projects[0];
+    const p = state.projects.find((item: {name:string}) => item.name === "Payments");
     expect(p.folders).toEqual([box.work,second]);
     expect(p.stories[0].sessions).toHaveLength(1);
     const remove = () => core.api("/api/projects", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"unlink",path:second,project:p.id,revision:state.revision})});

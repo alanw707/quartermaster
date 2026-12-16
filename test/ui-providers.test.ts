@@ -177,3 +177,21 @@ test("a 409 'run qm login' in the app links to the Providers screen, where the l
   await page.getByLabel("Model").locator("option", { hasText: "claude-sonnet-4.5" }).waitFor({ state: "attached" });
   expect(existsSync(join(box.home, "credentials.json"))).toBe(true);
 }, 30_000);
+
+test("Home keeps the unsent chat through provider login and returns without sending", async () => {
+  page.setDefaultTimeout(6500);
+  await page.goto(core!.open);
+  await page.getByRole("button", { name: "Chat without a folder" }).click();
+  const draft = page.getByLabel("Chat message");
+  await draft.fill("Help me outline the proposal");
+  await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
+  await page.getByRole("button", {name: "Connect anthropic", exact:true}).click();
+  await panel("anthropic").getByRole("button", {name: "Log in"}).click();
+  await panel("anthropic").getByLabel("Anthropic API key").fill(KEY);
+  await panel("anthropic").getByRole("button", {name: "Save key"}).click();
+  await page.getByRole("button", {name:"Back to new session"}).click();
+  expect(await draft.inputValue()).toBe("Help me outline the proposal");
+  expect(await page.getByLabel("Provider", {exact:true}).inputValue()).toBe("anthropic");
+  expect(await page.getByRole("button", {name:"Send", exact:true}).isEnabled()).toBe(true);
+  expect(box.records()).toHaveLength(0);
+}, 30000);
