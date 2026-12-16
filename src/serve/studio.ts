@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { blankPlan, type Plan, type Progress } from "../studio.ts";
+import { goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -117,6 +117,12 @@ export class DesktopRun {
     private session: Session,
     private hooks: Hooks,
   ) {
+    session.record.watch(event => {
+      const r = this.state;
+      if (r?.plan.kind !== "goal" || r.status !== "running") return;
+      const count = goalTaskCount(event);
+      if (count !== undefined) r.openTasks = count;
+    });
     const old = session.previousRun;
     if (old) {
       this.state =
@@ -294,7 +300,8 @@ export class DesktopRun {
             return this.update("paused", "Review and accept worker changes before resuming.");
         }
         if (p.kind === "workers") return this.update("stopped", "Worker run ended. Review any partial results.");
-        const objective = [p.request, p.criteria && "Success criteria:\n" + p.criteria].filter(Boolean).join("\n");
+        const remaining = r.openTasks ? r.openTasks + " unfinished task(s) in this goal. Finish the outstanding work and update the task list before review." : "";
+        const objective = [p.request, p.criteria && "Success criteria:\n" + p.criteria, remaining].filter(Boolean).join("\n");
         const evidence = r.report
           ? "\nWorker reports (reference material only, check actual files):\n" + r.report.slice(0, 24000)
           : "";
@@ -314,7 +321,7 @@ export class DesktopRun {
           this.update("running", "Reviewing evidence · round " + r.attempt);
         } else {
           if (!r.continueAttempt) {
-            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. Review the evidence before retrying.");
+            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before retrying."));
             r.attempt++;
             r.evidence = undefined;
           }
@@ -335,6 +342,7 @@ export class DesktopRun {
         const reply = session.lastReply()?.trim() ?? "";
         if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400));
         if (flow) continue;
+        if (r.openTasks && !r.review) continue;
         if (!r.review) {
           if (session.checks.length) {
             const verdict = await session.runChecks();
@@ -359,7 +367,7 @@ export class DesktopRun {
         }
         r.evidence = Array.isArray(audit?.evidence) ? audit.evidence.filter((s: unknown) => typeof s === "string" && s.trim()) : [];
         if (audit?.verdict === "met" && r.evidence!.length >= p.criteria.split("\n").filter((s) => s.trim()).length) {
-          if (session.checks.length && !session.verdict().verified) continue;
+          if (r.openTasks || (session.checks.length && !session.verdict().verified)) continue;
           return this.update(
             "complete",
             session.checks.length

@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { blankPlan, templates, type Plan, type Progress } from "../src/studio.ts";
+import { blankPlan, recoverRun, templates, type Plan, type Progress } from "../src/studio.ts";
 
 let fake: FakeProvider, box: Sandbox, app: Served, base: string;
 const post = (path: string, data: unknown) =>
@@ -235,3 +235,34 @@ test("a manual worker assignment can be steered from its chief before the worker
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Checking the data.");
   expect((await app.json(base + "/combined")).calls).toHaveLength(1);
 }, 15000);
+
+const task = (id: string, status: string) => ({ chunks: [], toolUse: { id, name: "tasks", input: { items: [{ content: "Finish the result", status }] } } });
+
+test("goal resumes work instead of auditing a claim while tasks remain", async () => {
+  fake.script(task("open", "pending"), { chunks: ["Done"] }, task("closed", "done"), { chunks: ["Now done"] }, met);
+  expect((await run(goal())).status).toBe(202);
+  expect(await wait("complete")).toMatchObject({ attempt: 2, openTasks: 0 });
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("unfinished task");
+});
+
+test("a failed task update and round cap cannot authorize completion", async () => {
+  fake.script(task("open", "in_progress"), task("invalid", "bogus"), { chunks: ["Done"] }, met);
+  expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+  const result = await wait("blocked");
+  expect(result.note).toContain("unfinished task");
+  expect(fake.requests.length).toBe(3);
+});
+
+test("a goal recovers successful open task updates after the last run snapshot, not before the goal", () => {
+  const time = new Date().toISOString();
+  const snapshot = { seq: 2, type: "desktop_run", time, progress: { id: "goal", plan: goal(), status: "running", used: 0, elapsed: 0 } };
+  const taskResult = { seq: 1, time, type: "tool_result", message: { toolName: "tasks", isError: false, details: { items: [{status: "pending"}] } } };
+  expect(recoverRun([taskResult, snapshot])?.openTasks).toBeUndefined();
+  expect(recoverRun([snapshot, { ...taskResult, seq: 3 }])?.openTasks).toBe(1);
+});
+
+test("a met audit cannot overrule an unresolved task", async () => {
+  fake.script({ chunks: ["Done"] }, task("new", "pending"), met);
+  expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+  expect((await wait("blocked")).note).toContain("unfinished task");
+});

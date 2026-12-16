@@ -41,18 +41,38 @@ export type Progress = {
   report?: string;
   call?: string;
   evidence?: string[];
+  /** Count from successful task tool results during this goal, not earlier session plans. */
+  openTasks?: number;
   review?: boolean;
   limitReached?: true;
   continueAttempt?: true;
 };
+/** A failed or interrupted update cannot replace the last known list. */
+export function goalTaskCount(event: import("./record.ts").SessionEvent): number | undefined {
+  if (event.type !== "tool_result") return;
+  const result = event.message as { toolName?: string; isError?: boolean; details?: { items?: unknown } } | undefined;
+  if (result?.toolName !== "tasks" || result.isError !== false) return;
+  const items = result.details?.items;
+  if (!Array.isArray(items) || !items.every(item => item && ["pending", "done", "in_progress"].includes(item.status))) return;
+  return items.filter(item => item.status !== "done").length;
+}
+
 /** Recover the last reservation too, even if the app exited during a request. */
 export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {
   const snapshot = events.findLast((event) => event.type === "desktop_run");
   const state = snapshot?.progress as Progress | undefined;
   if (!state || state.status !== "running") return state;
+  const recovered = { ...state };
+  if (state.plan.kind === "goal") {
+    // The snapshot already includes all earlier results. Only recover the crash window.
+    for (let i = events.length - 1; i >= 0 && events[i] !== snapshot; i--) {
+      const count = goalTaskCount(events[i]!);
+      if (count !== undefined) { recovered.openTasks = count; break; }
+    }
+  }
   const reservation = events.findLast((event) => event.type === "desktop_request" && event.id === state.id);
   return {
-    ...state,
+    ...recovered,
     used: Math.max(state.used, Number(reservation?.used) || 0),
     elapsed: Math.max(state.elapsed, Number(reservation?.elapsed) || 0),
   };
