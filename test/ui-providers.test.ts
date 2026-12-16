@@ -195,3 +195,19 @@ test("Home keeps the unsent chat through provider login and returns without send
   expect(await page.getByRole("button", {name:"Send", exact:true}).isEnabled()).toBe(true);
   expect(box.records()).toHaveLength(0);
 }, 30000);
+
+test("failed login returns to an unsent Home question without creating a session", async () => {
+  page.setDefaultTimeout(6000);
+  await page.goto(core!.open);
+  await page.getByRole("button", {name:"Chat without a folder"}).click();
+  const draft = page.getByLabel("Chat message");
+  await draft.fill("Keep this question");
+  await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
+  await page.getByRole("button", {name:"Connect anthropic"}).click();
+  await page.route("**/anthropic/login", r => r.fulfill({status:503,json:{error:"Provider offline"}}));
+  await panel("anthropic").getByRole("button", {name:"Log in"}).click();
+  await panel("anthropic").getByText(/Provider offline/).waitFor();
+  await page.getByRole("button", {name:"Back to new session"}).click();
+  expect(await draft.inputValue()).toBe("Keep this question");
+  expect(box.records()).toHaveLength(0);
+},20000);
