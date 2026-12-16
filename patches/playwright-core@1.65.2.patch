@@ -20,3 +20,21 @@ diff --git a/lib/coreBundle.js b/lib/coreBundle.js
    let processClosed = false;
    let fulfillCleanup = () => {
    };
+@@ -12209,7 +12221,8 @@
+     "use strict";
+     import_path8 = __toESM(require("path"));
+     packageRoot = import_path8.default.join(__dirname, "..");
+-    packageJSON = require(import_path8.default.join(packageRoot, "package.json"));
++    // Quartermaster: literal JSON imports travel with the compiled Bun executable.
++    packageJSON = require("../package.json");
+     binPath = import_path8.default.join(packageRoot, "bin");
+   }
+ });
+@@ -35577,6 +35590,6 @@
+         return [...new Set(executables)];
+       }
+     };
+-    registry = new Registry(require(import_path19.default.join(packageRoot, "browsers.json")));
++    registry = new Registry(require("../browsers.json"));
+   }
+ });
