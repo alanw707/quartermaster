@@ -3,6 +3,45 @@ import { chromium } from "playwright-core";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 
+test("Saved draft stays inside the live composer column and clear of the message", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+  const browser = await chromium.launch({ channel: "msedge" });
+  const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1500, height: 800 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(core.open);
+    const response = await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "allow-edits" }) });
+    expect(response.status).toBe(201);
+    const { id } = await response.json() as { id: string };
+    await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+    const input = page.locator("#composer textarea");
+    await input.fill("A message I want to keep");
+    const trigger = page.getByRole("button", { name: "Saved draft", exact: true });
+    await trigger.click();
+    await page.getByRole("button", { name: "Save draft locally" }).click();
+    await page.locator("#composer .saved-draft pre").waitFor();
+    for (const width of [1500, 1024, 760]) {
+      await page.setViewportSize({ width, height: 640 });
+      const panel = (await page.locator("#composer .saved-draft").boundingBox())!;
+      const composer = (await page.locator("#composer .composer-box").boundingBox())!;
+      const message = (await input.boundingBox())!;
+      expect(panel.x + panel.width).toBeLessThanOrEqual(composer.x + composer.width + 1);
+      expect(panel.x).toBeGreaterThanOrEqual(composer.x - 1);
+      expect(panel.y).toBeGreaterThanOrEqual(0);
+      expect(panel.y + panel.height).toBeLessThanOrEqual(message.y);
+    }
+    await page.locator(".draft-heading button").press("Escape");
+    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(await page.locator(".draft-toggle:focus").count()).toBe(1);
+    expect(await input.inputValue()).toBe("A message I want to keep");
+    expect(fake.requests).toHaveLength(0);
+  } finally { await browser.close(); await core.stop(); await fake.stop(); box.cleanup(); }
+}, 30000);
+
 test("a saved Home draft survives restart, never sends and cannot overwrite new text", async () => {
   const box = sandbox();
   const fake = startFakeProvider();

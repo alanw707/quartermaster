@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
@@ -6,7 +6,17 @@ import { messageOf } from "../format.ts";
 type Saved = { text: string; revision: string };
 
 /** A deliberate save, never a keystroke logger. Restoring does not submit or overwrite. */
-export function SavedDraft({ id, draft }: { id: string; draft: Signal<string> }) {
+type Props = { id: string; draft: Signal<string> };
+
+export function SavedDraft(props: Props) {
+  const [open, setOpen] = useState(false);
+  return <details class="saved-draft" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>Saved draft</summary>
+    {open && <DraftPanel {...props} />}
+  </details>;
+}
+
+export function DraftPanel({ id, draft }: Props) {
   const path = `/api/drafts/${encodeURIComponent(id)}`;
   const [saved, setSaved] = useState<Saved>();
   const [busy, setBusy] = useState(false);
@@ -20,10 +30,9 @@ export function SavedDraft({ id, draft }: { id: string; draft: Signal<string> })
     } catch (error) { setProblem(messageOf(error)); }
     finally { setBusy(false); }
   }
-  return <details class="saved-draft" onToggle={e => { if (e.currentTarget.open) void update(); }}>
-    <summary>Saved draft</summary>
-    <div>
-      <p>Local plain text only. No images. Stays saved after sending until you remove or replace it. Don’t save secrets.</p>
+  useEffect(() => { void update(); }, [id]);
+  return <div class="draft-panel">
+      <p>Saved locally as text only. No images. Sending keeps the saved copy. Don’t save secrets.</p>
       {problem && <p role="alert">{problem}</p>}
       {saved && <>
         {saved.text && <pre>{saved.text}</pre>}
@@ -33,6 +42,5 @@ export function SavedDraft({ id, draft }: { id: string; draft: Signal<string> })
           <button type="button" disabled={busy} onClick={() => void update("")}>Remove saved draft</button>
         </>}
       </>}
-    </div>
-  </details>;
+  </div>;
 }

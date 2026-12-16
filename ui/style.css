@@ -1944,9 +1944,14 @@ button.open-external:hover {background:var(--accent-soft)}
 .saved-draft summary { cursor:pointer; white-space:nowrap; }
 .saved-draft > div { padding:var(--s-2); background:var(--surface); color:var(--text); white-space:normal; overflow-wrap:anywhere; }
 .saved-draft pre { white-space:pre-wrap; max-height:20vh; overflow:auto; }
-#composer .saved-draft > div { position:fixed; z-index:15; bottom:6rem; right:1rem; width:min(28rem, 90vw); max-height:55vh; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); }
+#composer .saved-draft { margin-bottom:var(--s-2); box-sizing:border-box; max-height:32vh; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); }
+.draft-heading { display:flex; justify-content:space-between; align-items:center; }
+.draft-panel { display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.draft-panel :is(p, pre) { flex:1 0 100%; min-width:0; margin:0; }
+.draft-panel p { color:var(--muted); }
+.composer-row .draft-toggle { background:none; border-color:transparent; color:var(--muted); white-space:nowrap; padding:var(--s-1); }
+.composer-row .draft-toggle[aria-expanded=true] { background:var(--surface); color:var(--text); }
 .review-outcome { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding-block:var(--s-2); }
 @container message-box (max-width: 32rem) {
-  .composer-row .controls:has(.saved-draft):not(:has(.segments)) { flex-wrap:wrap; min-width:0; }
-  #composer .saved-draft > div { left:4vw; right:auto; box-sizing:border-box; width:92vw; }
+  .composer-row .controls:has(.draft-toggle):not(:has(.segments)) { flex-wrap:wrap; min-width:0; }
 }

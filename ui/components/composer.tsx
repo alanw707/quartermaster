@@ -25,7 +25,7 @@ import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
 import { goalRequest, quickGoalLimits } from "../../src/studio.ts";
-import { SavedDraft } from "./saved-draft.tsx";
+import { DraftPanel } from "./saved-draft.tsx";
 import { StudioButton, Icon } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
@@ -51,6 +51,12 @@ export function Composer({ session }: { session: LiveSession }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const stoppedAt = useRef(-Infinity);
   const area = useRef<HTMLTextAreaElement>(null);
+  const draftButton = useRef<HTMLButtonElement>(null);
+  const [draftFor, setDraftFor] = useState<string>();
+  const draftOpen = draftFor === session.id;
+  const draftClose = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (draftOpen) draftClose.current?.focus(); }, [draftOpen]);
+  const closeDraft = () => { setDraftFor(undefined); draftButton.current?.focus(); };
   const [menu, setMenu] = useState<Menu | undefined>(undefined);
   /** Each lookup's number: an answer to an older one is dropped. */
   const asked = useRef(0);
@@ -227,6 +233,12 @@ export function Composer({ session }: { session: LiveSession }) {
         submitOrReview();
       }}
     >
+      {draftOpen && <section class="saved-draft" aria-label="Saved draft" onKeyDown={e => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDraft(); }
+      }}>
+        <div class="draft-heading">Saved draft<button type="button" ref={draftClose} onClick={closeDraft}>Close</button></div>
+        <DraftPanel key={session.id} id={session.id} draft={session.draft} />
+      </section>}
       <QueueChips session={session} />
       {goal && <div class="facts" role="status" id="goal-preview">
         {busy || (session.run.value && !["stopped", "complete"].includes(session.run.value.status))
@@ -320,7 +332,8 @@ export function Composer({ session }: { session: LiveSession }) {
             <ModelMenu session={session} />
             <ThinkingControl session={session} />
             <ContextControl session={session} />
-            <SavedDraft key={session.id} id={session.id} draft={session.draft} />
+            <button class="draft-toggle" type="button" ref={draftButton} aria-expanded={draftOpen}
+              onClick={() => setDraftFor(draftOpen ? undefined : session.id)}>Saved draft</button>
           </span>
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">
