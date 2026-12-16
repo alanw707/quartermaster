@@ -3,13 +3,17 @@ import { chromium } from "playwright-core";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 
-for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a long shell in the first`, async () => {
+import { desktopWindow } from "../scripts/bench-webview.ts";
+
+// Opt in with QM_TEST_WEBVIEW=1 and QM_CLI pointing at the extracted sidecar.
+const native = process.env.QM_TEST_WEBVIEW === "1";
+for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} live tabs and a long shell in the first`, async () => {
   const box = sandbox();
   const fake = startFakeProvider();
   await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
-  const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
-  const browser = await chromium.launch({ channel: "msedge" });
-  const page = await browser.newPage();
+  const core = native ? await desktopWindow(box, fake.url, false) : await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const browser = native ? undefined : await chromium.launch({ channel: "msedge" });
+  const page = "page" in core ? core.page : await browser!.newPage();
   page.setDefaultTimeout(4000);
   const post = (path: string, body: object = {}) => core.api(path, { method: "POST", headers: {"content-type":"application/json"}, body: JSON.stringify(body) });
   const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
@@ -23,7 +27,8 @@ for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a lon
       { chunks: ["Other reply", " never finished"], holdLast: true },
       { chunks: ["Recovered."] },
     );
-    if (tabs === 10) await page.addInitScript(`{
+    if ("open" in core) await page.goto(core.open);
+    if (tabs === 10) await page.evaluate(`{
       const original = window.fetch;
       let offlineUntil = 0;
       window.fetch = function(input, init) {
@@ -36,7 +41,6 @@ for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a lon
         return original.call(window, input, init);
       };
     }`);
-    await page.goto(core.open);
     for (let i = 0; i < tabs; i++) {
       const response = await post("/api/sessions", { provider:"anthropic", model:"claude-sonnet-4-5", cwd:box.work, permissionLevel:"yolo", workIn:"folder" });
       expect(response.status).toBe(201);
@@ -79,9 +83,8 @@ for (const tabs of [2, 10]) test(`Send and Stop with ${tabs} live tabs and a lon
     await page.locator(".stop-turn").waitFor({state:"detached"});
     expect(await page.locator("#live").getByText("Recovered.").count()).toBe(0);
   } finally {
-    await page.close();
     if (ids.length) await post(`/api/sessions/${ids[0]}/interrupt`);
     fake.release();
-    await browser.close(); await core.stop(); await fake.stop(); box.cleanup();
+    await browser?.close(); await core.stop(); await fake.stop(); box.cleanup();
   }
 }, 45000);
