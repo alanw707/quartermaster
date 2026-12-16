@@ -1,6 +1,4 @@
-// Finds the platform package that npm installed beside this one, as an
-// optionalDependency whose `os` and `cpu` match this machine (the esbuild pattern),
-// and says how this launcher was installed (`installEnv`).
+// Find the required platform package and identify how this launcher was installed.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -15,7 +13,7 @@ function exeFolder() {
     const supported = "Windows x64";
     console.error(
       process.platform === "win32" && process.arch === "x64"
-        ? `${PLATFORM_PACKAGE} is not installed. npm skips optional dependencies with --no-optional or omit=optional; reinstall without it.`
+        ? `${PLATFORM_PACKAGE} is not installed. Reinstall Quartermaster once both packages are available from your npm registry.`
         : `Quartermaster runs on ${supported} only; this is ${process.platform} ${process.arch}.`,
     );
     process.exit(1);

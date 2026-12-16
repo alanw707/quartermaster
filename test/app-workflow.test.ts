@@ -24,3 +24,15 @@ test("failed smoke and publish jobs can reuse the exact successful Windows build
   expect(steps(jobs.publish)).toContain("npm:stage portable");
   for (const job of [jobs.build, jobs.smoke]) expect(job.permissions).toEqual({ contents: "read" });
 });
+
+test("the launcher requires the Windows binaries and GitHub waits for verified installs", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../npm/quartermaster/package.json", import.meta.url), "utf8"));
+  const platform = "@alanw707/quartermaster-win32-x64";
+  expect(manifest.dependencies[platform]).toBe(manifest.version);
+  expect(manifest.optionalDependencies?.[platform]).toBeUndefined();
+  const publish = jobs.publish.steps.find((step: any) => step.name === "Publish to npm");
+  expect(publish.run).toContain('foreach ($pkg in "win32-x64", "quartermaster")');
+  expect(publish.run).toContain("npm install --prefix");
+  expect(publish.run).toContain('Get-FileHash "$platform/$exe"');
+  expect(jobs.publish.steps.at(-1).uses).toContain("action-gh-release");
+});

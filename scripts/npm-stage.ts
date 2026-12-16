@@ -7,7 +7,7 @@
  * and qm.exe (from the exe folder, by default the Tauri release build) in the
  * platform package, and stamps both with the version of package.json, which
  * `bun run version` keeps in step with the app's. Publish win32-x64 first: the
- * launcher's optionalDependency names it at the same version.
+ * launcher's required dependency names it at the same version.
  */
 import { copyFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ for (const name of ["quartermaster", "win32-x64"]) {
   const file = join(out, name, "package.json");
   const pkg = JSON.parse(readFileSync(file, "utf8"));
   pkg.version = version;
-  for (const dep of Object.keys(pkg.optionalDependencies ?? {})) pkg.optionalDependencies[dep] = version;
+  for (const dep of Object.keys(pkg.dependencies ?? {})) pkg.dependencies[dep] = version;
   writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
 }
 for (const exe of ["quartermaster.exe", "qm.exe"]) copyFileSync(join(exes, exe), join(out, "win32-x64", exe));
