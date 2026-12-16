@@ -55,8 +55,8 @@ const PROPOSALS = [
 ];
 
 /** An ended session whose `/retro` recorded the five proposals; its id. */
-async function endedWithProposals(): Promise<string> {
-  fake.script({ chunks: ["Renamed."] }, { chunks: ["```json\n" + JSON.stringify({ proposals: PROPOSALS }) + "\n```"] });
+async function endedWithProposals(proposals: unknown[] = PROPOSALS): Promise<string> {
+  fake.script({ chunks: ["Renamed."] }, { chunks: ["```json\n" + JSON.stringify({ proposals }) + "\n```"] });
   const result = await box.run(RUN, "rename the widget\n/retro\n", { QM_ANTHROPIC_BASE_URL: fake.url });
   expect(result.code).toBe(0);
   return String(box.records()[0]![0]!.sessionId);
@@ -75,16 +75,16 @@ const searchIds = (query: string) => {
 };
 
 /**
- * The day a written memory was stamped approved and verified: the core's local day, which bun test's
- * UTC clock may not share, so it is read back and checked to be one date for both.
+ * The day a written memory was stamped approved: the core's local day, which bun test's
+ * UTC clock may not share, so it is read back and checked independently.
  */
-function stampOf(path: string): { approved: string; verified: string } {
+function stampOf(path: string): { approved: string } {
   const text = readFileSync(path, "utf8");
   const approved = /^approved: "(\d{4}-\d{2}-\d{2})"$/m.exec(text)?.[1];
   const verified = /^verified: "(\d{4}-\d{2}-\d{2})"$/m.exec(text)?.[1];
   expect(approved).toBeDefined();
-  expect(verified).toBe(approved!);
-  return { approved: approved!, verified: verified! };
+  expect(verified).toBeUndefined();
+  return { approved: approved! };
 }
 
 test("the pending proposals of ended sessions are listed; accepting writes the file, records the decision and updates the index", async () => {
@@ -105,7 +105,7 @@ test("the pending proposals of ended sessions are listed; accepting writes the f
 
   const accepted = await decide(id, "p1", { decision: "accept" });
   expect(accepted.status).toBe(200);
-  // Accepted by the developer: written approved and verified today (milestone thirteen).
+  // Accepted by the developer: approved without issuing verification.
   expect(readFileSync(add.target, "utf8")).toBe(withFrontmatter(add.after, stampOf(add.target)));
   expect(decisions()).toEqual([
     expect.objectContaining({ proposalId: "p1", decision: "accepted", by: "developer", written: [{ path: add.target, hash: expect.stringMatching(/^sha256:/) }] }),
@@ -173,4 +173,78 @@ test("edit then accept writes the edited text; reject writes nothing; a stale pr
   expect((await decide(id, "p9", { decision: "accept" })).status).toBe(404);
   expect((await decide("20990101-000000-abcdef", "p1", { decision: "accept" })).status).toBe(404);
   expect((await decide(id, "p1", { decision: "maybe" })).status).toBe(400);
+});
+
+const review = async (id: string, proposal: string, after?: string) => {
+  const response = await core!.api(`/api/proposals/${id}/${proposal}/review`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ after }),
+  });
+  expect(response.status).toBe(200);
+  return await response.json() as any;
+};
+
+test("one reviewed click verifies the edited revision; approval alone does not enter the next request", async () => {
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ memory: { integrity: true, recall: true } }));
+  const id = await endedWithProposals();
+  core = await serve(box);
+  const [add, update] = (await core.json("/api/proposals")).proposals.map((p: any) => p.proposal);
+  const first = await review(id, "p1");
+  expect(first.token).toMatch(/^sha256:/);
+  const after = withFrontmatter(add.after, { pinned: true }).replace("rename.ts", "rename-reviewed.ts");
+  expect((await decide(id, "p1", { decision: "accept", after, verificationToken: first.token })).status).toBe(409);
+  expect((await decide(id, "p1", { decision: "reject", verificationToken: first.token })).status).toBe(400);
+  expect((await decide(id, "p5", { decision: "accept", verificationToken: first.token })).status).toBe(400);
+  expect(existsSync(add.target)).toBe(false);
+  const edited = await review(id, "p1", after);
+  expect(edited.token).toBeTruthy();
+  const accept = { decision: "accept", after, verificationToken: edited.token };
+  expect((await decide(id, "p1", accept)).status).toBe(200);
+  expect((await decide(id, "p1", accept)).status).toBe(409);
+  expect(decisions()[0].verification).toBe("verified");
+  const forged = withFrontmatter(update.after, { pinned: true, verified: "2026-12-10" });
+  expect((await decide(id, "p2", { decision: "accept", after: forged })).status).toBe(200);
+  expect(readFileSync(update.target, "utf8")).not.toContain("verified:");
+  const request = async () => {
+    fake.script({ chunks: ["Done."] });
+    expect((await box.run(RUN, "Rename widgets using bun test\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
+    return JSON.stringify(fake.requests.at(-1)!.json);
+  };
+  const sent = await request();
+  expect(sent).toContain("rename-reviewed.ts");
+  expect(sent).not.toContain(update.memoryId);
+  writeFileSync(add.target, readFileSync(add.target, "utf8").replace("rename-reviewed", "rename-modified"));
+  expect(await request()).not.toContain(add.memoryId);
+});
+
+test("review rechecks file evidence and expiry before issuing a receipt", async () => {
+  const id = await endedWithProposals([{ ...PROPOSALS[0], files: ["AGENTS.md"] }]);
+  core = await serve(box);
+  const proposal = (await core.json("/api/proposals")).proposals[0].proposal;
+  const first = await review(id, "p1");
+  expect(first.files).toEqual([{ path: "AGENTS.md", matches: true }]);
+  expect(first.token).toBeTruthy();
+  expect((await review(id, "p1", withFrontmatter(proposal.after, { expires: "2001-01-01" }))).token).toBeUndefined();
+  writeFileSync(join(box.work, "AGENTS.md"), "Changed");
+  expect((await decide(id, "p1", { decision: "accept", verificationToken: first.token })).status).toBe(409);
+  expect((await review(id, "p1")).token).toBeUndefined();
+  expect(existsSync(proposal.target)).toBe(false);
+});
+
+test("incoming conflicts block verification; a receipt failure is a reported save, not a retryable decision", async () => {
+  const id = await endedWithProposals();
+  core = await serve(box);
+  const [add] = (await core.json("/api/proposals")).proposals;
+  const first = await review(id, "p1");
+  writeMemory("other-111111", "Other rule", "reference", "Another rule");
+  const path = join(memoryDir(), "other-111111.md");
+  writeFileSync(path, withFrontmatter(readFileSync(path, "utf8"), { conflict: { with: add.proposal.memoryId, why: "disagrees" } }));
+  expect((await review(id, "p1")).token).toBeUndefined();
+  expect((await decide(id, "p1", { decision: "accept", verificationToken: first.token })).status).toBe(409);
+  const token = (await review(id, "p3")).token;
+  expect(token).toBeTruthy();
+  writeFileSync(join(box.home, "memory-integrity"), "block receipt directory");
+  const decision = { decision: "accept", verificationToken: token };
+  expect((await decide(id, "p3", decision)).status).toBe(200);
+  expect(decisions()[0].verification).toBe("failed");
+  expect((await decide(id, "p3", decision)).status).toBe(409);
 });

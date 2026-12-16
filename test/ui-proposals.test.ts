@@ -90,7 +90,9 @@ test("the Proposals tab lists an ended session's proposals with their diffs; Acc
   expect(await added.locator("table.diff tr.del").count()).toBe(0);
 
   // Accept: the file is written, the decision recorded, and the item leaves the list.
-  await added.getByRole("button", { name: "Accept", exact: true }).click();
+  expect(await added.getByRole("button", { name: "Accept only" }).count()).toBe(1);
+  await added.getByRole("button", { name: "Accept & Verify" }).click();
+  await proposals.getByText("Memory accepted and verified locally.").waitFor();
   await countIs(items, 2);
   // Accepted by the developer: written approved and verified that day (milestone thirteen), the core's local day.
   const day = /^approved: "(\d{4}-\d{2}-\d{2})"$/m.exec(readFileSync(add.target, "utf8"))?.[1];

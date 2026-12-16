@@ -22,6 +22,7 @@ type Proposal = {
   supersedes?: { id: string; path: string };
   why?: string;
 };
+type Review = { token?: string; layer: string; files: { path: string; matches: boolean }[]; expires?: string; issues: string[] };
 type Pending = { sessionId: string; cwd: string; model: string; endedAt: string; proposal: Proposal };
 
 /** What a proposal does, in words. */
@@ -46,6 +47,7 @@ function title(proposal: Proposal): string {
 export function ProposalsPanel() {
   const [pending, setPending] = useState<Pending[]>();
   const [problem, setProblem] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const load = () =>
     api("/api/proposals").then(
       (read) => setPending(read.proposals as Pending[]),
@@ -63,12 +65,13 @@ export function ProposalsPanel() {
     <section id="proposals" aria-label="Improvement Proposals">
       {/* No heading: the drawer's tab names it (critique handoff-proposals#2). It is the one tab not about the session shown (#4). */}
       <p class="muted proposals-scope">From every ended session, not only the one shown.</p>
+      {notice && <p role="status">{notice}</p>}
       {pending.length === 0 ? (
         <p class="muted">No proposals wait for a decision. A retrospective proposes them when a session ends, or when you type /retro in a session.</p>
       ) : (
         <ul class="proposals">
           {pending.map((each) => (
-            <ProposalItem key={`${each.sessionId} ${each.proposal.id}`} pending={each} decided={load} />
+            <ProposalItem key={`${each.sessionId} ${each.proposal.id}`} pending={each} decided={(message) => { setNotice(message); void load(); }} />
           ))}
         </ul>
       )}
@@ -76,18 +79,38 @@ export function ProposalsPanel() {
   );
 }
 
-function ProposalItem({ pending, decided }: { pending: Pending; decided: () => void }) {
+function ProposalItem({ pending, decided }: { pending: Pending; decided: (message?: string) => void }) {
   const { proposal, sessionId } = pending;
   const [editing, setEditing] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const decide = async (decision: "accept" | "reject", after?: string) => {
+  const endpoint = `/api/proposals/${encodeURIComponent(sessionId)}/${encodeURIComponent(proposal.id)}`;
+  const eligible = ["memory_add", "memory_update", "memory_supersede"].includes(proposal.kind);
+  const [snapshot, setSnapshot] = useState<{ text: string; review: Review }>();
+  const [revision, refresh] = useState(0);
+  const text = editing ?? proposal.after;
+  const review = snapshot?.text === text ? snapshot.review : undefined;
+  useEffect(() => {
+    if (!eligible) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      post(endpoint + "/review", { after: editing }).then(
+        (review) => { if (active) setSnapshot({ text, review }); },
+        (error) => { if (active) setSnapshot({ text, review: { layer: "Review unavailable", files: [], issues: [messageOf(error)] } }); },
+      );
+    }, editing === undefined ? 0 : 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [endpoint, eligible, editing, text, revision]);
+  const decide = async (decision: "accept" | "reject", after?: string, verificationToken?: string) => {
     setBusy(true);
     setProblem(undefined);
     try {
-      await post(`/api/proposals/${encodeURIComponent(sessionId)}/${encodeURIComponent(proposal.id)}`, { decision, ...(after !== undefined ? { after } : {}) });
-      decided();
+      const result = await post(endpoint, { decision, after, verificationToken });
+      decided(result.decision.verification === "failed" ? "Saved, but local verification failed. Retry in Memory." :
+        result.decision.verification === "verified" ? "Memory accepted and verified locally." :
+        eligible && decision === "accept" ? "Approved only. Memory Integrity requires verification before automatic use." : undefined);
     } catch (error) {
+      if (verificationToken) { setSnapshot(undefined); refresh(revision + 1); }
       setProblem(messageOf(error));
       setBusy(false);
     }
@@ -102,11 +125,19 @@ function ProposalItem({ pending, decided }: { pending: Pending; decided: () => v
       <p class="facts">
         {proposal.target} · from <SessionLink id={sessionId} />
       </p>
-      {proposal.why && <p class="note">{proposal.why}</p>}
+      {proposal.why && <p class="note">Proposed rationale: {proposal.why}</p>}
+      {eligible && <div class="facts" aria-live="polite">
+        {!review ? "Checking evidence…" : <>
+          <strong>{review.layer} memory</strong>{review.expires && ` · expires ${review.expires}`}
+          {review.files.length === 0 && " · No file evidence — check the source session."}
+          {review.files.map(file => <div key={file.path}>{file.path} · {file.matches ? "hash matches" : "not confirmed"}</div>)}
+          {review.issues.map(issue => <div class="error" key={issue}>{issue}</div>)}
+        </>}
+      </div>}
       {editing === undefined ? (
         <LineDiff before={before} after={proposal.after} />
       ) : (
-        <textarea aria-label={`New text of ${proposal.target}`} rows={10} value={editing} onInput={(event) => setEditing(event.currentTarget.value)} />
+        <textarea aria-label={`New text of ${proposal.target}`} rows={10} disabled={busy} value={editing} onInput={(event) => setEditing(event.currentTarget.value)} />
       )}
       {problem && (
         <p class="error" role="alert">
@@ -114,10 +145,11 @@ function ProposalItem({ pending, decided }: { pending: Pending; decided: () => v
         </p>
       )}
       <div class="proposal-actions">
+        {eligible && <button type="button" class="primary" disabled={busy || !review?.token} onClick={() => review?.token && void decide("accept", editing, review.token)}>Accept &amp; Verify</button>}
         {editing === undefined ? (
           <>
-            <button type="button" class="primary" disabled={busy} onClick={() => void decide("accept")}>
-              Accept
+            <button type="button" class={eligible ? undefined : "primary"} disabled={busy} onClick={() => void decide("accept")}>
+              {eligible ? "Accept only" : "Accept"}
             </button>
             {proposal.kind !== "memory_remove" && (
               <button type="button" disabled={busy} onClick={() => setEditing(proposal.after)}>
@@ -130,8 +162,8 @@ function ProposalItem({ pending, decided }: { pending: Pending; decided: () => v
           </>
         ) : (
           <>
-            <button type="button" class="primary" disabled={busy} onClick={() => void decide("accept", editing)}>
-              Accept edited
+            <button type="button" class={eligible ? undefined : "primary"} disabled={busy} onClick={() => void decide("accept", editing)}>
+              {eligible ? "Accept only" : "Accept edited"}
             </button>
             <button type="button" disabled={busy} onClick={() => setEditing(undefined)}>
               Cancel
