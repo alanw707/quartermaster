@@ -86,6 +86,7 @@ export function historyRead(work: Exclude<HistoryWork, {mode: "index"}>) {
   if (pending) return pending;
   const read = (async () => {
     try {
+      if (work.mode === "trash-preview") return await reports(work);
       if (work.mode === "context") return await context(work);
       if (reportModes.some(mode => mode === work.mode)) return await reports(work);
       if (work.mode === "overview" || work.mode === "part" || work.mode === "inspect" || work.mode === "raw" || statSync(work.path).size > 1024 * 1024) return await background(work);

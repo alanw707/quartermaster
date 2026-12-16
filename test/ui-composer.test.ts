@@ -668,7 +668,8 @@ for (const prefix of ["Goal:", "/goal"]) test(prefix + " starts one bounded goal
   if (prefix === "/goal") writeFileSync(join(box.home, "config.json"), JSON.stringify({models:{roles:{goal:"anthropic/claude-sonnet-4-5"}}}));
   const id = await openLive();
   const path = "/api/sessions/" + id + "/run";
-  fake.script({ chunks: ["Work", " complete"], holdLast: true }, {chunks:[JSON.stringify({verdict:"met", evidence:["Tests passed"]})]});
+  const firstChunk = Promise.withResolvers<void>();
+  fake.script({ chunks: ["Work", " complete"], holdLast: true, onChunkSent: () => firstChunk.resolve() }, {chunks:[JSON.stringify({verdict:"met", evidence:["Tests passed"]})]});
   await composer().fill(prefix + " Verify the changes");
   await page.locator("#goal-preview", {hasText:"150 requests"}).waitFor();
   const started = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
@@ -681,6 +682,8 @@ for (const prefix of ["Goal:", "/goal"]) test(prefix + " starts one bounded goal
   await composer().press("Enter");
   expect(await composer().inputValue()).toBe("goal: different task");
   expect(asked.filter(x => x === "POST " + path)).toHaveLength(1);
+  // release() resets the latch, so wait until the fake is holding the last chunk.
+  await firstChunk.promise;
   fake.release();
   for(let i=0;i<150 && (await core!.json(path)).desktopRun.status !== "complete";i++) await Bun.sleep(20);
   expect((await core!.json(path)).desktopRun).toMatchObject({id:run.id,status:"complete",used:2});

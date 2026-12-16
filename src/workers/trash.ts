@@ -1,6 +1,21 @@
 import { flatten, sessionTree, type TreeSession } from "./tree.ts";
 
-type Entry = TreeSession & { autoFrom?: string; cwd?: string };
+type Entry = TreeSession & { from?: string; autoFrom?: string; cwd?: string };
+
+/** Count only links broken by this selection. Use the full list: automatic
+ * predecessors can be hidden and workers can live in another worktree. */
+export function splitLinks(entries: readonly Entry[], selection: readonly Entry[]) {
+  const all = new Set(entries.map(e => e.id));
+  const moving = new Set(selection.map(e => e.id));
+  let handoffs = 0, workers = 0;
+  for (const entry of entries) {
+    const parent = entry.brief?.chief ?? entry.from ?? entry.autoFrom;
+    if (!parent || !all.has(parent) || moving.has(parent) === moving.has(entry.id)) continue;
+    if (entry.brief) workers++;
+    else handoffs++;
+  }
+  return { handoffs, workers };
+}
 export type TrashTarget = { chief: string } | { folder: string };
 
 /** The same visible roots and worker ownership in the sidebar and the delete preview. */
