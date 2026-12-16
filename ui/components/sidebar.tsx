@@ -10,7 +10,7 @@
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { localTime, messageOf } from "../format.ts";
-import { trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
+import { splitLinks, trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
 import { signal } from "@preact/signals";
 import {
   sidebar, saveSidebar, conversationKey,
@@ -316,6 +316,7 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const chief = "chief" in target ? entries.find(e => e.id === target.chief) : undefined;
   const workers = entries.length - 1;
   const selected = chief && !include ? [chief] : entries;
+  const split = splitLinks(listed.value, selected);
   const live = selected.filter(e => e.status === "running").length;
   const hasDraft = selected.some(e => {
     const s = openSessions.value.get(e.id);
@@ -337,6 +338,8 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
       {count === 1 ? "One session will" : `${count} sessions will`} move to Trash. Project files stay as they are.</p>
     {chief && workers > 0 && !include && <p>Worker sessions will stay in your history.</p>}
     {chief?.autoFrom && <p>Earlier sessions from automatic handoffs will remain in your history.</p>}
+    {split.handoffs > 0 && <p class="discard-warning">This breaks {split.handoffs} Handoff link{split.handoffs === 1 ? "" : "s"} in your history.</p>}
+    {split.workers > 0 && <p class="discard-warning">This separates {split.workers} worker session{split.workers === 1 ? "" : "s"} from the chief.</p>}
     {live > 0 && <p class="discard-warning">This stops {live === 1 ? "the active session" : `${live} active sessions`} and any running work.</p>}
     {hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
     {error && <p role="alert" class="error">{error}</p>}
