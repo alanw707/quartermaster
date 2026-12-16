@@ -141,17 +141,19 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  * folder is not in a git repository (its last `workspace` event has no `git`), so shell changes are not
  * tracked (ticket 02); absent in git, and for a record written before milestone eight.
  */
-export type StartFacts = { chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
+export type StartFacts = { fromChat?: string; chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
 export type SessionDetail = { pendingHandoff?: import("./live-sessions.ts").PendingHandoff; session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
 export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");
+  const source = events.find(e => e.type === "chat_link")?.source;
   const level = start?.permissionLevel;
   const files = start?.projectFiles;
   const worktree = recordedWorktree(events);
   const workspace = events.findLast((e) => e.type === "workspace");
   return {
+    ...(typeof source === "string" && /^[a-z0-9-]+$/i.test(source) && source !== start?.sessionId ? { fromChat: source } : {}),
     ...(start?.chatOnly === true ? { chatOnly: true as const } : {}),
     permissionLevel: typeof level === "string" ? level : null,
     projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],

@@ -8,7 +8,7 @@ test("switch modes without losing the folder or draft; send once and promote exp
   const box = sandbox();
   const fake = startFakeProvider();
   await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
-  const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  let core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   const browser = await chromium.launch({ channel: "msedge" });
   try {
     const page = await browser.newPage();
@@ -46,6 +46,13 @@ test("switch modes without losing the folder or draft; send once and promote exp
     const record = box.records().find(r => r[0]?.cwd === box.work)!;
     expect(record.some(e => e.type === "chat_link")).toBe(true);
     expect(JSON.stringify(record)).not.toContain("private idea");
+    const source = record.find(e => e.type === "chat_link")!.source;
+    await page.getByText("Session details", {exact:true}).click();
+    const link = page.getByRole("link", { name: "Open source chat" });
+    expect(await link.getAttribute("data-session-link")).toBe(String(source));
+    await link.click();
+    await page.getByText("Let's plan.", { exact: true }).waitFor();
+    expect(fake.requests).toHaveLength(1);
     await openSettingsPage(page, "Settings");
     const search = page.getByRole("searchbox", {name: "Search settings"});
     await search.fill("refresh skills");
@@ -69,5 +76,15 @@ test("switch modes without losing the folder or draft; send once and promote exp
     await search.press("Enter");
     await page.locator('#settings-table tr[data-key="memory.integrity"]').waitFor();
     expect(await search.inputValue()).toBe("memory integrity");
+    await page.goto("about:blank");
+    await core.stop();
+    core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    await page.goto(core.open);
+    await page.locator(`#sidebar [data-session="${record[0]!.sessionId}"]`).getByRole("link").click();
+    await page.locator(".past-head .head-details summary").click();
+    expect(await link.getAttribute("data-session-link")).toBe(String(source));
+    await link.click();
+    await page.getByText("Let's plan.", {exact:true}).waitFor();
+    expect(fake.requests).toHaveLength(1);
   } finally { await browser.close(); await core.stop(); await fake.stop(); box.cleanup(); }
 }, 35000);

@@ -2,7 +2,7 @@
 import { cloneElement, createContext, type ComponentChildren, type JSX } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 import type { Problem } from "../state/start-settings.ts";
-import { sessionName } from "../state/session-list.ts";
+import { entryOf, sessionName } from "../state/session-list.ts";
 import { fail, openSessionView } from "../state/route.ts";
 import { ProblemText } from "./login-link.tsx";
 
@@ -89,7 +89,7 @@ export function ProblemLine({ problem }: { problem: Problem }) {
 }
 
 /** What a session's `session_start` says for its header (`start` of `GET /api/sessions/:id`). */
-export type StartFactsBody = { chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
+export type StartFactsBody = { fromChat?: string; chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
 /** The worktree a session was started in (milestone eight, ticket 07), as its `session_start` records it. */
 export type SessionWorktree = { path: string; branch: string; repo: string; startHead: string };
@@ -102,8 +102,13 @@ export type SessionWorktree = { path: string; branch: string; repo: string; star
 export function StartFacts({ start }: { start?: StartFactsBody }) {
   if (!start) return null;
   const level = start.permissionLevel;
+  const fromChat = start.fromChat;
   return (
     <>
+      {fromChat && <p class="start-facts">Source chat: <a href="#" data-session-link={fromChat} onClick={event => {
+        event.preventDefault();
+        openSessionView(fromChat, entryOf(fromChat)?.status);
+      }}>Open source chat</a></p>}
       {start.worktree && (
         <p class="start-facts" id="worktree">
           {`worktree ${start.worktree.path} on branch ${start.worktree.branch}, of ${start.worktree.repo} from ${start.worktree.startHead.slice(0, 7)}`}
