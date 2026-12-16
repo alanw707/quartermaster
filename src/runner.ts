@@ -99,6 +99,7 @@ export const CUT_OFF_REASON =
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
 
 export type SessionOptions = {
+  chatOnly?: boolean;
   /** Latched by the parent across worker setup, baseline and generation. */
   workerCancelled?: () => boolean;
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
@@ -222,6 +223,7 @@ type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string 
 
 /** The session runner: drives one session's turns and records every event before acting on it. */
 export class Session {
+  readonly chatOnly: boolean;
   readonly record: SessionRecord;
   private readonly messages: AgentMessage[] = [];
   /** The provider and model the next request goes to: the connection's at start, another after `switchModel` (ADR-0018). */
@@ -731,8 +733,11 @@ export class Session {
     const earlier = options.continuing;
     this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
+    const chat = this.chatOnly = earlier ? earlier[0]?.chatOnly === true : options.chatOnly === true;
+    if (chat && (options.extensions.sources.length || options.startedFrom || recorded?.tools.length)) throw new Error("A chat cannot inherit project capabilities");
     // First: a config file that cannot be used stops the session before anything is made.
-    const loaded = options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
+    const loaded = chat ? loadSettings() : options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
+    if (chat) loaded.settings.checks = { ...loaded.settings.checks, list: [] };
     // Keep session-scoped opt-ins fixed, including the interface inherited by workers.
     this.settings = recorded ? { ...loaded, settings: { ...loaded.settings, adaptiveThinking: recorded.adaptiveThinking,
       tools: { ...loaded.settings.tools, interface: recorded.toolInterface } } } : loaded;
@@ -740,7 +745,7 @@ export class Session {
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
     // A worker uses its chief's rules, wherever it works (ticket 03).
     const rulesFolder = options.rulesFolder ?? recorded?.cwd ?? options.cwd;
-    this.projectFiles.push(...loadRules(rulesFolder).projectFiles);
+    if (!chat) this.projectFiles.push(...loadRules(rulesFolder).projectFiles);
     this.rules = ruleBook(rulesFolder);
     this.connection = connection;
     this.model = connection.model;
@@ -753,7 +758,7 @@ export class Session {
     // Then the shell: a continued session keeps the shell it recorded; a new one takes it from the
     // settings, and a `bash` setting without Git Bash stops the session here, naming the file that set it.
     // Not when the shell tool is off, as nothing would run in it.
-    const shellName = recorded ? (recorded.shell === "bash" ? "bash" : "powershell") : settings.shell;
+    const shellName = chat ? "powershell" : recorded ? (recorded.shell === "bash" ? "bash" : "powershell") : settings.shell;
     const shellOn = recorded ? recorded.tools.some((t) => t.name === "shell") || recorded.lookup.includes("shell") : settings.tools.shell;
     let shell = chooseShell(shellName);
     if (!shell && !shellOn) shell = { name: shellName, program: "bash", recorded: "bash", label: "Git Bash" };
@@ -777,211 +782,231 @@ export class Session {
     this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
-    const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
-    // Memory: the index brought up to date, and what a continued session has seen read from its record.
-    this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
-    // Skills, found once (ticket 06). `read` may read inside each skill's folder: for a continued
-    // session, those its `session_start` recorded, which are the ones its model was told of.
-    const found = discoverSkills(this.cwd, settings.skills.off);
-    // A continued session also reaches the folders of skills found now: one may be run as a command.
-    // And inside its own outputs folder, where a shortened result says the whole output is (milestone seven).
-    this.baseReadRoots = [...(recorded?.skillFolders ?? found.skills.map(skill => skill.folder)), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
-    const readRoots = this.skillReadRoots = [...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)])];
-    // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
-    this.discoveredSkills = found.skills;
-    const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
-    this.commandSkillList = commands.skills;
-    // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
-    this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
-    // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
-    // one may have recorded them, and only its recorded definitions are sent.
-    const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
-    // Jobs (milestone seven): a new session has the `job` tool; a continued one only if it recorded it,
-    // and without it a timed-out command is stopped, as when that session started (ADR-0006).
-    const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
-    // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
-    // is offered it and keeps it only if its record has it, as for the memory tools.
-    const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
-    // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
-    // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
-    const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;
-    // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
-    this.repo = gitRepo(this.cwd);
-    this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
-    this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
-    // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
-    this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
-      shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
-    const available = scanShellTools(
-      undescribedTools(
-        { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
-        { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
-      ),
-      this.shellScan,
-    );
-    // A worker (ADR-0023): started from a brief, or continued from a record that was. A read-only job's
-    // calls are decided at the read-only level (`checkPermission`).
-    const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
-    this.access = brief?.access;
-    this.assertWorkerModel(connection);
-    // `delegate` (milestone ten): a chief's resident tool, last in the tool set, after the lookup's two. Never
-    // a worker's: one level. A continued session has it only when its recorded tool set does (ADR-0006).
-    const delegateOn = !brief && (recorded ? recorded.tools.some((definition) => definition.name === DELEGATE) : settings.workers.enabled);
-    const delegate = delegateOn
-      ? [
-          delegateTool(() => ({
-            sessionId: this.record.sessionId,
-            cwd: this.cwd,
-            settings: this.settings,
-            permissionLevel: this.permissionLevel,
-            model: { provider: this.connection.provider, model: this.model.id },
-            newSession: (workerOptions) => {
-              const worker = new Session(workerOptions);
-              worker.desktopPermit = this.desktopPermit;
-              // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
-              options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
-              return worker;
-            },
-            emit: (event) => this.emit(event),
-            ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
-            workers: this.workers,
-            gate: this.sharedGate,
-            ...(this.budget ? { budget: this.budget } : {}),
-          }), settings.models.roles),
-        ]
-      : [];
-    if (options.onWorker && delegate[0]) {
-      const run = delegate[0].execute;
-      delegate[0].execute = async (id, args, signal, update) => {
-        const work = run(id, args, signal, update);
-        if (!this.current) return work; // Studio owns manually assigned groups.
-        const result = await this.waitOrSteer(work);
-        if (result !== "yield") return result;
-        this.trackGroup(id, work);
-        return { content: [{ type: "text", text: "Workers continue in the background. Their reports will arrive automatically. Address the new direction now." }], details: { pending: true } };
+    let memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined;
+    if (chat) {
+      // No project discovery, even for a chat continued in a different environment.
+      this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, disabled: true });
+      this.checkpoints = CheckpointStore.forFolder(this.cwd);
+      this.seen = new SeenFiles();
+      this.baseReadRoots = this.skillReadRoots = [];
+      this.discoveredSkills = this.commandSkillList = [];
+      this.skillNotices = [];
+      this.extensions = options.extensions;
+      this.readOnlyTools = new Set();
+      this.hiddenNames = [];
+      this.tools = [];
+      this.systemPrompt = recorded?.systemPrompt ?? "You are Quartermaster in chat-only mode. You have no tools or workspace access. Answer using the conversation only.";
+      this.handoffPrompts = {
+        handoff: { name: "HANDOFF.md", text: "", source: "builtin", layer: "builtin" },
+        handoffRules: { name: "HANDOFF-RULES.md", text: "", source: "builtin", layer: "builtin" },
       };
-    }
-    // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
-    // start, unless `code.enabled` is off (ticket 05: the evaluation's "without"). A continued session has exactly what
-    // it recorded (ADR-0006), its folder's TypeScript or the setting changed or not.
-    const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : settings.code.enabled && hasTypeScript(this.cwd);
-    this.code = codeOn
-      ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
-      : undefined;
-    const code = this.code?.tools() ?? [];
-    // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one;
-    // a continued one's when its recorded tool set has it (ADR-0006). Never a worker's.
-    const stageOn =
-      !brief &&
-      (recorded
-        ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
-        : !!options.onWorker || discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
-    const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
-    // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
-    // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
-    const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
-    const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
-    // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
-    const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
-    // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
-    this.extensions = options.extensions;
-    const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
-    const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
-    this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
-    const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
-    // Sources whose tools the first search lists (ticket 08): they join the lookup then, recorded as
-    // `lookup_added`, so a continued session rebuilds the same lookup. A tool named like one sent is left out.
-    const late = {
-      sources: options.extensions.toolSources.map((source) => ({
-        name: source.name,
-        list: async () =>
-          (await source.list())
-            .filter((tool) => !this.tools.some((sent) => sent.name === tool.name))
-            .map(({ readOnly, ...tool }) => {
-              if (readOnly) this.readOnlyTools.add(tool.name);
-              return { tool: tool as AgentTool<any>, source: source.name };
-            }),
-      })),
-      added: (source: string, tools: { tool: { name: string } }[]) => {
-        if (tools.length > 0) this.record.append("lookup_added", { source, tools: tools.map((entry) => entry.tool.name) });
-      },
-    };
-    const lateNames = late.sources.map((source) => source.name);
-    if (recorded) {
-      // A continued session never reads its prompt files again for what it sends: the system
-      // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
-      // not in the record, are resolved now, and `session_resumed` names their sources.
-      this.prompts = undefined;
-      this.handoffPrompts = { handoff: resolvePrompt("HANDOFF.md", this.cwd), handoffRules: resolvePrompt("HANDOFF-RULES.md", this.cwd) };
-      this.systemPrompt = recorded.systemPrompt;
-      // Behind its lookup: the tools `session_start.lookup` names, as far as this version still has them; nothing
-      // loaded since joins (ADR-0006). A built-in's description is resolved as a new session's would be.
-      const environment = environmentOf(this.cwd, shell.label);
-      const describedBuiltin = (tool: UndescribedTool<any>) => ({
-        ...tool,
-        description: fillPlaceholders(resolvePrompt(toolPromptName(tool.name), this.cwd).text, environment),
-      });
-      const hidden = recorded.lookup.flatMap((name) => {
-        const builtin = available.find((t) => t.name === name);
-        return builtin ? [describedBuiltin(builtin)] : extensionTools.filter((t) => t.name === name);
-      });
-      const recordedDescription = (name: string) => recorded.tools.find((definition) => definition.name === name)?.description ?? "";
-      const lookup = recorded.tools.some((definition) => definition.name === TOOL_SEARCH)
-        ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) }, late)
-        : undefined;
-      this.lookup = lookup;
-      this.hiddenNames = recorded.lookup;
-      this.tools = recorded.tools.map((definition) => {
-        const tool =
-          available.find((t) => t.name === definition.name) ??
-          extensionTools.find((t) => t.name === definition.name) ??
-          lookup?.tools.find((t) => t.name === definition.name) ??
-          browser.find((t) => t.name === definition.name) ??
-          code.find((t) => t.name === definition.name) ??
-          delegate.find((t) => t.name === definition.name) ??
-          stageTools.find((t) => t.name === definition.name);
-        if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
-        return { ...tool, description: definition.description, parameters: definition.parameters };
-      });
     } else {
-      // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
-      const split = splitTools(available, extensionTools, settings.tools);
-      this.hiddenNames = split.hidden.map((tool) => tool.name);
-      // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
-      // A late source counts: its tools are there to be listed (ticket 08).
-      const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
-      this.prompts = sessionPrompts({
-        cwd: this.cwd,
-        shell: shell.label,
-        tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
-        catalogue: catalogueText(sourced(split.hidden), lateNames),
-        skills: found,
-        memory: memoryStart!.text,
-        shortDescriptions: toolInterface === "short",
-      });
-      this.handoffPrompts = this.prompts;
-      this.systemPrompt = this.prompts.systemPrompt;
-      const descriptions = this.prompts.toolDescriptions;
-      const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
-      this.lookup =
-        lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
-      // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
-      const describe = (name: string) => descriptions[name]!;
-      this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+      const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
+      // Memory: the index brought up to date, and what a continued session has seen read from its record.
+      this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
+      // Skills, found once (ticket 06). `read` may read inside each skill's folder: for a continued
+      // session, those its `session_start` recorded, which are the ones its model was told of.
+      const found = discoverSkills(this.cwd, settings.skills.off);
+      // A continued session also reaches the folders of skills found now: one may be run as a command.
+      // And inside its own outputs folder, where a shortened result says the whole output is (milestone seven).
+      this.baseReadRoots = [...(recorded?.skillFolders ?? found.skills.map(skill => skill.folder)), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
+      const readRoots = this.skillReadRoots = [...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)])];
+      // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
+      this.discoveredSkills = found.skills;
+      const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
+      this.commandSkillList = commands.skills;
+      // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
+      this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
+      // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
+      // one may have recorded them, and only its recorded definitions are sent.
+      const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
+      // Jobs (milestone seven): a new session has the `job` tool; a continued one only if it recorded it,
+      // and without it a timed-out command is stopped, as when that session started (ADR-0006).
+      const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
+      // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
+      // is offered it and keeps it only if its record has it, as for the memory tools.
+      const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
+      // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
+      // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
+      const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;
+      // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
+      this.repo = gitRepo(this.cwd);
+      this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
+      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
+      // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
+      this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
+        shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
+      const available = scanShellTools(
+        undescribedTools(
+          { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
+          { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
+        ),
+        this.shellScan,
+      );
+      // A worker (ADR-0023): started from a brief, or continued from a record that was. A read-only job's
+      // calls are decided at the read-only level (`checkPermission`).
+      const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
+      this.access = brief?.access;
+      this.assertWorkerModel(connection);
+      // `delegate` (milestone ten): a chief's resident tool, last in the tool set, after the lookup's two. Never
+      // a worker's: one level. A continued session has it only when its recorded tool set does (ADR-0006).
+      const delegateOn = !brief && (recorded ? recorded.tools.some((definition) => definition.name === DELEGATE) : settings.workers.enabled);
+      const delegate = delegateOn
+        ? [
+            delegateTool(() => ({
+              sessionId: this.record.sessionId,
+              cwd: this.cwd,
+              settings: this.settings,
+              permissionLevel: this.permissionLevel,
+              model: { provider: this.connection.provider, model: this.model.id },
+              newSession: (workerOptions) => {
+                const worker = new Session(workerOptions);
+                worker.desktopPermit = this.desktopPermit;
+                // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
+                options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
+                return worker;
+              },
+              emit: (event) => this.emit(event),
+              ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
+              workers: this.workers,
+              gate: this.sharedGate,
+              ...(this.budget ? { budget: this.budget } : {}),
+            }), settings.models.roles),
+          ]
+        : [];
+      if (options.onWorker && delegate[0]) {
+        const run = delegate[0].execute;
+        delegate[0].execute = async (id, args, signal, update) => {
+          const work = run(id, args, signal, update);
+          if (!this.current) return work; // Studio owns manually assigned groups.
+          const result = await this.waitOrSteer(work);
+          if (result !== "yield") return result;
+          this.trackGroup(id, work);
+          return { content: [{ type: "text", text: "Workers continue in the background. Their reports will arrive automatically. Address the new direction now." }], details: { pending: true } };
+        };
+      }
+      // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
+      // start, unless `code.enabled` is off (ticket 05: the evaluation's "without"). A continued session has exactly what
+      // it recorded (ADR-0006), its folder's TypeScript or the setting changed or not.
+      const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : settings.code.enabled && hasTypeScript(this.cwd);
+      this.code = codeOn
+        ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
+        : undefined;
+      const code = this.code?.tools() ?? [];
+      // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one;
+      // a continued one's when its recorded tool set has it (ADR-0006). Never a worker's.
+      const stageOn =
+        !brief &&
+        (recorded
+          ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
+          : !!options.onWorker || discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
+      const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
+      // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
+      // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
+      const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
+      const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
+      // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
+      memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
+      // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
+      this.extensions = options.extensions;
+      const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+      const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
+      this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
+      const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
+      // Sources whose tools the first search lists (ticket 08): they join the lookup then, recorded as
+      // `lookup_added`, so a continued session rebuilds the same lookup. A tool named like one sent is left out.
+      const late = {
+        sources: options.extensions.toolSources.map((source) => ({
+          name: source.name,
+          list: async () =>
+            (await source.list())
+              .filter((tool) => !this.tools.some((sent) => sent.name === tool.name))
+              .map(({ readOnly, ...tool }) => {
+                if (readOnly) this.readOnlyTools.add(tool.name);
+                return { tool: tool as AgentTool<any>, source: source.name };
+              }),
+        })),
+        added: (source: string, tools: { tool: { name: string } }[]) => {
+          if (tools.length > 0) this.record.append("lookup_added", { source, tools: tools.map((entry) => entry.tool.name) });
+        },
+      };
+      const lateNames = late.sources.map((source) => source.name);
+      if (recorded) {
+        // A continued session never reads its prompt files again for what it sends: the system
+        // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
+        // not in the record, are resolved now, and `session_resumed` names their sources.
+        this.prompts = undefined;
+        this.handoffPrompts = { handoff: resolvePrompt("HANDOFF.md", this.cwd), handoffRules: resolvePrompt("HANDOFF-RULES.md", this.cwd) };
+        this.systemPrompt = recorded.systemPrompt;
+        // Behind its lookup: the tools `session_start.lookup` names, as far as this version still has them; nothing
+        // loaded since joins (ADR-0006). A built-in's description is resolved as a new session's would be.
+        const environment = environmentOf(this.cwd, shell.label);
+        const describedBuiltin = (tool: UndescribedTool<any>) => ({
+          ...tool,
+          description: fillPlaceholders(resolvePrompt(toolPromptName(tool.name), this.cwd).text, environment),
+        });
+        const hidden = recorded.lookup.flatMap((name) => {
+          const builtin = available.find((t) => t.name === name);
+          return builtin ? [describedBuiltin(builtin)] : extensionTools.filter((t) => t.name === name);
+        });
+        const recordedDescription = (name: string) => recorded.tools.find((definition) => definition.name === name)?.description ?? "";
+        const lookup = recorded.tools.some((definition) => definition.name === TOOL_SEARCH)
+          ? createLookup(sourced(hidden), { toolSearch: recordedDescription(TOOL_SEARCH), useTool: recordedDescription(USE_TOOL) }, late)
+          : undefined;
+        this.lookup = lookup;
+        this.hiddenNames = recorded.lookup;
+        this.tools = recorded.tools.map((definition) => {
+          const tool =
+            available.find((t) => t.name === definition.name) ??
+            extensionTools.find((t) => t.name === definition.name) ??
+            lookup?.tools.find((t) => t.name === definition.name) ??
+            browser.find((t) => t.name === definition.name) ??
+            code.find((t) => t.name === definition.name) ??
+            delegate.find((t) => t.name === definition.name) ??
+            stageTools.find((t) => t.name === definition.name);
+          if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
+          return { ...tool, description: definition.description, parameters: definition.parameters };
+        });
+      } else {
+        // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
+        const split = splitTools(available, extensionTools, settings.tools);
+        this.hiddenNames = split.hidden.map((tool) => tool.name);
+        // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
+        // A late source counts: its tools are there to be listed (ticket 08).
+        const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
+        this.prompts = sessionPrompts({
+          cwd: this.cwd,
+          shell: shell.label,
+          tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
+          catalogue: catalogueText(sourced(split.hidden), lateNames),
+          skills: found,
+          memory: memoryStart!.text,
+          shortDescriptions: toolInterface === "short",
+        });
+        this.handoffPrompts = this.prompts;
+        this.systemPrompt = this.prompts.systemPrompt;
+        const descriptions = this.prompts.toolDescriptions;
+        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
+        this.lookup =
+          lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
+        // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
+        const describe = (name: string) => descriptions[name]!;
+        this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+      }
+      if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
+        const compact = this.compact = new CompactCalls(this.cwd, this.seen);
+        this.tools = this.tools.map(tool => {
+          const definition = recorded ? tool : compactDefinition(tool);
+          if (tool.name !== "edit" && tool.name !== "tasks") return definition;
+          return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
+        });
+      }
+      const handoffProjectFiles = Object.values(this.handoffPrompts)
+        .filter((prompt) => prompt.layer === "project")
+        .map((prompt) => projectFileName("prompts", prompt.name));
+      this.projectFiles.push(...(this.prompts ? this.prompts.projectFiles : handoffProjectFiles));
+      this.projectFiles.push(...options.extensions.projectFiles);
     }
-    if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
-      const compact = this.compact = new CompactCalls(this.cwd, this.seen);
-      this.tools = this.tools.map(tool => {
-        const definition = recorded ? tool : compactDefinition(tool);
-        if (tool.name !== "edit" && tool.name !== "tasks") return definition;
-        return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
-      });
-    }
-    const handoffProjectFiles = Object.values(this.handoffPrompts)
-      .filter((prompt) => prompt.layer === "project")
-      .map((prompt) => projectFileName("prompts", prompt.name));
-    this.projectFiles.push(...(this.prompts ? this.prompts.projectFiles : handoffProjectFiles));
-    this.projectFiles.push(...options.extensions.projectFiles);
     // Before the record is created, so a broken price table leaves no empty session behind.
     this.meter = new UsageMeter({
       provider: connection.provider,
@@ -1012,14 +1037,15 @@ export class Session {
       if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
       const recovered = options.recovering ? { recovered: { unanswered } } : {};
       this.record.append("session_resumed", { checks: this.settings.settings.checks, extensions: options.extensions.sources, ...recovered });
-      this.recordWorkspace(earlier);
+      if (!chat) this.recordWorkspace(earlier);
       markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
       markRunning(this.record.sessionId);
-      const startupMemory = this.prompts!.systemSpans.some(span => span.kind === "startup_memory")
+      const startupMemory = this.prompts?.systemSpans.some(span => span.kind === "startup_memory")
         ? memoryStart!.recorded : { index: [], pinned: [] };
       this.record.append("session_start", {
+        ...(chat ? { chatOnly: true } : {}),
         sessionId: this.record.sessionId,
         cwd: this.cwd,
         provider: connection.provider,
@@ -1033,7 +1059,7 @@ export class Session {
         tools: toolDefinitions(this.tools),
         promptProvenance: {
           version: 1,
-          system: this.prompts!.systemSpans,
+          system: this.prompts?.systemSpans ?? [],
           mcp: options.extensions.sources.some(source => source.name === "mcp" && source.layer === "builtin")
             ? options.extensions.tools.filter(tool => tool.by === "mcp").map(tool => ({ name: tool.name, server: tool.source }))
             : [],
@@ -1051,11 +1077,11 @@ export class Session {
         // Where every text the model reads came from (ADR-0012): each prompt file's path or "builtin",
         // the APPEND_SYSTEM.md files added, and the instruction files, in prompt order.
         // The prompt files the extensions read (ticket 07) are listed beside the session's own.
-        prompts: { ...this.prompts!.sources, ...options.extensions.prompts },
-        appendSystem: this.prompts!.appendSystem.map((prompt) => prompt.source),
-        instructionFiles: this.prompts!.instructions.map((file) => file.path),
+        prompts: { ...this.prompts?.sources, ...options.extensions.prompts },
+        appendSystem: this.prompts?.appendSystem.map((prompt) => prompt.source) ?? [],
+        instructionFiles: this.prompts?.instructions.map((file) => file.path) ?? [],
         // Every skill found, in clash order, with its file's hash (ticket 06); `{{skills}}` listed those not command-only.
-        skills: this.prompts!.skills.map(recordedSkill),
+        skills: this.prompts?.skills.map(recordedSkill) ?? [],
         // The settings in effect, fixed for the session (story 10), with a thinking level chosen at start (ADR-0018).
         settings: { ...this.settings.settings, thinking: this.thinking },
         // The memories `{{memory}}` listed and those whose bodies it pinned, by path and hash (ADR-0015).
@@ -1065,7 +1091,7 @@ export class Session {
         // The worktree made for it, with the commit it started from, so its leftovers can be told at its end (ticket 07).
         ...(options.worktree ? { worktree: options.worktree } : {}),
       });
-      this.memory.commitStartup(startupMemory);
+      if (!chat) this.memory.commitStartup(startupMemory);
     }
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
@@ -1125,7 +1151,7 @@ export class Session {
       this.stageDue = !!from.workflow.instructionsPending;
     }
     // A new session's folder as it finds it: after `started_from`, which must stay the record's second event (handoff.ts).
-    if (!earlier) this.recordWorkspace();
+    if (!earlier && !chat) this.recordWorkspace();
     // The last request before the break, so the first one after it is judged against it for the cache warning;
     // unless the model changed after it, when the cache starts over anyway (ADR-0018).
     const last = earlier ? lastRequest(earlier) : undefined;
@@ -1798,7 +1824,7 @@ export class Session {
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
     // Not after a drafting turn, nor after Ctrl+C, which hands the prompt back.
-    this.due = marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage, this.settings.settings.contextCap);
+    this.due = this.chatOnly || marker || interrupted ? undefined : handoffTrigger(this.handoffSettings, usage, this.settings.settings.contextCap);
     for (const warning of this.warnings.endTurn(usage, marker ? "drafting" : this.due ? "next" : undefined)) {
       this.record.append("warning", warning);
       this.emit({ type: "warning", warning });
@@ -2050,6 +2076,7 @@ export class Session {
 
   /** Reload explicit skill commands without changing the recorded prompt or tool definitions. */
   refreshSkills(): { count: number; notices: string[] } {
+    if (this.chatOnly) return { count: 0, notices: [] };
     const found = discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off);
     this.discoveredSkills = found.skills;
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...this.extensions.commands.map(command => command.name)]);
@@ -2104,6 +2131,7 @@ export class Session {
     if (!this.tools.some((tool) => tool.name === STAGE_DONE)) {
       throw new WorkflowError("this session started without the stage_done tool (its folder had no workflows then): start a new session to run a workflow");
     }
+    if (this.chatOnly) throw new Error("Start a project session to use workflows.");
     const found = discoverWorkflows(this.cwd);
     const workflow = prepared ?? found.workflows.find((each) => each.name === name);
     if (!workflow) {

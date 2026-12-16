@@ -9,6 +9,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { autoCollapseOutput } from "../state/details.ts";
 import { api, post } from "../api.ts";
+import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
+import { go } from "../state/route.ts";
 import { messageOf } from "../format.ts";
 import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
 import { Extensions, Mcp, Memory, Skills } from "./settings-extensible.tsx";
@@ -112,6 +114,10 @@ export function SettingsView() {
             <option value={folder} />
           ))}
         </datalist>{" "}
+        {canPickFolder() && <button type="button" onClick={async () => {
+          const folder = await pickFolder("Project folder", typed || undefined);
+          if (folder) { setTyped(folder); settingsFolder.value = folder; }
+        }}>Browse…</button>}
         <button type="submit">Load</button>
         <span class="muted" role="status"> {typed.trim() !== cwd ? "Load to switch folders" : cwd ? "Project loaded" : "User settings only"}</span>
       </form>
@@ -193,6 +199,14 @@ function General({ cwd }: { cwd: string }) {
     return words.every(word => name.includes(word));
   }));
   const count = matches.size;
+  const keywords: Record<string, string> = {
+    extensions: "addons plugins tools", mcp: "servers tools integrations", memory: "memories verification proposals pinned",
+    network: "logs connections diagnostics", permissions: "permission rules access safety approvals allow deny",
+    prompts: "system instructions templates preview", skills: "commands instructions",
+  };
+  const sections = search.trim() ? SETTINGS_SECTIONS.filter(({id, label}) => id !== "general" &&
+    words.every(word => (label.toLowerCase() + " " + keywords[id]).includes(word))) : [];
+  const showProviders = search.trim() && words.every(word => "providers login log in accounts api key credentials authentication sign in models".includes(word));
   return (
     <section id="settings-general" aria-label="General">
       <details class="config-paths"><summary>Configuration files</summary>
@@ -220,7 +234,11 @@ function General({ cwd }: { cwd: string }) {
           <button type="button" aria-pressed={search.trim() ? label === "All" : group === label}
             onClick={() => { setGroup(label); setSearch(""); }}>{label}</button>)}
       </div>
-      {count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
+      {(sections.length > 0 || showProviders) && <div class="settings-sections" role="group" aria-label="Matching sections">
+        {showProviders && <button onClick={() => go({ view: "providers" })}>Open Providers</button>}
+        {sections.map(({ id, label }) => <button key={id} onClick={() => settingsSection.value = id}>Open {label}</button>)}
+      </div>}
+      {!showProviders && !sections.length && count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
       <table id="settings-table" aria-label="General settings" hidden={count === 0}>
         <thead>
           <tr>

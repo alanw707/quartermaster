@@ -282,7 +282,7 @@ export function Composer({ session }: { session: LiveSession }) {
             style={{ "--composer-lines": composerLines.value }}
             cols={80}
             value={draft}
-            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}
@@ -328,7 +328,7 @@ export function Composer({ session }: { session: LiveSession }) {
             )}
           </span>
           <span class="buttons">
-            <StudioButton session={session}/>
+            {!session.start?.chatOnly && <StudioButton session={session}/>}
             <input ref={fileInput} type="file" multiple hidden accept={CHAT_IMAGE_TYPES.join(",")} onChange={(event) => {
               const input = event.currentTarget;
               if (input.files) void session.attachImage(input.files);

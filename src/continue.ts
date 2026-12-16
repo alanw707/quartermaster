@@ -5,7 +5,7 @@ import { startedFromHandoffOf } from "./handoff.ts";
 import { DamagedRecordError, lastEnd, readContinuationRecord, type SessionEvent } from "./record.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
 import { Session, UnusableRecord, type SessionOptions } from "./runner.ts";
-import { loadExtensions } from "./extensions.ts";
+import { noExtensions, loadExtensions } from "./extensions.ts";
 import { loadSettings } from "./settings.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { runningIn } from "./running-mark.ts";
@@ -140,8 +140,8 @@ export async function continueSession(session: string, options: ContinueOptions)
   const reached = await connect(provider, String(inEffect.model));
   const connection = inEffect.contextLimit ? { ...reached, contextLimit: inEffect.contextLimit } : reached;
   // Its extensions, as they are now: a tool the record names must still be registered.
-  const settings = loadSettings(String(start.cwd));
-  const extensions = await loadExtensions({ cwd: String(start.cwd), settings, model: String(inEffect.model), sessionId: id });
+  const settings = loadSettings(start.chatOnly ? undefined : String(start.cwd));
+  const extensions = start.chatOnly ? noExtensions(id) : await loadExtensions({ cwd: String(start.cwd), settings, model: String(inEffect.model), sessionId: id });
   // ...and checked again under the claim, read afresh: `new Session` writes
   // `session_resumed` synchronously, so no other continue comes between.
   return withContinueClaim(id, () => {

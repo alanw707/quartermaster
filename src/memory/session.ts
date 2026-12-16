@@ -117,6 +117,7 @@ function stillCurrent(match: IndexedDoc): boolean {
 }
 
 export type SessionMemoryOptions = {
+  disabled?: boolean;
   cwd: string;
   /** The Quartermaster home holding the memory folder, the sessions and the index. Defaults to `qmHome()`. */
   home?: string;
@@ -155,6 +156,7 @@ export class SessionMemory {
     this.recallCount = options.recallCount;
     this.cwd = options.cwd;
     this.home = options.home ?? qmHome();
+    if (options.disabled) { this.usable = false; return; }
     try {
       this.notices.push(...this.withIndex((index) => index.refresh(this.cwd, { verifyFiles: this.integrity })).notices);
       this.usable = true;

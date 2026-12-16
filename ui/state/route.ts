@@ -15,7 +15,7 @@ export type Route =
   | { view: "sessions" }
   | { view: "session"; id: string }
   | { view: "live"; id: string }
-  | { view: "new" }
+  | { view: "new"; fromChat?: string; folder?: string; story?: string }
   | { view: "reprice"; id: string }
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }

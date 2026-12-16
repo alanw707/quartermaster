@@ -7,7 +7,7 @@ import { EarlierMessages } from "../components/history.tsx";
 import { endStatus } from "../state/session-words.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
-import { fail } from "../state/route.ts";
+import { fail, go } from "../state/route.ts";
 import { ActivityCard } from "../components/team.tsx";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
@@ -130,7 +130,7 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
   const s = session.session;
   const title = sessionName(s.id, s);
   const yolo = session.start?.permissionLevel === "yolo";
-  const folder = s.cwd ?? "?";
+  const folder = session.start?.chatOnly ? "Chat only · No project access" : s.cwd ?? "?";
   const worktree = session.start?.worktree;
   const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : endStatus(ended);
   return (
@@ -159,14 +159,14 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
       {/* What is done to the session as a whole, apart from the message being written. */}
       {session.running && (
         <div class="session-actions">
-          <button
+          {session.start?.chatOnly ? <button type="button" onClick={() => go({ view: "new", fromChat: s.id })}>Start project work</button> : <button
             type="button"
             disabled={session.busy.value}
             title={session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
             onClick={() => void session.handOff()}
           >
             Hand off
-          </button>
+          </button>}
           <EndSession session={session} />
         </div>
       )}
@@ -381,7 +381,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     <div class="exchange-pane" ref={pane}>
       <div id="live" ref={scroller}>
         <div class="exchange-content" ref={content}>
-          {session.running && !busy && !entries.length && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
+          {session.running && !busy && !entries.length && !session.start?.chatOnly && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
           <EarlierMessages from={session.session.autoFrom}/>
           <Turns rows={rows} running={busy} mark={turn => turn.some(row => row.callId !== undefined) && <LiveMark marks={marks} rows={turn} />} workPosition={workPosition} />
         </div>

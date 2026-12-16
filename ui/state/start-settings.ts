@@ -41,6 +41,9 @@ export const PERMISSION_LEVELS = ["ask", "allow-edits"];
 
 export class StartForm {
   readonly provider = signal("");
+  readonly connected = new Set<string>();
+  private defaultsRequest = 0;
+  private modelsRequest = 0;
   readonly models = signal<ModelOption[]>([]);
   readonly model = signal("");
   readonly cwd = signal("");
@@ -93,15 +96,17 @@ export class StartForm {
    * the problem line.
    */
   async applyDefaults(cwd?: string): Promise<void> {
+    const request = ++this.defaultsRequest;
     let defaults: { provider: string | null; model: string | null; permissionLevel: string; thinking?: string };
     try {
       defaults = await api(`/api/start-defaults${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
     } catch (error) {
-      this.problem.value = messageOf(error);
+      if (request === this.defaultsRequest) this.problem.value = messageOf(error);
       return;
     }
+    if (request !== this.defaultsRequest || (cwd ?? "") !== this.cwd.value.trim()) return;
     if (!this.touched.permissionLevel && PERMISSION_LEVELS.includes(defaults.permissionLevel)) this.permissionLevel.value = defaults.permissionLevel;
-    if (!this.touched.thinking && defaults.thinking && THINKING_ORDER.includes(defaults.thinking)) this.wantedThinking.value = defaults.thinking;
+    if (!this.touched.thinking) this.wantedThinking.value = defaults.thinking && THINKING_ORDER.includes(defaults.thinking) ? defaults.thinking : "medium";
     if (this.touched.model || !defaults.provider || !this.providers.includes(defaults.provider)) return;
     if (defaults.provider === this.provider.value && (!defaults.model || defaults.model === this.model.value)) return;
     await this.chooseProvider(defaults.provider, defaults.model ?? undefined);
@@ -136,6 +141,7 @@ export class StartForm {
 
   /** Pick a provider and list its models; `chosen` is kept even when the listing leaves it out (such as a hidden one). */
   async chooseProvider(name: string, chosen?: string): Promise<void> {
+    const request = ++this.modelsRequest;
     this.provider.value = name;
     this.models.value = [];
     this.model.value = "";
@@ -152,11 +158,12 @@ export class StartForm {
         ...(m.contextLimit ? { defaultWindow: m.contextLimit.tokens as number } : {}),
       }));
     } catch (error) {
+      if (request !== this.modelsRequest) return;
       // A missing login names the command that logs in.
       this.problem.value = messageOf(error);
     }
     // Another provider was picked meanwhile: its listing wins.
-    if (this.provider.value !== name) return;
+    if (request !== this.modelsRequest || this.provider.value !== name) return;
     if (chosen && !models.some((m) => m.id === chosen)) models.push({ id: chosen, label: chosen, thinkingLevels: [], contextWindows: [] });
     this.models.value = models;
     // As a select does: the first model unless one was chosen.
@@ -202,6 +209,7 @@ export async function startForm(problem: Problem, defaults?: StartSettings): Pro
     providers.map((p: any) => p.name as string),
     problem,
   );
+  for (const entry of providers) if (entry.loggedIn) form.connected.add(entry.name);
   form.recentFolders.value = recent;
   if (defaults) {
     form.cwd.value = defaults.cwd;
@@ -213,6 +221,7 @@ export async function startForm(problem: Problem, defaults?: StartSettings): Pro
   } else {
     form.followsSettings = true;
     await form.applyDefaults();
+    if (!form.provider.value && form.connected.size === 1) await form.chooseProvider([...form.connected][0]!);
   }
   return form;
 }

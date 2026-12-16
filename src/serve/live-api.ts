@@ -1,4 +1,9 @@
-import { existsSync, statSync } from "node:fs";
+import { noExtensions } from "../extensions.ts";
+import { loadSettings } from "../settings.ts";
+import { openRecord } from "./sessions-api.ts";
+import { qmHome } from "../paths.ts";
+import { join } from "node:path";
+import { mkdirSync, existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
 import { exchange } from "../exchange.ts";
@@ -227,6 +232,7 @@ export function liveEntry(live: LiveSession) {
     provider: live.provider,
     model: live.model,
     cwd: live.cwd,
+    ...(live.chatOnly ? { chatOnly: true } : {}),
     permissionLevel: live.permissionLevel,
     busy: live.busy,
     ...(live.studio.state ? { desktopRun: live.studio.state } : {}),
@@ -267,6 +273,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   router.get("/api/templates", () => json(library()));
   router.get("/api/sessions/:id/templates", ({ params }) => {
     const live = running(params.id!);
+    if (live.chatOnly) throw new ApiError(400, "Chat has no project templates");
     return json({ ...library(live.cwd), budgets: live.budgets, skills: live.skills.map((s) => s.name) });
   });
   router.post("/api/templates", async ({ request }) => {
@@ -286,6 +293,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const data = await body(request);
     const live = running(params.id!);
     try {
+      if (live.chatOnly) throw new Error("Start a project session to run a plan.");
       if (data.action === "start") live.startPlan(data.plan as Plan);
       else if (data.action === "stop" || data.action === "pause" || data.action === "resume")
         live.controlPlan(data.action, String(data.id), data.limits);
@@ -297,7 +305,28 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   });
 
   router.post("/api/sessions", async ({ request }) => {
-    const { provider, model, cwd, permissionLevel, workIn = "folder", ...rest } = await body(request);
+    const { provider, model, cwd, permissionLevel, chatOnly, workIn = "folder", ...rest } = await body(request);
+    if (chatOnly !== undefined && typeof chatOnly !== "boolean") throw new ApiError(400, "Invalid chat mode");
+    if (chatOnly) {
+      if (rest.firstMessage !== undefined && (typeof rest.firstMessage !== "string" || !rest.firstMessage.trim())) throw new ApiError(400, "A message must contain text");
+      if (cwd || permissionLevel || workIn !== "folder") throw new ApiError(400, "Chat cannot request workspace access");
+      const home = join(qmHome(), "chat");
+      mkdirSync(home, { recursive: true });
+      const choice = checkSettings({ provider, model, cwd: home, permissionLevel: "ask" }, true);
+      const { thinking, contextWindow } = checkChoice(rest);
+      const reached = await reachProvider(() => connect(choice.provider!, choice.model!));
+      const connection = refusedAs400(() => withStartChoice(reached, { thinking, contextWindow }));
+      const live = sessions.start({ chatOnly: true, cwd: home, connection, permissionLevel: "ask", thinking,
+        settings: loadSettings(), extensions: noExtensions(newSessionId()) });
+      if (typeof rest.firstMessage === "string") live.send(rest.firstMessage.trim());
+      return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
+    }
+    const fromChat = rest.fromChat;
+    if (fromChat !== undefined) {
+      if (typeof fromChat !== "string" || !fromChat) throw new ApiError(400, "Invalid chat source");
+      const source = await openRecord(fromChat, sessions, "history");
+      if (source.session.id !== fromChat || !source.events[0]?.chatOnly) throw new ApiError(400, "Expected a chat source");
+    }
     const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
     const { thinking, contextWindow } = checkChoice(rest);
     if (workIn !== "folder" && workIn !== "worktree") throw new ApiError(400, 'work in "folder" or "worktree"');
@@ -315,6 +344,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       if (place.worktree) await removeWorktree(place.worktree.path, place.worktree.branch).catch(() => {});
       throw error;
     }
+    if (fromChat) live.recordBetweenTurns("chat_link", () => ({ source: fromChat }));
     return json({ id: live.id, record: live.record, session: liveEntry(live) }, 201);
   });
 

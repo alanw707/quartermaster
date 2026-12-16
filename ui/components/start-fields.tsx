@@ -11,7 +11,7 @@ import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { Field } from "./common.tsx";
 
-export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
+export function StartFields({ form, workIn = false, chat = false }: { form: StartForm; workIn?: boolean; chat?: boolean }) {
   return (
     <>
       <Field label="Provider">
@@ -49,6 +49,7 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
       </Field>
       <ThinkingChoice form={form} />
       <ContextChoice form={form} />
+      {!chat && <>
       <Field label="Project folder">
         <input
           name="cwd"
@@ -76,6 +77,7 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
           <option value="yolo">Every write, edit and command runs without asking (yolo)</option>
         </select>
       </Field>
+      </>}
     </>
   );
 }
