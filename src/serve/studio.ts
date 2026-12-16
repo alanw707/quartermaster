@@ -339,7 +339,7 @@ export class DesktopRun {
         this.reviewInterrupted = false;
         const ok = await session.desktopTurn(prompt);
         if (!alive()) {
-          if (exhausted && !r.review) r.continueAttempt = true;
+          if (!r.review && (exhausted || (p.kind === "goal" && !this.stopping))) r.continueAttempt = true;
           break;
         }
         delete r.continueAttempt;
@@ -356,7 +356,7 @@ export class DesktopRun {
           if (session.checks.length) {
             const verdict = await session.runChecks();
             if (!alive()) {
-              if (exhausted) r.continueAttempt = true;
+              if (exhausted || (p.kind === "goal" && !this.stopping)) r.continueAttempt = true;
               break;
             }
             if (!verdict.verified) {

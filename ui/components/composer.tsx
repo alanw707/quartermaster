@@ -24,6 +24,7 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
+import { goalRequest, quickGoalLimits } from "../../src/studio.ts";
 import { SavedDraft } from "./saved-draft.tsx";
 import { StudioButton, Icon } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
@@ -44,6 +45,8 @@ export function Composer({ session }: { session: LiveSession }) {
   const request = session.budgetWaiting.value ? "budget" : "permission";
   const draft = session.draft.value;
   const images = session.draftImages.value;
+  const goal = !session.start?.chatOnly && !images.length && goalRequest(draft) !== undefined;
+  const goalRole = goal && choice?.roles?.find(role => role.role === "goal");
   const attaching = session.readingImage.value || session.submitting.value;
   const fileInput = useRef<HTMLInputElement>(null);
   const stoppedAt = useRef(-Infinity);
@@ -80,6 +83,7 @@ export function Composer({ session }: { session: LiveSession }) {
 
   /** Look again at what the caret completes, and open, refill or close the menu. */
   const complete = async (text: string, caret: number) => {
+    if (!session.start?.chatOnly && goalRequest(text) !== undefined) return close();
     const completing = completingAt(text, caret);
     if (!completing || (completing.kind === "command" && session.draftImages.peek().length > 0)) return close();
     const mine = ++asked.current;
@@ -224,6 +228,11 @@ export function Composer({ session }: { session: LiveSession }) {
       }}
     >
       <QueueChips session={session} />
+      {goal && <div class="facts" role="status" id="goal-preview">
+        {busy || (session.run.value && !["stopped", "complete"].includes(session.run.value.status))
+          ? "A run is active. Remove the goal prefix to add work without replacing it."
+          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · up to ${quickGoalLimits.requests} requests · ${quickGoalLimits.minutes} min · ${quickGoalLimits.rounds} rounds. Existing budgets apply. Use Run for custom limits.`}
+      </div>}
       {menu && (
         <ul id="completions" role="listbox" aria-label={menu.completing.kind === "file" ? "Files" : "Commands"}>
           {menu.choices.map((choice, n) => (
@@ -347,7 +356,7 @@ export function Composer({ session }: { session: LiveSession }) {
                 {session.stopping.value && "Stopping…"}
               </button>
             )}
-            {busy && !asking && (
+            {busy && !asking && !goal && (
               <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter" title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => submitOrReview(true)}>
                 Queue
               </button>
@@ -361,7 +370,7 @@ export function Composer({ session }: { session: LiveSession }) {
               <button key="submit" type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Redirect the current reply now. Running commands and workers continue in the background." : undefined} onClick={event => {
                 // A second pointer click at Stop must not send a draft as the controls move.
                 if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
-              }}>{busy ? "Steer" : "Send"}</button>
+              }} aria-describedby={goal ? "goal-preview" : undefined}>{goal ? "Start goal" : busy ? "Steer" : "Send"}</button>
             )}
           </span>
         </div>

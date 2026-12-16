@@ -66,7 +66,7 @@ test("a goal respects request limits even inside tool use", async () => {
 });
 test("pause and resume preserve the goal and reject duplicate starts and stale controls", async () => {
   fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Resume"] }, met);
-  expect((await run(goal())).ok).toBe(true);
+  expect((await run({ ...goal(), rounds: 1 })).ok).toBe(true);
   const r = await wait("running");
   while (!fake.requests.length) await Bun.sleep(10);
   expect((await run(goal())).ok).toBe(false);

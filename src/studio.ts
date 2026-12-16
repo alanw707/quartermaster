@@ -97,6 +97,22 @@ export const blankPlan = (kind: Plan["kind"]): Plan => ({
   rounds: 3,
   steps: [{ ...step(kind === "workflow" ? "First stage" : "Work"), jobs: kind === "workers" ? [{ brief: "", access: "read" }] : [] }],
 });
+/** Explicit shortcuts only. Normal discussion, imported content and queued text are not triggers. */
+export const quickGoalLimits = { requests: 150, minutes: 90, rounds: 3 } as const;
+export function goalRequest(text: string): string | undefined {
+  const match = /^(?:goal:|\/goal(?=\s|$))\s*/i.exec(text.trimStart());
+  return match ? text.trimStart().slice(match[0].length).trim() : undefined;
+}
+
+export function quickGoal(request: string, useGoalRole: boolean): Plan {
+  const plan = blankPlan("goal");
+  if (useGoalRole) plan.steps[0]!.model = "goal";
+  return {
+    ...plan, ...quickGoalLimits, request,
+    criteria: "Complete every requested deliverable in the original goal and verify each with concrete evidence. Do not claim success for missing or untested work.",
+  };
+}
+
 function workflow(name: string, description: string, ...steps: Step[]): Plan {
   return { ...blankPlan("workflow"), name, description, steps };
 }

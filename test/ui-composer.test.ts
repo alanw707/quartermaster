@@ -472,12 +472,12 @@ test("pick, remove and paste a screenshot; send it with a caption and see it aft
     area.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
   }, [...screenshot]);
   await preview.waitFor();
-  await composer().fill("What is 0% here?");
+  await composer().fill("goal: What is 0% here?");
   await composer().press("Enter");
   await page.getByAltText("Attached screenshot").waitFor();
   await page.getByText("I see the screenshot.", { exact: true }).waitFor();
   const content = fake.requests.at(-1)!.json.messages.at(-1).content;
-  expect(content).toContainEqual(expect.objectContaining({ type: "text", text: "What is 0% here?" }));
+  expect(content).toContainEqual(expect.objectContaining({ type: "text", text: "goal: What is 0% here?" }));
   expect(content).toContainEqual(expect.objectContaining({ type: "image", source: expect.objectContaining({ data: screenshot.toString("base64") }) }));
   await page.goto("about:blank");
   await page.goto(core!.open);
@@ -662,4 +662,40 @@ test("chat opens project and web previews on demand and offers an external brows
     await other.close();
   }
   expect(await composer().inputValue()).toBe("Keep the draft");
+},30000);
+
+for (const prefix of ["Goal:", "/goal"]) test(prefix + " starts one bounded goal and preserves the next draft", async () => {
+  if (prefix === "/goal") writeFileSync(join(box.home, "config.json"), JSON.stringify({models:{roles:{goal:"anthropic/claude-sonnet-4-5"}}}));
+  const id = await openLive();
+  const path = "/api/sessions/" + id + "/run";
+  fake.script({ chunks: ["Work", " complete"], holdLast: true }, {chunks:[JSON.stringify({verdict:"met", evidence:["Tests passed"]})]});
+  await composer().fill(prefix + " Verify the changes");
+  await page.locator("#goal-preview", {hasText:"150 requests"}).waitFor();
+  const started = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
+  await composer().press("Enter");
+  expect((await started).status()).toBe(202);
+  const run = (await core!.json(path)).desktopRun;
+  expect(run.plan.steps[0].model).toBe(prefix === "/goal" ? "goal" : undefined);
+  expect(run.plan).toMatchObject({kind:"goal",request:"Verify the changes",requests:150,minutes:90,rounds:3});
+  await composer().fill("goal: different task");
+  await composer().press("Enter");
+  expect(await composer().inputValue()).toBe("goal: different task");
+  expect(asked.filter(x => x === "POST " + path)).toHaveLength(1);
+  fake.release();
+  for(let i=0;i<150 && (await core!.json(path)).desktopRun.status !== "complete";i++) await Bun.sleep(20);
+  expect((await core!.json(path)).desktopRun).toMatchObject({id:run.id,status:"complete",used:2});
+  expect(fake.requests).toHaveLength(2);
+},30000);
+
+test("empty goals and rejected launches preserve the composer without falling back to chat", async () => {
+  const id = await openLive();
+  await composer().fill("goal:");
+  await composer().press("Enter");
+  expect(await composer().inputValue()).toBe("goal:");
+  await page.route("**/" + id + "/run", route => route.fulfill({status:409,json:{error:"Run busy"}}));
+  await composer().fill("goal: keep this draft");
+  await composer().press("Enter");
+  await page.getByText("Run busy", {exact:false}).first().waitFor();
+  expect(await composer().inputValue()).toBe("goal: keep this draft");
+  expect(fake.requests).toHaveLength(0);
 },30000);
