@@ -56,6 +56,7 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
   router.post("/api/sessions/:id/handoff", ({ params }) => {
     const live = runningSession(sessions, params.id!);
     try {
+      if (live.chatOnly) throw new ApiError(409, "Start a project session instead of handing off from chat.");
       live.requestHandoff();
     } catch (error) {
       if (error instanceof SessionEnded || error instanceof TurnRunning) throw new ApiError(409, error.message);

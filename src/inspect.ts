@@ -25,6 +25,8 @@ export type RequestSummary = {
   turn: number;
   /** Bytes sent, or null when the body could not be captured. */
   byteLength: number | null;
+  /** Only explicit runner evidence attributes a stop. Old aborts stay neutral. */
+  interruption?: "steered" | "cancelled" | "interrupted";
   /** The provider refused it, the connection failed, or its reply ended in an error. */
   failed: boolean;
   /** It resent the request before it, which had failed. */
@@ -72,6 +74,7 @@ type Placement = {
   index: number;
   turn: number;
   failed: boolean;
+  interruption?: RequestSummary["interruption"];
   retry: boolean;
   /** The assistant message that answered it, if any. */
   response: Record<string, any> | undefined;
@@ -109,11 +112,14 @@ function placements(events: readonly SessionEvent[]): Placement[] {
     } else if (event.type === "assistant_message" && current && !current.response) {
       current.response = event.message as Record<string, any>;
       current.responseTime = event.time;
+      if (event.interruption === "steered" || event.interruption === "cancelled") current.interruption = event.interruption;
+      else if (current.response?.stopReason === "aborted") current.interruption = "interrupted";
     }
   }
   for (const p of placed) {
     const stop = p.response?.stopReason;
-    p.failed = failed.has(p.index) || stop === "error" || stop === "aborted";
+    if (failed.has(p.index)) delete p.interruption;
+    p.failed = failed.has(p.index) || (!p.interruption && stop === "error");
     p.retry = retried.has(p.index - 1);
     p.cacheReported = !cacheUnreported.has(p.turn);
   }
@@ -145,6 +151,7 @@ function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSumma
     turn: p.turn,
     byteLength: typeof p.event.byteLength === "number" ? p.event.byteLength : null,
     failed: p.failed,
+    ...(p.interruption ? { interruption: p.interruption } : {}),
     retry: p.retry,
     tokens,
     stop: typeof p.response?.stopReason === "string" ? p.response.stopReason : null,
@@ -155,7 +162,7 @@ function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSumma
 }
 
 function priorUsage(p: Placement, tokens = reportedTokens(p)) {
-  return p.failed ? null : tokens;
+  return p.failed || p.interruption ? null : tokens;
 }
 
 /** The summaries of placed requests, each told whether the cache broke against the answered request before it. */
@@ -189,7 +196,7 @@ export function contextRequests(events: SessionEvent[]) {
     index: place.index,
     seq: place.event.seq,
     turn: place.turn,
-    successful: !place.failed && !!place.response,
+    successful: !place.failed && !place.interruption && !!place.response,
     inspect() {
       const result = analyse(events, place);
       if (!result.ok) return result;
@@ -1115,7 +1122,7 @@ export function inspectRequest(events: SessionEvent[], index: number, overview =
     // The request the miss is judged against: the nearest earlier one that was answered (as `cacheMiss` judges it).
     let cause: CacheMissCause | undefined;
     if (shorter || summary.cacheMiss) {
-      const earlier = all.filter((p) => p.index < index && !p.failed && p.response).at(-1);
+      const earlier = all.filter((p) => p.index < index && !p.failed && !p.interruption && p.response).at(-1);
       const compared = earlier ? (earlier.index === index - 1 ? before : analyse(events, earlier, true)) : undefined;
       if (earlier && compared?.ok) {
         const idleMs = earlier.responseTime ? Date.parse(String(place.event.time)) - Date.parse(earlier.responseTime) : NaN;

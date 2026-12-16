@@ -44,9 +44,14 @@ function callText(call: { name: string; arguments: any }): string {
   return viaLookup ? callLine(call.arguments.name, call.arguments.arguments) : callLine(call.name, call.arguments);
 }
 
+function interruptionLabel(r: any): string {
+  return r.interruption === "steered" ? "Interrupted by steering" : r.interruption === "cancelled" ? "Cancelled by user" : "Interrupted";
+}
+
 /** What a request's reply did, in a few words: the tools it called, or how it ended. */
 function didWhat(r: any): { line: string; all: string[] } {
   const all: string[] = (r.calls ?? []).map(callText);
+  if (r.interruption) return { line: interruptionLabel(r), all: [] };
   if (all.length > 0) return { line: all.length === 1 ? all[0]! : `${all[0]} +${all.length - 1} more`, all };
   if (r.failed) return { line: "Failed", all };
   const ended: Record<string, string> = { stop: "Answered", length: "Hit the output limit", aborted: "Stopped", error: "Ended in an error" };
@@ -434,7 +439,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
       )}
       <h2>
         {`Request ${r.index}`}
-        <span class="muted">{` · turn ${r.turn}${r.failed ? " · failed" : ""}${r.retry ? " · a retry" : ""}`}</span>
+        <span class="muted">{` · turn ${r.turn}${r.interruption ? " · " + interruptionLabel(r) : r.failed ? " · failed" : ""}${r.retry ? " · a retry" : ""}`}</span>
       </h2>
     </>
   );

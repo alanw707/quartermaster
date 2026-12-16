@@ -19,6 +19,7 @@ import type { TreeNode } from "../../src/workers/tree.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = {
+  endedAt?: string;
   id: string;
   started?: string;
   provider?: string;
@@ -179,7 +180,7 @@ export async function trashSessions(target: TrashTarget, entries: ListEntry[]) {
 export const sidebar = signal<SidebarPreferences>({ pins: [], sessions: {}, folders: {} });
 let preferenceVersion = 0;
 let sidebarSaves = Promise.resolve();
-export function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean): Promise<void> {
+export function saveSidebar(kind: "session" | "folder" | "pin" | "archiveDays", key: string, value: string | boolean | number): Promise<void> {
   // Each save returns the whole snapshot. Apply them in order, and only
   // invalidate pending loads once a successful save has a snapshot to use.
   const save = sidebarSaves.then(async () => {
@@ -229,6 +230,10 @@ export function followSessionList(): void {
 
 /** The list's entry for a session, if listed. */
 /** A stable name across automatic continuations. IDs remain internal routing keys. */
+export function needsAttention(e: ListEntry) {
+  return e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
+}
+
 export function sessionName(id: string, fallback?: ListEntry) {
   const entry = entryOf(id) ?? fallback;
   if (!entry) return "Conversation";

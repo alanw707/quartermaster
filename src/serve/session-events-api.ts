@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { qmHome } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
 import { prepareLibrary } from "./history.ts";
 import { listEntry, sessionList, summariseFile } from "../sessions.ts";
@@ -99,7 +101,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           }
         };
         const tellFolders = (folders: string[]) => {
-          for (const folder of folders) waiting.add(folder);
+          for (const folder of folders) if (folder !== join(qmHome(), "chat")) waiting.add(folder);
           if (draining || stopped || !waiting.size) return;
           draining = true;
           setTimeout(() => void drain(), 0);

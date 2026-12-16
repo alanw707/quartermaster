@@ -167,7 +167,7 @@ export function Skills({ cwd }: { cwd: string }) {
     <section id="settings-skills" aria-label="Skills">
       <div class="skills-controls">
         {chooser}
-        <button type="button" class="small" onClick={view.reload}>Refresh skills</button>
+        <button id="refresh-skills" type="button" class="small" onClick={view.reload}>Refresh skills</button>
       </div>
       <p class="facts">Refresh updates this list. In an idle chat, run <code>/refresh-skills</code> to reload skill commands. Start a fresh session to update the model’s skill list.</p>
       <details class="skills-folders">
@@ -271,7 +271,7 @@ export function Mcp({ cwd }: { cwd: string }) {
       ) : (
         <>
           <p>
-            <button type="button" disabled={refreshing !== undefined} onClick={() => refresh()}>
+            <button id="refresh-mcp" type="button" disabled={refreshing !== undefined} onClick={() => refresh()}>
               {refreshing === "*" ? "Refreshing…" : "Refresh all"}
             </button>
           </p>

@@ -103,8 +103,16 @@ try {
     const prompt = page.locator("#live .prompt").filter({ has: button("Allow") });
     const path = join(box.work, "new.txt");
     await prompt.filter({ hasText: "first" }).waitFor();
+    // The prompt must not steal focus or consume a repeat of the submit key.
+    assert(await focused(message));
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert(!existsSync(path));
+    assert.equal(fake.requests.length, 1);
+    // A fresh Enter from the composer explicitly focuses the pending question.
+    await page.keyboard.down("Enter");
     assert(await focused(button("Allow")));
-    // The original Enter is still down when the permission question takes focus.
+    // Repeating this focus key must not grant permission either.
     await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
     const cdp = await page.context().newCDPSession(page);

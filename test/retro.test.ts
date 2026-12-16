@@ -239,5 +239,25 @@ test("Memory Integrity keeps proposals pending and omits automatic retrospective
   const events = box.records()[0]!;
   expect(ofType(events, "improvement_proposal")).toHaveLength(2);
   expect(ofType(events, "proposal_decision")).toHaveLength(0);
-  expect(JSON.stringify(fake.requests[1]!.json.messages)).not.toContain("use-bun-1a2b3c");
+  const request = JSON.stringify(fake.requests[1]!.json.messages);
+  expect(request).not.toContain("use-bun-1a2b3c");
+  expect(request).toContain("memory_search");
+  expect(request).toContain("memory_get");
+  expect(request).not.toContain("Save each mistake");
+});
+
+test("retro skips duplicate additions, unchanged lessons and attempts to revive retired memories", async () => {
+  writeMemory("retired-111111", { description: "Old guidance", type: "project" }, "Retired.");
+  const path = join(memoryDir(), "retired-111111.md");
+  writeFileSync(path, readFileSync(path, "utf8").replace("---\n", "---\nretired: true\n"));
+  const proposals = [PROPOSALS[0], PROPOSALS[0],
+    { action: "update", id: "use-bun-1a2b3c", body: "Use `bun test`, never `npm test`." },
+    { action: "update", id: "retired-111111", body: "Bring this back" },
+    { ...PROPOSALS[1], expires: "2099-01-01" },
+  ];
+  fake.script({ chunks: ["Done."] }, { chunks: [proposalsBlock(proposals)] });
+  expect((await box.run(RUN, "rename the widget\n/retro\n", env)).code).toBe(0);
+  const drafts = ofType(box.records()[0]!, "improvement_proposal");
+  expect(drafts.map(d => d.kind)).toEqual(["memory_add", "memory_update"]);
+  expect(drafts[1].after).toContain("2099-01-01");
 });

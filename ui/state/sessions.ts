@@ -14,7 +14,7 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
  * it streams, tool calls and their results, permission prompts and decisions,
  * the usage lines, warnings and failure lines in the command line's words.
  */
-import { teamUpdate } from "../../src/studio.ts";
+import { goalRequest, quickGoal, teamUpdate } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, ApiProblem, post, stream } from "../api.ts";
@@ -833,6 +833,29 @@ export class LiveSession {
       return this.send();
     }
     if (!text) return;
+    const goal = this.start?.chatOnly ? undefined : goalRequest(text);
+    if (goal !== undefined) {
+      const current = this.run.peek();
+      if (this.busy.peek() || (current && !["stopped", "complete"].includes(current.status))) {
+        this.problem.value = "Finish or stop the current run first. To add work to it, remove the goal prefix and steer instead.";
+        return;
+      }
+      if (!goal || goal.length > 12000) {
+        this.problem.value = "Enter a goal of 1–12,000 characters after the prefix.";
+        return;
+      }
+      const original = this.takeDraft();
+      this.problem.value = undefined;
+      try {
+        const mapped = this.modelChoice.peek()?.roles?.some(role => role.role === "goal") ?? false;
+        await post(this.base + "/run", { action: "start", plan: quickGoal(goal, mapped) });
+        this.remember(text);
+      } catch (error) {
+        this.returnDraft(original);
+        this.say(error);
+      }
+      return;
+    }
     const typed = commandIn(text);
     if (typed) {
       await this.loadCommands();

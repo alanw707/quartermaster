@@ -27,7 +27,7 @@ test("failed and incomplete turns cannot contribute reported output", () => {
   expect(profile).toMatchObject({ reportedTurns: 0, reported: 0, localTurns: 0 });
 });
 
-test("aborts and errors count once per request, including overlapping failure events", () => {
+test("neutral aborts are not provider failures; overlapping failure events count once", () => {
   const profile = outputProfile(record(
     { type: "request", index: 1 },
     { type: "assistant_message", message: { stopReason: "aborted" } },
@@ -35,7 +35,7 @@ test("aborts and errors count once per request, including overlapping failure ev
     { type: "request_failed", request: 2 },
     { type: "assistant_message", message: { stopReason: "error" } },
   ));
-  expect(profile.failedRequests).toBe(2);
+  expect(profile.failedRequests).toBe(1);
 });
 
 test("Copilot access renewal is distinct from a scheduled retry, even with retries disabled", () => {
@@ -92,4 +92,18 @@ test("Inspector only labels actual retries after a credential renewal", () => {
     { type: "request", index: 3 },
   ));
   expect(requests.map(r => r.retry)).toEqual([false, false, true]);
+});
+
+test("old aborts are neutral and recorded transport failures still take precedence", () => {
+  const rows = allRequests(record(
+    { type: "request", index: 1 },
+    { type: "assistant_message", message: {stopReason:"aborted"} },
+    { type: "user_message", delivery: "steer" },
+    { type: "request", index: 2 },
+    { type: "request_failed", request: 2 },
+    { type: "assistant_message", interruption: "steered", message: {stopReason:"aborted"} },
+  ));
+  expect(rows[0]).toMatchObject({ failed:false, interruption:"interrupted" });
+  expect(rows[1]!.failed).toBe(true);
+  expect(rows[1]!.interruption).toBeUndefined();
 });

@@ -1078,6 +1078,11 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .item.prompt .worker-asks { margin: 0 0 var(--s-1); font-size: var(--text-sm); font-weight: 600; color: var(--accent); }
 .delegate-workers { list-style: none; margin: var(--s-1) 0 var(--s-2); padding: 0 0 0 var(--s-4); font-size: var(--text-sm); }
 .delegate-workers .worker { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); padding: 2px 0; }
+/* Progress changes at tool boundaries. Reserve its slot so Cancel and the
+   transcript do not move when a path replaces a short status. */
+.delegate-workers .worker .team-status {
+  flex: 1 1 5rem; min-width: min(5rem, 100%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 /* The SVG's baseline is its bottom edge. Center it on the job's capital letters without moving the flex line or its actions. */
 .delegate-workers .worker > .beacon { translate: 0 calc(50% - 0.5cap); }
 .delegate-workers .worker .model, .delegate-workers .worker .where { color: var(--muted); font-size: var(--text-xs); }
@@ -1886,3 +1891,62 @@ button.open-external:hover {background:var(--accent-soft)}
 .mcp_definitions { background: color-mix(in srgb, var(--cat-2) 60%, var(--cat-4)); }
 .mcp_call { background: color-mix(in srgb, var(--cat-4) 60%, var(--cat-2)); }
 .mcp_result { background: color-mix(in srgb, var(--cat-5) 60%, var(--cat-2)); }
+
+/* Keep the common path above the fold without shrinking text or tap targets. */
+.start-modes { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); margin-bottom:var(--s-3); }
+.start-modes [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
+.home-question { width:100%; max-width:var(--column); box-sizing:border-box; resize:vertical; }
+#view:has(#settings-general, #new-session-form) { padding-top:.25rem; }
+#view:has(#settings-general) .settings-pages { margin-bottom:.25rem; }
+#view:has(#settings-general) .settings-pages a { padding-block:.25rem; }
+#settings:has(#settings-general) > h2 { margin-block:.25rem; }
+#settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search, #settings .setting-groups { margin-block:.125rem; }
+#settings .settings-sections button { padding:.25rem .625rem; }
+#settings-table td { padding-block:.375rem; }
+@container preferences (min-width: 52rem) {
+  #settings:has(#settings-general) > h2 { float:left; margin:0 1rem 0 0; }
+  #settings > .facts { clear:both; }
+  #settings-general { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .5rem; }
+  #settings-general > :is(.notice,p,details[open],.settings-sections) { flex-basis:100%; }
+  #settings .settings-search { flex:1 1 12rem; }
+  #settings .setting-groups button { padding-inline:.375rem; }
+  #settings-table { margin:0; }
+}
+@media (max-height: 720px) {
+  #view:has(#new-session-form) > h2, #new-session-form :is(.field,.start-row), .start-modes { margin-block:.25rem; }
+  #new-session-form .folder-choices { margin-block:0 .25rem; }
+  #new-session-form .recent-folders ul { display:flex; flex-wrap:wrap; gap:.25rem .75rem; }
+}
+
+.project-hub { max-width:var(--column); margin:auto; overflow-wrap:anywhere; }
+.project-hub fieldset { border:0; margin:0; padding:0; min-inline-size:0; }
+.project-hub :is(form,article,details) { margin-block:var(--s-3); }
+.project-hub form { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); }
+.project-hub form :is(input,select) { min-width:0; flex:1 1 14rem; }
+.project-hub :is(textarea,button,select) { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.project-hub textarea { box-sizing:border-box; width:100%; }
+.project-hub article { padding:var(--s-3); border:1px solid var(--line); border-radius:var(--radius); }
+.project-hub summary { cursor:pointer; color:var(--accent); }
+.story-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.needs-review { margin:.25rem var(--s-2); color:var(--accent); text-align:left; }
+
+/* Medium split panes can fit value + source together. Keep the editor full-width. */
+@container preferences (min-width: 36rem) and (max-width: 48rem) {
+  #settings-table tr[data-key]:not([hidden]) { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; padding-block:.35rem; gap:.125rem .5rem; }
+  #settings-table tr[data-key] td { padding-block:.125rem; }
+  #settings-table tr[data-key] td.value { grid-column:2; grid-row:1; margin:0; }
+  #settings-table tr[data-key] td:nth-child(3) { grid-column:3; }
+  #settings .settings-sections button, #settings .setting-groups button { padding-inline:.375rem; }
+}
+
+.saved-draft { font-size:var(--text-sm); color:var(--muted); }
+.saved-draft summary { cursor:pointer; white-space:nowrap; }
+.saved-draft > div { padding:var(--s-2); background:var(--surface); color:var(--text); white-space:normal; overflow-wrap:anywhere; }
+.saved-draft pre { white-space:pre-wrap; max-height:20vh; overflow:auto; }
+#composer .saved-draft > div { position:fixed; z-index:15; bottom:6rem; right:1rem; width:min(28rem, 90vw); max-height:55vh; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); }
+.review-outcome { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding-block:var(--s-2); }
+@container message-box (max-width: 32rem) {
+  .composer-row .controls:has(.saved-draft):not(:has(.segments)) { flex-wrap:wrap; min-width:0; }
+  #composer .saved-draft > div { left:4vw; right:auto; box-sizing:border-box; width:92vw; }
+}

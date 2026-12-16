@@ -94,6 +94,7 @@ export async function startOptions(
 }
 
 export type StartOptions = {
+  chatOnly?: boolean;
   connection: Connection;
   cwd: string;
   permissionLevel: PermissionLevel;
@@ -222,6 +223,7 @@ export class LiveSession {
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   private readonly session: Session;
+  get chatOnly() { return this.session.chatOnly; }
   get budgets() {
     return this.session.settings.settings.budgets;
   }
@@ -695,6 +697,7 @@ export class LiveSession {
 
   /** Ask for a Handoff, as `/handoff` does; refused while a turn runs. Also the retry after a drafting failure. */
   requestHandoff(): void {
+    if (this.chatOnly) throw new SwitchRefused("Start a project session to use Handoffs.");
     this.refuseUnlessIdle();
     this.track(this.draft());
   }
@@ -807,12 +810,12 @@ export class LiveSession {
   }
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
-  interrupt() {
+  interrupt(byUser = false) {
     if (this.studio.state?.status === "running") {
       this.studio.control("pause");
       return "interrupted" as const;
     }
-    return this.session.interrupt();
+    return this.session.interrupt(byUser);
   }
 
   /** The workers this session's `delegate` call is running now (milestone ten, ticket 05). */
@@ -947,7 +950,7 @@ export class LiveSessions {
   private register(live: LiveSession): LiveSession {
     this.sessions.set(live.id, live);
     this.told.set(live.id, JSON.stringify(liveStatus(live)));
-    useFolder(live.cwd);
+    if (!live.chatOnly) useFolder(live.cwd);
     this.tell({ type: "started", live });
     return live;
   }
@@ -972,7 +975,7 @@ export class LiveSessions {
     const { connection, cwd, permissionLevel, settings, extensions, thinking, worktree } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, chatOnly: options.chatOnly, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,

@@ -45,7 +45,8 @@ export class CompactCalls {
     const args = raw as Record<string, unknown>;
     if (name === "tasks") {
       if (args.statuses === undefined && Array.isArray(args.items)) return args;
-      const codes = args.statuses;
+      // Ignore formatting between codes without changing the original arguments used for replay.
+      const codes = typeof args.statuses === "string" ? args.statuses.replace(/[ \t\r\n]/g, "") : args.statuses;
       if (args.items !== undefined || !this.tasks || typeof codes !== "string" || codes.length !== this.tasks.length || /[^pwd]/.test(codes)) {
         throw new Error("Send the full task list or one p/w/d status per existing item.");
       }

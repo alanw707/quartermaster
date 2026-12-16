@@ -6,6 +6,7 @@
  * - Codex opens the browser and the core takes the browser's return; the
  *   address the browser ended on can be pasted instead.
  */
+import { go } from "../state/route.ts";
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { Field, useLoad } from "../components/common.tsx";
@@ -24,6 +25,7 @@ export function ProvidersView({ provider }: { provider?: string }) {
   return (
     <>
       <h2>Providers</h2>
+      {provider && state.entries.value.some(p => p.name === provider && p.loggedIn) && <button type="button" onClick={() => go({view: "new"})}>Back to new session</button>}
       <p class="facts">Logins are kept in this machine's credentials file, shared with the qm command line.</p>
       <div id="providers">
         {state.entries.value.map((entry) => (

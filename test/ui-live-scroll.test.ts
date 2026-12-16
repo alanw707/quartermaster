@@ -202,13 +202,14 @@ for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "
   await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const card = page.locator("#live .card[data-tool='shell']");
 
-  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "'first line'; ('wrapped ' * 60); 1..10; Start-Sleep 2; 'more output'; Start-Sleep 2; 'second line'" } } }, { chunks: ["Done."] });
+  fake.script({ chunks: [], toolUse: { id: "toolu_slow", name: "shell", input: { command: "([char]27 + '[31mfirst line' + [char]27 + '[0m'); ('wrapped ' * 60); 1..10; Start-Sleep 2; 'more output'; Start-Sleep 2; 'second line'" } } }, { chunks: ["Done."] });
   await page.getByLabel("Message").fill("go");
   await page.getByLabel("Message").press("Enter");
 
   const output = card.getByRole("region", { name: "Recent command output" });
   await output.filter({ hasText: "10" }).waitFor();
   expect(await output.textContent()).toContain("first line");
+  expect(await output.textContent()).not.toContain("[31m");
   expect(await output.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2)).toBe(true);
   const height = await output.evaluate(el => el.clientHeight);
   expect(await output.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).scrollbarWidth)).toBe("none");
@@ -295,4 +296,38 @@ test("while a command runs, its card says running and the turn's line says what 
   await live.getByText("Done.").waitFor();
   expect(await card.locator(".status").textContent()).toBe("exit 0");
   await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
+});
+
+test("auto-collapse never flashes a full height preview for a brief burst of output", async () => {
+  await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: true } }));
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.clock.install();
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator("#composer textarea").waitFor();
+  // A shell sleep measures wall time, not time from first progress to exit. CI can
+  // spend longer than the entire preview grace period just shutting down PowerShell.
+  // Keep the UI clock under test control; let the real command finish at any speed.
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  fake.script({ chunks: [], toolUse: { id: "brief", name: "shell", input: { command: "1..10; Start-Sleep -Milliseconds 900" } } }, { chunks: ["Done."] });
+  await page.evaluate(`{
+    const live = document.querySelector("#live");
+    new MutationObserver(() => {
+      if (live.querySelector("pre.output.live")) live.dataset.flashed = "yes";
+    }).observe(live, { subtree: true, childList: true });
+  }`);
+  await post(`/api/sessions/${id}/messages`, { text: "quick command" });
+  const done = page.locator("#live").getByText("Done.");
+  for (let i = 0; i < 100 && !await done.isVisible(); i++) {
+    await Bun.sleep(100);
+    await page.clock.runFor(3);
+  }
+  expect(await done.isVisible()).toBe(true);
+  await page.clock.runFor(500);
+  await page.clock.resume();
+  expect(await page.locator("#live").getAttribute("data-flashed")).toBeNull();
+  await page.keyboard.press("Control+o");
+  expect(await page.locator("#live pre.output").first().textContent()).toContain("10");
 });

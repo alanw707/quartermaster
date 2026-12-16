@@ -89,7 +89,7 @@ export function ProblemLine({ problem }: { problem: Problem }) {
 }
 
 /** What a session's `session_start` says for its header (`start` of `GET /api/sessions/:id`). */
-export type StartFactsBody = { permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
+export type StartFactsBody = { chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions?: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
 /** The worktree a session was started in (milestone eight, ticket 07), as its `session_start` records it. */
 export type SessionWorktree = { path: string; branch: string; repo: string; startHead: string };

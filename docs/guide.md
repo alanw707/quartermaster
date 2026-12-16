@@ -94,6 +94,8 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
 
 ## Workflows, goals and workers in the desktop app
 
+In an idle project session, send **goal: Fix the failing tests and show the results** or **/goal** followed by your objective. The composer previews the model and limits before you start. An explicit goal uses the configured `models.roles.goal` role (respecting the model pin) or the current session model. It allows up to 150 requests, 90 minutes and three work rounds, subject to existing budgets, permissions and checks. These are ceilings, not a guarantee. Use **Run → Set a goal** for custom limits and criteria. Chat-only sessions and screenshot captions never start a goal.
+
 During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
 
 For a paused or blocked run, open **Progress → Adjust limits** and resume with higher request or time limits. These are totals; existing usage, progress, and permissions stay with the run.

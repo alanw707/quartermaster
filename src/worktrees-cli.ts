@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { sessionsDir } from "./paths.ts";
 import { lastEnd, readRecord } from "./record.ts";
-import { gitInfo, leftoversText, recordedWorktree, worktreeFolders, worktreeLeftovers, worktreesDir } from "./workspace.ts";
+import { gitInfo, leftoversText, samePath, recordedWorktree, worktreeFolders, worktreeLeftovers, worktreesDir } from "./workspace.ts";
 
 /**
  * `qm worktrees`: the worktrees Quartermaster made for sessions (milestone
@@ -27,10 +27,11 @@ export async function worktreesListing(): Promise<string> {
     const name = records.find((file) => file.endsWith(`-${short}.jsonl`));
     const events = name ? readRecord(join(sessionsDir(), name), () => {}) : [];
     const worktree = recordedWorktree(events);
-    if (!name || !worktree) {
+    if (!name || !worktree || !samePath(worktree.path, path) || !samePath(worktree.repo, git.worktreeOf) || !samePath(git.root, path)) {
       lines.push("  session: none found");
     } else {
       lines.push(`  session ${basename(name, ".jsonl")} (${lastEnd(events) ? "ended" : "not ended"})`);
+      if (git.branch !== worktree.branch || git.head !== worktree.startHead) lines.push("  branch or HEAD changed; review required");
       const left = await worktreeLeftovers(path, worktree.startHead);
       if (left) lines.push(`  left in it: ${leftoversText(left, worktree.branch)}`);
     }

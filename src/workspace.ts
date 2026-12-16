@@ -138,7 +138,7 @@ export async function worktreeLeftovers(path: string, startHead: string): Promis
   if (!existsSync(path) || !(await gitInfo(path))) return undefined;
   const [commits, status] = await Promise.all([
     gitOk(path, ["rev-list", "--count", `${startHead}..HEAD`]),
-    git(path, ["status", "--porcelain", "-z", "--untracked-files=all"]),
+    git(path, ["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"]),
   ]);
   if (status.code !== 0) throw new GitFailed(`git status failed in ${path}: ${status.err.trim()}`);
   // Each entry ends in NUL; a rename's entry is followed by its old path, also NUL-ended.

@@ -251,3 +251,40 @@ test("DELETE /api/sessions/:id: 200 with where it went, 404 for no such session,
   await list.until((e) => e.type === "deleted" && e.id === id);
   await list.cancel();
 }, 30_000);
+
+test("maintenance separates deleted outputs from shared checkpoint storage and skips links", async () => {
+  const id = await session();
+  const { statSync, symlinkSync } = await import("node:fs");
+  const bytes = statSync(fileOf(id)).size;
+  const folder = join(box.home, "sessions", `${id}.outputs`);
+  mkdirSync(folder, {recursive:true});
+  writeFileSync(join(folder, "example.txt"), "one");
+  const shared = join(box.home, "checkpoints", "test", "blobs");
+  mkdirSync(shared, {recursive:true});
+  writeFileSync(join(shared, "blob"), "shared");
+  core = await serve(box);
+  const inventory = () => core!.json("/api/maintenance");
+  const url = "/api/drafts/" + id;
+  const { revision } = await core.json(url);
+  const other = await serve(box);
+  try {
+    const save = (server: Served, text: string) => server.api(url, {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision, text})});
+    const results = await Promise.all([save(core,"first"), save(other,"other")]);
+    expect(results.map(r => r.status).sort()).toEqual([200,409]);
+  } finally { await other.stop(); }
+  const saved = (await core.json(url)).text;
+  const before = await inventory();
+  expect(before.drafts).toBe(5);
+  expect(before).toMatchObject({records:1, bytes, outputs:3, trashBytes:0, trashOutputs:0});
+  expect(before.checkpoints).toBeGreaterThanOrEqual(6);
+  expect((await core.api(`/api/sessions/${id}`, {method:"DELETE"})).ok).toBe(true);
+  const after = await inventory();
+  expect(after).toMatchObject({drafts:0, trashDrafts:5});
+  expect(readFileSync(join(box.home,"trash","sessions",id+".draft.txt"),"utf8")).toBe(saved);
+  expect(after).toMatchObject({records:0, bytes:0, outputs:0, trashRecords:1, trashBytes:bytes, trashOutputs:3});
+  const link = join(box.home, "checkpoints", "linked");
+  symlinkSync(shared, link, "junction");
+  const skipped = await inventory();
+  expect(skipped.unknown).toBeGreaterThan(after.unknown);
+  expect(skipped.checkpoints).toBe(after.checkpoints);
+}, 30000);

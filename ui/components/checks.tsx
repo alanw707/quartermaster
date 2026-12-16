@@ -91,6 +91,12 @@ export function ChecksPanel({ id }: { id: string }) {
   const busy = open?.busy.value === true;
   return (
     <div class="checks-panel">
+      {(view.changed || view.checks.length > 0) && <section class="review-outcome" aria-label="Session outcome">
+        <strong>{view.changed ? "Files changed" : "No recorded file changes"}</strong>
+        <span>{verificationLine(view)?.words ?? "No configured checks"}</span>
+        {view.changed && <button type="button" onClick={() => drawerTab.value = "changes"}>Review changes</button>}
+        <button type="button" onClick={() => drawerTab.value = "usage"}>Review usage</button>
+      </section>}
       {view.evidence?.map((action,i)=><BrowserEvidence id={id} key={action.toolCallId ?? i} action={action} />)}
       {view.checks.length === 0 ? (
         <p class="muted">No checks in this session. Name them under "checks" in .quartermaster/config.json, and sessions started after run them.</p>

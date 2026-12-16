@@ -9,6 +9,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { autoCollapseOutput } from "../state/details.ts";
 import { api, post } from "../api.ts";
+import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
+import { go } from "../state/route.ts";
 import { messageOf } from "../format.ts";
 import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
 import { Extensions, Mcp, Memory, Skills } from "./settings-extensible.tsx";
@@ -93,7 +95,28 @@ export function SettingsView() {
       () => setRecent([]),
     );
   }, []);
+  const [search, setSearch] = useState("");
+  const [jump, setJump] = useState<string>();
   const section = settingsSection.value;
+  // Wait for the destination's asynchronous data, but never activate a control.
+  useEffect(() => {
+    if (!jump || section === "general") return;
+    const root = document.getElementById("settings");
+    if (!root) return;
+    const observer = new MutationObserver(focus);
+    function focus() {
+      const panel = document.getElementById("settings-" + section);
+      if (!panel) return;
+      observer.disconnect();
+      const control = panel.querySelector<HTMLElement>(jump!);
+      if (!control) panel.tabIndex = -1;
+      (control ?? panel).focus();
+      setJump(undefined);
+    }
+    observer.observe(root, {childList:true, subtree:true});
+    focus();
+    return () => observer.disconnect();
+  }, [section, jump]);
   const cwd = settingsFolder.value;
   return (
     <div id="settings">
@@ -112,6 +135,10 @@ export function SettingsView() {
             <option value={folder} />
           ))}
         </datalist>{" "}
+        {canPickFolder() && <button type="button" onClick={async () => {
+          const folder = await pickFolder("Project folder", typed || undefined);
+          if (folder) { setTyped(folder); settingsFolder.value = folder; }
+        }}>Browse…</button>}
         <button type="submit">Load</button>
         <span class="muted" role="status"> {typed.trim() !== cwd ? "Load to switch folders" : cwd ? "Project loaded" : "User settings only"}</span>
       </form>
@@ -120,12 +147,21 @@ export function SettingsView() {
       </p>
       <div class="settings-sections" role="group" aria-label="Settings sections">
         {SETTINGS_SECTIONS.map(({ id, label }) => (
-          <button type="button" aria-pressed={id === section ? "true" : "false"} onClick={() => (settingsSection.value = id)}>
+          <button type="button" aria-pressed={id === section ? "true" : "false"} onClick={() => { setJump(undefined); settingsSection.value = id; }}>
             {label}
           </button>
         ))}
       </div>
-      {section === "general" && <General key={cwd} cwd={cwd} />}
+      {section !== "general" && <form class="settings-search" onSubmit={event => {
+        event.preventDefault();
+        settingsSection.value = "general";
+      }}>
+        <input type="search" aria-label="Search settings" placeholder="Search all settings" value={search}
+          onInput={event => setSearch(event.currentTarget.value)}
+          onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
+        <button type="submit">Find settings</button>
+      </form>}
+      {section === "general" && <General key={cwd} cwd={cwd} search={search} setSearch={setSearch} jump={setJump} />}
       {section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
       {section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
       {section === "extensions" && <Extensions key={cwd} cwd={cwd} />}
@@ -173,8 +209,7 @@ function settingGroup(key: string) {
   return "Automation";
 }
 
-function General({ cwd }: { cwd: string }) {
-  const [search, setSearch] = useState("");
+function General({ cwd, search, setSearch, jump }: { cwd: string; search: string; setSearch: (value:string) => void; jump: (selector:string) => void }) {
   const [group, setGroup] = useState("Everyday");
   const config = useFresh<any>(`/api/config${query(cwd)}`);
   if (config.error) return <ErrorLine message={config.error} />;
@@ -193,6 +228,19 @@ function General({ cwd }: { cwd: string }) {
     return words.every(word => name.includes(word));
   }));
   const count = matches.size;
+  // Search static control labels only. Never index loaded prompts, logs, keys or memory text.
+  const keywords: Record<Exclude<typeof settingsSection.value, "general">, string> = {
+    extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
+    mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
+    memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",
+    network: "logs connections diagnostics requests duration status errors",
+    permissions: "permission rules access safety approvals allow deny remove prefix commands",
+    prompts: "system instructions templates preview copy custom file project user append_system.md system.md persona",
+    skills: "commands instructions skills.off enable disable refresh write to",
+  };
+  const sections = search.trim() ? SETTINGS_SECTIONS.filter(({id, label}) => id !== "general" &&
+    words.every(word => (label.toLowerCase() + " " + keywords[id]).includes(word))) : [];
+  const showProviders = search.trim() && words.every(word => "providers login log in accounts api key credentials authentication sign in models".includes(word));
   return (
     <section id="settings-general" aria-label="General">
       <details class="config-paths"><summary>Configuration files</summary>
@@ -213,14 +261,24 @@ function General({ cwd }: { cwd: string }) {
           onInput={event => setSearch(event.currentTarget.value)}
           onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
         {search && <button type="button" onClick={() => setSearch("")}>Clear search</button>}
-        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}</span>
+        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}{sections.length + Number(!!showProviders) > 0 && " · Links: " + (sections.length + Number(!!showProviders))}</span>
       </div>
       <div role="group" class="setting-groups" aria-label="Filter settings">
         {["Everyday", "Defaults", "Context", "Tools", "Automation", "Limits", "Custom", "All"].map(label =>
           <button type="button" aria-pressed={search.trim() ? label === "All" : group === label}
             onClick={() => { setGroup(label); setSearch(""); }}>{label}</button>)}
       </div>
-      {count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
+      {(sections.length > 0 || showProviders) && <div class="settings-sections" role="group" aria-label="Matching sections">
+        {showProviders && <button onClick={() => go({ view: "providers" })}>Open Providers</button>}
+        {sections.map(({ id, label }) => <button key={id} onClick={() => {
+          const refresh = words.some(word => word.startsWith("ref"));
+          if (id === "memory" && words.some(word => word.startsWith("search"))) jump("#memory-search");
+          else if (refresh && (id === "mcp" || id === "skills")) jump("#refresh-" + id);
+          else if (words.includes("write")) jump("#write-to");
+          settingsSection.value = id;
+        }}>Open {label}</button>)}
+      </div>}
+      {!showProviders && !sections.length && count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
       <table id="settings-table" aria-label="General settings" hidden={count === 0}>
         <thead>
           <tr>

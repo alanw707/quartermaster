@@ -26,6 +26,7 @@ import { runningIn } from "./running-mark.ts";
 
 /** One session, summarised from its record. */
 export type SessionSummary = {
+  endedAt?: string;
   id: string;
   path: string;
   /** ISO time of the `session_start` event, if the record has one. */
@@ -121,6 +122,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     model: inEffect.model ?? turns.at(-1)?.model,
     turns,
     total: sessionTotal(turns),
+    endedAt: text(end?.time),
     endReason: end ? String(end.reason ?? "ended") : undefined,
     unreadableLines,
     ...(from ? { from } : {}),
@@ -236,6 +238,7 @@ export function summariseFile(path: string): SessionSummary {
 
 /** One session as the list shows it. */
 export type SessionListEntry = {
+  endedAt?: string;
   id: string;
   /** ISO time the session started. */
   started?: string;
@@ -360,6 +363,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
   return {
     id: s.id,
     started: s.started,
+    ...(s.endedAt && { endedAt: s.endedAt }),
     provider: s.provider,
     model: s.model,
     cwd: s.cwd,

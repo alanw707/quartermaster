@@ -5,18 +5,21 @@ import { go } from "../state/route.ts";
 import { api } from "../api.ts";
 import { localTime } from "../format.ts";
 import { SessionLink, Table, useLoad } from "../components/common.tsx";
-import { entryOf, statusWords, type ListEntry } from "../state/session-list.ts";
+import { entryOf, listed, needsAttention, openListed, sessionName, statusWords, type ListEntry } from "../state/session-list.ts";
 import { sharedCostUnit } from "../state/session-words.ts";
 
 export function SessionsView() {
   const [search, setSearch] = useState("");
   const list = useLoad(() => api("/api/sessions"));
   if (!list) return <p role="status" class="team-status"><Beacon active />Loading conversations…</p>;
+  const waiting = listed.value.filter(needsAttention);
+  const chat = <button type="button" onClick={() => go({view:"new", chat:true})}>Chat without a folder</button>;
   if (list.sessions.length === 0)
     return (
       <section class="session-welcome">
         <h2>Start a session</h2>
-        <p>Choose a project folder and a model, then describe what you want to change.</p>
+        <p>Ask a question without a folder, or choose a project to start working with files.</p>
+        {chat}
         <button class="welcome-action" type="button" onClick={() => go({view:"new"})}>Choose a project</button>
         <button class="welcome-connect" type="button" onClick={() => go({view:"providers"})}>Connect a provider</button>
         <details><summary>Where sessions are stored</summary><code>{list.dir}</code></details>
@@ -48,6 +51,13 @@ export function SessionsView() {
   return (
     <>
       <h2>Sessions</h2>
+      <div class="start-modes">{chat}<button onClick={() => go({view:"projects"})}>Open projects</button></div>
+      {waiting.length > 0 && <section aria-label="Needs attention">
+        <h3>Needs you · {waiting.length}</h3>
+        <div class="start-modes">{waiting.slice(0,3).map(entry => <button key={entry.id} onClick={() => openListed(entry)}>
+          {sessionName(entry.id)} · {statusWords(entry)}
+        </button>)}</div>
+      </section>}
       <div class="record-search">
         <input type="search" placeholder="Filter by title, folder, model or status" aria-label="Filter session records" value={search} onInput={event => setSearch(event.currentTarget.value)} />
         <span role="status">{rows.length} of {list.sessions.length} records</span>

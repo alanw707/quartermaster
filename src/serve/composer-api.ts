@@ -156,6 +156,7 @@ function skillCommand(skill: Skill): Command {
  * so names never repeat.
  */
 function commandsOf(live: LiveSession): Command[] {
+  if (live.chatOnly) return BUILTIN.filter(c => c.name === "end");
   const extensionCommands: Command[] = live.extensions.commands.map((command) => ({
     name: command.name,
     description: command.description,
@@ -211,7 +212,7 @@ export async function matchingFiles(root: string, prefix: string, limit = FILES_
 export function addComposerRoutes(router: Router, sessions: LiveSessions): void {
   router.get("/api/sessions/:id/files", async ({ params, url }) => {
     const live = runningSession(sessions, params.id!);
-    return json({ files: await matchingFiles(live.cwd, url.searchParams.get("prefix") ?? "") });
+    return json({ files: live.chatOnly ? [] : await matchingFiles(live.cwd, url.searchParams.get("prefix") ?? "") });
   });
 
   router.get("/api/sessions/:id/commands", ({ params }) => {

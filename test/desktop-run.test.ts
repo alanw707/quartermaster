@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { blankPlan, templates, type Plan, type Progress } from "../src/studio.ts";
+import { blankPlan, recoverRun, templates, type Plan, type Progress } from "../src/studio.ts";
 
 let fake: FakeProvider, box: Sandbox, app: Served, base: string;
 const post = (path: string, data: unknown) =>
@@ -66,7 +66,7 @@ test("a goal respects request limits even inside tool use", async () => {
 });
 test("pause and resume preserve the goal and reject duplicate starts and stale controls", async () => {
   fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Resume"] }, met);
-  expect((await run(goal())).ok).toBe(true);
+  expect((await run({ ...goal(), rounds: 1 })).ok).toBe(true);
   const r = await wait("running");
   while (!fake.requests.length) await Bun.sleep(10);
   expect((await run(goal())).ok).toBe(false);
@@ -234,4 +234,71 @@ test("a manual worker assignment can be steered from its chief before the worker
   expect(result.report).toContain("Checking the data.");
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Checking the data.");
   expect((await app.json(base + "/combined")).calls).toHaveLength(1);
+}, 15000);
+
+const task = (id: string, status: string) => ({ chunks: [], toolUse: { id, name: "tasks", input: { items: [{ content: "Finish the result", status }] } } });
+
+test("goal resumes work instead of auditing a claim while tasks remain", async () => {
+  fake.script(task("open", "pending"), { chunks: ["Done"] }, task("closed", "done"), { chunks: ["Now done"] }, met);
+  expect((await run(goal())).status).toBe(202);
+  expect(await wait("complete")).toMatchObject({ attempt: 2, openTasks: 0 });
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("unfinished task");
+});
+
+test("a failed task update and round cap cannot authorize completion", async () => {
+  fake.script(task("open", "in_progress"), task("invalid", "bogus"), { chunks: ["Done"] }, met);
+  expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+  const result = await wait("blocked");
+  expect(result.note).toContain("unfinished task");
+  expect(fake.requests.length).toBe(3);
+});
+
+test("a goal recovers successful open task updates after the last run snapshot, not before the goal", () => {
+  const time = new Date().toISOString();
+  const snapshot = { seq: 2, type: "desktop_run", time, progress: { id: "goal", plan: goal(), status: "running", used: 0, elapsed: 0 } };
+  const taskResult = { seq: 1, time, type: "tool_result", message: { toolName: "tasks", isError: false, details: { items: [{status: "pending"}] } } };
+  expect(recoverRun([taskResult, snapshot])?.openTasks).toBeUndefined();
+  expect(recoverRun([snapshot, { ...taskResult, seq: 3 }])?.openTasks).toBe(1);
+});
+
+test("a met audit cannot overrule an unresolved task", async () => {
+  fake.script({ chunks: ["Done"] }, task("new", "pending"), met);
+  expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+  expect((await wait("blocked")).note).toContain("unfinished task");
+});
+
+test("an extra task during audit keeps the goal and asks for fresh evidence", async () => {
+  fake.script({ chunks: ["Initial work"] }, { chunks: ["Reviewing", "..."], holdLast: true }, { chunks: ["Handled the new request."] }, met);
+  expect((await run(goal())).status).toBe(202);
+  for (let n = 0; n < 200 && fake.requests.length < 2; n++) await Bun.sleep(10);
+  expect(fake.requests).toHaveLength(2);
+  const original = (await app.json(base + "/run")).desktopRun;
+  expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Also inspect the log in parallel"})).status).toBe(201);
+  const result = await wait("complete");
+  expect(result).toMatchObject({id:original.id, plan:original.plan, attempt:1, used:4});
+  expect(JSON.stringify(fake.requests[3]!.json.messages)).toContain("Also inspect the log in parallel");
+  expect(box.records()[0]!.filter(e => e.type === "user_message" && e.delivery === "steer")).toHaveLength(1);
+  const {requests} = await app.json(base + "/requests");
+  expect(requests[1].interruption).toBe("steered");
+}, 15000);
+
+test("a side task during goal work is delivered once, without replacing the objective", async () => {
+  fake.script({ chunks: ["Initial", "work"], holdLast: true }, { chunks: ["Reviewed both."] }, met);
+  expect((await run(goal())).status).toBe(202);
+  for (let n = 0; n < 200 && !fake.requests.length; n++) await Bun.sleep(10);
+  const original = (await app.json(base + "/run")).desktopRun;
+  expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Check the logs too"})).status).toBe(201);
+  const result = await wait("complete");
+  expect(result).toMatchObject({ id: original.id, plan: original.plan, used: 3, attempt: 1 });
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain(original.plan.request);
+  expect(box.records()[0]!.filter(e => e.type === "user_message" && e.delivery === "steer")).toHaveLength(1);
+}, 15000);
+
+test("steering during review still respects the request cap", async () => {
+  fake.script({ chunks: ["Initial work"] }, { chunks: ["Reviewing", "..."], holdLast: true }, { chunks: ["Side task finished."] }, met);
+  expect((await run({ ...goal(), requests: 3 })).status).toBe(202);
+  for (let n = 0; n < 200 && fake.requests.length < 2; n++) await Bun.sleep(10);
+  expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Check logs"})).status).toBe(201);
+  expect((await wait("blocked")).limitReached).toBe(true);
+  expect(fake.requests).toHaveLength(3);
 }, 15000);

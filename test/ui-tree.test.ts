@@ -71,6 +71,13 @@ test("workers nest under their chief, collapsed, running while they run; the del
   expect(await workersOf.locator("details").getAttribute("open")).toBeNull();
   expect(await workersOf.locator(".session-item.worker").count()).toBe(2);
   expect(await workersOf.locator(".session-item.worker").first().isVisible()).toBe(false);
+  // A direct search reveals a worker without changing the saved disclosure state.
+  const searchWorker = page.locator("#find-session");
+  await searchWorker.fill("UI-TWO");
+  await workersOf.locator(".session-item.worker", { hasText: "UI-TWO" }).waitFor();
+  expect(await workersOf.locator(".session-item.worker").count()).toBe(1);
+  await searchWorker.fill("");
+  expect(await workersOf.locator("details").getAttribute("open")).toBeNull();
   // The chief's item comes right before its workers, in the same list.
   expect(await page.evaluate(`document.querySelector('#sidebar li.workers-of[data-chief="${chief}"]').previousElementSibling.dataset.session`)).toBe(chief);
 
