@@ -151,6 +151,7 @@ jobs:
     needs: [build, smoke]
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: windows-latest
+    environment: npm-publish
     permissions:
       contents: write
       id-token: write
@@ -186,15 +187,21 @@ jobs:
       - uses: actions/setup-node@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          # Node 24 ships with npm 11. Use a current patch for trusted publishing.
+          node-version: '24.x'
 
       - name: Publish to npm
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org
         run: |
+          # npm exchanges the GitHub Actions identity for each package separately.
+          if (!$env:ACTIONS_ID_TOKEN_REQUEST_URL -or !$env:ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
+            throw 'GitHub Actions OIDC credentials unavailable'
+          }
+          $npmVersion = [version](npm --version)
+          if ($npmVersion -lt [version]'11.5.1') { throw "Trusted publishing requires npm 11.5.1 or newer (found $npmVersion)" }
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $tag = if ($version.Contains("-")) { "next" } else { "latest" }
           foreach ($pkg in "win32-x64", "quartermaster") {
