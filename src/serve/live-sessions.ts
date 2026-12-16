@@ -810,12 +810,12 @@ export class LiveSession {
   }
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
-  interrupt() {
+  interrupt(byUser = false) {
     if (this.studio.state?.status === "running") {
       this.studio.control("pause");
       return "interrupted" as const;
     }
-    return this.session.interrupt();
+    return this.session.interrupt(byUser);
   }
 
   /** The workers this session's `delegate` call is running now (milestone ten, ticket 05). */

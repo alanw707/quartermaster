@@ -567,6 +567,6 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/interrupt", ({ params }) => {
     const live = running(params.id!);
-    return json({ outcome: live.interrupt() });
+    return json({ outcome: live.interrupt(true) });
   });
 }

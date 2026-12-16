@@ -334,6 +334,7 @@ export class Session {
     return follow;
   }
   private replyController?: AbortController | undefined;
+  private userStopped = false;
 
   /** Redirect just the current provider request. Stop still owns the whole turn. */
   steerNow() {
@@ -1440,7 +1441,7 @@ export class Session {
    * is killed with its child processes, a waiting permission prompt is
    * denied. The `interrupt` event is recorded before anything is stopped.
    */
-  interrupt(): InterruptOutcome {
+  interrupt(byUser = false): InterruptOutcome {
     const controller = this.current;
     if (!controller) {
       // Checks run between turns: stopped, each recorded as interrupted; no turn to record an `interrupt` in.
@@ -1451,6 +1452,7 @@ export class Session {
     }
     if (controller.signal.aborted) return "already";
     this.record.append("interrupt", { turn: this.turns, ...this.phase });
+    this.userStopped = byUser;
     controller.abort();
     return "interrupted";
   }
@@ -1544,6 +1546,7 @@ export class Session {
     if (head) this.emit({ type: "head_moved", ...head.moved, text: head.text });
     if (report) this.emit({ type: "checks_reported", verdict: report.reported, text: report.text });
     const controller = new AbortController();
+    this.userStopped = false;
     this.current = controller;
     this.stopAsked = undefined;
     this.phase = { during: "reply" };
@@ -1672,7 +1675,8 @@ export class Session {
           this.emit({ type: "thinking_end", ms: Date.now() - thinkingSince });
           thinkingSince = undefined;
         }
-        this.record.append("assistant_message", { message, ...(thinkingMs !== undefined ? { thinkingMs } : {}) });
+        const interruption = redirected ? "steered" : this.userStopped && message.stopReason === "aborted" ? "cancelled" : undefined;
+        this.record.append("assistant_message", { message, ...(interruption ? { interruption } : {}), ...(thinkingMs !== undefined ? { thinkingMs } : {}) });
         if (this.reservation !== undefined) {
           const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
           this.finishReservation(!this.attemptSent || measured);

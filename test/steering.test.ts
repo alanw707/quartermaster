@@ -7,6 +7,7 @@ import type { RunnerEvent } from "../src/events.ts";
 import { connect } from "../src/gateway.ts";
 import { noExtensions } from "../src/extensions.ts";
 import { newSessionId, readEvents } from "../src/record.ts";
+import { allRequests } from "../src/inspect.ts";
 import { Session } from "../src/runner.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { checkRecords } from "./harness.ts";
@@ -213,6 +214,7 @@ test("redirecting a partial reply keeps a replayable record and leaves the turn 
   expect(await turn).toBe(true);
   expect(fake.requests).toHaveLength(2);
   expect(userTexts(fake.requests[1])).toEqual(["start", "redirect"]);
+  expect(allRequests(readEvents(s.record.path))[0]).toMatchObject({ interruption: "steered", failed: false });
   expect(events.filter(e => e.type === "failure" || e.type === "interrupted")).toEqual([]);
   fake.release();
   s.end("user_exit");

@@ -125,7 +125,7 @@ test("Steer interrupts an unfinished reply immediately and Queue stays editable"
 
 test("Stop hands the queued messages back to the composer, after what is written there", async () => {
   fake.script({ chunks: ["Working ", "on it."], holdLast: true });
-  await openLive();
+  const id = await openLive();
 
   await enter("start");
   await page.locator("#live").getByText("Working").waitFor();
@@ -139,6 +139,7 @@ test("Stop hands the queued messages back to the composer, after what is written
   await chipsRead([]);
   for (const deadline = Date.now() + 5_000; (await composer().inputValue()) === "half written" && Date.now() < deadline; ) await Bun.sleep(25);
   expect(await composer().inputValue()).toBe("half written\n\nfirst steer\n\na follow-up");
+  expect((await core!.json(`/api/sessions/${id}/requests`)).requests[0]).toMatchObject({ failed: false, interruption: "cancelled" });
   expect(fake.requests).toHaveLength(1);
 }, 30_000);
 

@@ -266,3 +266,39 @@ test("a met audit cannot overrule an unresolved task", async () => {
   expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
   expect((await wait("blocked")).note).toContain("unfinished task");
 });
+
+test("an extra task during audit keeps the goal and asks for fresh evidence", async () => {
+  fake.script({ chunks: ["Initial work"] }, { chunks: ["Reviewing", "..."], holdLast: true }, { chunks: ["Handled the new request."] }, met);
+  expect((await run(goal())).status).toBe(202);
+  for (let n = 0; n < 200 && fake.requests.length < 2; n++) await Bun.sleep(10);
+  expect(fake.requests).toHaveLength(2);
+  const original = (await app.json(base + "/run")).desktopRun;
+  expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Also inspect the log in parallel"})).status).toBe(201);
+  const result = await wait("complete");
+  expect(result).toMatchObject({id:original.id, plan:original.plan, attempt:1, used:4});
+  expect(JSON.stringify(fake.requests[3]!.json.messages)).toContain("Also inspect the log in parallel");
+  expect(box.records()[0]!.filter(e => e.type === "user_message" && e.delivery === "steer")).toHaveLength(1);
+  const {requests} = await app.json(base + "/requests");
+  expect(requests[1].interruption).toBe("steered");
+}, 15000);
+
+test("a side task during goal work is delivered once, without replacing the objective", async () => {
+  fake.script({ chunks: ["Initial", "work"], holdLast: true }, { chunks: ["Reviewed both."] }, met);
+  expect((await run(goal())).status).toBe(202);
+  for (let n = 0; n < 200 && !fake.requests.length; n++) await Bun.sleep(10);
+  const original = (await app.json(base + "/run")).desktopRun;
+  expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Check the logs too"})).status).toBe(201);
+  const result = await wait("complete");
+  expect(result).toMatchObject({ id: original.id, plan: original.plan, used: 3, attempt: 1 });
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain(original.plan.request);
+  expect(box.records()[0]!.filter(e => e.type === "user_message" && e.delivery === "steer")).toHaveLength(1);
+}, 15000);
+
+test("steering during review still respects the request cap", async () => {
+  fake.script({ chunks: ["Initial work"] }, { chunks: ["Reviewing", "..."], holdLast: true }, { chunks: ["Side task finished."] }, met);
+  expect((await run({ ...goal(), requests: 3 })).status).toBe(202);
+  for (let n = 0; n < 200 && fake.requests.length < 2; n++) await Bun.sleep(10);
+  expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Check logs"})).status).toBe(201);
+  expect((await wait("blocked")).limitReached).toBe(true);
+  expect(fake.requests).toHaveLength(3);
+}, 15000);

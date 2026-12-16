@@ -113,6 +113,7 @@ export class DesktopRun {
   private abort?: AbortController;
   private since = 0;
   private stopping = false;
+  private reviewInterrupted = false;
   constructor(
     private session: Session,
     private hooks: Hooks,
@@ -120,6 +121,10 @@ export class DesktopRun {
     session.record.watch(event => {
       const r = this.state;
       if (r?.plan.kind !== "goal" || r.status !== "running") return;
+      // Only actual delivery invalidates an audit. A queued item may be edited or removed.
+      if (r.review && event.type === "user_message" && !event.by && (event.delivery === "steer" || event.delivery === "followUp")) {
+        this.reviewInterrupted = true;
+      }
       const count = goalTaskCount(event);
       if (count !== undefined) r.openTasks = count;
     });
@@ -326,11 +331,12 @@ export class DesktopRun {
             r.evidence = undefined;
           }
           prompt =
-            "Pursue this goal within the stated scope. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: and explain.\n" +
+            "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: and explain.\n" +
             objective +
             evidence;
           this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
         }
+        this.reviewInterrupted = false;
         const ok = await session.desktopTurn(prompt);
         if (!alive()) {
           if (exhausted && !r.review) r.continueAttempt = true;
@@ -342,6 +348,9 @@ export class DesktopRun {
         const reply = session.lastReply()?.trim() ?? "";
         if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400));
         if (flow) continue;
+        // A side-task response is neither an audit nor a failed audit. Return to checks
+        // and request fresh evidence, preserving the goal, round and request budget.
+        if (this.reviewInterrupted) r.review = false;
         if (r.openTasks && !r.review) continue;
         if (!r.review) {
           if (session.checks.length) {
