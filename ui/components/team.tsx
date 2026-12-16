@@ -47,6 +47,14 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     drawerTab.value = "workers";
     drawerOpen.value = true;
   };
+  const connected = useRef(false);
+  if (!session.awaitingSnapshot.value) connected.current = true;
+  else if (connected.current) return <div class="team-status" role="status">Reconnecting… Activity may be out of date.</div>;
+
+  const last = session.busy.value ? session.entries.value.at(-1) : undefined;
+  const result = last?.kind === "exchange" && last.item.kind === "tool_result" ? last.item : undefined;
+  const processing = result && (result.name === "job" || result.name === "delegate");
+  const wait = last?.kind === "tool" && last.name === "job" ? last.arguments as { id?: number; wait?: number } : undefined;
   // While the Workers tab is visible, its TeamMap owns activity and history.
   // Keep the component mounted so returning to the card doesn't undo dismissal.
   if (showInDrawer) return null;
@@ -56,7 +64,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   const total = agents.length + jobs.length;
   // Completed work belongs in history, not in the main interface. The card is
   // transient: once the last active worker or command ends, it disappears.
-  if (!total) return null;
+  if (!total) return processing ? <div role="status" class="team-status">Processing results…</div> : null;
 
   const briefLine = (text: string | undefined) => {
     const line = text?.trim().split("\n")[0] ?? "";
@@ -66,11 +74,13 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     key: a.workerId,
     label: briefLine(a.activity?.brief) || `Worker ${a.job}`,
     detail: a.activity?.action || a.model,
+    start: a.activity?.started,
   }));
   const commands = jobs.slice(0, 2).map(j => ({
     key: `job-${j.id}`,
     label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
-    detail: `Command #${j.id}`,
+    detail: wait?.wait && wait.id === j.id ? `Waiting for command #${j.id}` : `Command #${j.id}`,
+    start: j.startedAt,
   }));
   // Give both kinds room in the wide card, even when one has several entries.
   const tasks = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)].slice(0, 2);
@@ -79,7 +89,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}</span>
     <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key}>
       <span class="activity-label" title={task.label}>{task.label}</span>
-      <small title={task.detail}>{task.detail}</small>
+      <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>
     </span>)}</span>
     <span class="activity-link">View details ›</span>
   </button>;
@@ -120,6 +130,7 @@ export function TeamMap({ id }: { id: string }) {
           <Beacon active={job.endedAt === undefined}/>
           <strong>{purpose(job)}</strong>
           <small>Background command #{job.id}{testResult(job) && <> · {testResult(job)}</>}</small>
+          <small>{job.lastOutputAt === undefined ? "No background output yet" : <>Last output <time dateTime={new Date(job.lastOutputAt).toISOString()}>{new Date(job.lastOutputAt).toLocaleTimeString()}</time></>}</small>
           <details class="job-command"><summary>Command and recent output</summary>
             <code>{job.command}</code>
             {job.output && <pre class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</pre>}
