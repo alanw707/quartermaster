@@ -199,10 +199,15 @@ function General({ cwd }: { cwd: string }) {
     return words.every(word => name.includes(word));
   }));
   const count = matches.size;
-  const keywords: Record<string, string> = {
-    extensions: "addons plugins tools", mcp: "servers tools integrations", memory: "memories verification proposals pinned",
-    network: "logs connections diagnostics", permissions: "permission rules access safety approvals allow deny",
-    prompts: "system instructions templates preview", skills: "commands instructions",
+  // Search static control labels only. Never index loaded prompts, logs, keys or memory text.
+  const keywords: Record<Exclude<typeof settingsSection.value, "general">, string> = {
+    extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
+    mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
+    memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",
+    network: "logs connections diagnostics requests duration status errors",
+    permissions: "permission rules access safety approvals allow deny remove prefix commands",
+    prompts: "system instructions templates preview copy custom file project user append_system.md system.md persona",
+    skills: "commands instructions skills.off enable disable refresh write to",
   };
   const sections = search.trim() ? SETTINGS_SECTIONS.filter(({id, label}) => id !== "general" &&
     words.every(word => (label.toLowerCase() + " " + keywords[id]).includes(word))) : [];
@@ -227,7 +232,7 @@ function General({ cwd }: { cwd: string }) {
           onInput={event => setSearch(event.currentTarget.value)}
           onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
         {search && <button type="button" onClick={() => setSearch("")}>Clear search</button>}
-        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}</span>
+        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}{sections.length + Number(!!showProviders) > 0 && " · Links: " + (sections.length + Number(!!showProviders))}</span>
       </div>
       <div role="group" class="setting-groups" aria-label="Filter settings">
         {["Everyday", "Defaults", "Context", "Tools", "Automation", "Limits", "Custom", "All"].map(label =>

@@ -1,3 +1,4 @@
+import { addDraftRoutes } from "./drafts-api.ts";
 import { addProjectRoutes } from "./projects-api.ts";
 import { addSidebarRoutes } from "./sidebar.ts";
 import { existsSync, statSync } from "node:fs";
@@ -22,6 +23,7 @@ import { json, type Router } from "./router.ts";
 export function addStartRoutes(router: Router): void {
   addSidebarRoutes(router);
   addProjectRoutes(router);
+  addDraftRoutes(router);
   router.get("/api/folders/recent", () => json({ folders: recentFolders() }));
 
   router.get("/api/start-defaults", ({ url }) => {

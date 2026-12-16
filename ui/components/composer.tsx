@@ -24,6 +24,7 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
+import { SavedDraft } from "./saved-draft.tsx";
 import { StudioButton, Icon } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
@@ -310,6 +311,7 @@ export function Composer({ session }: { session: LiveSession }) {
             <ModelMenu session={session} />
             <ThinkingControl session={session} />
             <ContextControl session={session} />
+            <SavedDraft key={session.id} id={session.id} draft={session.draft} />
           </span>
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">

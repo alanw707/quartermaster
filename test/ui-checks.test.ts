@@ -112,6 +112,11 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   // Under the turn's final reply.
   expect(await mark.evaluate((element) => element.previousElementSibling?.textContent ?? "")).toContain("Fixed, all tests pass now.");
   await tests.locator(".check-outcome", { hasText: "stale" }).waitFor();
+  const outcome = drawer.getByRole("region", {name:"Session outcome"});
+  expect(await outcome.textContent()).toContain("Checks stale");
+  await outcome.getByRole("button", {name:"Review changes"}).click();
+  expect(await drawer.locator("#analysis-view").inputValue()).toBe("changes");
+  await footLine().click();
 
   // Checked again: verified, and the mark goes.
   // From the tab itself (with the drawer open, the narrow head puts Session details over the head's Verify).

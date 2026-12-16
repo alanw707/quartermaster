@@ -1,5 +1,6 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
+import { withFileLock } from "./file-update.ts";
 import { collectAfterDelete } from "./checkpoints/gc.ts";
 import { qmHome, sessionsDir, sessionsTrashDir } from "./paths.ts";
 import { outputsDir } from "./context/output-store.ts";
@@ -73,7 +74,13 @@ export function checkDeletion(session: string, options: DeleteOptions = {}) {
 
 /** Move a session's record to the trash. Recheck ownership even after a group preflight. */
 export function deleteSession(session: string, options: DeleteOptions = {}): { id: string; trashedTo: string } {
-  const { id, path } = checkDeletion(session, options);
+  const { id } = checkDeletion(session, options);
+  const draft = join(sessionsDir(), id + ".draft.txt");
+  return withFileLock(draft, () => moveToTrash(id, draft, options));
+}
+
+function moveToTrash(id: string, draft: string, options: DeleteOptions) {
+  const { path } = checkDeletion(id, { ...options, exact: true });
   const trash = sessionsTrashDir();
   mkdirSync(trash, { recursive: true });
   const trashedTo = join(trash, `${id}.jsonl`);
@@ -84,6 +91,16 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
     copyFileSync(path, trashedTo);
     rmSync(path);
+  }
+  if (existsSync(draft)) {
+    const target = join(trash, basename(draft));
+    try {
+      renameSync(draft, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      copyFileSync(draft, target);
+      rmSync(draft);
+    }
   }
   forgetHistory(path);
   discardIndex(path);
@@ -103,7 +120,7 @@ export function deleteSession(session: string, options: DeleteOptions = {}): { i
   // The checkpoint blobs no record, live or trashed, refers to any more (milestone eight, ticket 09).
   if (!options.deferCollection) collectAfterDelete(qmHome(), trashedTo);
   for (const name of readdirSync(sessionsDir())) {
-    if (name.startsWith(`${id}.`) && name !== `${id}.jsonl`) rmSync(join(sessionsDir(), name), { force: true });
+    if (name.startsWith(`${id}.`) && name !== `${id}.jsonl` && name !== `${id}.draft.txt.lock`) rmSync(join(sessionsDir(), name), { force: true });
   }
   return { id, trashedTo };
 }

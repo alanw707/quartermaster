@@ -1,4 +1,5 @@
 /** The new-session form: provider, model, project folder and permission level; Start opens the session live. */
+import { SavedDraft } from "../components/saved-draft.tsx";
 import { post } from "../api.ts";
 import { openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
@@ -92,6 +93,7 @@ export function NewSessionView() {
         {chat && <textarea class="home-question" aria-label="Chat message" placeholder="What would you like to work on?" rows={4} value={chatDraft.value} disabled={starting.value}
           onInput={e => chatDraft.value = e.currentTarget.value}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}
+        {chat && <SavedDraft id="home" draft={chatDraft} />}
         <StartFields form={form} workIn chat={chat} />
         {form.provider.value && !form.connected.has(form.provider.value) && <button type="button" onClick={() => { returnToChat.value = chat; go({ view: "providers", provider: form.provider.value }); }}>Connect {form.provider.value}</button>}
         <p class="start-row">

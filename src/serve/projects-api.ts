@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { storageInventory } from "./storage.ts";
 import { qmHome } from "../paths.ts";
 import { recordPaths } from "../sessions.ts";
 import { samePath } from "../workspace.ts";
@@ -92,16 +93,12 @@ export function addProjectRoutes(router: Router) {
     }
     return save(data);
   });
-  // Only scan on demand. JSONL bytes do not include checkpoints or output blobs.
+  // Scan on demand only. Never count shared checkpoints as reclaimable space.
   router.get("/api/maintenance", async () => {
-    const records = recordPaths();
-    let bytes = 0, unknown = 0;
-    for (const path of records) {
-      try { bytes += statSync(path).size; } catch { unknown++; }
-    }
+    const inventory = await storageInventory(qmHome());
     const folders = [...new Set(read().projects.flatMap(p => p.folders))].map(path => {
       try { return {path, available: statSync(path).isDirectory()}; } catch { return {path, available: false}; }
     });
-    return json({ bytes, unknown, folders, records: records.length, worktrees: await worktreesListing() });
+    return json({ ...inventory, folders, worktrees: await worktreesListing() });
   });
 }

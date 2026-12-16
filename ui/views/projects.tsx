@@ -102,14 +102,21 @@ function Organizer({ initial }: { initial: Projects }) {
   </section>;
 }
 
+function size(bytes: number) {
+  return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" : (bytes / 1048576).toFixed(2) + " MiB";
+}
+
 export function MaintenanceView() {
   const [error, setError] = useState<string>();
   const inventory = useLoad(() => api("/api/maintenance"));
   if (!inventory) return <p role="status">Checking storage…</p>;
   return <section class="project-hub">
     <h2>Storage & maintenance</h2>
-    <p>{inventory.records} session records · {(inventory.bytes / 1048576).toFixed(1)} MiB, excluding outputs and checkpoints.</p>
-    {inventory.unknown > 0 && <p role="alert">Size unavailable for {inventory.unknown} records.</p>}
+    <p>{inventory.records} session records · {size(inventory.bytes)} · Tool outputs {size(inventory.outputs)} · Saved drafts {size(inventory.drafts)}</p>
+    <p>Trash · {inventory.trashRecords} records · {size(inventory.trashBytes)} · Tool outputs {size(inventory.trashOutputs)} · Saved drafts {size(inventory.trashDrafts)}</p>
+    <p>Shared checkpoints · {size(inventory.checkpoints)}</p>
+    <p class="muted">Logical file sizes, not reclaimable space. Live and trashed sessions may depend on the same checkpoints.</p>
+    {inventory.unknown > 0 && <p role="alert">Incomplete scan: skipped {inventory.unknown} inaccessible entries or links.</p>}
     <h3>Sidebar history</h3>
     <label>Show ended conversations active within {" "}
       <select value={sidebar.value.archiveDays ?? 0} onChange={event => {

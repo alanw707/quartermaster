@@ -29,6 +29,15 @@ test("switch modes without losing the folder or draft; send once and promote exp
     await input.press("Enter");
     await page.getByText("Let's plan.", { exact: true }).waitFor();
     expect(fake.requests).toHaveLength(1);
+    await page.setViewportSize({width:320,height:640});
+    const summary = page.locator("#composer .saved-draft summary");
+    await summary.focus();
+    await summary.press("Enter");
+    await button("Save draft locally").waitFor();
+    const rect = await summary.boundingBox();
+    expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
+    await summary.press("Enter");
+    await page.setViewportSize({width:1280,height:800});
     expect(await button("Hand off").count()).toBe(0);
     await button("Start project work").click();
     await folder.fill(box.work);
@@ -39,6 +48,12 @@ test("switch modes without losing the folder or draft; send once and promote exp
     expect(JSON.stringify(record)).not.toContain("private idea");
     await openSettingsPage(page, "Settings");
     const search = page.getByRole("searchbox", {name: "Search settings"});
+    await search.fill("refresh skills");
+    await button("Open Skills").waitFor();
+    await search.fill("mcp refresh");
+    await button("Open MCP").waitFor();
+    await search.fill("sk-ant-test-0000-not-a-real-key");
+    expect(await page.getByRole("group", {name:"Matching sections"}).count()).toBe(0);
     await search.fill("provider login");
     await button("Open Providers").waitFor();
     await search.fill("permission rules");
