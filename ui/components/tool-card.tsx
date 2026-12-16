@@ -189,6 +189,12 @@ export function callLine(name: string, args: unknown): string {
   return about ? `${verb(name, undefined, true)} ${about}` : verb(name, undefined, true);
 }
 
+// PowerShell colors diagnostics with ANSI SGR. Strip styling in previews only;
+// leave the raw record and full output untouched.
+function previewText(text: string) {
+  return text.replace(/\x1b\[[0-9;:]*m/g, "");
+}
+
 /** The tool's own part of the card, between its heading and its full output. */
 function Body({ name, args, previous, result }: { name: string; args: Args; previous?: PreviousContent; result?: ToolResult }) {
   switch (name) {
@@ -196,7 +202,7 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
     case "edit":
       return <ChangeDiff name={name} args={args} previous={previous} />;
     case "shell": {
-      const output = result && !result.isError ? shellOutput(result.text).output : undefined;
+      const output = result && !result.isError ? previewText(shellOutput(result.text).output) : undefined;
       // Windows programs end lines with CRLF.
       const lines = output?.split(/\r?\n/) ?? [];
       if (lines.at(-1) === "") lines.pop();
@@ -265,10 +271,19 @@ export function FullOutput({ result }: { result: ToolResult }) {
 }
 
 /** A running command's latest lines, in a box that does not grow; or why there are none yet. */
-function LiveTail({ command, live }: { command: string; live?: string }) {
+function LiveTail({ command, live, waitForOutput }: { command: string; live?: string; waitForOutput: boolean }) {
+  // Output arrives in batches. Do not mount a seven-line preview for a command
+  // that ends just after its first batch. Do not reset the grace period on each chunk.
+  const [ready, setReady] = useState(false);
+  const waiting = waitForOutput && !!live;
+  useEffect(() => {
+    if (!waiting || ready) return;
+    const timer = setTimeout(() => setReady(true), 450);
+    return () => clearTimeout(timer);
+  }, [waiting, ready]);
   const output = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
-  const text = live?.replace(/\r?\n$/, "");
+  const text = !live || (waiting && !ready) ? undefined : previewText(live).replace(/\r?\n$/, "");
   useLayoutEffect(() => {
     const box = output.current;
     if (box && follow.current) box.scrollTop = box.scrollHeight;
@@ -282,6 +297,7 @@ function LiveTail({ command, live }: { command: string; live?: string }) {
     resize.observe(box);
     return () => resize.disconnect();
   }, [Boolean(text)]);
+  if (waitForOutput && !ready && !redirectsOutput(command)) return null;
   if (text) return (
     <pre class="output live" ref={output} tabIndex={0} role="region" aria-label="Recent command output"
       onScroll={({ currentTarget: box }) => {
@@ -350,7 +366,7 @@ export function ToolCard({
         {open && <Body name={name} args={a} previous={previous} result={result} />}
         {open && result && <FullOutput result={result} />}
       </details>
-      {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} />}
+      {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} waitForOutput={autoCollapseOutput.value && !open} />}
       {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
   );

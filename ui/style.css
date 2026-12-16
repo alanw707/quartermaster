@@ -1078,6 +1078,11 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .item.prompt .worker-asks { margin: 0 0 var(--s-1); font-size: var(--text-sm); font-weight: 600; color: var(--accent); }
 .delegate-workers { list-style: none; margin: var(--s-1) 0 var(--s-2); padding: 0 0 0 var(--s-4); font-size: var(--text-sm); }
 .delegate-workers .worker { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); padding: 2px 0; }
+/* Progress changes at tool boundaries. Reserve its slot so Cancel and the
+   transcript do not move when a path replaces a short status. */
+.delegate-workers .worker .team-status {
+  flex: 1 1 5rem; min-width: min(5rem, 100%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 /* The SVG's baseline is its bottom edge. Center it on the job's capital letters without moving the flex line or its actions. */
 .delegate-workers .worker > .beacon { translate: 0 calc(50% - 0.5cap); }
 .delegate-workers .worker .model, .delegate-workers .worker .where { color: var(--muted); font-size: var(--text-xs); }

@@ -54,7 +54,7 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
           <a href="#" class="worker-combined" title="Its changes beside the other workers', to accept or discard" onClick={link(() => openCombined(chief, callId))}>
             Combined view
           </a>
-          {row.running && session?.workers.value.get(row.id)?.activity && <span class="team-status">{session.workers.value.get(row.id)?.activity?.action}</span>}
+          {row.running && session && <WorkerProgress action={session.workers.value.get(row.id)?.activity?.action} />}
           {row.running && session && (
             <button type="button" class="cancel-worker" title={`Cancel job ${row.job}; its worktree and record are kept`} onClick={() => void session.cancelWorker(row.id)}>
               Cancel
@@ -64,4 +64,8 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
       ))}
     </ul>
   );
+}
+
+function WorkerProgress({ action = "Starting" }: { action?: string }) {
+  return <span class="team-status" title={action}>{action}</span>;
 }
