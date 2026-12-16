@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { withFileLock } from "./file-update.ts";
 import { collectAfterDelete } from "./checkpoints/gc.ts";
@@ -14,8 +14,8 @@ import { runningIn } from "./running-mark.ts";
  * `qm sessions delete <session>` and `qm serve`'s `DELETE /api/sessions/:id`.
  *
  * Delete moves, it does not destroy: the record goes to the trash,
- * `<home>/trash/sessions/<id>.jsonl` (one already there of that name is
- * replaced), and the files kept beside it for that session (its running
+ * `<home>/trash/sessions/<id>.jsonl` (existing destinations are
+ * refused), and the files kept beside it for that session (its running
  * mark, a start or continue claim) are removed; its outputs folder goes to
  * the trash beside it. Emptying the trash folder
  * removes records for good. Nothing in a record is rewritten (ADR-0003).
@@ -32,7 +32,8 @@ export type CannotDeleteReason =
   /** No session has that id (or the prefix fits none, or several). */
   | "unknown"
   /** It is running, in this client or in another process. */
-  | "running";
+  | "running"
+  | "collision";
 
 /** A delete refused. `message` says why. */
 export class CannotDelete extends Error {
@@ -53,6 +54,28 @@ export type DeleteOptions = {
   isRunning?: (sessionId: string) => boolean;
 };
 
+/** Even absent sidecars must not be paired with an older copy in Trash. */
+export function checkTrashDestination(id: string) {
+  for (const suffix of [".jsonl", ".draft.txt", ".outputs"]) {
+    const name = id + suffix;
+    if (lstatSync(join(sessionsTrashDir(), name), { throwIfNoEntry: false })) {
+      throw new CannotDelete("collision", `Trash already contains ${name}. Preserve the existing copy elsewhere before retrying.`);
+    }
+  }
+}
+
+/** Never replace a file created after preflight, including across volumes. */
+function moveFile(source: string, target: string) {
+  try {
+    linkSync(source, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!code || !["EXDEV", "EPERM", "ENOTSUP", "ENOSYS"].includes(code)) throw error;
+    copyFileSync(source, target, constants.COPYFILE_EXCL);
+  }
+  rmSync(source);
+}
+
 export function checkDeletion(session: string, options: DeleteOptions = {}) {
   // A session id is letters, digits and dashes; anything else (a path) is no session, and moves nothing.
   if (!/^[A-Za-z0-9_-]+$/.test(session)) throw new CannotDelete("unknown", `no session "${session}"`);
@@ -69,6 +92,7 @@ export function checkDeletion(session: string, options: DeleteOptions = {}) {
   const pid = runningIn(id);
   if (pid !== undefined) throw new CannotDelete("running", `session ${id} is running in another process (${pid}); end it before deleting it`);
 
+  checkTrashDestination(id);
   return { id, path };
 }
 
@@ -84,36 +108,20 @@ function moveToTrash(id: string, draft: string, options: DeleteOptions) {
   const trash = sessionsTrashDir();
   mkdirSync(trash, { recursive: true });
   const trashedTo = join(trash, `${id}.jsonl`);
-  try {
-    renameSync(path, trashedTo);
-  } catch (error) {
-    // The trash on another drive than the records (a QM_HOME spread over links): copy, then remove.
-    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-    copyFileSync(path, trashedTo);
-    rmSync(path);
-  }
-  if (existsSync(draft)) {
-    const target = join(trash, basename(draft));
-    try {
-      renameSync(draft, target);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-      copyFileSync(draft, target);
-      rmSync(draft);
-    }
-  }
+  moveFile(path, trashedTo);
+  if (existsSync(draft)) moveFile(draft, join(trash, basename(draft)));
   forgetHistory(path);
   discardIndex(path);
   // Its full tool outputs (milestone seven) go to the trash with it, so a restored record keeps them.
   const outputs = outputsDir(id);
   if (existsSync(outputs)) {
     const trashedOutputs = join(trash, basename(outputs));
-    rmSync(trashedOutputs, { recursive: true, force: true });
     try {
       renameSync(outputs, trashedOutputs);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-      cpSync(outputs, trashedOutputs, { recursive: true });
+      mkdirSync(trashedOutputs);
+      cpSync(outputs, trashedOutputs, { recursive: true, force: false, errorOnExist: true });
       rmSync(outputs, { recursive: true, force: true });
     }
   }

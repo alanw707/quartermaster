@@ -88,17 +88,36 @@ test("qm sessions delete moves the record to the trash, removes the files beside
   expect(after).toContain(kept);
 });
 
-test("a prefix that fits one session deletes it; a session already in the trash is overwritten", async () => {
+test("a prefix that fits one session deletes it", async () => {
   const id = await session();
-  mkdirSync(join(box.home, "trash", "sessions"), { recursive: true });
-  writeFileSync(trashOf(id), "an older copy\n");
-
-  const result = await box.run(["sessions", "delete", id.slice(0, id.length - 2)]);
-
+  const result = await box.run(["sessions", "delete", id.slice(0, -2)]);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain(`Moved session ${id} to ${trashOf(id)}.`);
-  expect(readFileSync(trashOf(id), "utf8")).toContain('"type":"session_start"');
 });
+
+for (const suffix of [".jsonl", ".draft.txt", ".outputs"]) {
+  test(`Trash refuses an existing ${suffix} before moving any session files`, async () => {
+    const id = await session();
+    const original = readFileSync(fileOf(id), "utf8");
+    const live = join(box.home, "sessions", id);
+    const trash = join(box.home, "trash", "sessions", id);
+    mkdirSync(live + ".outputs");
+    writeFileSync(join(live + ".outputs", "proof"), "new output");
+    writeFileSync(live + ".draft.txt", "new draft");
+    mkdirSync(join(box.home, "trash", "sessions"), { recursive: true });
+    if (suffix === ".outputs") mkdirSync(trash + suffix);
+    const conflict = suffix === ".outputs" ? join(trash + suffix, "proof") : trash + suffix;
+    writeFileSync(conflict, "older evidence");
+
+    const result = await box.run(["sessions", "delete", id]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`Trash already contains ${id}${suffix}`);
+    expect(readFileSync(conflict, "utf8")).toBe("older evidence");
+    expect(readFileSync(fileOf(id), "utf8")).toBe(original);
+    expect(readFileSync(live + ".draft.txt", "utf8")).toBe("new draft");
+    expect(readFileSync(join(live + ".outputs", "proof"), "utf8")).toBe("new output");
+  });
+}
 
 test("an unknown session, or none named, is refused and nothing moves", async () => {
   const id = await session();
@@ -181,6 +200,24 @@ test("deleting the middle of a Session Chain leaves the others listed and costed
 
 const post = (path: string, body: unknown = {}) =>
   core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("a Trash collision blocks the entire folder before moving even the first member", async () => {
+  const first = await session();
+  const last = await session();
+  const originals = [first, last].map(id => readFileSync(fileOf(id), "utf8"));
+  mkdirSync(join(box.home, "trash", "sessions"), { recursive: true });
+  // No live draft: don't accidentally associate a previous incarnation's draft with this record.
+  const old = join(box.home, "trash", "sessions", last + ".draft.txt");
+  writeFileSync(old, "previous draft");
+  core = await serve(box, env);
+  const result = await post("/api/session-trash", { target: { folder: box.work }, ids: [first, last], stop: [] });
+  expect(result.status).toBe(409);
+  expect(await result.text()).toContain(`Trash already contains ${last}.draft.txt`);
+  expect(readFileSync(old, "utf8")).toBe("previous draft");
+  expect([first, last].map(id => readFileSync(fileOf(id), "utf8"))).toEqual(originals);
+  expect(existsSync(trashOf(first))).toBe(false);
+  expect(existsSync(trashOf(last))).toBe(false);
+}, 30_000);
 
 /** Open the session list's stream; `until` waits for an event that fits. */
 async function listStream() {

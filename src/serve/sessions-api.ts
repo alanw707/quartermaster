@@ -2,7 +2,7 @@ import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
 import { treeReport } from "../workers/tree-cost.ts";
 import { trashGroup, type TrashTarget } from "../workers/trash.ts";
-import { CannotDelete, checkDeletion, deleteSession } from "../delete.ts";
+import { CannotDelete, checkDeletion, checkTrashDestination, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
@@ -106,6 +106,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
       for (const { id } of group) {
         if (active(id)) {
           if (!stop.has(id)) throw new ApiError(409, "A session started running. Review the selection again.");
+          checkTrashDestination(id);
         } else checkDeletion(id, { exact: true });
       }
       for (const { id } of group) {
@@ -123,6 +124,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error instanceof CannotDelete && !moved) {
+        if (error.reason === "collision") throw new ApiError(409, error.message);
         throw new ApiError(409, error.reason === "running" ? "A session is still running. Stop it before trying again." : "A session is no longer available.");
       }
       throw new ApiError(409, `Moved ${moved} of ${confirmed.size} sessions to Trash. Check the remaining sessions and try again.`);
