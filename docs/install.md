@@ -114,6 +114,8 @@ For a failure, inspect `gh run view RUN_ID --log-failed`. After resolving a tran
 
 The workflow publishes `@alanw707/quartermaster-win32-x64` first, so the launcher never names a platform package that is not there yet. A version such as `0.2.0-rc.1` goes to npm under the `next` dist-tag, so `@latest` stays on the last full release. A version that is already on npm cannot be published again: if a release fails after the npm step, bump the version instead of moving the tag.
 
-Publishing to npm uses the repository secret `NPM_TOKEN`. It is a granular npm access token with read and write access to packages, and with "bypass 2FA" ticked so that CI can use it. It expires, so renew it with `gh secret set NPM_TOKEN -R alanw707/quartermaster` before a release if needed. npm is restricting tokens that bypass 2FA from January 2027; before then, the workflow should move to npm's Trusted Publishing, which needs no token.
+Both packages use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) through GitHub Actions OIDC. In each package’s npm settings, the trusted publisher must match owner `alanw707`, repository `quartermaster`, workflow filename `app.yml` and environment `npm-publish`. Enable direct `npm publish` for each package. The GitHub environment allows only tags matching `v*`. The publish job uses a GitHub-hosted Windows runner, Node.js 24, npm 11.5.1 or later and `id-token: write`. No persistent npm credential is required.
+
+If authentication fails, check both trusted publisher entries, including case, the environment’s tag policy and the repository URL in each staged manifest. An npm dry run only validates packaging. Verify a real release by checking the publish job and both package versions on the public registry.
 
 `bun run npm:stage` builds the two packages into `dist/npm/` locally; `npm pack` there shows exactly what would be published.
