@@ -323,7 +323,7 @@ export function Composer({ session }: { session: LiveSession }) {
               </>
             ) : (
               <>
-                <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>@</kbd> file · <kbd>/</kbd> command
+                <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line{!session.start?.chatOnly && <> · <kbd>@</kbd> file · <kbd>/</kbd> command</>}
               </>
             )}
           </span>

@@ -251,3 +251,22 @@ test("the list's stream tells each folder's branch and worktree: after its snaps
   await post(`/api/sessions/${second.id}/end`, {});
   await list.cancel();
 }, 60_000);
+
+test("review keeps ignored files and never removes a replacement branch", async () => {
+  await startCore();
+  writeFileSync(join(box.work, ".gitignore"), "private.log\n");
+  git(box.work, "add", ".gitignore");
+  git(box.work, "commit", "-qm", "ignore local output");
+  const { id, session } = await start({ workIn: "worktree", permissionLevel: "ask" });
+  await post(`/api/sessions/${id}/end`, {});
+  const remove = () => post(`/api/sessions/${id}/worktree/remove`, {});
+  const file = join(session.cwd, "private.log");
+  writeFileSync(file, "must survive");
+  expect((await remove()).status).toBe(409);
+  expect(readFileSync(file, "utf8")).toBe("must survive");
+  const { unlinkSync } = await import("node:fs");
+  unlinkSync(file);
+  git(session.cwd, "switch", "-c", "user-branch");
+  expect((await remove()).status).toBe(409);
+  expect(existsSync(session.cwd)).toBe(true);
+}, 30000);

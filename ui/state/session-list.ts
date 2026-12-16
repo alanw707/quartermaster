@@ -179,7 +179,7 @@ export async function trashSessions(target: TrashTarget, entries: ListEntry[]) {
 export const sidebar = signal<SidebarPreferences>({ pins: [], sessions: {}, folders: {} });
 let preferenceVersion = 0;
 let sidebarSaves = Promise.resolve();
-export function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean): Promise<void> {
+export function saveSidebar(kind: "session" | "folder" | "pin" | "archiveDays", key: string, value: string | boolean | number): Promise<void> {
   // Each save returns the whole snapshot. Apply them in order, and only
   // invalidate pending loads once a successful save has a snapshot to use.
   const save = sidebarSaves.then(async () => {

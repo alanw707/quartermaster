@@ -39,16 +39,34 @@ import { update, type UpdateState } from "../state/update.ts";
 export function Sidebar() {
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
-  const entries = conversations(listed.value);
+  const [attention, setAttention] = useState(false);
+  const all = conversations(listed.value);
   const prefs = sidebar.value;
-  const matches = (entry: ListEntry) => [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
+  const waiting = (e: ListEntry) => e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
+  const needs = all.filter(waiting).length;
+  const filtering = !!query || attention;
+  const cutoff = Date.now() - (prefs.archiveDays ?? 0) * 86400000;
+  const protectedIds = new Set(all.flatMap(e => [e.from, e.autoFrom, e.brief?.chief].filter(Boolean)));
+  const entries = filtering || !prefs.archiveDays ? all : all.filter(e =>
+    e.status !== "ended" || e.brief || e.from || e.autoFrom || waiting(e) || protectedIds.has(e.id) ||
+    openSessions.value.has(e.id) || e.id === currentSessionId.value || prefs.pins.includes(conversationKey(e)) ||
+    !e.started || !(Date.parse(e.started) < cutoff));
+  const matches = (entry: ListEntry) => (!attention || waiting(entry)) && [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
     .some(value => value?.toLowerCase().includes(query));
   // Keep workers with their parent even when the title filter hides other projects.
-  const ids = new Set(query ? entries.filter(matches).map(e => e.brief?.chief ?? e.id) : []);
-  const groups = treeByFolder(query ? entries.filter(e => ids.has(e.brief?.chief ?? e.id)) : entries);
+  const direct = new Set(filtering ? entries.filter(matches).map(e => e.id) : []);
+  const ids = new Set(direct);
+  if (filtering) {
+    const parents = new Map(entries.map(e => [e.id, e.brief?.chief]));
+    for (const id of ids) {
+      const parent = parents.get(id);
+      if (parent) ids.add(parent);
+    }
+  }
+  const groups = treeByFolder(filtering ? entries.filter(e => ids.has(e.id)) : entries);
   const labels = folderLabels(groups.map((group) => group.folder));
   const current = currentSessionId.value;
-  const byKey = new Map(entries.filter(e => !query || matches(e)).map(e => [conversationKey(e), e]));
+  const byKey = new Map(entries.filter(e => !filtering || direct.has(e.id)).map(e => [conversationKey(e), e]));
   const pinned = prefs.pins.map(key => byKey.get(key)).filter((e): e is ListEntry => !!e);
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
@@ -92,17 +110,21 @@ export function Sidebar() {
             if (e.key === "Escape" && search) { e.stopPropagation(); e.preventDefault(); setSearch(""); }
             if (e.key === "Enter" && query) {
               e.preventDefault();
-              const link = document.querySelector<HTMLAnchorElement>(".sidebar-sessions li a");
+              const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(".sidebar-sessions li[data-session] > a")).find(a => direct.has(a.parentElement!.dataset.session!));
               if (link) { setSearch(""); link.click(); }
             }
           }}/>
         {!search && <kbd aria-hidden="true">Ctrl K</kbd>}
       </div>
-      {query && <span role="status" class="session-count">{ids.size === 0 ? "No sessions found" : ids.size === 1 ? "1 match" : ids.size + " matches"}</span>}
+      {(needs > 0 || attention) && <button class="needs-review" aria-pressed={attention} onClick={() => setAttention(!attention)}>
+        {attention ? "Show all sessions" : "Needs you · " + needs}
+      </button>}
+      {query && <span role="status" class="session-count">{direct.size === 0 ? "No sessions found" : direct.size === 1 ? "1 match" : `${direct.size} matches`}</span>}
+      {entries.length < all.length && <button class="needs-review" onClick={() => go({view:"sessions"})}>{all.length - entries.length} older · View history</button>}
       {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
       <div class="sidebar-sessions">
         {route.value.route.view !== "error" && !listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
-        {listKnown.value && groups.length === 0 && <p class="muted">No sessions yet.</p>}
+        {listKnown.value && groups.length === 0 && !all.length && <p class="muted">No sessions yet.</p>}
         {pinned.length > 0 && <section class="pinned-sessions" aria-label="Pinned sessions">
           <strong>Pinned</strong>
           {pinned.map(entry => <div key={entry.id}>
@@ -113,11 +135,11 @@ export function Sidebar() {
         </section>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, nodes }) => (
-          <details open class="folder" key={(query ? "filter:" : "") + folder}>
+          <details open class="folder" key={(filtering ? "filter:" + query + ":" : "") + folder}>
             <FolderHeading folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
             <ul>
               {nodes.map((node) => (
-                <Node key={node.session.id} node={node} current={current} />
+                <Node key={node.session.id} node={node} current={current} reveal={filtering} />
               ))}
             </ul>
           </details>
@@ -191,9 +213,9 @@ const workersOpen = signal<ReadonlyMap<string, boolean>>(new Map());
 const inTree = (node: ListNode, id: string | undefined): boolean => node.workers.some((w) => w.session.id === id || inTree(w, id));
 
 /** A session's item, and under it, when it is a chief, its workers in a list of their own. */
-function Node({ node, current }: { node: ListNode; current: string | undefined }) {
+function Node({ node, current, reveal }: { node: ListNode; current: string | undefined; reveal: boolean }) {
   const id = node.session.id;
-  const open = workersOpen.value.get(id) ?? inTree(node, current);
+  const open = reveal || (workersOpen.value.get(id) ?? inTree(node, current));
   return (
     <>
       <Item entry={node.session} current={id === current} worker={node.session.brief !== undefined} />
@@ -204,13 +226,13 @@ function Node({ node, current }: { node: ListNode; current: string | undefined }
             open={open}
             onToggle={(event) => {
               const now = (event.currentTarget as HTMLDetailsElement).open;
-              if (now !== open) workersOpen.value = new Map(workersOpen.value).set(id, now);
+              if (!reveal && now !== open) workersOpen.value = new Map(workersOpen.value).set(id, now);
             }}
           >
             <summary aria-label={`Workers for ${sessionName(id)}`}>{workersWords(node)}</summary>
             <ul>
               {node.workers.map((worker) => (
-                <Node key={worker.session.id} node={worker} current={current} />
+                <Node key={worker.session.id} node={worker} current={current} reveal={reveal} />
               ))}
             </ul>
           </details>

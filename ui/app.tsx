@@ -14,6 +14,7 @@ import { NewSessionView } from "./views/new-session.tsx";
 import { RepriceView } from "./views/reprice.tsx";
 import { SessionView } from "./views/session.tsx";
 import { SessionsView } from "./views/sessions.tsx";
+import { ProjectsView, MaintenanceView } from "./views/projects.tsx";
 import { SettingsView } from "./views/settings.tsx";
 import { SuggestionsView } from "./views/suggestions.tsx";
 import { ProvidersView } from "./views/providers.tsx";
@@ -21,7 +22,7 @@ import { ProblemText } from "./components/login-link.tsx";
 
 /** Shared destinations keep existing deep links and provider-specific login flows intact. */
 const settingsPages = {settings: "General", providers: "Providers", suggestions: "Suggestions"} as const;
-const appPages = {sessions: "Sessions", new: "New session", settings: "Settings"} as const;
+const appPages = {sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
 
 function PageLinks({ pages }: { pages: typeof settingsPages | typeof appPages }) {
   return <>{Object.entries(pages).map(([key, label]) => {
@@ -51,6 +52,8 @@ function AppMenu() {
 
 function View({ route }: { route: Route }) {
   switch (route.view) {
+    case "projects": return <ProjectsView />;
+    case "maintenance": return <MaintenanceView />;
     case "sessions":
       return <SessionsView />;
     case "session":

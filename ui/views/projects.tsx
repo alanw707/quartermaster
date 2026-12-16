@@ -1,0 +1,112 @@
+import { useState } from "preact/hooks";
+import { api, post } from "../api.ts";
+import { useLoad, SessionLink } from "../components/common.tsx";
+import { messageOf } from "../format.ts";
+import { go } from "../state/route.ts";
+import { entryOf, listed, saveSidebar, sidebar, sessionName } from "../state/session-list.ts";
+import type { Projects } from "../../src/serve/projects-api.ts";
+
+export function ProjectsView() {
+  const loaded = useLoad(() => api("/api/projects") as Promise<Projects>);
+  return loaded ? <Organizer initial={loaded} /> : null;
+}
+
+function Organizer({ initial }: { initial: Projects }) {
+  const [data, setData] = useState(initial);
+  const [selected, select] = useState(initial.projects[0]?.id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const p = data.projects.find(item => item.id === selected);
+  async function save(action: string, values: Record<string, unknown>, form?: HTMLFormElement) {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const next = await post("/api/projects", { revision: data.revision, project: selected, action, ...values }) as Projects;
+      setData(next);
+      if (action === "create") select(next.projects[0]!.id);
+      form?.reset();
+    } catch (e) { setError(messageOf(e)); }
+    finally { setBusy(false); }
+  }
+  const submit = (action: string) => (event: SubmitEvent) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    void save(action, Object.fromEntries(new FormData(form)), form);
+  };
+  return <section class="project-hub">
+    <h2>Projects</h2>
+    <p class="muted">Collect ideas before you have a folder. Linking a folder does not grant access or send anything.</p>
+    <fieldset disabled={busy}>
+      <form onSubmit={submit("create")}><input name="name" aria-label="Project name" required maxLength={120} placeholder="Project name"/><button>Create project</button></form>
+      {error && <p role="alert" class="error">{error}</p>}
+      {p && <>
+        <label>Project <select value={selected} onChange={e => select(e.currentTarget.value)}>{data.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <div key={p.id}>
+          <h3>Stories</h3>
+          <form onSubmit={submit("story")}>
+            <textarea name="text" aria-label="Story" rows={3} placeholder="Paste a story and acceptance criteria" required maxLength={32000}/>
+            <input name="source" aria-label="Source" placeholder="Optional ticket ID or URL"/><button>Add story</button>
+          </form>
+          {p.stories.map(story => <article key={story.id}>
+            <p class="story-text">{story.text}</p>
+            {story.source && <p class="muted">Source: {story.source}</p>}
+            <button onClick={() => void save("toggle", {story:story.id})}>{story.done ? "Reopen" : "Mark done"}</button>
+            {story.sessions.map(id => <div key={id}><SessionLink id={id} status={entryOf(id)?.status}/></div>)}
+            {!story.done && <>
+              {p.folders.map(folder => <button key={folder} onClick={() => go({view:"new", folder, story:story.id, projectId:p.id, revision:data.revision, storyText:story.text})}>Work in {folder}</button>)}
+              <form onSubmit={submit("attach")}><input type="hidden" name="story" value={story.id}/>
+                <select name="session" aria-label="Existing conversation" required><option value="">Choose a session</option>
+                  {listed.value.filter(e => !e.brief && !story.sessions.includes(e.id)).map(e => <option key={e.id} value={e.id}>{sessionName(e.id)}</option>)}
+                </select><button>Link session</button>
+              </form>
+            </>}
+          </article>)}
+          <h3>Folders</h3>
+          <form onSubmit={submit("link")}><input aria-label="Folder path" name="path" placeholder="Full folder path" required/><button>Link folder</button></form>
+          {p.folders.map(folder => <article key={folder}>
+            <button onClick={() => go({ view: "new", folder })}>{folder}</button>
+            <details><summary>Manage link</summary>
+              <form onSubmit={submit("link")}><input name="previous" type="hidden" value={folder}/><input required name="path" aria-label="Replacement folder"/><button>Relink</button></form>
+              <button onClick={() => void save("unlink", {path:folder})}>Unlink — keep files and sessions</button>
+            </details>
+          </article>)}
+          <button onClick={() => void save("workspace", {})}>Create workspace in projects home</button>
+        </div>
+      </>}
+      <details><summary>Projects home</summary><p>{data.home} · New workspaces only</p>
+        <form onSubmit={submit("home")}><input name="path" aria-label="New projects home" required placeholder="Existing folder"/><button>Set home</button></form>
+      </details>
+    </fieldset>
+  </section>;
+}
+
+export function MaintenanceView() {
+  const [error, setError] = useState<string>();
+  const inventory = useLoad(() => api("/api/maintenance"));
+  if (!inventory) return <p role="status">Checking storage…</p>;
+  return <section class="project-hub">
+    <h2>Storage & maintenance</h2>
+    <p>{inventory.records} session records · {(inventory.bytes / 1048576).toFixed(1)} MiB, excluding outputs and checkpoints.</p>
+    {inventory.unknown > 0 && <p role="alert">Size unavailable for {inventory.unknown} records.</p>}
+    <h3>Sidebar history</h3>
+    <label>Show ended conversations started within {" "}
+      <select value={sidebar.value.archiveDays ?? 0} onChange={event => {
+        setError(undefined);
+        void saveSidebar("archiveDays", "history", Number(event.currentTarget.value)).catch(e => setError(messageOf(e)));
+      }}>
+        <option value={0}>All time</option>
+        {[30,90,180].map(n => <option key={n} value={n}>{n} days</option>)}
+      </select>
+    </label>
+    <p class="muted">A reversible sidebar filter, not deletion. Search or open Sessions to see older work. Pinned, open and worker conversations stay visible.</p>
+    {error && <p role="alert" class="error">{error}</p>}
+    <h3>Linked folders</h3>
+    {inventory.folders.map((folder: {path:string;available:boolean}) => <p key={folder.path}>{folder.path} · {folder.available ? "Available" : "Unavailable — check the drive or relink"}</p>)}
+    <button onClick={() => go({view:"projects"})}>Manage project links</button>
+    <h3>Worktrees</h3>
+    <pre class="story-text">{inventory.worktrees}</pre>
+    <p class="muted">Read-only inventory. Review removal in the original session. Nothing is automatically deleted.</p>
+    <button onClick={() => go({view:"maintenance"})}>Refresh inventory</button>
+  </section>;
+}

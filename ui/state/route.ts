@@ -12,10 +12,12 @@ import { computed, signal } from "@preact/signals";
 import { messageOf } from "../format.ts";
 
 export type Route =
+  | { view: "projects" }
+  | { view: "maintenance" }
   | { view: "sessions" }
   | { view: "session"; id: string }
   | { view: "live"; id: string }
-  | { view: "new"; fromChat?: string; folder?: string; story?: string }
+  | { view: "new"; fromChat?: string; folder?: string; story?: string; projectId?: string; revision?: number; storyText?: string }
   | { view: "reprice"; id: string }
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }

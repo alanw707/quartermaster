@@ -1,5 +1,6 @@
 /** The new-session form: provider, model, project folder and permission level; Start opens the session live. */
 import { post } from "../api.ts";
+import { openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
 import { StartForm, startForm } from "../state/start-settings.ts";
@@ -49,6 +50,7 @@ export function NewSessionView() {
   return (
     <>
       <h2>New session</h2>
+      {project?.story && <details><summary>Story · added as an unsent draft</summary><p class="story-text">{project.storyText}</p></details>}
       {project?.fromChat ? <p class="facts">New project session from {project.fromChat}. Only the link carries over, not chat contents or permissions.</p> : !project?.folder && <div class="start-modes" role="group" aria-label="Session type">
         <button disabled={starting.value} aria-pressed={!chat} onClick={() => { chatMode.value = false; }}>Project</button>
         <button disabled={starting.value} aria-pressed={chat} onClick={() => { chatMode.value = true; }}>Chat only</button>
@@ -67,6 +69,16 @@ export function NewSessionView() {
               ? { provider, model, thinking, contextWindow, chatOnly: true, firstMessage: chatDraft.value.trim() }
               : { ...form.values(), fromChat: project?.fromChat });
             if (chat) { chatDraft.value = ""; chatMode.value = false; }
+            if (project?.story) {
+              try {
+                const live = await openSession(started.id);
+                if (!live.draft.value) live.draft.value = project.storyText ?? "";
+                await post("/api/projects", { action: "attach", project: project.projectId, revision: project.revision, story: project.story, session: started.id });
+              } catch (e) {
+                problem.value = "Session started but not linked. Open it from the sidebar and link manually. " + messageOf(e);
+                return;
+              }
+            }
             go({ view: "live", id: started.id });
           } catch (error) {
             problem.value = messageOf(error);

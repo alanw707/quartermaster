@@ -66,6 +66,11 @@ export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void
     if (!leftovers) throw new ApiError(409, `${worktree.path} is no longer a worktree`);
     if (!nothingLeft(leftovers)) throw new ApiError(409, `the worktree is kept: ${leftoversText(leftovers, worktree.branch)} are left in it`, { leftovers });
     try {
+      const current = await gitInfo(worktree.path);
+      if (!current?.worktreeOf || !samePath(current.root, worktree.path) || !samePath(current.worktreeOf, worktree.repo) ||
+          current.head !== worktree.startHead || current.branch !== worktree.branch) {
+        throw new ApiError(409, "The checkout, branch or HEAD changed since this worktree was created. Inspect it before removing it.");
+      }
       const { branchRemoved } = await removeWorktree(worktree.path, worktree.branch);
       return json({ removed: worktree.path, branchRemoved });
     } catch (error) {
