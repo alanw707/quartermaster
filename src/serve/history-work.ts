@@ -49,6 +49,14 @@ export function executeHistory(work: HistoryWork) {
       throw error;
     }
   }
+  if (mode === "savings" && work.number === undefined) {
+    // Session totals aren't pinned to a request. Retry a racing projection once,
+    // then count outside project so appends during tokenization don't discard
+    // a validated snapshot. Keep raw request bodies out of both reads.
+    const snapshot = (source: typeof index) => project(path, source, { savings: undefined }, events => events);
+    const events = snapshot(index) ?? snapshot(indexedSession(path).index);
+    return events && contextSavings(events, path.replace(/\.jsonl$/, ".outputs"));
+  }
   if (index.revision !== revision) return;
   if (!index.strict) return;
   if (mode === "summary") return { summary, events: [] };
