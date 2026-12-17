@@ -382,7 +382,21 @@ export class DesktopRun {
         }
         r.evidence = Array.isArray(audit?.evidence) ? audit.evidence.filter((s: unknown) => typeof s === "string" && s.trim()) : [];
         if (audit?.verdict === "met" && r.evidence!.length >= p.criteria.split("\n").filter((s) => s.trim()).length) {
-          if (r.openTasks || (session.checks.length && !session.verdict().verified)) continue;
+          if (r.openTasks) continue;
+          if (session.checks.length) {
+            // Even read-only audit shell calls invalidate autoIgnore results.
+            // Refresh those checks once, without consuming another goal round.
+            let verdict = session.verdict();
+            const names = verdict.checks.filter(c => c.required && c.outcome === "stale").map(c => c.name);
+            if (names.length) {
+              verdict = await session.runChecks({ names });
+              if (!alive()) break;
+            }
+            if (!verdict.verified) {
+              if (r.attempt >= p.rounds) return this.update("blocked", verdict.whyNot.join(", "));
+              continue;
+            }
+          }
           return this.update(
             "complete",
             session.checks.length
