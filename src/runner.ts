@@ -1396,7 +1396,7 @@ export class Session {
         : readJob
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
           : await this.decideGated(
-              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, ...(description ? { description } : {}) },
+              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}) },
               asked,
               askedArgs,
             );

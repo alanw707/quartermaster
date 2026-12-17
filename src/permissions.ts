@@ -1,4 +1,6 @@
+import { relative, resolve, sep } from "node:path";
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import { realOrNearest } from "./tools/context.ts";
 import { asOp } from "./tools/file-op.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
 
@@ -87,6 +89,8 @@ export type PermissionCheck = {
   readOnly?: ReadonlySet<string>;
   /** What the prompt shows, in place of `describeCall`: a rename's diff per file, worked out before it is asked about (milestone eleven). */
   description?: string;
+  /** The session's folder, which a write's path is resolved against to tell whether it is a protected file. */
+  cwd?: string;
 };
 
 /**
@@ -163,15 +167,35 @@ export async function decide(check: PermissionCheck, calledName: string, calledA
  * The decision `decide` makes without asking anyone (a read-only tool, the level, a rule), or undefined when
  * it would ask. A Worker's calls (milestone ten, ticket 03) queue for their chief's one prompt only when they ask.
  */
-export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
+export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly" | "cwd">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
   const { name: toolName, args } = asOp(calledName, calledArgs);
   if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
   if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
+  // Neither the level nor a rule lets a write through to a file that grants permissions or runs code.
+  if (EDITS.has(toolName) && isProtected(check.cwd, (args as { path?: unknown } | undefined)?.path)) return undefined;
   if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
   const matched = check.rules?.match(toolName, args);
   if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
   return undefined;
 }
+
+/**
+ * Whether a write to `path` could widen what runs unasked: the project's permission rules, settings (checks are
+ * commands), MCP servers and extensions under .quartermaster/, or anything under .git/ (hooks, `core.hooksPath`).
+ * The path is resolved through links and short names first, and compared without case on Windows.
+ */
+export function isProtected(cwd: string | undefined, path: unknown): boolean {
+  if (typeof path !== "string" || !path) return false;
+  const folder = resolve(cwd ?? process.cwd());
+  const full = realOrNearest(resolve(folder, path));
+  const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const parts = fold(relative(realOrNearest(folder), full)).split(sep === "\\" ? /[\\/]/ : "/");
+  if (parts.includes(".git")) return true;
+  const at = parts.indexOf(".quartermaster");
+  return at >= 0 && PROTECTED_PROJECT_FILES.has(parts[at + 1] ?? "");
+}
+
+const PROTECTED_PROJECT_FILES = new Set(["permissions.json", "config.json", "mcp.json", "extensions"]);
 
 /** The result text the model gets for a denied call. */
 export function deniedReason(toolName: string): string {

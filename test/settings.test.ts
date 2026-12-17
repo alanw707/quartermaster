@@ -160,7 +160,8 @@ test("with no flags and no settings, qm run asks for a provider", async () => {
 });
 
 test("the permission level comes from the settings when --permissions is left out, and the flag wins", async () => {
-  writeProject({ permissionLevel: "allow-edits" });
+  // From the user's settings: a project may lower the level, never raise it (settings-project-trust.test.ts).
+  writeUser({ permissionLevel: "allow-edits" });
   fake.script({ chunks: ["A."] }, { chunks: ["B."] });
 
   await box.run(RUN, "one\n", env);
