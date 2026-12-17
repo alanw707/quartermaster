@@ -1,3 +1,4 @@
+import { SessionSizes, WorktreeSizes, size } from "../components/storage-review.tsx";
 import { useState } from "preact/hooks";
 import { api, ApiProblem, post } from "../api.ts";
 import { useLoad, SessionLink } from "../components/common.tsx";
@@ -102,16 +103,18 @@ function Organizer({ initial }: { initial: Projects }) {
   </section>;
 }
 
-function size(bytes: number) {
-  return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" : (bytes / 1048576).toFixed(2) + " MiB";
+export function MaintenanceView() {
+  const [status, setStatus] = useState({ key: 0, message: "" });
+  return <Inventory key={status.key} message={status.message} refresh={message => setStatus({ key: status.key + 1, message })} />;
 }
 
-export function MaintenanceView() {
+function Inventory({ message, refresh }: { message: string; refresh: (message: string) => void }) {
   const [error, setError] = useState<string>();
   const inventory = useLoad(() => api("/api/maintenance"));
   if (!inventory) return <p role="status">Checking storage…</p>;
   return <section class="project-hub">
     <h2>Storage & maintenance</h2>
+    {message && <p role="status">{message}</p>}
     <p>{inventory.records} session records · {size(inventory.bytes)} · Tool outputs {size(inventory.outputs)} · Saved drafts {size(inventory.drafts)}</p>
     <p>Trash · {inventory.trashRecords} records · {size(inventory.trashBytes)} · Tool outputs {size(inventory.trashOutputs)} · Saved drafts {size(inventory.trashDrafts)}</p>
     <p>Shared checkpoints · {size(inventory.checkpoints)}</p>
@@ -133,8 +136,10 @@ export function MaintenanceView() {
     {inventory.folders.map((folder: {path:string;status:string}) => <p key={folder.path}>{folder.path} · {folder.status}</p>)}
     <button onClick={() => go({view:"projects"})}>Manage project links</button>
     <h3>Worktrees</h3>
+    <WorktreeSizes />
     <pre class="story-text">{inventory.worktrees}</pre>
     <p class="muted">Read-only inventory. Review removal in the original session. Nothing is automatically deleted.</p>
-    <button onClick={() => go({view:"maintenance"})}>Refresh inventory</button>
+    <button onClick={() => refresh("")}>Refresh inventory</button>
+    <SessionSizes rows={inventory.sessions} refresh={refresh} />
   </section>;
 }

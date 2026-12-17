@@ -1,3 +1,5 @@
+import { validRestoreId } from "./restore-trash.ts";
+import { historyRead, recoverTrash } from "./history.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, parse, resolve } from "node:path";
 import { storageInventory } from "./storage.ts";
@@ -126,6 +128,22 @@ export function addProjectRoutes(router: Router) {
     }
     return save(data);
   }
+  router.post("/api/maintenance/restore", async ({ request }) => {
+    const body = await request.json().catch(() => null) as { id?: unknown; revision?: unknown } | null;
+    if (typeof body?.id !== "string" || !validRestoreId(body.id) ||
+        (body.revision !== undefined && (typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)))) {
+      throw new ApiError(400, "Choose a session in Trash and preview it first.");
+    }
+    const result = await recoverTrash({ mode: "trash-recovery", home: qmHome(), id: body.id, revision: body.revision });
+    if (!result || typeof result !== "object") throw new ApiError(503, "Refresh storage to check the result.");
+    if ("problem" in result && result.problem) throw new ApiError(409, result.problem);
+    return json(result);
+  });
+  router.get("/api/maintenance/worktrees", async () => {
+    const report = await historyRead({ mode: "worktree-usage", home: qmHome() });
+    if (!report) throw new ApiError(503, "Could not measure worktrees. Try again.");
+    return json(report);
+  });
   // Scan on demand only. Never count shared checkpoints as reclaimable space.
   router.get("/api/maintenance", async () => {
     const inventory = await storageInventory(qmHome());

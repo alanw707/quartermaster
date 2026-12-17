@@ -170,11 +170,11 @@ export async function deleteSession(id: string): Promise<void> {
 }
 
 /** Confirm the whole tree, but stop and drop only the selected rows. */
-export async function trashSessions(target: TrashTarget, entries: ListEntry[], selected: ListEntry[]) {
+export async function trashSessions(target: TrashTarget, entries: ListEntry[], selected: ListEntry[], revision?: string) {
   const ids = selected.map(e => e.id);
   const stop = selected.filter(e => e.status === "running").map(e => e.id);
   const reviewed = selected.length === entries.length ? undefined : entries.map(e => e.id);
-  await post("/api/session-trash", { target, ids, stop, reviewed });
+  await post("/api/session-trash", { target, ids, stop, reviewed, revision });
   batch(() => { for (const id of ids) if (byId.value.has(id)) dropSession(id); });
 }
 

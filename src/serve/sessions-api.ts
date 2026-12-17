@@ -1,3 +1,4 @@
+import { selectionRevision } from "./storage-evidence.ts";
 import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
 import { treeReport } from "../workers/tree-cost.ts";
@@ -80,7 +81,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 
   router.post("/api/session-trash", async ({ request }) => {
-    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown; reviewed?: unknown } | null;
+    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown; reviewed?: unknown; revision?: unknown } | null;
     const target = body?.target;
     const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(id => typeof id === "string");
     if (!body || !target || typeof target !== "object" ||
@@ -107,6 +108,9 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     let moved = 0;
     try {
       const group = review();
+      if (body.revision !== undefined && body.revision !== selectionRevision(qmHome(), [...confirmed])) {
+        throw new ApiError(409, "Stored evidence changed. Cancel and preview storage again before moving sessions.");
+      }
       // Check the entire selection before stopping any live Chiefs. Never resolve a missing ID as a prefix.
       for (const { id } of group) {
         if (active(id)) {

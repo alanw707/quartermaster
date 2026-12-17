@@ -1,0 +1,98 @@
+import { useState } from "preact/hooks";
+import type { worktreeUsage } from "../../src/serve/worktree-usage.ts";
+import type { storageInventory } from "../../src/serve/storage.ts";
+import type { RestorePreview } from "../../src/serve/restore-trash.ts";
+import { api, post } from "../api.ts";
+import { messageOf } from "../format.ts";
+import { conversationKey, entryOf, followSessionList, sessionName, sidebar } from "../state/session-list.ts";
+
+export function size(bytes: number) {
+  if (bytes < 1024) return bytes + " B";
+  const unit = Math.min(3, Math.floor(Math.log2(bytes) / 10));
+  return (bytes / 1024 ** unit).toFixed(2) + " " + ["B", "KiB", "MiB", "GiB"][unit];
+}
+
+export function WorktreeSizes() {
+  const [result, setResult] = useState<ReturnType<typeof worktreeUsage>>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return <div>
+    <button disabled={busy} onClick={async () => {
+      setBusy(true); setError(""); setResult(undefined);
+      try { setResult(await api("/api/maintenance/worktrees")); }
+      catch (e) { setError(messageOf(e)); }
+      finally { setBusy(false); }
+    }}>{busy ? "Measuring worktrees…" : "Measure worktree sizes"}</button>
+    {error && <p role="alert">{error}</p>}
+    {result && <>
+      <p role="status">{size(result.bytes)} across {result.rows.length} entries · {size(result.generated)} in target, dist or node_modules paths.</p>
+      <p class="muted">Included in the total, not guaranteed savings. Check ownership and uncommitted changes before cleanup.</p>
+      {!!result.unknown && <p role="alert">Incomplete scan: links, unavailable paths or scan limit reached.</p>}
+      <ol>{result.rows.map(row => <li key={row.name}>{row.name} · {size(row.bytes)} · Build and dependency paths {size(row.generated)}{row.unknown ? " · incomplete" : ""}</li>)}</ol>
+    </>}
+  </div>;
+}
+
+type Row = Awaited<ReturnType<typeof storageInventory>>["sessions"][number];
+export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message: string) => void }) {
+  const [review, setReview] = useState<{ id: string; plan: RestorePreview }>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [older, setOlder] = useState(false);
+  const [filter, setFilter] = useState("");
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const entry = row.trash ? undefined : entryOf(row.id);
+    if (older && (!entry?.endedAt || entry.status !== "ended" || !(Date.parse(entry.endedAt) < Date.now() - 90 * 86400000) ||
+        row.draft || entry.brief || sidebar.value.pins.includes(conversationKey(entry)))) continue;
+    const folder = row.trash ? "Trash" : entryOf(row.id)?.cwd || "Without a linked folder";
+    if (!groups.has(folder)) groups.set(folder, []);
+    groups.get(folder)!.push(row);
+  }
+  async function recover(id: string, revision?: string) {
+    if (busy) return;
+    setBusy(true); setError(""); setReview(undefined);
+    try {
+      const result = await post("/api/maintenance/restore", { id, revision });
+      if (result.preview) setReview({ id, plan: result.preview });
+      else {
+        followSessionList();
+        refresh(`Restored ${result.restored} sessions.` + (result.remaining ? ` ${result.remaining} storage entries need review. Inspect both locations before further changes.` : ""));
+      }
+    } catch (e) { setError(messageOf(e)); }
+    finally { setBusy(false); }
+  }
+  const plan = review?.plan;
+  return <section style={{overflowWrap:"anywhere"}}>
+    <h3>Session sizes and recovery</h3>
+    <p>Archive only hides history. Moving to Trash frees 0 bytes. No automatic removal or purge.</p>
+    <label><input type="checkbox" checked={older} onChange={e => setOlder(e.currentTarget.checked)} /> Review unpinned sessions ended over 90 days ago</label>
+    {older && <p>Excludes workers and saved drafts. Age alone does not mean a session is safe to remove.</p>}
+    <label>Find by session ID <input type="search" value={filter} onInput={e => setFilter(e.currentTarget.value.trim())} /></label>
+    {!groups.size && <p>No matching sessions.</p>}
+    {[...groups].map(([name, items]) => {
+      const visible = items.filter(row => row.id.includes(filter));
+      return visible.length > 0 && <details key={name} open={!!filter || name === "Trash"}>
+        <summary>{name} · {visible.length} · {size(visible.reduce((n, row) => n + row.bytes, 0))}</summary>
+        <ul>{visible.map(row => <li key={row.id}>
+          {!row.trash && sessionName(row.id) + " · "}{row.id} · {size(row.bytes)} including outputs {size(row.outputs)} and draft {size(row.draft)}
+          {!row.record ? " · missing record" : row.trash && <button disabled={busy} onClick={() => void recover(row.id)}>Preview restore</button>}
+          {review?.id === row.id && plan && <div role="region" aria-label="Restore selection">
+            <p>Restore {plan.ids.length} sessions ({plan.workers} workers, {plan.interrupted} interrupted) · {plan.drafts} drafts · {plan.outputs} output files · {size(plan.bytes)} temporary space required</p>
+            <p>{plan.checks} recorded checks. Project folder availability not verified.</p>
+            {plan.unavailable > 0 && <p role="alert">{plan.unavailable} evidence references could not be verified. Restoring history cannot recreate missing evidence.</p>}
+            {plan.ids.length > 256 && <p role="alert">More than 256 sessions cannot be locked safely.</p>}
+            <p>{plan.ids.join(", ")}</p>
+            <p>{plan.retained.length} linked sessions stay in history. Project files and checkpoints are unchanged.</p>
+            {plan.conflicts.length > 0 && <p role="alert">Destination conflicts: {plan.conflicts.join(", ")}</p>}
+            {(plan.unknown > 0 || plan.missing.length > 0) && <p role="alert">Cannot verify linked sessions: {plan.unknown} unreadable records, {plan.missing.length} missing links.</p>}
+            <button onClick={() => setReview(undefined)}>Cancel</button>
+            <button disabled={plan.blocked} onClick={() => void recover(row.id, plan.revision)}>Restore linked sessions</button>
+          </div>}
+        </li>)}</ul>
+      </details>;
+    })}
+    {busy && <p role="status">Checking linked sessions…</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

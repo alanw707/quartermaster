@@ -136,6 +136,10 @@ test("preview checks selected sidecars and clears stale totals without moving an
   await preview.click();
   await modal.getByText(/Saved drafts: 1 · Output files: 1/).waitFor();
   expect(await modal.textContent()).not.toContain("private");
+  writeFileSync(join(dir, "child.draft.txt"), "a draft saved after review");
+  await modal.getByRole("button", { name: "Delete", exact: true }).click();
+  await modal.getByText(/Stored evidence changed/).waitFor({ timeout: 5000 });
+  expect(inTrash("child")).toBe(false);
   await modal.getByRole("button", { name: "Cancel" }).click();
   expect(inTrash("parent")).toBe(false);
   expect(existsSync(join(dir, "child.draft.txt"))).toBe(true);

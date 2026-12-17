@@ -307,7 +307,7 @@ function askTrash(target: TrashTarget, name: string, entries = trashGroup(listed
   if (entries.length) trashPreview.value = { target, name, entries };
 }
 
-function StorageImpact({ ids }: { ids: string[] }) {
+function StorageImpact({ ids, onReview }: { ids: string[]; onReview: (revision: string | null) => void }) {
   const [report, setReport] = useState<ReturnType<typeof previewStorage>>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -316,7 +316,12 @@ function StorageImpact({ ids }: { ids: string[] }) {
       setBusy(true);
       setError("");
       setReport(undefined);
-      try { setReport(await post("/api/session-trash/preview", { ids })); }
+      onReview(null);
+      try {
+        const result = await post("/api/session-trash/preview", { ids });
+        setReport(result);
+        onReview(result.revision);
+      }
       catch (e) { setError(messageOf(e)); }
       finally { setBusy(false); }
     }}>{busy ? "Checking storage…" : report ? "Refresh storage preview" : "Preview storage"}</button>
@@ -324,7 +329,7 @@ function StorageImpact({ ids }: { ids: string[] }) {
     {report && <div role="status">
       <p>Saved drafts: {report.drafts} · Output files: {report.outputs} · Recorded checks: {report.checks}</p>
       <p>Checkpoint references: {report.checkpoints} · Also referenced elsewhere: {report.shared}</p>
-      <p>{report.bytes.toLocaleString()} logical bytes. Moving to Trash does not free this space.</p>
+      <p>{report.bytes.toLocaleString()} logical bytes. Moving to Trash does not free this space. Project folder availability is unverified.</p>
       {report.unknown > 0 && <p class="discard-warning">Incomplete preview: {report.unknown} entries could not be verified.</p>}
     </div>}
   </div>;
@@ -337,10 +342,13 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [include, setInclude] = useState(false);
+  const [storage, setStorage] = useState<{ key: string; revision: string | null }>();
   useEffect(() => { modal.current?.showModal(); }, []);
   const chief = "chief" in target ? entries.find(e => e.id === target.chief) : undefined;
   const workers = entries.length - 1;
   const selected = chief && !include ? [chief] : entries;
+  const key = selected.map(e => e.id).join(",");
+  const revision = storage?.key === key ? storage.revision : undefined;
   const split = splitLinks(listed.value, selected);
   const live = selected.filter(e => e.status === "running").length;
   const hasDraft = selected.some(e => {
@@ -368,16 +376,16 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
     {live > 0 && <p class="discard-warning">This stops {live === 1 ? "the active session" : `${live} active sessions`} and any running work.</p>}
     {hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
     {selected.some(e => sidebar.value.pins.includes(conversationKey(e))) && <p class="discard-warning">Includes a pinned conversation.</p>}
-    <StorageImpact key={selected.map(e => e.id).join(",")} ids={selected.map(e => e.id)} />
+    <StorageImpact key={key} ids={selected.map(e => e.id)} onReview={revision => setStorage({ key, revision })} />
     {error && <p role="alert" class="error">{error}</p>}
     <div class="answer">
       <button type="button" autofocus disabled={pending} onClick={() => modal.current?.close()}>Cancel</button>
-      <button type="button" class="danger" disabled={pending || !!error} onClick={async () => {
+      <button type="button" class="danger" disabled={pending || !!error || revision === null} onClick={async () => {
         if (deleting.current) return;
         deleting.current = true;
         setPending(true);
         try {
-          await trashSessions(target, entries, selected);
+          await trashSessions(target, entries, selected, revision ?? undefined);
           close();
         } catch (err) {
           deleting.current = false;

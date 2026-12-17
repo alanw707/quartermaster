@@ -1,3 +1,4 @@
+import { evidence, selectionRevision } from "./storage-evidence.ts";
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { blobReferences } from "../checkpoints/gc.ts";
@@ -6,6 +7,7 @@ import { readContinuationRecord } from "../record.ts";
 /** Read-only inventory, on a worker. Never interpret a path from a record.
  * Hash overlap is conservative: two projects may store separate copies. */
 export function trashPreview(home: string, ids: string[]) {
+  const revision = selectionRevision(home, ids);
   const selected = new Set(ids);
   const inside = new Set<string>(), outside = new Set<string>();
   const totals = { records: 0, drafts: 0, outputs: 0, checks: 0, bytes: 0, unknown: 0 };
@@ -50,11 +52,14 @@ export function trashPreview(home: string, ids: string[]) {
         const events = readContinuationRecord(path, () => totals.unknown++);
         const start = events.find(e => e.type === "session_start");
         if (start?.sessionId !== name.slice(0, -6)) totals.unknown++;
-        if (include) totals.checks += events.filter(e => e.type === "check_run").length;
-        const refs = include ? inside : outside;
-        // Pending manifests may contain further references. Never infer that
-        // a blob is unshared when a manifest hasn't been inspected.
-        for (const hash of blobReferences(events, () => { totals.unknown++; return undefined; })) refs.add(hash);
+        if (include) {
+          totals.checks += events.filter(e => e.type === "check_run").length;
+          const proof = evidence(home, dir, name.slice(0, -6), events);
+          totals.unknown += proof.unknown;
+          for (const hash of proof.refs) inside.add(hash);
+        } else {
+          for (const hash of blobReferences(events, () => { totals.unknown++; return undefined; })) outside.add(hash);
+        }
       } catch { totals.unknown++; }
     }
   }
@@ -62,5 +67,6 @@ export function trashPreview(home: string, ids: string[]) {
   const trash = join(home, "trash");
   if (directory(trash)) scan(join(trash, "sessions"), false);
   totals.unknown += selected.size - totals.records;
-  return { ...totals, checkpoints: inside.size, shared: [...inside].filter(hash => outside.has(hash)).length };
+  if (revision !== selectionRevision(home, ids)) throw Error("Selection changed during preview");
+  return { ...totals, revision, checkpoints: inside.size, shared: [...inside].filter(hash => outside.has(hash)).length };
 }
