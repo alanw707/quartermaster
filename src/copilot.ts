@@ -245,6 +245,10 @@ export type CopilotModel = {
   endpoints?: string[];
   /** Whether the model reasons (`reasoning_effort`, `adaptive_thinking` or a thinking budget); undefined when the listing says nothing. */
   reasoning?: boolean;
+  /** Efforts explicitly advertised by Copilot. */
+  reasoningEfforts?: string[];
+  /** Copilot advertises adaptive thinking rather than a token budget. */
+  adaptiveThinking?: boolean;
 };
 
 /** Image input as the listing states it: `supports.vision` or a `limits.vision` block. Undefined when neither is there. */
@@ -294,6 +298,10 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
       maxOutputTokens: limit(m.capabilities?.limits?.max_output_tokens),
       acceptsImages: listedImages(m.capabilities),
       reasoning: listedReasoning(m.capabilities),
+      reasoningEfforts: Array.isArray(m.capabilities?.supports?.reasoning_effort)
+        ? m.capabilities.supports.reasoning_effort.filter((effort: unknown): effort is string => typeof effort === "string")
+        : undefined,
+      adaptiveThinking: m.capabilities?.supports?.adaptive_thinking === true ? true : undefined,
     }));
 }
 
