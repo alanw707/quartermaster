@@ -81,7 +81,9 @@ export function resultSearchTool(context: ToolContext, store: () => OutputStore,
       let regex: RegExp | undefined;
       if (pattern !== undefined) {
         try {
-          regex = new RegExp(pattern);
+          // Accept a leading case flag often used by grep clients. Keep all
+          // other patterns on the normal JavaScript validation path.
+          regex = pattern.startsWith("(?i)") ? new RegExp(pattern.slice(4), "i") : new RegExp(pattern);
         } catch (error) {
           throw new Error(`Invalid pattern ${JSON.stringify(pattern)}: ${error instanceof Error ? error.message : String(error)}. Give a JavaScript regular expression, such as "error|failed".`);
         }

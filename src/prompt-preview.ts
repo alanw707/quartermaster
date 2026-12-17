@@ -1,3 +1,5 @@
+import { sessionPreviewRules } from "./context/session-policy.ts";
+import { defaultModel } from "./model-roles.ts";
 import { compactDefinition } from "./tools/compact.ts";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -130,8 +132,9 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     const toolSource = (name: string) => extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
     const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: toolSource(tool.name) }));
     const lateNames = extensions.toolSources.map((source) => source.name);
-    const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames,
-      settings.contextPolicy !== "full" && settings.summarisers.includes("evidence"));
+    const selected = defaultModel(settings);
+    const evidence = sessionPreviewRules(loaded, selected?.provider ?? settings.provider ?? "", selected?.model ?? settings.model ?? "", true).includes("evidence");
+    const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, evidence);
     const split = splitTools(available, extensionTools, placement.lists);
     const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
     // `browser` before `delegate`, when the config approves origins or has a visual check (milestone fourteen).
@@ -142,6 +145,12 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     // The code tools right before it, in a folder that holds TypeScript, unless `code.enabled` is off (milestone eleven; ADR-0025).
     const codeNames = settings.code.enabled && hasTypeScript(cwd) ? [...CODE_TOOL_NAMES] : [];
     const catalogue = catalogueText(sourced(split.hidden), lateNames);
+    const extra = [
+      ...codeNames.map(name => ({ name, parameters: CODE_TOOL_PARAMETERS[name] })),
+      ...browserNames.map(name => ({ name, parameters: BROWSER_PARAMETERS })),
+      ...delegateNames.map(name => ({ name, parameters: delegateParameters(settings.models.roles) })),
+      ...stageNames.map(name => ({ name, parameters: STAGE_DONE_PARAMETERS })),
+    ];
     const prompts = sessionPrompts({
       cwd,
       shell: shell.label,
@@ -149,18 +158,17 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       catalogue,
       skills: found,
       memory: memoryStart.text,
+      evidence,
+      codexPrefixTools: evidence && (selected?.provider ?? settings.provider) === "codex" ? [...split.sent, ...extra] : undefined,
       shortDescriptions: settings.tools.interface === "short",
       ...(now ? { now } : {}),
     });
     const descriptions = prompts.toolDescriptions;
-    const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, placement.lists);
+    const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!, prompts.compactHints), extensionTools, placement.lists);
     const visible = placement.compact ? sent.map(compactSearch) : sent;
     const lookup = lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }) : undefined;
-    const delegate = delegateNames.map((name) => ({ name, description: descriptions[name]!, parameters: delegateParameters(settings.models.roles) }));
-    const code = codeNames.map((name) => ({ name, description: descriptions[name]!, parameters: CODE_TOOL_PARAMETERS[name] }));
-    const browser = browserNames.map((name) => ({ name, description: descriptions[name]!, parameters: BROWSER_PARAMETERS }));
-    const stages = stageNames.map(name => ({ name, description: descriptions[name]!, parameters: STAGE_DONE_PARAMETERS }));
-    const tools = [...toolDefinitions([...(settings.tools.interface === "compact" ? visible.map(compactDefinition) : visible), ...(lookup?.tools ?? [])]), ...code, ...browser, ...delegate, ...stages];
+    const described = extra.map(({ name, parameters }) => ({ name, description: descriptions[name]!, parameters }));
+    const tools = [...toolDefinitions([...(settings.tools.interface === "compact" ? visible.map(compactDefinition) : visible), ...(lookup?.tools ?? [])]), ...described];
 
     const extensionOf = (by: string) => extensions.sources.find((source) => source.name === by);
     const extensionToolSources = Object.fromEntries(

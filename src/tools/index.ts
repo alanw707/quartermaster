@@ -81,9 +81,36 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */
-export function describeTools(tools: UndescribedTool<any>[], describe: (name: string) => string): AgentTool<any>[] {
-  return tools.map((tool) => ({ ...tool, description: describe(tool.name) }));
+export function describeTools(tools: UndescribedTool<any>[], describe: (name: string) => string, compactHints = false): AgentTool<any>[] {
+  return tools.map((tool) => {
+    const description = describe(tool.name);
+    const hints = compactHints && evidenceHints[tool.name];
+    if (!hints) return { ...tool, description };
+    // Copy only the annotated fields. Keep types, validation and the shared schema intact.
+    const properties = { ...tool.parameters.properties };
+    for (const [key, hint] of Object.entries(hints)) {
+      if (!properties[key]) continue;
+      const field = { ...properties[key] };
+      if (hint) field.description = hint;
+      else delete field.description;
+      properties[key] = field;
+    }
+    return { ...tool, description, parameters: { ...tool.parameters, properties } };
+  });
 }
+
+// Empty hints remove redundant prose where the field name supplies the meaning.
+const evidenceHints: Record<string, Record<string, string>> = {
+  read: { path: "Workspace relative", offset: "First line (1-based)", limit: "Line count" },
+  write: { path: "Workspace relative", content: "" },
+  edit: { path: "Workspace relative", oldText: "Exact, unique match", newText: "" },
+  shell: { command: "", timeout: "Seconds, default 120, max 3600", head: "First N lines", tail: "Last N lines. Full log stored for grep." },
+  grep: { path: "File or directory (default cwd)", context: "Surrounding lines", glob: "" },
+  find: { pattern: "Glob", path: "Default cwd" },
+  ls: { path: "Default cwd" },
+  job: { id: "", wait: "Seconds", stop: "" },
+  memory_get: { id: "" },
+};
 
 /** `undescribedTools` and `describeTools` in one. */
 export function createTools(context: ToolContext, choices: ToolChoices, describe: (name: string) => string): AgentTool<any>[] {

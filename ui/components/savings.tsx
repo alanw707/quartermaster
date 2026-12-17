@@ -29,44 +29,60 @@ export function useSavings(id: string, n?: number, enabled = true): Report {
   return !enabled ? null : loaded?.path === path ? loaded.data : undefined;
 }
 
-export function SavingsLine({ data }: { data: Report }) {
+export function SavingsLine({ data, session = false }: { data: Report; session?: boolean }) {
+  const [method, setMethod] = useState(false);
   if (!data) return <p class="facts">{data === null ? "Context savings unavailable" : "Estimating context savings…"}</p>;
-  const saved = data.preview + data.reference + data.summary;
+  const gross = data.preview + data.reference + data.summary;
+  const saved = data.retrieval?.net ?? gross;
   const u = data.usage;
   const input = u ? u.input + u.cached + u.written : 0;
   const used = input + (u?.output ?? 0);
-  const matched = u?.saved ?? 0;
-  const comparable = used > 0 && input + matched > 0 && (!data.missing || matched !== 0);
-  const reduction = (actual: number) => percent(Math.abs(matched) / (actual + matched)) + (matched < 0 ? " more" : "");
   const subset = u && u.requests < data.requests;
-  return <details class="context-savings">
-    <summary>Context savings · <strong class={saved > 0 ? "ok" : undefined}>
-      {data.missing && !saved ? "Incomplete" : "≈ " + count(Math.abs(saved)) + (saved < 0 ? " extra tokens" : " tokens saved")}
+  // Retrieval overhead covers every request. Never charge all of it to a subset.
+  const matched = (u?.saved ?? 0) - (data.retrieval?.overhead ?? 0);
+  const incompleteNet = !!(data.missing && data.retrieval);
+  const comparable = !incompleteNet && !(subset && data.retrieval) && used > 0 && input + matched > 0 && (!data.missing || matched !== 0);
+  const change = (actual: number) => percent(Math.abs(matched) / (actual + matched));
+  const reduction = (actual: number) => change(actual) + (matched < 0 ? " more" : "");
+  return <details class={session ? "context-savings session-savings" : "context-savings"}>
+    <summary>{session ? "Context savings" : "This request"} · <strong class={!incompleteNet && saved > 0 ? "ok" : undefined}>
+      {session && comparable && !subset && !data.missing && matched !== 0 &&
+        change(input) + (matched > 0 ? " less input · " : " more input · ")}
+      {incompleteNet || (data.missing && !saved) ? "Incomplete" : "≈ " + count(Math.abs(saved)) + (saved < 0 ? " extra tokens" : " tokens saved")}
     </strong>{data.requests > 1 && " across " + count(data.requests) + " requests"}
-      {comparable && u && <> · ≈ {reduction(used)} {subset ? `on ${u.requests} of ${data.requests} requests` : "overall"}</>}
+      {comparable && u && (!session || subset || !matched || data.missing > 0) && <> · ≈ {reduction(used)} {subset ? `on ${u.requests} of ${data.requests} requests` : "overall"}</>}
       {(data.missing > 0 || subset) && " · partial"}</summary>
-    {u && used > 0 && <>
-      <p>{count(used)} tokens used{subset && " on requests with reported usage"} · {count(input)} input + {count(u.output)} output</p>
-      <p class="facts">Input includes {count(u.input)} direct · {count(u.cached)} cache read · {count(u.written)} cache write.
-        {!u.cacheReported && " Cache breakdown incomplete."}</p>
-      {comparable && <p>Estimated reduction: {reduction(input)} input · {reduction(used)} including output.
-        {` ${count(used + matched)} estimated without known savings → ${count(used)} used, holding output constant.`}</p>}
-    </>}
+    {(session || data.retrieval) && <div class="saving-breakdown">
+      {([["Tool previews", data.preview], ["References and repeats", data.reference], ["History summaries", data.summary],
+      ] as const).map(([label, amount]) =>
+          amount !== 0 && <div key={label}><span>{label}</span><strong>{count(amount)}</strong></div>)}
+      {data.retrieval && <>
+        <div><span>{incompleteNet ? "Known gross savings" : "Gross savings"}</span><strong>{count(gross)}</strong></div>
+        <div><span>Retrieval overhead</span><strong>{count(-data.retrieval.overhead)}</strong></div>
+      </>}
+    </div>}
+    {u && used > 0 && <p>{count(used)} tokens used{subset && " on requests with reported usage"} · {count(input)} input + {count(u.output)} output</p>}
     {subset && <p class="facts">Usage unavailable for {data.requests - u.requests} of {data.requests} requests. Percentages exclude those requests.</p>}
     {u && !comparable && <p class="facts">No reliable percentage available for this comparison.</p>}
     {data.toolText && data.toolText.original > 0 && <p>Tool text · {count(data.toolText.original)} original → {count(data.toolText.sent)} sent
-      {saved > 0 && <strong class="ok"> · {percent(saved / data.toolText.original)} less</strong>}</p>}
-    {data.retrieval && <p>≈ {count(Math.abs(data.retrieval.net))} net {data.retrieval.net < 0 ? "extra tokens" : "tokens saved"} after subtracting {count(data.retrieval.overhead)} for result_search arguments, full results and resident or retrieved definitions across requests. Excludes shared catalogue costs and extra turns.</p>}
-    <p>Tool previews {count(data.preview)} · References and repeats {count(data.reference)} · History summaries {count(data.summary)}</p>
-    <p class="facts">Compared with sending full tool text and unsummarized history on each recorded request, including retries.
-      Cached input still counts as sent. Excludes images, cross-session handoffs and tools never sent.
-      Estimates use o200k_base{data.approximateSize && " and a character estimate for large outputs"}. These are input tokens, not a billing credit.</p>
+      {data.toolText.original > data.toolText.sent && <strong class="ok"> · {percent(1 - data.toolText.sent / data.toolText.original)} less</strong>}</p>}
     {data.missing > 0 && <p class="facts">Some original outputs were unavailable. Their preview savings are excluded.</p>}
+    <button type="button" class="small" aria-expanded={method} onClick={() => setMethod(!method)}>How savings are estimated</button>
+    <div class="savings-method" hidden={!method}>
+      {u && used > 0 && <p class="facts">Input includes {count(u.input)} direct · {count(u.cached)} cache read · {count(u.written)} cache write.
+        {!u.cacheReported && " Cache breakdown incomplete."}</p>}
+      {comparable && <p>{reduction(input)} input · {reduction(used)} including output.
+        {` ${count(used + matched)} estimated without known savings → ${count(used)} used, holding output constant.`}</p>}
+      {data.retrieval && <p class="facts">Net of {count(data.retrieval.overhead)} retrieval tokens. Excludes shared catalogue costs and extra turns.</p>}
+      <p class="facts">Compared with sending full tool text and unsummarized history on each request, including retries.
+        Cached input counts as sent. Excludes images, handoffs and avoided calls.
+        Estimates use o200k_base{data.approximateSize && " and a character estimate for large outputs"}. Actual costs depend on provider pricing and caching.</p>
+    </div>
   </details>;
 }
 
 export function SessionSavings({ id }: { id: string }) {
-  return <SavingsLine data={useSavings(id)} />;
+  return <SavingsLine session data={useSavings(id)} />;
 }
 
 export function SavedCell({ data, seqs }: { data: Report; seqs?: number[] }) {

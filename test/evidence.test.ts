@@ -139,6 +139,18 @@ test("an unused resident search tool still costs input on every request", () => 
   expect(report.retrieval!.net).toBe(-report.retrieval!.overhead);
 });
 
+test("a missing original still charges known search overhead", () => {
+  const events = [
+    { type: "session_start", tools: [{ name: "result_search", parameters: {} }] },
+    { type: "tool_result", message: { toolCallId: "a", content: "unavailable original" } },
+    { type: "request", index: 1 }
+  ].map((e, seq) => ({ ...e, seq, time: "" })) as SessionEvent[];
+  const report = contextSavings(events, store.dir);
+  expect(report.missing).toBe(1);
+  expect(report.retrieval!.overhead).toBeGreaterThan(0);
+  expect(report.retrieval!.net).toBe(-report.retrieval!.overhead);
+});
+
 test("net comparison charges retrieval arguments and results on every sent request, including via lookup", () => {
   const text = "retrieved answer";
   const events = [

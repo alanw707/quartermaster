@@ -41,6 +41,9 @@ import builtinRename from "../prompts/tools/rename.md" with { type: "text" };
 // The tool-interface comparison (milestone 7B, ticket 05): the `file` tool, and the shortened descriptions (`tools.interface`).
 import builtinFile from "../prompts/tools/file.md" with { type: "text" };
 import shortRead from "../prompts/tools/short/read.md" with { type: "text" };
+import evidenceRead from "../prompts/tools/evidence/read.md" with { type: "text" };
+import evidenceEdit from "../prompts/tools/evidence/edit.md" with { type: "text" };
+import evidenceWrite from "../prompts/tools/evidence/write.md" with { type: "text" };
 import shortWrite from "../prompts/tools/short/write.md" with { type: "text" };
 import shortEdit from "../prompts/tools/short/edit.md" with { type: "text" };
 import shortShell from "../prompts/tools/short/shell.md" with { type: "text" };
@@ -116,6 +119,9 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   // `tools.interface: "short"`: a new session's built-in tools described by these instead (`toolPromptName`).
   "tools/short/read.md": shortRead,
   "tools/short/write.md": shortWrite,
+  "tools/evidence/read.md": evidenceRead,
+  "tools/evidence/edit.md": evidenceEdit,
+  "tools/evidence/write.md": evidenceWrite,
   "tools/short/edit.md": shortEdit,
   "tools/short/shell.md": shortShell,
   "tools/short/grep.md": shortGrep,
@@ -414,6 +420,7 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
 
 /** Everything a session reads from prompt files, resolved once at its start. */
 export type SessionPrompts = {
+  compactHints: boolean;
   /** One system string as sent: built-in composition or a custom base, then appends. */
   systemPrompt: string;
   systemSpans: SystemSpan[];
@@ -461,6 +468,10 @@ export type SessionPromptOptions = {
   memory?: string;
   /** The shortened descriptions, `tools/short/<name>.md`, where there are (`tools.interface: "short"`, milestone 7B). */
   shortDescriptions?: boolean;
+  /** Prefer terse built-ins for evidence sessions without displacing overrides. */
+  evidence?: boolean;
+  /** Original, visible schemas before compact annotations. Never include hidden tools. */
+  codexPrefixTools?: readonly { name: string; parameters: unknown }[];
 };
 
 /**
@@ -473,7 +484,6 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const system = resolvePrompt("SYSTEM.md", cwd);
   const handoff = resolvePrompt("HANDOFF.md", cwd);
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
-  const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd)]));
   const appends = appendSystemFiles(cwd);
   const builtin = system.layer === "builtin";
   const persona = builtin ? resolvePrompt("PERSONA.md", cwd) : undefined;
@@ -481,8 +491,8 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const environment = environmentOf(cwd, options.shell, options.now);
   const found = options.skills ?? discoverSkills(cwd);
 
-  const skills = skillsText(found.skills);
-  const skillsHeading = builtin && skills ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
+  const skillsHeading = builtin && found.skills.some(skill => !skill.commandOnly) ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
+  const skills = skillsText(found.skills, !!options.evidence && !!options.codexPrefixTools && skillsHeading?.layer === "builtin");
   const memory = options.memory ?? "";
   const values = { ...environment, instructions: instructionsText(instructionFiles), skills, memory };
   const systemSpans: SystemSpan[] = [];
@@ -561,6 +571,25 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const appliedPersona = hasSpan("persona") ? persona : undefined;
   const appliedSkillsHeading = hasSpan("skills_heading") ? skillsHeading : undefined;
   const instructions = hasSpan("instruction_file") ? instructionFiles : [];
+  // Small Codex sessions lost their early cache hits when both help and field
+  // hints were shortened. Keep useful guidance instead of padding or changing
+  // definitions mid-session. This is a local heuristic, not a provider limit.
+  const keepHints = !!options.evidence && !!options.codexPrefixTools &&
+    systemPrompt.length + JSON.stringify(options.codexPrefixTools.map(({ name, parameters }) => ({ name, parameters }))).length < 7000;
+  const tools = Object.fromEntries(options.tools.map((tool) => {
+    const prompt = resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd);
+    if (options.evidence && !options.shortDescriptions && prompt.layer === "builtin" &&
+      ["read", "write", "edit", "shell", "job", "ls", "find", "grep", "memory_search", "memory_get", "tool_search", "use_tool"].includes(tool)) {
+      if (keepHints && (tool === "memory_search" || tool === "shell")) return [tool, prompt] as const;
+      if (["read", "edit", "write"].includes(tool)) {
+        if (!options.tools.includes("read")) return [tool, prompt] as const;
+        return [tool, resolvePrompt(`tools/evidence/${tool}.md`, cwd)] as const;
+      }
+      const name = toolPromptName(tool, true);
+      if (name !== prompt.name) return [tool, resolvePrompt(name, cwd)] as const;
+    }
+    return [tool, prompt] as const;
+  }));
   const toolDescriptions = Object.fromEntries(
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
@@ -580,5 +609,5 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     ...found.notices,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

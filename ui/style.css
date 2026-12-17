@@ -402,7 +402,17 @@ td.warning { color: var(--warn); }
 .tag { margin-left: var(--s-1); padding: 0 0.3em; border: 1px solid var(--line); border-radius: 4px; font-size: var(--text-xs); color: var(--muted); }
 .about { color: var(--muted); }
 .context-savings, .tool-report { margin-block: var(--s-3); }
+.savings-settings { padding-block: var(--s-3); border-bottom: 1px solid var(--control-line); margin-bottom: var(--s-3); }
+.savings-flag { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.savings-flag .setting-help { margin: var(--s-1) 0; }
+.savings-settings summary { color: var(--muted); padding-block: var(--s-2); }
+.savings-settings .setting-actions { margin-top: var(--s-2); }
+.savings-flag button.switch { flex: none; min-height: 2rem; }
 .context-savings summary { font-variant-numeric: tabular-nums; }
+.session-savings { padding: var(--s-3); background: var(--bg-raised); border-radius: var(--radius); }
+.session-savings summary { line-height: 1.6; }
+.saving-breakdown > div { display: flex; justify-content: space-between; gap: var(--s-2); margin-top: var(--s-2); font-variant-numeric: tabular-nums; }
+.savings-method { color: var(--muted); font-size: var(--text-sm); }
 .context-savings p { margin-block: var(--s-2); }
 #parts :is(th, td:not(.part-name)) { white-space: normal; overflow-wrap: anywhere; }
 #parts th:nth-child(6) { width: 6rem; }

@@ -14,8 +14,8 @@ import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
-import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
-import { SUMMARISER_NAMES, withSummarisers } from "./context/summarisers.ts";
+import { preview } from "./context/preview.ts";
+import { sessionPreviewRules } from "./context/session-policy.ts";
 import { applyMasks, estimateRequest, repeatedResults, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import { applySummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
@@ -523,7 +523,7 @@ export class Session {
       }
     }
     if (this.masking && this.previewRules.includes("adaptive")) {
-      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks);
+      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks, this.previewRules.includes("evidence"));
       if (repeats.size) {
         this.record.append("context_masked", { toolCallIds: [...repeats.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
         for (const [id, line] of repeats) this.masks.set(id, line);
@@ -778,11 +778,9 @@ export class Session {
     // Maximum defaults. Full is the literal capped baseline, including on replay.
     const full = settings.contextPolicy === "full";
     const maximum = settings.contextPolicy === "maximum";
-    const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
     const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
-    const baseRules = maximum && (this.settings.sources.summarisers === "default" || summaries.includes("evidence"))
-      ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
-    this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(baseRules, summaries));
+    this.previewRules = recorded?.previewRules ?? sessionPreviewRules(this.settings, connection.provider, this.model.id,
+      !chat && options.startedFrom?.kind !== "brief");
     this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
     this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
@@ -840,7 +838,9 @@ export class Session {
       // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
       this.repo = gitRepo(this.cwd);
       this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
-      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
+      const explainReads = this.previewRules.includes("evidence") && toolInterface !== "file" &&
+        (recorded ? recorded.tools.some(t => t.name === "read") : settings.tools.read && !settings.tools.lookup.includes("read"));
+      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd, explainReads) : new SeenFiles(explainReads);
       // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
       this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
         shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
@@ -979,7 +979,8 @@ export class Session {
         });
       } else {
         // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
-        const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, this.previewRules.includes("evidence"));
+        const evidence = this.previewRules.includes("evidence");
+        const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, evidence);
         const split = splitTools(available, extensionTools, placement.lists);
         this.hiddenNames = split.hidden.map((tool) => tool.name);
         // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
@@ -992,12 +993,14 @@ export class Session {
           catalogue: catalogueText(sourced(split.hidden), lateNames),
           skills: found,
           memory: memoryStart!.text,
+          evidence,
+          codexPrefixTools: evidence && connection.provider === "codex" ? [...split.sent, ...code, ...browser, ...delegate, ...stageTools] : undefined,
           shortDescriptions: toolInterface === "short",
         });
         this.handoffPrompts = this.prompts;
         this.systemPrompt = this.prompts.systemPrompt;
         const descriptions = this.prompts.toolDescriptions;
-        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, placement.lists);
+        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!, this.prompts.compactHints), extensionTools, placement.lists);
         this.lookup =
           lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
         // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
