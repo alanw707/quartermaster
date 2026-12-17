@@ -355,3 +355,24 @@ test("steering during review still respects the request cap", async () => {
   expect((await wait("blocked")).limitReached).toBe(true);
   expect(fake.requests).toHaveLength(3);
 }, 15000);
+
+for (const fails of [false, true]) {
+  test(`a read-only shell audit refreshes stale checks without another goal round (${fails ? "failure" : "pass"})`, async () => {
+    // Use a flag outside the project so the shell checkpoint sees no file changes.
+    const command = fails ? "if (Test-Path ../fail) { exit 1 }" : "exit 0";
+    await Bun.write(box.work + "/.quartermaster/config.json", JSON.stringify({ checks: [
+      { name: "fixture", command, autoIgnore: ["README.md"] },
+    ] }));
+    const live = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+    expect(live.status).toBe(201);
+    base = "/api/sessions/" + ((await live.json()) as any).id;
+    const inspect = fails ? "Set-Content ../fail yes" : "Get-Location";
+    fake.script({ chunks: ["Done."] }, { chunks: [], toolUse: { id: "inspect", name: "shell", input: { command: inspect } } }, met);
+    expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+    const r = await wait(fails ? "blocked" : "complete");
+    if (fails) expect(r.note).toContain("fixture failed");
+    expect(r.evidence).toEqual(["Replayed the check"]);
+    expect(r.attempt).toBe(1);
+    expect(fake.requests).toHaveLength(3);
+  }, 15000);
+}
