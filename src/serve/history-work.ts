@@ -52,6 +52,14 @@ export function executeHistory(work: HistoryWork) {
       throw error;
     }
   }
+  if (mode === "savings") {
+    // Savings use a request number, not raw request bytes. Retry a racing projection once,
+    // then count outside project so appends during tokenization don't discard
+    // a validated snapshot. Keep raw request bodies out of both reads.
+    const snapshot = (source: typeof index) => project(path, source, { savings: work.number }, events => events);
+    const events = snapshot(index) ?? snapshot(indexedSession(path).index);
+    return events && contextSavings(events, path.replace(/\.jsonl$/, ".outputs"), work.number);
+  }
   if (index.revision !== revision) return;
   if (!index.strict) return;
   if (mode === "summary") return { summary, events: [] };
@@ -61,9 +69,6 @@ export function executeHistory(work: HistoryWork) {
     return project(path, index, { request: Number(latest) }, events => contextReport(events));
   }
   const n = work.number!;
-  if (mode === "savings" || mode === "tool-costs") {
-    return project(path, index, { savings: work.number }, events => mode === "tool-costs"
-      ? toolResultCosts(events) : contextSavings(events, path.replace(/\.jsonl$/, ".outputs"), work.number));
-  }
+  if (mode === "tool-costs") return project(path, index, { savings: work.number }, events => toolResultCosts(events));
   return project(path, index, { request: n }, events => requestDetail(events, n, mode, work.position));
 }

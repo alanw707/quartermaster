@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Savings } from "../../src/context/savings.ts";
-import { api } from "../api.ts";
+import { api, ApiProblem } from "../api.ts";
 import { count, percent } from "../format.ts";
 
 type Report = Savings | null | undefined;
@@ -12,13 +12,18 @@ export function useSavings(id: string, n?: number, enabled = true): Report {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      api<Savings>(path, { signal: controller.signal }).then(data => {
+    async function load(retry: boolean) {
+      try {
+        const data = await api<Savings>(path, { signal: controller.signal });
         if (!controller.signal.aborted) setLoaded({ path, data });
-      }, () => {
-        if (!controller.signal.aborted) setLoaded({ path, data: null });
-      });
-    }, 140);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (retry && error instanceof ApiProblem && error.status === 503) {
+          timer = setTimeout(() => load(false), 500);
+        } else setLoaded({ path, data: null });
+      }
+    }
+    let timer = setTimeout(() => load(true), 140);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [path, enabled]);
   return !enabled ? null : loaded?.path === path ? loaded.data : undefined;
