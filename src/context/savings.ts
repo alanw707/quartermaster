@@ -10,7 +10,7 @@ import { estimate } from "./size.ts";
 
 export type Reduction = { preview: number; reference: number; summary: number; missing: number };
 type Usage = { requests: number; input: number; output: number; cached: number; written: number; cacheReported: boolean; saved: number };
-export type Savings = Reduction & { usage?: Usage; toolText?: { original: number; sent: number }; requests: number; bySeq: Record<number, Reduction>; approximateSize: boolean };
+export type Savings = Reduction & { retrieval?: { overhead: number; net: number }; usage?: Usage; toolText?: { original: number; sent: number }; requests: number; bySeq: Record<number, Reduction>; approximateSize: boolean };
 const empty = (): Reduction => ({ preview: 0, reference: 0, summary: 0, missing: 0 });
 function add(to: Reduction, delta: Reduction, sign = 1) {
   to.preview += sign * delta.preview;
@@ -91,9 +91,19 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     delta.reference = tool.size - measure(line);
     running.reference += delta.reference;
   }
+  // An alternate comparison excludes result_search entirely. Subtract its
+  // unshortened text once per request: compression of those results is already
+  // credited above. This also handles references and later history summaries.
+  const searches = new Map<string, number>();
+  const definitions = events.find(e => e.type === "session_start")?.tools;
+  const definition = Array.isArray(definitions) && definitions.find(t => t?.name === "result_search");
+  const schemaCost = definition ? measure(JSON.stringify(definition)) : 0;
+  let retrieval = 0, overhead = 0;
   let covered = 0, prefix = 0, lastSummary: number | undefined;
   for (const e of events) {
     if (isMessageEvent(e)) messages.push(e);
+    if (e.type === "tool_call" && (e.name === "result_search" || e.inner === "result_search"))
+      searches.set(String(e.toolCallId), measure(JSON.stringify(e.arguments ?? {})));
     if (e.type === "tool_result") {
       const m = e.message as any;
       const text = textOf(m);
@@ -102,6 +112,8 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
       const size = measure(text);
       sizes.set(e.seq, size);
       preview(m?.details?.shown?.sha256, text, size, delta);
+      if (m?.toolName === "result_search" || searches.has(m?.toolCallId))
+        retrieval += size + delta.preview + (searches.get(m.toolCallId) ?? 0);
       previewTokens += size;
       active.set(e.seq, delta);
       add(running, delta);
@@ -133,6 +145,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     } else if (e.type === "request" && (request === undefined || request === e.index)) {
       if (unsent.has(Number(e.index))) continue;
       result.requests++;
+      overhead += retrieval + schemaCost;
       // Keep the numerator and denominator on the same set of attempts. A
       // retry without usage is not a zero-token response.
       const tokens = reported?.get(e.seq);
@@ -157,6 +170,9 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
   if (totalPreviews && lastSummary === undefined && !result.missing && !result.approximateSize) {
     result.toolText = { original: totalPreviews + result.preview, sent: totalPreviews - result.reference };
   }
+  if (overhead && !result.missing) result.retrieval = {
+    overhead, net: result.preview + result.reference + result.summary - overhead,
+  };
   return result;
 }
 

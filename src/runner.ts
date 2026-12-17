@@ -780,7 +780,7 @@ export class Session {
     const maximum = settings.contextPolicy === "maximum";
     const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
     const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
-    const baseRules = maximum && this.settings.sources.summarisers === "default"
+    const baseRules = maximum && (this.settings.sources.summarisers === "default" || summaries.includes("evidence"))
       ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
     this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(baseRules, summaries));
     this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
@@ -830,7 +830,10 @@ export class Session {
       const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
       // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
       // is offered it and keeps it only if its record has it, as for the memory tools.
-      const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
+      const link = earlier ? earlier.find(e => e.type === "started_from") : options.startedFrom;
+      const previousOutputSession = this.previewRules.includes("evidence") && link?.kind === undefined &&
+        typeof link?.sessionId === "string" ? link.sessionId : undefined;
+      const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs(), previousOutputSession } : {};
       // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
       // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
       const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;

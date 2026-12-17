@@ -2,7 +2,7 @@ import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { capResult } from "../tools/cap.ts";
 import { asOp } from "../tools/file-op.ts";
 import type { OutputStore, Stored } from "./output-store.ts";
-import { SUMMARISERS } from "./summarisers.ts";
+import { SUMMARISERS, evidenceRule } from "./summarisers.ts";
 
 /**
  * The preview step (milestone seven): what the model is shown of a new tool
@@ -307,6 +307,7 @@ const adaptive: PreviewRule = {
 };
 
 export const PREVIEW_RULES: Record<string, PreviewRule> = {
+  [evidenceRule.name]: evidenceRule,
   [adaptive.name]: adaptive,
   [capRule.name]: capRule,
   [previewRule.name]: previewRule,

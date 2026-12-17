@@ -1,5 +1,6 @@
+import { previousOutputs, searchEvidence, verifiedText } from "../context/evidence-search.ts";
 import { Type } from "@mariozechner/pi-ai";
-import { OutputRefError, lineCount, type OutputStore } from "../context/output-store.ts";
+import { FileOutputStore, OutputRefError, lineCount, type OutputStore } from "../context/output-store.ts";
 import { CappedLines } from "./cap.ts";
 import { outputCapOf, type ToolContext, type UndescribedTool } from "./context.ts";
 
@@ -7,7 +8,7 @@ import { outputCapOf, type ToolContext, type UndescribedTool } from "./context.t
  * `result_search` (milestone 7B, ticket 04): search one of the session's
  * stored outputs (the Output Store) by regex, or read a range of its lines,
  * after a preview rule shortened it or masking stopped resending it. It reaches
- * only this session's own outputs: the store resolves the reference, and a
+ * the current session by default. A separately enabled handoff can also name its predecessor. A
  * path outside its folder or a hash it does not hold is refused.
  *
  * Off unless `tools.result_search` is on: `read` with a range and `grep` can
@@ -24,9 +25,11 @@ const LINE_CHARS = 500;
 const FIRST_LINES = 10;
 
 const parameters = Type.Object({
-  sha256: Type.String({ description: "The output's sha256, 8+ characters of it, or its stored path." }),
-  pattern: Type.Optional(Type.String({ description: "Regex: the matching lines, numbered." })),
-  lines: Type.Optional(Type.String({ description: 'Line range, such as "120-180".' })),
+  sha256: Type.Optional(Type.String({ description: "Hash prefix (8+) or path" })),
+  queries: Type.Optional(Type.Array(Type.String(), { description: "1–6 word searches" })),
+  previous: Type.Optional(Type.Boolean({ description: "Prior handoff" })),
+  pattern: Type.Optional(Type.String({ description: "Regex" })),
+  lines: Type.Optional(Type.String({ description: 'e.g. 120-180' })),
 });
 
 const shownLine = (n: number, line: string) =>
@@ -42,20 +45,33 @@ export function lineRange(range: string): { first: number; last: number } | unde
   return { first, last };
 }
 
-export function resultSearchTool(context: ToolContext, store: () => OutputStore): UndescribedTool<typeof parameters> {
+export function resultSearchTool(context: ToolContext, store: () => OutputStore, parent?: string): UndescribedTool<typeof parameters> {
   return {
     name: "result_search",
     label: "Result search",
     parameters,
-    async execute(_id, { sha256: ref, pattern, lines: range }) {
+    async execute(_id, { sha256: ref, pattern, lines: range, queries, previous }, signal) {
+      let source = store();
+      if (previous) {
+        if (!parent || !(source instanceof FileOutputStore)) throw Error("No previous handoff enabled");
+        source = await previousOutputs(source, parent, context.cwd);
+      }
+      if (queries) {
+        if (ref !== undefined || pattern !== undefined || range !== undefined) throw Error("Use queries separately from a single output");
+        if (!(source instanceof FileOutputStore)) throw Error("Search requires a session output folder");
+        const { text, ...details } = await searchEvidence(source, queries, outputCapOf(context), signal);
+        return { content: [{ type: "text", text }], details };
+      }
+      if (!ref) throw Error("Give sha256 or queries");
       let found;
       try {
-        found = store().find(ref);
+        found = source.find(ref);
       } catch (error) {
         if (error instanceof OutputRefError) throw new Error(error.message);
         throw error;
       }
-      const text = found && store().get(found.sha256);
+      const text = found && (previous && source instanceof FileOutputStore
+        ? await verifiedText(source, found.sha256, 4 * 1024 * 1024) : source.get(found.sha256));
       if (!found || text === undefined) {
         throw new Error(`No stored output ${ref} in this session. Give the sha256 or the path from a shortened result's notice or a "not resent" line.`);
       }
