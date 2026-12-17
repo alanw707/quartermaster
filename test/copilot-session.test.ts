@@ -87,6 +87,31 @@ test("a session refuses to start before logging in to Copilot, and says how", as
   expect(chatCalls()).toHaveLength(0);
 });
 
+test("Copilot's advertised adaptive thinking wins over a new Claude model name", async () => {
+  fake.models = [{ id: "claude-haiku-5.5", contextWindow: 200000, maxPrompt: 100000, maxOutput: 100000,
+    endpoints: ["/v1/messages", "/chat/completions"],
+    supports: { adaptive_thinking: true, reasoning_effort: ["low", "medium", "high", "xhigh", "max"] } }];
+  mkdirSync(box.home, { recursive: true });
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "high" }));
+  await login();
+  fake.chat.script({ chunks: ["Hello."] });
+  const result = await run(["run", "--provider", "copilot", "--model", "claude-haiku-5.5"], "hello\n");
+  expect(result.code).toBe(0);
+  expect(fake.chat.requests[0]!.json).toMatchObject({ thinking: { type: "adaptive" }, output_config: { effort: "high" } });
+});
+
+test("Copilot's advertised reasoning efforts reach a chat-completions model", async () => {
+  fake.models = [{ id: "gemini-4-hydrogen", contextWindow: 1000000, maxPrompt: 983040, maxOutput: 65536,
+    endpoints: ["/chat/completions"], supports: { reasoning_effort: ["low", "medium", "high", "xhigh"] } }];
+  mkdirSync(box.home, { recursive: true });
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "xhigh" }));
+  await login();
+  fake.chat.script({ chunks: ["Hello."] });
+  const result = await run(["run", "--provider", "copilot", "--model", "gemini-4-hydrogen"], "hello\n");
+  expect(result.code).toBe(0);
+  expect(fake.chat.requests[0]!.json.reasoning_effort).toBe("xhigh");
+});
+
 test("a model Copilot does not offer this account is refused before the session starts", async () => {
   await login();
   const result = await run(["run", "--provider", "copilot", "--model", "claude-not-offered"], "hello\n");
