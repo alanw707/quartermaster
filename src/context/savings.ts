@@ -19,9 +19,66 @@ function add(to: Reduction, delta: Reduction, sign = 1) {
   to.missing += sign * delta.missing;
 }
 
+const SMALL_OUTPUT_BYTES = 1_000_000;
+const PREFETCH_BYTES = 8 * 1024 * 1024;
+
+function validHash(hash: unknown): hash is string {
+  return typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash);
+}
+
+function needsOriginal(hash: string, text: string) {
+  return sha256Of(text) !== hash;
+}
+
+function originalFile(store: FileOutputStore, hash: string) {
+  const path = store.pathOf(hash);
+  return { path, bytes: statSync(path).size };
+}
+
+const READ_BUDGET = 64 * 1024 * 1024;
+
+// Reserve bytes in the same order as the serial pass, even for originals
+// that bypass the buffer. Each distinct changed output consumes budget once.
+export async function sessionSavings(events: SessionEvent[], directory: string) {
+  const store = new FileOutputStore(directory);
+  const pending = new Map<string, { path: string; bytes: number }>();
+  const seen = new Set<string>();
+  let remaining = READ_BUDGET;
+  let buffered = 0;
+  for (const event of events) {
+    if (event.type !== "tool_result") continue;
+    const message = event.message as any;
+    const hash = message?.details?.shown?.sha256;
+    if (!validHash(hash) || seen.has(hash) || !needsOriginal(hash, textOf(message))) continue;
+    seen.add(hash);
+    try {
+      const file = originalFile(store, hash);
+      if (file.bytes > remaining) continue;
+      remaining -= file.bytes;
+      if (!remaining && file.bytes > SMALL_OUTPUT_BYTES) break;
+      if (file.bytes > SMALL_OUTPUT_BYTES || buffered + file.bytes > PREFETCH_BYTES) continue;
+      buffered += file.bytes;
+      pending.set(hash, file);
+      if (pending.size >= 256 || buffered === PREFETCH_BYTES) break;
+    } catch { /* the serial pass accounts for missing originals */ }
+  }
+  const queue = pending.entries();
+  const texts = new Map<string, string>();
+  await Promise.all(Array.from({ length: Math.min(8, pending.size) }, async () => {
+    for (const [hash, { path, bytes }] of queue) {
+      try {
+        // Bound the read even if the file grows between stat and open.
+        const buffer = await Bun.file(path).slice(0, bytes + 1).arrayBuffer();
+        if (buffer.byteLength === bytes) texts.set(hash, Buffer.from(buffer).toString("utf8"));
+      } catch { /* retry through the store */ }
+    }
+  }));
+  return contextSavings(events, directory, undefined, texts);
+}
+
 // Text only. Each intermediate size is shared by both steps that use it.
 // Charge a reduction once per subsequent request, never once per cache hit.
-export function contextSavings(events: SessionEvent[], directory: string, request?: number): Savings {
+export function contextSavings(events: SessionEvent[], directory: string, request?: number, texts?: Map<string, string>): Savings {
   const result: Savings = { ...empty(), requests: 0, bySeq: {}, approximateSize: false };
   // A single-request projection ends at its request header, before the reply.
   const reported = request === undefined ? reportedUsageByRequest(events) : undefined;
@@ -40,7 +97,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
   const sizes = new Map<number, number>();
   const originals = new Map<string, number | undefined>();
   let remaining = 2_000_000;
-  let readBudget = 64 * 1024 * 1024;
+  let readBudget = READ_BUDGET;
   // Give each intermediate text one weight. Subtract that same weight when
   // replacing it, even if the tokenizer budget has since run out.
   function measure(text: string) {
@@ -55,18 +112,17 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     if (originals.has(hash)) return originals.get(hash);
     originals.set(hash, undefined);
     try {
-      const path = store.pathOf(hash);
-      const bytes = statSync(path).size;
+      const { path, bytes } = originalFile(store, hash);
       if (bytes > readBudget) return;
       readBudget -= bytes;
       let size: number;
-      if (bytes > 1_000_000) {
+      if (bytes > SMALL_OUTPUT_BYTES) {
         const chars = verifiedLength(path, hash, bytes);
         if (chars === undefined) return;
         result.approximateSize = true;
         size = estimate(chars);
       } else {
-        const full = store.get(hash);
+        const full = texts?.get(hash) ?? store.get(hash);
         if (full === undefined || sha256Of(full) !== hash) return;
         size = measure(full);
       }
@@ -75,8 +131,8 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     } catch { return; }
   }
   function preview(hash: unknown, text: string, size: number, delta: Reduction) {
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) { delta.missing++; return; }
-    if (sha256Of(text) === hash) return;
+    if (!validHash(hash)) { delta.missing++; return; }
+    if (!needsOriginal(hash, text)) return;
     const full = original(hash);
     if (full === undefined) delta.missing++;
     else delta.preview = full - size;

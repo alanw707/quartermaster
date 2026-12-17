@@ -4,9 +4,9 @@ import { worktreeUsage } from "./worktree-usage.ts";
 import { trashPreview } from "./trash-preview.ts";
 import { DamagedRecordError } from "../record.ts";
 import { outputProfile } from "../output-profile.ts";
-import { contextReport } from "../context-report.ts";
-import { contextSavings } from "../context/savings.ts";
-import { inspectRequest, requestOverview, partText, rawRequest, toolResultCosts } from "../inspect.ts";
+import { contextReport, contextLimitOf } from "../context-report.ts";
+import { contextSavings, sessionSavings } from "../context/savings.ts";
+import { type ContextMode, allRequests, turnHeads, inspectRequest, requestOverview, partText, rawRequest, toolResultCosts } from "../inspect.ts";
 import { project } from "../session-index.ts";
 import { cachedHistory, indexedSession, readSession } from "../sessions.ts";
 
@@ -18,17 +18,25 @@ export function requestDetail(events: import("../record.ts").SessionEvent[], n: 
   return mode === "overview" ? requestOverview(events, n) : inspectRequest(events, n);
 }
 
+export function requestList(events: import("../record.ts").SessionEvent[]) {
+  return { requests: allRequests(events), turns: turnHeads(events), limit: contextLimitOf(events) };
+}
+
 export const reportModes = ["savings", "tool-costs", "output-profile"] as const;
 export type ReportMode = typeof reportModes[number];
 
-export type HistoryWork = { mode: "index"; paths: string[] } |
+export type HistoryWork = { mode: "warm" } | { mode: "index"; paths: string[] } |
   { mode: "empty-trash"; home: string; revision?: string } |
   { mode: "trash-recovery"; home: string; id: string; revision?: string } |
   { mode: "worktree-usage"; home: string } |
   { mode: "trash-preview"; home: string; ids: string[] } |
-  { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number };
+  { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number; contextMode?: ContextMode };
 
 export function executeHistory(work: HistoryWork) {
+  if (work.mode === "warm") {
+    require("gpt-tokenizer/encoding/o200k_base").countTokens("Count tokens.");
+    return true;
+  }
   if (work.mode === "empty-trash") return emptyTrash(work.home, work.revision);
   if (work.mode === "trash-recovery") return trashRecovery(work.home, work.id, work.revision);
   if (work.mode === "worktree-usage") return worktreeUsage(work.home);
@@ -58,15 +66,18 @@ export function executeHistory(work: HistoryWork) {
     // a validated snapshot. Keep raw request bodies out of both reads.
     const snapshot = (source: typeof index) => project(path, source, { savings: work.number }, events => events);
     const events = snapshot(index) ?? snapshot(indexedSession(path).index);
-    return events && contextSavings(events, path.replace(/\.jsonl$/, ".outputs"), work.number);
+    const directory = path.replace(/\.jsonl$/, ".outputs");
+    return events && (work.number === undefined ? sessionSavings(events, directory) : contextSavings(events, directory, work.number));
   }
   if (index.revision !== revision) return;
   if (!index.strict) return;
   if (mode === "summary") return { summary, events: [] };
-  if (mode === "history" || mode === "request-list") return cachedHistory(path, revision, mode);
+  if (mode === "history") return cachedHistory(path, revision, mode);
+  // Send compact rows across the worker boundary, never every assistant message.
+  if (mode === "request-list") return project(path, index, mode, requestList);
   if (mode === "context") {
     const latest = index.spans.findLast(span => span.header)?.header?.index;
-    return project(path, index, { request: Number(latest) }, events => contextReport(events));
+    return project(path, index, { request: Number(latest) }, events => contextReport(events, undefined, work.contextMode));
   }
   const n = work.number!;
   if (mode === "tool-costs") return project(path, index, { savings: work.number }, events => toolResultCosts(events));

@@ -1,6 +1,5 @@
-import { contextLimitOf } from "../context-report.ts";
-import { requestDetail, type DetailMode, type ReportMode } from "./history-work.ts";
-import { allRequests, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
+import { requestList, requestDetail, type DetailMode, type ReportMode } from "./history-work.ts";
+import { rawRequest, toolResultCosts } from "../inspect.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 import { findRecord } from "../reprint.ts";
@@ -48,11 +47,11 @@ export function addInspectorRoutes(router: Router): void {
   });
 
   router.get("/api/sessions/:id/requests", async ({ params }) => {
-    const record = await openRecord(params.id!, undefined, "request-list");
-    return json({ requests: allRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });
+    const rows = await report(params.id!, "request-list");
+    return json(rows ?? requestList((await openRecord(params.id!)).events));
   });
 
-  async function report(id: string, mode: ReportMode, number?: number) {
+  async function report(id: string, mode: ReportMode | "request-list", number?: number) {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, "Unknown session");
     let path: string;
     try { path = findRecord(id); } catch { throw new ApiError(404, "Unknown session"); }

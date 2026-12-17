@@ -1,5 +1,5 @@
 import { loadPriceTable, type PriceTable } from "./cost.ts";
-import { contextRequests, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
+import { contextRequests, LARGE_REQUEST_BYTES, type ContextMode, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
 import type { SessionEvent } from "./record.ts";
 import { modelInEffect } from "./model-switch.ts";
 
@@ -62,6 +62,8 @@ export type LargestPart = {
 };
 
 export type ContextReport = {
+  /** The current split is ready. Historical turns and largest parts require the full report. */
+  deferred?: boolean;
   /** Every token figure is an estimated split; always true. */
   estimated: true;
   label: string;
@@ -105,7 +107,7 @@ export function contextLimitOf(events: SessionEvent[], table?: PriceTable | null
   return contextLimit(events, table);
 }
 
-export function contextReport(events: SessionEvent[], table?: PriceTable | null): ContextReport {
+export function contextReport(events: SessionEvent[], table?: PriceTable | null, mode: ContextMode = "full"): ContextReport {
   const tables = new Map<string, PriceTable>();
   const limit = contextLimit(events, table, Infinity, tables);
   const requests = contextRequests(events);
@@ -115,19 +117,23 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null)
   const successes = new Map(requests.filter(r => r.successful).map(r => [r.turn, r]));
   const first = new Map<string, number>();
   let latest: { turn: number; request: number; parts: ReportPart[] } | undefined;
-  for (let turn = 1; turn <= turnCount; turn++) {
+  // The collapsed Usage view only needs the most recent verifiable split.
+  // First-seen positions require all turns, so defer them with the history.
+  const deferred = mode === "latest" && turnCount > 0;
+  for (let i = 1; i <= turnCount; i++) {
+    const turn = deferred ? turnCount - i + 1 : i;
     const last = successes.get(turn);
     if (!last) {
       turns.push({ turn, request: null, reason: "no successful request" });
       continue;
     }
-    const inspection = last.inspect();
+    const inspection = last.inspect(mode);
     if (!inspection.ok) {
       turns.push({ turn, request: null, reason: `request ${last.index} could not be verified: ${inspection.reason}` });
       continue;
     }
     latest = { turn, request: last.index, parts: inspection.parts };
-    for (const part of inspection.parts) {
+    if (!deferred) for (const part of inspection.parts) {
       const key = part.position + "/" + part.hash;
       if (!first.has(key)) first.set(key, turn);
     }
@@ -147,8 +153,12 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null)
       basis: inspection.split.basis,
       countedLocally: inspection.split.basis === "counted_locally",
     });
+    if (deferred) break;
+    // Drop expanded wire bodies between large turns while retaining the split.
+    if (last.bytes > LARGE_REQUEST_BYTES) Bun.gc(true);
   }
 
+  if (deferred) return { deferred, estimated: true, label: LABEL, limit, turns: turns.reverse(), lastRequest: latest?.request ?? null, largestParts: [] };
   const last = latest;
   return { estimated: true, label: LABEL, limit, turns, lastRequest: last?.request ?? null, largestParts: last ? largestParts(last, first) : [] };
 }
