@@ -215,7 +215,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         const waiting = [exit, timeoutPassed, aborted];
         let reason = await Promise.race(point ? [...waiting, point.ready] : waiting);
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
-          job = jobs?.adopt({ command, startedAt, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
+          job = jobs?.adopt({ command, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
           if (job) {
             // The job manager now owns future output and applies its own 1 MiB bound.
             // Keep only the pre-timeout report in this call, not a second growing copy.

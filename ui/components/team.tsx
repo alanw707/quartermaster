@@ -33,6 +33,15 @@ function testResult(job: JobStatus) {
   return "Recent output: " + summary.slice(-2).map(([, count, kind]) => count + (kind === "pass" ? " passed" : " failed")).join(" \u00B7 ");
 }
 
+type Observation = { passed?: number; failed?: number; lastOutputAt?: number };
+function Progress({ data, check }: { data: Observation; check?: boolean }) {
+  return <span class="activity-progress">
+    {data.passed !== undefined && <span>{data.passed} passed · </span>}
+    {data.failed !== undefined && <span>{data.failed} failed · </span>}
+    {data.lastOutputAt !== undefined ? <>Last output <Elapsed start={data.lastOutputAt}/> ago</> : check ? "Output unavailable" : "No output yet"}
+  </span>;
+}
+
 export function ActivityCard({ session }: { session: LiveSession }) {
   const showInDrawer = drawerOpen.value && drawerTab.value === "workers";
   const moveFocus = useRef(false);
@@ -61,13 +70,18 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   // Keep the component mounted so returning to the card doesn't undo dismissal.
   if (showInDrawer) return warning || null;
 
-  const agents = [...session.workers.value.values()].filter(w => w.state === "running");
+  const agents = [...session.workers.value.values()].filter(w => w.state === "running" || w.state === "cancelling");
+  const checks = session.activeChecks.value;
+  const failed = session.backgroundJobs.value.filter(j => j.endedAt !== undefined && !j.stopped && j.exitCode !== 0).length
+    + [...session.workers.value.values()].filter(w => w.state === "failed").length;
+  const needsInput = session.asking.value || !!session.gate.value || session.dialogs.value.length > 0;
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
-  const total = agents.length + jobs.length;
+  const total = agents.length + jobs.length + Number(!!checks);
   // Completed work belongs in history, not in the main interface. The card is
   // transient: once the last active worker or command ends, it disappears.
   if (!total) {
     visible.current = [];
+    if (failed) return <button type="button" class="activity-failure" onClick={openDetails}>{failed} failed · Review activity ›</button>;
     return warning || (processing ? <div role="status" class="team-status">Processing results…</div> : null);
   }
 
@@ -80,26 +94,40 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     label: briefLine(a.activity?.brief) || `Worker ${a.job}`,
     detail: a.activity?.action || a.model,
     start: a.activity?.started,
+    waiting: a.state === "cancelling" || /waiting|blocked|approval/i.test(a.activity?.action ?? ""),
+    progress: undefined,
   }));
   const commands = jobs.map(j => ({
     key: `job-${j.id}`,
     label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
     detail: wait?.wait && wait.id === j.id ? `Waiting for command #${j.id}` : `Command #${j.id}`,
     start: j.startedAt,
+    waiting: !!wait?.wait && wait.id === j.id,
+    progress: j,
   }));
-  // A follow-up can start more work. Only fill slots vacated by finished tasks.
-  const candidates = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)];
+  const project = checks ? [{
+    key: "checks-" + checks.started,
+    label: checks.names[checks.index] ?? "Finishing checks",
+    detail: "Check " + Math.min(checks.index + 1, checks.names.length) + "/" + checks.names.length,
+    start: checks.started,
+    waiting: false,
+    progress: checks,
+  }] : [];
+  const active = !reconnecting && !needsInput && !session.ended.value;
+  // Keep the two visible tasks until each finishes.
+  const candidates = [...project, ...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)];
   const retained = visible.current.flatMap(key => candidates.find(t => t.key === key) ?? []);
   const tasks = [...retained, ...candidates.filter(t => !visible.current.includes(t.key))].slice(0, 2);
   visible.current = tasks.map(t => t.key);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
-    <span class="activity-heading"><Beacon active /><strong>Activity · {total} active</strong></span>
-    <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}</span>
-    <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key}>
+    <span class="activity-heading"><Beacon active={active} /><strong>Activity · {total} active</strong></span>
+    <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}{checks && " · checks"}</span>
+    <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
       <span class="activity-label" title={task.label}>{task.label}</span>
       <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>
+      {task.progress && <Progress data={task.progress} check={task.progress === checks}/>}
     </span>)}</span>
-    <span class="activity-link">{warning || "View details ›"}</span>
+    <span class="activity-link">{warning || (needsInput ? "Needs input" : failed ? failed + " failed ›" : "View details ›")}</span>
   </button>;
 }
 
@@ -110,14 +138,21 @@ export function TeamMap({ id }: { id: string }) {
   const calls = new Set([...entries.map(e => e.brief!.toolCallId), ...live.map(w => w.toolCallId)]);
   const rows = [...calls].flatMap(call => workerRows(id, call, live, entries));
   const jobs = session?.backgroundJobs.value ?? [];
-  if (!rows.length && !jobs.length) return null;
-  const count = rows.filter(r => r.state === "running").length + jobs.filter(j => j.endedAt === undefined).length;
+  const checks = session?.activeChecks.value;
+  if (!rows.length && !jobs.length && !checks) return null;
+  const count = rows.filter(r => r.state === "running").length + jobs.filter(j => j.endedAt === undefined).length + Number(!!checks);
   return <section class="team-map" aria-label="Team activity">
     <header><Beacon active={!!session?.busy.value}/><strong>Chief</strong>
       <span>{count ? count + " active" : "No active tasks"}</span></header>
     <details class="activity-history" open={count > 0}>
     <summary>{count ? "Live activity" : "Activity history"}</summary>
     <ul>
+      {checks && <li><button class="team-member" type="button" onClick={() => drawerTab.value = "checks"}>
+        <strong>{checks.names[checks.index] ?? "Finishing checks"}</strong>
+        <small>Project checks · <Elapsed start={checks.started}/></small>
+        <Progress data={checks} check />
+        <span class="team-link">Open Checks ›</span>
+      </button></li>}
       {rows.map(row => {
         const a = session?.workers.value.get(row.id)?.activity;
         const active = row.state === "running";
@@ -138,7 +173,8 @@ export function TeamMap({ id }: { id: string }) {
           <Beacon active={job.endedAt === undefined}/>
           <strong>{purpose(job)}</strong>
           <small>Background command #{job.id}{testResult(job) && <> · {testResult(job)}</>}</small>
-          <small>{job.lastOutputAt === undefined ? "No background output yet" : <>Last output <time dateTime={new Date(job.lastOutputAt).toISOString()}>{new Date(job.lastOutputAt).toLocaleTimeString()}</time></>}</small>
+          {job.endedAt === undefined && <Progress data={job}/>}
+          {job.lastOutputAt !== undefined && <small>Output at <time dateTime={new Date(job.lastOutputAt).toISOString()}>{new Date(job.lastOutputAt).toLocaleTimeString()}</time></small>}
           <details class="job-command"><summary>Command and recent output</summary>
             <code>{job.command}</code>
             {job.output && <pre class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</pre>}

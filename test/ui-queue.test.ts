@@ -398,7 +398,7 @@ test("Activity distinguishes a job wait from processing the completed result wit
   expect(fake.requests).toHaveLength(3);
 }, 30000);
 
-test("separate stream outages recover more than three times without resending the turn", async () => {
+async function enableOutages() {
   await page.addInitScript(`{
     const fetch = window.fetch;
     window.fetch = async function(input, init) {
@@ -410,6 +410,10 @@ test("separate stream outages recover more than three times without resending th
       return fetch.call(window, input, init);
     };
   }`);
+}
+
+test("separate stream outages recover more than three times without resending the turn", async () => {
+  await enableOutages();
   fake.script({chunks:["Still working", " and done."], holdLast:true});
   const id = await openLive();
   await enter("begin");
@@ -432,3 +436,73 @@ test("separate stream outages recover more than three times without resending th
   expect(fake.requests).toHaveLength(1);
   expect(await composer().inputValue()).toBe("new draft");
 },30000);
+
+test("Live activity persists through idle replies and a worker without moving the log or composer", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "slow", name: "shell", input: {
+      command: "'47 pass'; '5 fail'; while (-not (Test-Path 'finish.txt')) { Start-Sleep -Milliseconds 100 }", timeout: 1,
+    } } },
+    { chunks: ["Tests started."] }, { chunks: ["Still checking."] }, { chunks: ["Another reply."] },
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the index" }] } } },
+    { chunks: ["Reviewing ", "done."], holdLast: true }, { chunks: ["Review complete."] },
+  );
+  await enableOutages();
+  await openLive("yolo");
+  const card = page.locator(".activity-card");
+  const lane = page.locator(".activity-lane");
+  const layout = () => lane.evaluate(el => {
+    const doc = el.ownerDocument;
+    const rect = (s: string) => doc.querySelector(s)!.getBoundingClientRect();
+    return [rect(".exchange-pane").top, rect("#composer").top];
+  });
+  const before = await layout();
+  await enter("run checks");
+  await page.getByText("Tests started.", { exact: true }).waitFor();
+  const job = card.locator('[data-task="job-1"]');
+  await job.filter({ hasText: /47 passed · 5 failed · Last output/ }).waitFor({ timeout: 4000 });
+  expect(await layout()).toEqual(before);
+  const node = await job.elementHandle();
+  const age = await job.locator(".activity-progress").innerText();
+  await page.evaluate("window.pauseReconnect = new Promise(resolve => window.resumeStream = resolve); window.dropLiveStream()");
+  const offline = card.getByText(/Reconnecting… Activity/);
+  await offline.waitFor({ timeout: 3500 });
+  expect(await job.locator(".activity-label").evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).animationName)).toBe("none");
+  expect(await job.innerText()).toContain("47 passed");
+  await page.evaluate("window.resumeStream()");
+  await offline.waitFor({ state: "hidden", timeout: 4000 });
+  for (const reply of ["Still checking.", "Another reply."]) {
+    await enter("status?");
+    await page.getByText(reply, { exact: true }).waitFor();
+    expect(await node!.evaluate(el => el.isConnected)).toBe(true);
+    expect(await job.innerText()).toContain("47 passed");
+  }
+  await enter("also review the index");
+  await card.filter({ hasText: "Review the index" }).waitFor();
+  await composer().fill("keep this draft");
+  await job.getByText(age, { exact: true }).waitFor({ state: "hidden", timeout: 3000 });
+  expect(await job.locator(".activity-progress").innerText()).not.toBe(age);
+  for (const width of [320, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: width < 1000 ? "dark" : "light", reducedMotion: width === 768 ? "reduce" : "no-preference" });
+    const geometry = await card.evaluate(el => {
+      const doc = el.ownerDocument;
+      const label = el.querySelector(".activity-label")!;
+      return { overflow: doc.documentElement.scrollWidth > doc.documentElement.clientWidth,
+        overlap: el.getBoundingClientRect().bottom > doc.querySelector(".exchange-pane")!.getBoundingClientRect().top + 1,
+        motion: doc.defaultView!.getComputedStyle(label).animationName };
+    });
+    expect({ width, ...geometry }).toEqual({ width, overflow: false, overlap: false, motion: width === 768 ? "none" : "activity-sweep" });
+  }
+  const parallel = await layout();
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  await job.waitFor({ state: "detached" });
+  expect(await card.innerText()).toContain("Review the index");
+  expect(await layout()).toEqual(parallel);
+  expect(await composer().evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
+  fake.release();
+  await card.waitFor({ state: "detached" });
+  await page.getByText("Review complete.", { exact: true }).waitFor();
+  expect(await layout()).toEqual(parallel);
+  expect(await composer().inputValue()).toBe("keep this draft");
+  expect(fake.requests).toHaveLength(7);
+}, 30000);

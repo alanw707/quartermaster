@@ -32,6 +32,7 @@ import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
 import type { TurnProgress, TurnTokens } from "./working-line.ts";
 import type { VerdictView } from "./verification.ts";
+import type { CheckActivity } from "../../src/checks/activity.ts";
 import type { GateView } from "../components/workflow-gate.tsx";
 
 /**
@@ -194,6 +195,7 @@ export class LiveSession {
   readonly queue = signal<QueuedMessage[]>([]);
   /** The workers its `delegate` calls started while this page watched, or were running as it opened, by worker id (milestone ten). */
   readonly reports = signal(0);
+  readonly activeChecks = signal<CheckActivity>();
   readonly backgroundJobs = signal<import("../../src/tools/job.ts").JobStatus[]>([]);
   readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
@@ -482,6 +484,7 @@ export class LiveSession {
         this.queue.value = event.session.queue ?? [];
         if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
         // Workers running as the page opened (milestone ten), each still cancellable.
+        this.activeChecks.value = event.session.activeChecks;
         this.backgroundJobs.value = event.session.backgroundJobs ?? [];
         this.workers.value = new Map([...this.workers.peek()].filter(([, w]) => w.state !== "running" && w.state !== "cancelling"));
         for (const worker of event.session.workers ?? []) this.setWorker({ ...worker, state: worker.cancelling ? "cancelling" : "running" });
@@ -689,6 +692,7 @@ export class LiveSession {
         this.toast(event);
         return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
       case "checks_started":
+        this.activeChecks.value = event.activeChecks;
         // Milestone nine: the checks run between turns; the session is busy meanwhile, as in a turn.
         this.busy.value = true;
         return this.line("meta checks", cliLine(event));
@@ -697,6 +701,7 @@ export class LiveSession {
         if (event.screenshot || event.console || event.refused) return this.add({kind:"exchange", item:{...event,kind:"browser_action",sessionId:this.id}});
         return;
       case "check_run": {
+        this.activeChecks.value = event.activeChecks;
         this.loadVerdict();
         const { type: _type, cli: _cli, ...run } = event;
         return this.add({
@@ -717,6 +722,7 @@ export class LiveSession {
         this.loadVerdict(0);
         return;
       case "checks_ended":
+        this.activeChecks.value = undefined;
         // Only standalone Verify finishes here. Baseline and automatic checks belong to the turn.
         if (!event.withinTurn) {
           this.stopping.value = false;
@@ -735,6 +741,7 @@ export class LiveSession {
         this.gate.value = undefined;
         return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name: event.name, stage: event.stage, decision: event.decision } });
       case "session_ended":
+        this.activeChecks.value = undefined;
         this.stopping.value = false;
         this.refreshing.value = false;
         this.dialogs.value = [];
