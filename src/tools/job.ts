@@ -76,7 +76,30 @@ export function jobPurpose(command: string): string {
 
 /** One session's jobs. */
 export class Jobs {
-  goalId?: string;
+  private owner?: { id: string };
+  private readonly foreground = new Map<Promise<number>, string>();
+
+  /** Ownership ends on delivery of developer chat or when this turn unwinds. */
+  beginGoal(id: string) {
+    const owner = this.owner = { id };
+    return () => { if (this.owner === owner) this.owner = undefined; };
+  }
+
+  developerMessage() { this.owner = undefined; }
+
+  restoreUnconfirmedExit(id: string) { this.lostExits.add(id); }
+
+  /** A foreground shell may outlive the interrupt grace period without ever
+   * becoming a job. Keep its confirmation independent of the turn lifetime. */
+  watchForeground(exited: Promise<number>) {
+    const id = this.owner?.id;
+    if (!id) return;
+    this.foreground.set(exited, id);
+    void exited.then(() => this.foreground.delete(exited), () => {
+      this.foreground.delete(exited);
+      this.lostExits.add(id);
+    });
+  }
   private readonly jobs = new Map<number, Job>();
   // Activity rotation must not turn a lost exit into confirmed cleanup.
   private readonly lostExits = new Set<string>();
@@ -136,7 +159,7 @@ export class Jobs {
     if (this.running().length >= MAX_JOBS) return undefined;
     const job: Job = {
       id: this.next++,
-      goalId: this.goalId,
+      goalId: this.foreground.get(run.exited) ?? this.owner?.id,
       command: run.command.length > JOB_COMMAND_CHARS ? run.command.slice(0, JOB_COMMAND_CHARS) + "\n… [script truncated in job status]" : run.command,
       startedAt: run.startedAt,
       lastOutputAt: run.lastOutputAt,
@@ -221,12 +244,13 @@ export class Jobs {
 
   async stopGoal(id: string, graceMs = 5000) {
     const jobs = this.running().filter(job => job.goalId === id);
-    if (!jobs.length) return !this.lostExits.has(id);
+    const confirmed = () => !this.lostExits.has(id) && ![...this.foreground.values()].includes(id);
+    if (!jobs.length) return confirmed();
     for (const job of jobs) requestStop(job, true);
     let timer: ReturnType<typeof setTimeout>;
     const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, graceMs); });
     await Promise.race([Promise.all(jobs.map(job => job.ended)), deadline]).finally(() => clearTimeout(timer));
-    return !this.lostExits.has(id) && jobs.every(job => job.exitCode !== undefined);
+    return confirmed() && jobs.every(job => job.exitCode !== undefined);
   }
 
   /** Stop every running job: the session is ending. */

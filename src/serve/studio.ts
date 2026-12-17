@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
+import { blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -129,6 +129,8 @@ export class DesktopRun {
     });
     const old = session.previousRun;
     if (old) {
+      // A fresh core has no exit promise with which to clear the prior blocker.
+      if (old.status === "blocked" && blockReason(old) === "unconfirmedExit") session.restoreUnconfirmedExit(old.id);
       this.state =
         old.status === "running"
           ? { ...old, status: "paused", note: "Session reopened. Review progress and resume when ready." }
@@ -140,7 +142,7 @@ export class DesktopRun {
   get engaged() {
     return !!this.state && active(this.state);
   }
-  private update(status: Progress["status"], note: string) {
+  private update(status: Progress["status"], note: string, reason: Progress["blockReason"] = "other") {
     const state = this.state!;
     if (this.since) {
       const now = Date.now();
@@ -148,6 +150,8 @@ export class DesktopRun {
       this.since = now;
     }
     state.status = status;
+    if (status === "blocked") state.blockReason = reason;
+    else delete state.blockReason;
     state.note = note;
     this.session.record.append("desktop_run", { progress: state });
     this.hooks.update(state);
@@ -175,6 +179,7 @@ export class DesktopRun {
   resumeLimits(limits?: unknown) {
     const r = this.state;
     requireValue(r && active(r), "No active run.");
+    requireValue(blockReason(r) !== "unconfirmedExit", "Confirm command exit and retry removal before resuming.");
     requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
       "Wait for the current action or approval.");
     let { requests, minutes } = r.plan;
@@ -198,7 +203,7 @@ export class DesktopRun {
     requireValue(action === "resume" || limits === undefined, "Limits can only be adjusted when resuming.");
     if (action === "resume") {
       const { requests, minutes } = this.resumeLimits(limits);
-      const budgetBlocked = r.limitReached || r.note.startsWith("Request or time limit reached.");
+      const budgetBlocked = blockReason(r) === "limit";
       if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
         r.attempt = 0;
         r.review = false;
@@ -218,9 +223,9 @@ export class DesktopRun {
   }
   private async finishStop() {
     if (this.stopping && this.state?.plan.kind === "goal") {
-      if (!(await this.session.goalJobs.stopGoal(this.state.id))) {
+      if (!(await this.session.stopGoalJobs(this.state.id))) {
         delete this.state.limitReached;
-        return this.update("blocked", "Could not confirm command exit. Check Workers before retrying removal.");
+        return this.update("blocked", "Could not confirm command exit. Check Workers before retrying removal.", "unconfirmedExit");
       }
     }
     const flow = this.session.workflowNow;
@@ -253,7 +258,6 @@ export class DesktopRun {
       Math.max(1, until - this.since),
     );
     const alive = () => !controller.signal.aborted && !exhausted;
-    if (p.kind === "goal") session.goalJobs.goalId = r.id;
     session.desktopPermit = () => {
       if (!alive()) return false;
       if (r.used >= p.requests || Date.now() >= until) {
@@ -339,7 +343,7 @@ export class DesktopRun {
           this.update("running", "Reviewing evidence · round " + r.attempt);
         } else {
           if (!r.continueAttempt) {
-            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before retrying."));
+            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before retrying."), "rounds");
             r.attempt++;
             r.evidence = undefined;
           }
@@ -350,14 +354,14 @@ export class DesktopRun {
           this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
         }
         this.reviewInterrupted = false;
-        const ok = await session.desktopTurn(prompt);
+        const ok = await session.desktopTurn(prompt, p.kind === "goal" ? r.id : undefined);
         if (!alive()) {
           if (!r.review && (exhausted || (p.kind === "goal" && !this.stopping))) r.continueAttempt = true;
           break;
         }
         delete r.continueAttempt;
         if (!ok || session.lastTurnInterrupted)
-          return this.update("blocked", "Turn interrupted or provider unavailable. Check the session.");
+          return this.update("blocked", "Turn interrupted or provider unavailable. Check the session.", "interrupted");
         const reply = session.lastReply()?.trim() ?? "";
         if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400));
         if (flow) continue;
@@ -419,10 +423,9 @@ export class DesktopRun {
       clearTimeout(timeout);
       this.abort = undefined;
       session.desktopPermit = undefined;
-      if (p.kind === "goal") session.goalJobs.goalId = undefined;
       if (exhausted && !this.stopping) {
         r.limitReached = true;
-        this.update("blocked", "Request or time limit reached. Adjust limits to resume this run.");
+        this.update("blocked", "Request or time limit reached. Adjust limits to resume this run.", "limit");
       }
       else if (controller.signal.aborted) await this.finishStop();
       this.since = 0;

@@ -133,6 +133,7 @@ function hasGoalBudget(run: Progress) {
  * turn are still work it initiated. Share its limits, including retries and
  * workers, without letting a later developer message spend this allowance. */
 function boundHandoffTurn(session: Session, run: Progress) {
+  const finishGoal = session.beginGoalTurn(run.id);
   const started = Date.now(), elapsed = run.elapsed;
   const account = () => {
     run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
@@ -152,6 +153,7 @@ function boundHandoffTurn(session: Session, run: Progress) {
   });
   return () => {
     active = false;
+    finishGoal();
     clearTimeout(timer);
     unwatch();
     session.desktopPermit = undefined;

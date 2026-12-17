@@ -340,7 +340,9 @@ export class Session {
   steerNow() {
     this.replyController?.abort();
   }
-  get goalJobs(): Pick<Jobs, "goalId" | "stopGoal"> { return this.jobs; }
+  beginGoalTurn(id: string) { return this.jobs.beginGoal(id); }
+  stopGoalJobs(id: string) { return this.jobs.stopGoal(id); }
+  restoreUnconfirmedExit(id: string) { this.jobs.restoreUnconfirmedExit(id); }
   get backgroundJobs() { return this.jobs.snapshot(); }
   /** Session-owned language server (ADR-0025). */
   private readonly code: CodeTools | undefined;
@@ -1668,7 +1670,10 @@ export class Session {
         const by = delivery.by !== undefined ? { by: delivery.by } : {};
         this.record.append("user_message", { message, delivery: delivery.kind, ...by });
         // The developer typed it, so automatic Handoffs are counted afresh, as for a typed message; not an extension's.
-        if (delivery.by === undefined) this.autoContinueCount = 0;
+        if (delivery.by === undefined) {
+          this.autoContinueCount = 0;
+          this.jobs.developerMessage();
+        }
         this.emit({
           type: "message_delivered",
           text: textOf(message.content),
@@ -2229,9 +2234,12 @@ export class Session {
   }
 
   /** A continuation requested by the desktop, never a simulated developer message. */
-  desktopTurn(text: string): Promise<boolean> {
+  async desktopTurn(text: string, goalId?: string): Promise<boolean> {
     this.stageDue = false;
-    return this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow" } }]);
+    const finish = goalId ? this.beginGoalTurn(goalId) : undefined;
+    try {
+      return await this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow" } }]);
+    } finally { finish?.(); }
   }
 
   /** Run the turn that sends the started stage's instructions (`workflowStageDue`). */

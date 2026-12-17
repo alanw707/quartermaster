@@ -59,10 +59,10 @@ async function openLive(permissionLevel = "allow-edits"): Promise<string> {
 const composer = () => page.getByRole("textbox", { name: "Message", exact: true });
 
 /** Type a message and press the key that sends or queues it. */
-async function enter(text: string, key = "Enter") {
+async function enter(text: string) {
   await composer().click();
   await page.keyboard.type(text);
-  await page.keyboard.press(key);
+  await page.keyboard.press("Enter");
 }
 
 test("elapsed time explains a blocked goal with requests still available", () => {
@@ -70,6 +70,8 @@ test("elapsed time explains a blocked goal with requests still available", () =>
   const goal = { id: "test", plan, stage: 0, attempt: 3, used: 181, elapsed: 5400572, status: "blocked" as const, note: "" };
   expect(runStatus({ ...goal, limitReached: true })).toBe("90 min limit reached");
   expect(runStatus({ ...goal, note: "BLOCKED: need input" })).toBe("Blocked");
+  expect(runStatus({ ...goal, blockReason: "rounds", note: "Reworded" })).toBe("Round limit reached");
+  expect(runStatus({ ...goal, blockReason: "other", note: "Round limit reached." })).toBe("Blocked");
 });
 
 test("a goal limit is not a generic blocker", async () => {
