@@ -684,7 +684,7 @@ export const SUMMARISERS: Record<string, PreviewRule> = {
 };
 
 export const SUMMARISER_NAMES = Object.keys(SUMMARISERS);
-// Keep the experimental rule out of Maximum until matched live trials pass.
+// The session selects evidence separately for validated defaults or explicit lists.
 export const AVAILABLE_SUMMARISERS = [...SUMMARISER_NAMES, evidenceRule.name];
 
 /**

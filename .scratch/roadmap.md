@@ -376,7 +376,7 @@ Run the same journeys on the baseline and candidate. For each action, check both
 
 ## Milestone seventeen: Native context savings and evidence retrieval
 
-**In validation.** Reduce total input sent to the model while preserving task accuracy and responsiveness. Build on the Output Store, Maximum previews, masking, optional history summaries and fresh-session handoffs. Keep this experimental until the quality gates pass. The existing defaults stay in place.
+**Astra Maximum validated on three coding tasks.** [Nine matched pairs](../docs/native-evidence.md#astra-read-before-write-validation-december-17-2026) reduced input and estimated cost with all repairs verified. Enable evidence previews for new primary Codex GPT-6.3 Astra Maximum coding sessions with the compact tool interface and no explicit summariser list. Keep result search opt-in and continue broader workload validation.
 
 ### Delivery order
 

@@ -17,6 +17,7 @@ const tasks = ["orders","stock","telemetry"];
 const identity = new Map<string,string>();
 const records = new Set<string>();
 let model: string | undefined;
+let toolInterface: string | undefined;
 
 function verifyRound(dir: string, round: number) {
   const expected = new Set(tasks.flatMap(task => [task+"-base",task+"-auto"]));
@@ -39,6 +40,10 @@ function verifyRound(dir: string, round: number) {
     records.add(start.sessionId);
     assert.equal(start.model, model);
     assert.equal(start.contextPolicy, "maximum");
+    const mode = (start.settings as {tools?: {interface?: string}} | undefined)?.tools?.interface;
+    assert(mode, "Missing recorded tool interface");
+    toolInterface ??= mode;
+    assert.equal(mode, toolInterface, "Unmatched tool interfaces");
     assert.equal((start.previewRules as string[]).includes("evidence"),candidate);
     const visible = (start.tools as {name:string}[]).some(t=>t.name==="result_search");
     assert.equal(visible || ((start.lookup ?? []) as string[]).includes("result_search"), candidate && withSearch, "Unexpected result_search placement");
@@ -93,7 +98,7 @@ const pairs = rounds.flatMap(rows => tasks.map(task => {
     inputSaved, estimatedUSDSaved: +costSaved.toFixed(8),
     passed: base.verified && candidate.verified && inputSaved > 0 && costSaved > 1e-10 };
 }));
-console.log(model, withSearch ? "candidate search enabled" : "search disabled in both arms");
+console.log(model, toolInterface, withSearch ? "candidate search enabled" : "search disabled in both arms");
 console.table(rounds.flat());
 console.table(pairs);
 console.log(pairs.filter(pair => pair.passed).length + "/" + pairs.length +

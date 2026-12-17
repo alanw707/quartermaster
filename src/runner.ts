@@ -221,6 +221,19 @@ export type AutoContinue = { do: "start"; count: number; limit: number } | { do:
 /** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
 type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
 
+/** Select once for a new session. Continuations use their recorded list. */
+export function sessionPreviewRules({ settings, sources }: LoadedSettings, provider: string, model: string, main: boolean): string[] {
+  if (settings.contextPolicy === "full") return ["cap"];
+  const maximum = settings.contextPolicy === "maximum";
+  const defaults = maximum && sources.summarisers === "default";
+  const astra = main && provider === "codex" && model === "gpt-6.3-astra" && settings.tools.interface === "compact";
+  let summaries = settings.summarisers;
+  if (defaults) summaries = astra ? ["evidence", ...SUMMARISER_NAMES] : SUMMARISER_NAMES;
+  const base = maximum && (defaults || summaries.includes("evidence"))
+    ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
+  return withSummarisers(base, summaries);
+}
+
 /** The session runner: drives one session's turns and records every event before acting on it. */
 export class Session {
   readonly chatOnly: boolean;
@@ -778,11 +791,9 @@ export class Session {
     // Maximum defaults. Full is the literal capped baseline, including on replay.
     const full = settings.contextPolicy === "full";
     const maximum = settings.contextPolicy === "maximum";
-    const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
     const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
-    const baseRules = maximum && (this.settings.sources.summarisers === "default" || summaries.includes("evidence"))
-      ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
-    this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(baseRules, summaries));
+    this.previewRules = recorded?.previewRules ?? sessionPreviewRules(this.settings, connection.provider, this.model.id,
+      !chat && options.startedFrom?.kind !== "brief");
     this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
     this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a

@@ -8,6 +8,7 @@ import { describeTools } from "../src/tools/index.ts";
 import { FileOutputStore, sha256Of } from "../src/context/output-store.ts";
 import { textOf } from "../src/context/preview.ts";
 import { withOverrides } from "../src/eval/run.ts";
+import { sessionPreviewRules } from "../src/runner.ts";
 import { loadSettings } from "../src/settings.ts";
 import { compactSearch, createLookup, evidencePlacement, splitTools } from "../src/lookup.ts";
 import { resultSearchTool } from "../src/tools/result-search.ts";
@@ -61,6 +62,32 @@ test("Codex retains useful hints only on short evidence prefixes and respects ex
     expect(sessionPrompts(options).compactHints).toBe(true);
     expect(sessionPrompts({ ...small, evidence: false }).compactHints).toBe(false);
   } finally { rmSync(cwd, {recursive:true, force:true}); }
+});
+
+test("only new main Codex Astra Maximum compact defaults select the validated rule order", () => {
+  const loaded = loadSettings();
+  loaded.settings.contextPolicy = "maximum";
+  loaded.settings.tools.interface = "compact";
+  loaded.settings.summarisers = [];
+  loaded.sources.summarisers = "default";
+  const model = "gpt-6.3-astra";
+  const rules = () => sessionPreviewRules(loaded, "codex", model, true);
+  const list = ["evidence", "bun-test", "tsc", "git-status", "install", "collapse", "shell-preview"];
+  expect(rules()).toEqual(["slice", ...list, "adaptive", "outline", "preview"]);
+  expect(rules()).toEqual(sessionPreviewRules(withOverrides(loaded, { summarisers: list }), "codex", model, true));
+  expect(sessionPreviewRules(withOverrides(loaded, { summarisers: [] }), "codex", model, true)).not.toContain("evidence");
+  expect(sessionPreviewRules(loaded, "codex", model, false)).not.toContain("evidence");
+  expect(sessionPreviewRules(loaded, "copilot", model, true)).not.toContain("evidence");
+  expect(sessionPreviewRules(loaded, "codex", "gpt-5.6-luna", true)).not.toContain("evidence");
+  for (const mode of ["short", "file", "default"] as const) {
+    loaded.settings.tools.interface = mode;
+    expect(rules()).not.toContain("evidence");
+  }
+  loaded.settings.tools.interface = "compact";
+  loaded.settings.contextPolicy = "balanced";
+  expect(rules()).not.toContain("evidence");
+  loaded.settings.contextPolicy = "full";
+  expect(rules()).toEqual(["cap"]);
 });
 
 test("explicit eval overrides survive Maximum defaults without mutating the loaded settings", () => {

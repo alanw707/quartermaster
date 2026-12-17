@@ -1,6 +1,6 @@
 # Native evidence experiment
 
-Milestone 17 is opt-in. New sessions can reduce tool text using the Output Store, without another process or model call. Existing sessions keep their recorded preview choices. Full mode bypasses summaries. A fresh handoff still starts with a brief.
+New Codex GPT-6.3 Astra primary coding sessions on Maximum use evidence previews with the compact tool interface. An explicit summariser list takes precedence. Other configurations can opt in. New sessions can reduce tool text using the Output Store, without another process or model call. Existing sessions keep their recorded preview choices. Full mode bypasses summaries. A fresh handoff still starts with a brief.
 
 ## Try previews first
 
@@ -35,7 +35,58 @@ For a new session with the evidence rule above, enable search where needed. It s
 - Search builds a temporary in-memory index on demand. Limits are 2,000 files, 4 MiB per file, 32 MiB total, 50,000 windows of 2,048 characters with 160 characters of overlap. A partial search warns about skipped or damaged sources. Long-range matches across windows can be missed. Recheck important negative results against the original.
 - Usage and Inspector show an additional net estimate when retrieval overhead is measurable. It subtracts repeated full search results, arguments and a resident or retrieved search definition from the gross full-resend comparison. Cached input still consumes context. Shared lookup overhead, extra model turns, output charges and changed model behavior need separate measurement.
 
-## Repeated validation, December 17, 2026
+## Astra read-before-write validation, December 17, 2026
+
+**All nine pairs passed.** New primary Codex GPT-6.3 Astra coding sessions using Maximum and the compact tool interface now select the tested evidence rules when no explicit summariser list is set. Result search remains off by default. Custom lists, other models, workers, chat-only sessions and recorded rule lists retain their previous selection behavior.
+
+The file tools now tell Astra to call `read` before editing an existing file. A rejected overwrite distinguishes a missing snapshot from a changed file and gives the exact path to review. Only the existing trusted file operations update the snapshot. Shell output and grep matches cannot authorize a write. The guard covers file tools. It does not sandbox shell commands.
+
+Across the nine standard sessions, file tools refused 19 attempts for missing or stale reads. Six existing files were changed via shell without a prior native read. Across the nine optimized sessions, there were zero refusals. All 36 existing-file changes followed a successful native read and used edit or write. Native reads increased from 41 to 67, shell calls fell from 82 to 39 and total calls fell from 182 to 152.
+
+The design borrows two ideas from [Context Mode](https://github.com/mksglu/context-mode/blob/main/docs/how-it-works.md) and [OpenCode DCP](https://github.com/Opencode-DCP/opencode-dynamic-context-pruning). Offer an actionable recovery path and avoid resending identical results. Quartermaster still executes every tool call. In evidence mode it can replace a fresh, successful, whole read, grep, find or directory listing of at least 512 characters with a reference if that saves at least 128 characters. The same tool, equivalent arguments and stored output hash must already be visible. No duplicate references fired in this sample. Neither arm exposed result search. The measured savings are for the combined strategy and cannot be attributed to duplicate removal or retrieval.
+
+All 18 repairs passed the task checks and another 100 cases per repair with changed input ordering. Each generated test suite failed on the original code and passed after its repair. The audit rebuilt 234 requests and reconciled usage. The estimates use repository prices for cached input, uncached input and output. Subscription charges were not measured. Three repeated tasks at low thinking effort do not establish savings for other workloads or effort levels.
+
+### GPT-6.3 Astra
+
+| Metric | Standard Maximum | Candidate |
+| --- | ---: | ---: |
+| Total input | 783,543 | 412,672 |
+| Uncached input | 121,520 | 80,207 |
+| Cached input | 662,023 | 332,465 |
+| Output | 20,080 | 13,277 |
+| Model requests | 143 | 91 |
+| Tool calls | 182 | 152 |
+| Sessions using result search | 0 | 0 |
+| Estimated USD | $2.040169 | $1.305722 |
+| Verified sessions | 9 | 9 |
+
+| Task | Pairs saving both | Input saved | Estimated cost saved |
+| --- | ---: | ---: | ---: |
+| All tasks | 9/9 | 47.3% | 36.0% |
+| Refunds | 3/3 | 53.7% | 38.3% |
+| Inventory | 3/3 | 48.5% | 41.6% |
+| UTC latency | 3/3 | 39.4% | 27.0% |
+
+The median pair saved 45.6% of input and 35.0% of estimated cost. Across 9 pairs, 9 used less input and 9 had lower estimated cost.
+
+| Round | Task | Input, standard → candidate | Estimated USD, standard → candidate | Saved both and verified |
+| ---: | --- | ---: | ---: | --- |
+| 1 | Refunds | 93,310 → 50,779 | $0.233324 → $0.146978 | Yes |
+| 1 | Inventory | 108,778 → 43,723 | $0.308008 → $0.145383 | Yes |
+| 1 | UTC latency | 76,621 → 53,611 | $0.209291 → $0.166091 | Yes |
+| 2 | Refunds | 89,916 → 38,515 | $0.231185 → $0.133420 | Yes |
+| 2 | Inventory | 65,898 → 49,738 | $0.188892 → $0.154310 | Yes |
+| 2 | UTC latency | 82,602 → 47,177 | $0.195057 → $0.146751 | Yes |
+| 3 | Refunds | 81,636 → 33,412 | $0.188290 → $0.122332 | Yes |
+| 3 | Inventory | 92,407 → 44,065 | $0.253461 → $0.138556 | Yes |
+| 3 | UTC latency | 92,375 → 51,652 | $0.232662 → $0.151901 | Yes |
+
+### Reproduce this round
+
+Use the code at `cee7497` before the default changed. Follow the multi-file fixture setup below with `tools.interface` set to `compact` and search disabled in **both** arms. Run three fresh rounds with reversed starting order each time, starting with standard for refunds and inventory and with evidence for latency. Use `bun scripts/bench-cache.ts --without-search <round1> <round2> <round3>` to audit the resulting six-run directories. Earlier results below used different candidate settings.
+
+## Earlier validation with search, December 17, 2026
 
 **Keep evidence opt-in.** Both models had regressions on individual tasks. The promotion rule required lower total input and lower estimated cost in every matched pair with both repairs verified. Negative savings in the tables indicate a regression. Percentages compare sums except where the median of pairwise savings is named explicitly.
 
