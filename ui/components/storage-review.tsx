@@ -107,7 +107,11 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
             {plan.ids.length > 256 && <p role="alert">More than 256 sessions cannot be locked safely.</p>}
             <p>{plan.ids.join(", ")}</p>
             <p>{plan.retained.length} linked sessions stay in history. Project files and checkpoints are unchanged.</p>
-            {plan.conflicts.length > 0 && <p role="alert">Destination conflicts: {plan.conflicts.join(", ")}</p>}
+            {plan.locked && <p role="alert">Storage is locked. Wait for the current operation. If it was interrupted, close all Quartermaster processes and back up both folders before inspecting restore-trash.lock. Never clear a lock while its owner may be active.</p>}
+            {plan.stages.length > 0 && <p role="alert">Possible unfinished restores in sessions: {plan.stages.join(", ")}. Preserve these staging folders until you verify the live and Trash copies.</p>}
+            {plan.draftLocks.length > 0 && <p role="alert">Draft locks: {plan.draftLocks.join(", ")}. Check for active writers before retrying.</p>}
+            {plan.conflicts.length > 0 && <p role="alert">Destination conflicts: {plan.conflicts.join(", ")}. Back up both locations and preserve conflicting live files separately before retrying. Nothing will be overwritten.</p>}
+            {plan.blocked && <button disabled={busy} onClick={() => void recover(row.id)}>Check again</button>}
             {(plan.unknown > 0 || plan.missing.length > 0) && <p role="alert">Cannot verify linked sessions: {plan.unknown} unreadable records, {plan.missing.length} missing links.</p>}
             <button onClick={() => setReview(undefined)}>Cancel</button>
             <button disabled={plan.blocked} onClick={() => void recover(row.id, plan.revision)}>Restore linked sessions</button>
