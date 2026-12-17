@@ -318,6 +318,7 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
   await error.waitFor();
   expect(await error.locator(".status").textContent()).toBe("error");
   await live.locator(".card[data-tool='job'][data-running='true'] .subject", { hasText: `#1 · while (!(Test-Path 'finish-job'))` }).waitFor();
+  expect(await live.locator(".card[data-tool='job'][data-running='true'] details").count()).toBe(0);
   await Bun.write(`${box.work}/finish-job`, "done");
   await live.getByText("The job finished.").waitFor();
 
@@ -328,6 +329,7 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
     const exit = chat.locator(".card[data-tool='job'].failed", { hasText: "exit 7" });
     await exit.locator("summary").first().click();
     await exit.locator(".result > summary").click();
+    expect(await exit.locator(".arguments").count()).toBe(0);
     expect(await exit.locator(".result pre").textContent()).toContain("job output");
     await history.locator(":scope > summary").click();
     await history.locator(".card[data-tool='job']").last().waitFor();
@@ -335,6 +337,7 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
     const poll = history.locator(".card[data-tool='job']").first();
     await poll.locator("summary").first().click();
     await poll.locator(".result > summary").click();
+    expect(await poll.locator(".arguments").count()).toBe(0);
     expect(await poll.locator(".result pre").textContent()).toContain("(no new output)");
   };
   await inspect(live);
