@@ -129,6 +129,23 @@ test("direct read workers have reports in the combined review without a chief re
   expect((await app.json(base + "/combined/" + r.call)).workers).toHaveLength(2);
 });
 
+test("a reopened goal cannot treat a missing exit promise as a confirmed exit", async () => {
+  fake.script({ chunks: ["BLOCKED: waiting for input"] });
+  await run(goal());
+  const r = await wait("blocked");
+  expect((await post(base + "/end", {})).ok).toBe(true);
+  // Recreate the persisted snapshot after an unsuccessful stop, without
+  // leaving a real unkillable process behind in the test environment.
+  const events = box.records()[0]!;
+  const snapshot = events.findLast(event => event.type === "desktop_run")!;
+  snapshot.progress = { ...r, blockReason: "unconfirmedExit", note: "Exit pending" };
+  await Bun.write(box.recordFiles()[0]!, events.map(event => JSON.stringify(event) + "\n").join(""));
+  expect((await post(base + "/continue", {})).ok).toBe(true);
+  expect((await control(r.id, "stop")).ok).toBe(true);
+  expect((await wait("blocked")).blockReason).toBe("unconfirmedExit");
+  expect((await control(r.id, "resume")).ok).toBe(false);
+});
+
 test("a reopened goal retains its request count and waits for explicit resume", async () => {
   fake.script(
     { chunks: ["Needs help"] },

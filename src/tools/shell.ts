@@ -174,6 +174,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       } catch (error) {
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
       }
+      jobs?.watchForeground(child.exited);
       const pid = child.pid;
       const startedAt = Date.now();
       const stop = () => {

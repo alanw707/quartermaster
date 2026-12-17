@@ -45,10 +45,35 @@ export type Progress = {
   openTasks?: number;
   review?: boolean;
   limitReached?: true;
+  blockReason?: "limit" | "rounds" | "interrupted" | "unconfirmedExit" | "other";
   /** Live snapshot only. A restart or Handoff never grants permission to resume. */
   resumeQueued?: true;
   continueAttempt?: true;
 };
+/** Only records written before typed blockers need to infer the reason from prose. */
+export function blockReason(r: Progress): Progress["blockReason"] {
+  if (r.blockReason) return r.blockReason;
+  if (r.limitReached || r.note.startsWith("Request or time limit reached.")) return "limit";
+  if (r.note.startsWith("Round limit reached.")) return "rounds";
+  if (r.note.startsWith("Turn interrupted or provider unavailable.")) return "interrupted";
+  if (r.note.startsWith("Could not confirm command exit.")) return "unconfirmedExit";
+}
+
+export function runStatus(r: Progress): string {
+  if (r.resumeQueued) return "Resume queued";
+  if (r.plan.kind === "goal" && r.status === "blocked") {
+    const reason = blockReason(r);
+    if (reason === "limit") {
+      if (r.elapsed >= r.plan.minutes * 60000) return `${r.plan.minutes} min limit reached`;
+      if (r.used >= r.plan.requests) return "Request limit reached";
+      return "Goal limit reached";
+    }
+    if (reason === "rounds") return "Round limit reached";
+    if (reason === "interrupted") return "Goal interrupted";
+  }
+  return r.status[0]!.toUpperCase() + r.status.slice(1);
+}
+
 /** A failed or interrupted update cannot replace the last known list. */
 export function goalTaskCount(event: import("./record.ts").SessionEvent): number | undefined {
   if (event.type !== "tool_result") return;

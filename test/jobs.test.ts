@@ -309,3 +309,66 @@ test("already cancelled and interrupted waits leave output for the next poll", a
     expect(text(await tool.execute("poll", { id: 1 }, undefined))).toContain("keep this");
   }
 }, 2000);
+
+test("a goal stop cannot confirm a lost exit on retry", async () => {
+  const jobs = new Jobs();
+  jobs.beginGoal("review");
+  jobs.adopt({ command: "review", startedAt: Date.now(), exited: Promise.reject(new Error("lost exit")), kill() {} });
+  expect(await jobs.stopGoal("review")).toBe(false);
+  expect(await jobs.stopGoal("review")).toBe(false);
+});
+
+for (const failure of ["unconfirmed", "denied"]) {
+  test(`goal stop retries a ${failure} kill and waits for confirmation`, async () => {
+    const jobs = new Jobs();
+    const finish = jobs.beginGoal("review");
+    const exit = Promise.withResolvers<number>();
+    let tries = 0;
+    jobs.adopt({ command: "review", startedAt: Date.now(), exited: exit.promise, kill() {
+      if (++tries === 1) {
+        if (failure === "denied") throw new Error("denied");
+        return;
+      }
+      exit.resolve(1);
+    } });
+    finish();
+    expect(await jobs.stopGoal("review", 5)).toBe(false);
+    expect(await jobs.stopGoal("review")).toBe(true);
+    expect(jobs.snapshot()[0]?.stopped).toBe(true);
+  });
+}
+
+test("an interrupted foreground command blocks removal until its exit is observed", async () => {
+  const jobs = new Jobs();
+  const finish = jobs.beginGoal("review");
+  const exit = Promise.withResolvers<number>();
+  const controller = new AbortController();
+  const run = shellTool({ cwd: process.cwd() }, shell, {
+    stopGraceMs: 5,
+    spawn: () => ({ pid: 1, stdout: new Response("").body!, stderr: new Response("").body!, exited: exit.promise }),
+    stop: () => false,
+  }, jobs);
+  const result = run.execute("call", { command: "fixture" }, controller.signal);
+  controller.abort();
+  await expect(result).rejects.toThrow("exit not confirmed");
+  finish();
+  expect(await jobs.stopGoal("review")).toBe(false);
+  exit.resolve(1);
+  await exit.promise;
+  expect(await jobs.stopGoal("review")).toBe(true);
+});
+
+test("a delivered follow-up does not inherit its goal's command ownership", async () => {
+  const jobs = new Jobs();
+  const finish = jobs.beginGoal("review");
+  const goal = Promise.withResolvers<number>();
+  const side = Promise.withResolvers<number>();
+  jobs.watchForeground(goal.promise);
+  jobs.developerMessage();
+  jobs.adopt({ command: "review", startedAt: Date.now(), exited: goal.promise, kill: () => goal.resolve(1) });
+  jobs.adopt({ command: "chat", startedAt: Date.now(), exited: side.promise, kill: () => side.resolve(1) });
+  finish();
+  expect(await jobs.stopGoal("review")).toBe(true);
+  expect(jobs.snapshot().map(job => job.exitCode)).toEqual([1, undefined]);
+  side.resolve(0);
+});
