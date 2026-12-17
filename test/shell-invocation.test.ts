@@ -4,10 +4,10 @@ import { chooseShell, shellTool } from "../src/tools/shell.ts";
 
 const powershell = { name: "powershell" as const, program: "pwsh" };
 
-/** The script a PowerShell invocation runs: stdin carries it base64-encoded, so read it back. */
+/** The script a PowerShell invocation runs: stdin carries its lines as single-quoted strings, so read them back. */
 function scriptOf(stdin: string | undefined): string {
-  const encoded = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(stdin ?? "")?.[1];
-  return encoded ? Buffer.from(encoded, "base64").toString("utf8") : "";
+  const list = (stdin ?? "").slice((stdin ?? "").indexOf("@("));
+  return [...list.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1]!.replaceAll("''", "'")).join("\n");
 }
 
 async function runPowerShell(command: string): Promise<{ text: string; exitCode: unknown }> {
@@ -79,6 +79,16 @@ test("a PowerShell throw stops the script and fails it", async () => {
 test("a here-string with blank lines reaches PowerShell whole", async () => {
   const { text } = await runPowerShell("$s = @'\nfirst\n\nthird\n'@\n$s.Split([char]10).Count");
   expect(text).toContain("3");
+});
+
+test("quotes in the command, curly ones included, reach PowerShell unchanged, and nothing is base64-encoded", async () => {
+  const command = "'a''b'\n\"it’s ok\"\n'‘‘x’’'";
+  expect(shellInvocation(powershell, command).stdin).not.toContain("Base64");
+  const { text, exitCode } = await runPowerShell(command);
+  expect(exitCode).toBe(0);
+  expect(text).toContain("a'b");
+  expect(text).toContain("it’s ok");
+  expect(text).toContain("‘x’");
 });
 
 test("PowerShell reports a failing native command's own exit code", async () => {

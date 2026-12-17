@@ -20,8 +20,9 @@ export type ShellInvocation = {
  * statement spanning lines (`foreach`, `if`/`else`, `try`, a here-string with a
  * blank line) is skipped along with everything after it, and a `throw` does not
  * stop the script, all with exit code 0. So stdin carries one line that builds
- * the command as a single script block, base64-encoded so no quoting or line in
- * it can end that line early. The trailer runs in the script's own scope, right
+ * the command as a single script block from its lines, each a single-quoted
+ * string, so no quote or line in it can end that line early. Not base64: decoding
+ * a script block is a pattern endpoint security (Cortex XDR, AMSI) flags. The trailer runs in the script's own scope, right
  * after its last statement, behind a blank line so a trailing backtick cannot
  * join it to that statement. When the last statement failed, the process exits
  * with `$LASTEXITCODE` if set, else 1 (`exit N` in the script still wins). Unlike
@@ -31,15 +32,14 @@ export type ShellInvocation = {
  */
 export function shellInvocation(shell: Pick<ShellChoice, "name" | "program">, command: string): ShellInvocation {
   if (shell.name === "bash") return { argv: [shell.program, "-c", command] };
-  const script = Buffer.from(command + "\n\n" + POWERSHELL_TRAILER, "utf8").toString("base64");
+  const lines = (command + "\n\n" + POWERSHELL_TRAILER).split(/\r\n|\r|\n/).map(singleQuoted).join(",");
   return {
     argv: [shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],
-    stdin:
-      POWERSHELL_PREAMBLE +
-      "\n& ([scriptblock]::Create([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('" +
-      script +
-      "'))))\n",
+    stdin: POWERSHELL_PREAMBLE + "\n& ([scriptblock]::Create((@(" + lines + ") -join \"`n\")))\n",
   };
 }
+
+/** A PowerShell verbatim string. PowerShell also ends one at a curly single quote, so those are doubled too. */
+const singleQuoted = (line: string) => "'" + line.replace(/['‘’‚‛]/g, "$&$&") + "'";
 
 const POWERSHELL_TRAILER = "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } exit 1 }";
