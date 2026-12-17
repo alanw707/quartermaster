@@ -20,6 +20,7 @@ export const MAX_JOB_WAIT = 600;
 const UNREAD_CHARS = 1_000_000;
 
 type Job = {
+  goalId?: string;
   id: number;
   command: string;
   startedAt: number;
@@ -75,7 +76,10 @@ export function jobPurpose(command: string): string {
 
 /** One session's jobs. */
 export class Jobs {
+  goalId?: string;
   private readonly jobs = new Map<number, Job>();
+  // Activity rotation must not turn a lost exit into confirmed cleanup.
+  private readonly lostExits = new Set<string>();
   private next = 1;
   private readonly wake = new Set<() => void>();
   private steering = false;
@@ -132,6 +136,7 @@ export class Jobs {
     if (this.running().length >= MAX_JOBS) return undefined;
     const job: Job = {
       id: this.next++,
+      goalId: this.goalId,
       command: run.command.length > JOB_COMMAND_CHARS ? run.command.slice(0, JOB_COMMAND_CHARS) + "\n… [script truncated in job status]" : run.command,
       startedAt: run.startedAt,
       lastOutputAt: run.lastOutputAt,
@@ -157,6 +162,7 @@ export class Jobs {
         this.compact();
       },
       () => {
+        if (job.goalId) this.lostExits.add(job.goalId);
         job.endedAt = Date.now();
         job.kill = () => {};
         this.compact();
@@ -213,6 +219,16 @@ export class Jobs {
     return all.length === 0 ? "There are no jobs." : `Jobs: ${all.map((job) => `${job.id} (${statusOf(job)})`).join(", ")}.`;
   }
 
+  async stopGoal(id: string, graceMs = 5000) {
+    const jobs = this.running().filter(job => job.goalId === id);
+    if (!jobs.length) return !this.lostExits.has(id);
+    for (const job of jobs) requestStop(job, true);
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, graceMs); });
+    await Promise.race([Promise.all(jobs.map(job => job.ended)), deadline]).finally(() => clearTimeout(timer));
+    return !this.lostExits.has(id) && jobs.every(job => job.exitCode !== undefined);
+  }
+
   /** Stop every running job: the session is ending. */
   stopAll(): void {
     for (const job of this.running()) {
@@ -221,8 +237,8 @@ export class Jobs {
   }
 }
 
-function requestStop(job: Job) {
-  if (job.stopRequested && !job.stopFailed) return;
+function requestStop(job: Job, retry = false) {
+  if (!retry && job.stopRequested && !job.stopFailed) return;
   job.stopRequested = true;
   try {
     job.kill();

@@ -1,6 +1,8 @@
+import { Icon } from "./studio-icon.tsx";
+export { Icon };
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
+import { runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
 import { api, ApiProblem, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { catalogue, loadCatalogue } from "../state/model-menu.ts";
@@ -21,38 +23,6 @@ const hide = () => {
 const endpoint = (id: string) => "/api/sessions/" + encodeURIComponent(id);
 const active = (r?: Progress) => !!r && !["complete", "stopped"].includes(r.status);
 const names = { workflow: "Workflows", goal: "Set goal", workers: "Delegate", progress: "Progress" };
-const glyphs = {
-  workflow: "M4 3h7v6H4z M13 15h7v6h-7z M7.5 9v7a2 2 0 0 0 2 2H13 M14 6h6m-3-3 3 3-3 3",
-  goal: "M21 12a9 9 0 1 1-9-9 M17 12a5 5 0 1 1-5-5 M12 12l9-9 M16 8V4l4-3v3h3l-3 4z",
-  workers: "M4 21v-2a5 5 0 0 1 10 0v2 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 5a3 3 0 0 1 0 6 M17 14a5 5 0 0 1 4 5v2",
-  progress: "M3 18V9m6 9V4m6 14v-7m6 7V6",
-  attach: "M8 12l7-7a4 4 0 0 1 6 6l-9 9a6 6 0 0 1-9-9l9-9m5 6-9 9a2 2 0 0 1-3-3l9-9",
-  close: "M6 6l12 12M6 18 18 6",
-  add: "M12 4v16M4 12h16",
-  grip: "M8 5h.5M15 5h.5M8 12h.5M15 12h.5M8 19h.5M15 19h.5",
-  up: "M5 15l7-7 7 7",
-  down: "M5 9l7 7 7-7",
-  back: "M19 12H5m6-6-6 6 6 6",
-  run: "M6 4v16l13-8z",
-};
-export function Icon({ name }: { name: keyof typeof glyphs }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width="17"
-      height="17"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width={name === "grip" ? 3 : 1.8}
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <path d={glyphs[name]} />
-    </svg>
-  );
-}
-
 export function SessionStart({ session }: { session: LiveSession }) {
   const options = [
     ["workflow", "Run a workflow", "Follow a sequence of steps"],
@@ -100,12 +70,25 @@ const describe = (r: Progress) => (r.plan.kind === "workflow" ? r.plan.steps[r.s
 export function RunBar({ session }: { session: LiveSession }) {
   const r = session.run.value;
   const [hidden, setHidden] = useState("");
+  const [pendingStop, setPendingStop] = useState("");
   if (!r || hidden === r.id || !session.running) return null;
+  const goal = r.plan.kind === "goal";
+  if (goal && r.status === "stopped") return null;
+  const stop = async () => {
+    setPendingStop(r.id);
+    try {
+      await post(endpoint(session.id) + "/run", { action: "stop", id: r.id });
+    } catch (error) {
+      session.problem.value = messageOf(error);
+    } finally {
+      setPendingStop("");
+    }
+  };
   return (
     <div class="run-bar" data-status={r.status}>
       <button type="button" class="run-label" onClick={() => show(session.id, "progress")} title={r.note}>
         <Icon name={r.plan.kind} />
-        <strong>{r.resumeQueued ? "Resume queued" : r.status === "running" ? "Running" : r.status[0]!.toUpperCase() + r.status.slice(1)}</strong>
+        <strong>{runStatus(r)}</strong>
         <span>
           {r.plan.kind === "workflow" && r.stage + 1 + "/" + r.plan.steps.length + " · "}
           {describe(r)}
@@ -117,6 +100,12 @@ export function RunBar({ session }: { session: LiveSession }) {
       <button type="button" onClick={() => show(session.id, "progress")}>
         {r.call ? "Reports" : r.status === "paused" && r.plan.kind === "goal" ? "Review & resume" : "Progress"}
       </button>
+      {goal && active(r) && !r.resumeQueued && (
+        <button type="button" onClick={stop} disabled={pendingStop === r.id || (r.status !== "running" && session.busy.value)}
+          title="Stop this goal and its background work. Keep the conversation.">
+          {r.status === "running" ? "Stop goal" : "Remove goal"}
+        </button>
+      )}
       {!active(r) && (
         <button type="button" aria-label="Dismiss progress" onClick={() => setHidden(r.id)}>
           <Icon name="close" />
@@ -458,7 +447,7 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
     <>
       <div class="studio-between">
         <strong>{p.name}</strong>
-        <span class="run-state">{r.status}</span>
+        <span class="run-state">{runStatus(r)}</span>
       </div>
       {p.request && <p class="run-objective">{p.request}</p>}
       <div role="status">{r.resumeQueued ? "Resume queued. Your goal will continue after this reply finishes."

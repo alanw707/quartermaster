@@ -106,8 +106,7 @@ export function saveTemplate(plan: Plan, replace: boolean) {
 type Hooks = { update: (progress: Progress) => void; workersEnded: () => void; switched: () => void };
 const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
 
-/** A run lives with the core, independent of the currently visible tab. Only an
- * explicit Resume re-arms a run recovered from a closed or crashed session. */
+/** Recovered runs require explicit Resume. */
 export class DesktopRun {
   state?: Progress;
   private abort?: AbortController;
@@ -209,14 +208,21 @@ export class DesktopRun {
       delete r.limitReached;
       return this.run();
     }
+    if (this.stopping && r.status === "running") return;
     if (action === "pause") requireValue(!!this.abort, "Only a running task can be paused.");
     this.stopping = action === "stop";
     if (this.abort) {
       this.abort.abort();
       this.session.interrupt();
-    } else this.finishStop();
+    } else return this.finishStop();
   }
-  private finishStop() {
+  private async finishStop() {
+    if (this.stopping && this.state?.plan.kind === "goal") {
+      if (!(await this.session.goalJobs.stopGoal(this.state.id))) {
+        delete this.state.limitReached;
+        return this.update("blocked", "Could not confirm command exit. Check Workers before retrying removal.");
+      }
+    }
     const flow = this.session.workflowNow;
     if (this.stopping && this.state?.plan.kind === "workflow" && flow && !flow.finished) this.session.stopWorkflow();
     this.update(this.stopping ? "stopped" : "paused", this.stopping ? "Stopped by you." : "Paused. Resume when ready.");
@@ -247,6 +253,7 @@ export class DesktopRun {
       Math.max(1, until - this.since),
     );
     const alive = () => !controller.signal.aborted && !exhausted;
+    if (p.kind === "goal") session.goalJobs.goalId = r.id;
     session.desktopPermit = () => {
       if (!alive()) return false;
       if (r.used >= p.requests || Date.now() >= until) {
@@ -354,8 +361,7 @@ export class DesktopRun {
         const reply = session.lastReply()?.trim() ?? "";
         if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400));
         if (flow) continue;
-        // A side-task response is neither an audit nor a failed audit. Return to checks
-        // and request fresh evidence, preserving the goal, round and request budget.
+        // A side reply requires a fresh audit, not another round.
         if (this.reviewInterrupted) r.review = false;
         if (r.openTasks && !r.review) continue;
         if (!r.review) {
@@ -413,11 +419,12 @@ export class DesktopRun {
       clearTimeout(timeout);
       this.abort = undefined;
       session.desktopPermit = undefined;
-      if (exhausted) {
+      if (p.kind === "goal") session.goalJobs.goalId = undefined;
+      if (exhausted && !this.stopping) {
         r.limitReached = true;
         this.update("blocked", "Request or time limit reached. Adjust limits to resume this run.");
       }
-      else if (controller.signal.aborted) this.finishStop();
+      else if (controller.signal.aborted) await this.finishStop();
       this.since = 0;
     }
   }

@@ -49,6 +49,20 @@ export type Progress = {
   resumeQueued?: true;
   continueAttempt?: true;
 };
+export function runStatus(r: Progress): string {
+  if (r.resumeQueued) return "Resume queued";
+  if (r.plan.kind === "goal" && r.status === "blocked") {
+    if (r.limitReached || r.note.startsWith("Request or time limit reached.")) {
+      if (r.elapsed >= r.plan.minutes * 60000) return `${r.plan.minutes} min limit reached`;
+      if (r.used >= r.plan.requests) return "Request limit reached";
+      return "Goal limit reached";
+    }
+    if (r.note.startsWith("Round limit reached.")) return "Round limit reached";
+    if (r.note.startsWith("Turn interrupted or provider unavailable.")) return "Goal interrupted";
+  }
+  return r.status[0]!.toUpperCase() + r.status.slice(1);
+}
+
 /** A failed or interrupted update cannot replace the last known list. */
 export function goalTaskCount(event: import("./record.ts").SessionEvent): number | undefined {
   if (event.type !== "tool_result") return;

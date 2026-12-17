@@ -309,3 +309,38 @@ test("already cancelled and interrupted waits leave output for the next poll", a
     expect(text(await tool.execute("poll", { id: 1 }, undefined))).toContain("keep this");
   }
 }, 2000);
+
+test("a goal stop cannot confirm a lost exit on retry", async () => {
+  const jobs = new Jobs();
+  jobs.goalId = "review";
+  jobs.adopt({ command: "review", startedAt: Date.now(), exited: Promise.reject(new Error("lost exit")), kill() {} });
+  expect(await jobs.stopGoal("review")).toBe(false);
+  expect(await jobs.stopGoal("review")).toBe(false);
+});
+
+test("a goal stop retries an unconfirmed request", async () => {
+  const jobs = new Jobs();
+  jobs.goalId = "review";
+  const exit = Promise.withResolvers<number>();
+  let tries = 0;
+  jobs.adopt({ command: "review", startedAt: Date.now(), exited: exit.promise, kill() {
+    if (++tries === 2) exit.resolve(1);
+  } });
+  expect(await jobs.stopGoal("review", 5)).toBe(false);
+  expect(await jobs.stopGoal("review", 5)).toBe(true);
+});
+
+test("a goal stop waits for confirmed exits and can retry a failed kill", async () => {
+  const jobs = new Jobs();
+  jobs.goalId = "review";
+  const exit = Promise.withResolvers<number>();
+  let tries = 0;
+  jobs.adopt({ command: "review", startedAt: Date.now(), exited: exit.promise, kill() {
+    if (++tries === 1) throw new Error("denied");
+    exit.resolve(1);
+  } });
+  jobs.goalId = undefined;
+  expect(await jobs.stopGoal("review", 1)).toBe(false);
+  expect(await jobs.stopGoal("review")).toBe(true);
+  expect(jobs.snapshot()[0]?.stopped).toBe(true);
+});

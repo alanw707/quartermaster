@@ -284,7 +284,7 @@ export class Session {
   private readonly summarising: Summarising | null;
   /** The summary in force: the first messages sent as one, by a recorded `history_summarised`; null when none. */
   private summary: Summary | null = null;
-  /** Commands that passed their timeout and run on (milestone seven, ticket 05). */
+  /** Background commands. */
   private readonly jobs = new Jobs();
   private readonly sharedGate = promptGate();
   private readonly groups = new Set<Promise<void>>();
@@ -340,8 +340,9 @@ export class Session {
   steerNow() {
     this.replyController?.abort();
   }
+  get goalJobs(): Pick<Jobs, "goalId" | "stopGoal"> { return this.jobs; }
   get backgroundJobs() { return this.jobs.snapshot(); }
-  /** The code tools (milestone eleven; ADR-0025), when the session has them: their language server, stopped with the session. */
+  /** Session-owned language server (ADR-0025). */
   private readonly code: CodeTools | undefined;
   /** Every result's full text, outside the record (milestone seven); opened on the first result. */
   private outputStore?: OutputStore;
