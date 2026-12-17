@@ -91,6 +91,18 @@ test("quotes in the command, curly ones included, reach PowerShell unchanged, an
   expect(text).toContain("‘x’");
 });
 
+test("PowerShell runs named script blocks in order", async () => {
+  const { text, exitCode } = await runPowerShell("begin { 'first' } process { 'middle' } end { 'last' }");
+  expect(exitCode).toBe(0);
+  expect(text).toMatch(/first\s+middle\s+last/);
+});
+
+test("a failed PowerShell cmdlet does not inherit a previous native failure's exit code", async () => {
+  expect((await runPowerShell("cmd /c exit 4\nGet-Item ./qm-no-such-file")).exitCode).toBe(1);
+  expect((await runPowerShell("Get-Item ./qm-no-such-file; cmd /c exit 4")).exitCode).toBe(4);
+  expect((await runPowerShell("cmd /c exit 4; Write-Output $LASTEXITCODE")).text).toContain("4");
+});
+
 test("PowerShell reports a failing native command's own exit code", async () => {
   expect((await runPowerShell("cmd /c exit 4")).exitCode).toBe(4);
   expect((await runPowerShell("cmd /c exit 4\n'recovered'")).exitCode).toBe(0);

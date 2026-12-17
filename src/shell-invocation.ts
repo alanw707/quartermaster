@@ -22,24 +22,38 @@ export type ShellInvocation = {
  * stop the script, all with exit code 0. So stdin carries one line that builds
  * the command as a single script block from its lines, each a single-quoted
  * string, so no quote or line in it can end that line early. Not base64: decoding
- * a script block is a pattern endpoint security (Cortex XDR, AMSI) flags. The trailer runs in the script's own scope, right
- * after its last statement, behind a blank line so a trailing backtick cannot
- * join it to that statement. When the last statement failed, the process exits
- * with `$LASTEXITCODE` if set, else 1 (`exit N` in the script still wins). Unlike
- * `-Command`, which only exits 0 or 1, a native command's own code is kept; and a
- * failed cmdlet after an earlier failed native command reuses that command's code.
+ * a script block is a pattern endpoint security (Cortex XDR, AMSI) flags.
+ * The trailer must see `$?` inside the script, before the call operator resets
+ * it. Leave a blank line for trailing backticks. Explicit `exit N` still wins.
  * On Windows PowerShell 5.1 a top-level `Write-Error` also prints the script text.
  */
 export function shellInvocation(shell: Pick<ShellChoice, "name" | "program">, command: string): ShellInvocation {
   if (shell.name === "bash") return { argv: [shell.program, "-c", command] };
-  const lines = (command + "\n\n" + POWERSHELL_TRAILER).split(/\r\n|\r|\n/).map(singleQuoted).join(",");
+  const lines = (command + "\n\n").split(/\r\n|\r|\n/).map(singleQuoted).join(",");
+  // Named blocks allow no loose statements after them. Insert the check just inside the last closing brace.
+  const script = [
+    `$qmSource = @(${lines}) -join "\`n"`,
+    "$qmAst = [System.Management.Automation.Language.Parser]::ParseInput($qmSource, [ref]$null, [ref]$null)",
+    "$qmBlock = $qmAst.EndBlock; if (!$qmBlock) { $qmBlock = $qmAst.ProcessBlock }; if (!$qmBlock) { $qmBlock = $qmAst.BeginBlock }",
+    "$qmAt = $qmSource.Length; if ($qmBlock -and !$qmBlock.Unnamed) { $qmAt = $qmBlock.Extent.EndOffset - 1 }",
+    `& ([scriptblock]::Create($qmSource.Insert($qmAt, "\`n\`n" + ${singleQuoted(POWERSHELL_TRAILER)})))`,
+  ].join("; ");
   return {
     argv: [shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],
-    stdin: POWERSHELL_PREAMBLE + "\n& ([scriptblock]::Create((@(" + lines + ") -join \"`n\")))\n",
+    stdin: POWERSHELL_PREAMBLE + "\n" + script + "\n",
   };
 }
 
 /** A PowerShell verbatim string. PowerShell also ends one at a curly single quote, so those are doubled too. */
 const singleQuoted = (line: string) => "'" + line.replace(/['‘’‚‛]/g, "$&$&") + "'";
 
-const POWERSHELL_TRAILER = "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } exit 1 }";
+// A failed cmdlet leaves the previous native exit code untouched. Match its error to the final
+// command, not an earlier failure, without clearing a $LASTEXITCODE the script might read.
+const POWERSHELL_TRAILER = [
+  "if (-not $?) {",
+  "if (!$LASTEXITCODE) { exit 1 };",
+  "if ($Error.Count -and $qmBlock.Statements[-1] -is [System.Management.Automation.Language.PipelineAst]) {",
+  "$where = $Error[0].InvocationInfo; $last = $qmBlock.Statements[-1].PipelineElements[-1].Extent;",
+  "if ($where.ScriptLineNumber -eq $last.StartLineNumber -and $where.OffsetInLine -eq $last.StartColumnNumber) { exit 1 }",
+  "}; exit $LASTEXITCODE }",
+].join(" ");
