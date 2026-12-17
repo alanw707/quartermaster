@@ -81,10 +81,10 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
 }
 
 /** The tools with their descriptions, from `describe(name)`: the session's `tools/<name>.md` (prompts.ts). */
-export function describeTools(tools: UndescribedTool<any>[], describe: (name: string) => string, evidence = false): AgentTool<any>[] {
+export function describeTools(tools: UndescribedTool<any>[], describe: (name: string) => string, compactHints = false): AgentTool<any>[] {
   return tools.map((tool) => {
     const description = describe(tool.name);
-    const hints = evidence && evidenceHints[tool.name];
+    const hints = compactHints && evidenceHints[tool.name];
     if (!hints) return { ...tool, description };
     // Copy only the annotated fields. Keep types, validation and the shared schema intact.
     const properties = { ...tool.parameters.properties };

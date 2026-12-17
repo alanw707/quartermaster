@@ -203,6 +203,10 @@ function settingName(key: string) {
 const savingsKeys = new Set(["contextPolicy", "history.summarise"]);
 const fileOnly = /^(?:masking\.|history\.(?:keep|contextShare)$|summarisers$|tools\.(?:result_search|interface)$)/;
 
+function saveSetting(cwd: string, key: string, layer: "user" | "project", body: Record<string, unknown>) {
+  return post("/api/config", { key, layer, ...(cwd ? { cwd } : {}), ...body });
+}
+
 function SavingsControls({ policy, deep, cwd, onSaved, expand }: {
   policy: SettingRow; deep: SettingRow; cwd: string; onSaved: (view: any) => void; expand: boolean;
 }) {
@@ -216,8 +220,7 @@ function SavingsControls({ policy, deep, cwd, onSaved, expand }: {
     setSaving(true);
     setError("");
     try {
-      onSaved(await post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}),
-        ...(value === undefined ? { clear: true } : { value }) }));
+      onSaved(await saveSetting(cwd, row.key, layer, value === undefined ? { clear: true } : { value }));
     } catch (e) { setError(messageOf(e)); }
     finally { setSaving(false); }
   };
@@ -234,7 +237,8 @@ function SavingsControls({ policy, deep, cwd, onSaved, expand }: {
     </div>;
   }
   return <section class="savings-settings" aria-label="Context preferences">
-    {flag(policy, enabled, "Reduce repeated text and long tool results in new sessions.")}
+    {flag(policy, enabled, enabled ? "Reduce repeated text and long tool results in new sessions."
+      : "Turn on to use Maximum for new sessions. Reset below to inherit your configured default.")}
     <details open={expand || advanced} onToggle={e => { if (!expand) setAdvanced(e.currentTarget.open); }}>
       <summary>Advanced</summary>
       {flag(deep, enabled && deep.value === true, enabled
@@ -269,6 +273,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   if (config.error) return <ErrorLine message={config.error} />;
   if (!config.data) return <p class="muted">Loading…</p>;
   const view = config.data;
+  const overrides = (view.settings as SettingRow[]).filter(row => row.source === "project" && fileOnly.test(row.key));
   const rows = (view.settings as SettingRow[]).filter(row => !fileOnly.test(row.key));
   const words = search.toLowerCase().trim().split(/\s+/);
   // Keep hidden rows mounted so filtering never drops an unfinished edit.
@@ -309,6 +314,10 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
           The project's file: <FilePath path={view.files.project} exists={view.exists.project} />
         </p>
       )}
+      {overrides.length > 0 && <div class="context-overrides">
+        <p><Source layer="project" /> Context overrides from the project file</p>
+        {overrides.map(row => <p key={row.key}><code>{row.key}</code> · {shown(row.value)}</p>)}
+      </div>}
       </details>
       {view.notices.map((notice: string) => (
         <p class="notice">{notice}</p>
@@ -383,7 +392,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
     setProblem(undefined);
     setNotice("");
     try {
-      const view = await post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}), ...body });
+      const view = await saveSetting(cwd, row.key, layer, body);
       const updated = (view.settings as SettingRow[]).find(item => item.key === row.key)!;
       if (row.key === "desktop.autoCollapseOutput") autoCollapseOutput.value = updated.value === true;
       if (body.clear) setDraft(draftOf(updated));

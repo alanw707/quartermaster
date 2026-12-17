@@ -179,7 +179,9 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
   if (totalPreviews && lastSummary === undefined && !result.missing && !result.approximateSize) {
     result.toolText = { original: totalPreviews + result.preview, sent: totalPreviews - result.reference };
   }
-  if (overhead && !result.missing) result.retrieval = {
+  // Missing originals invalidate a complete net estimate, but known retrieval
+  // costs (including resident schemas) must still be counted and shown.
+  if (overhead) result.retrieval = {
     overhead, net: result.preview + result.reference + result.summary - overhead,
   };
   return result;

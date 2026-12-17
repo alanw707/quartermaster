@@ -335,6 +335,7 @@ test("Usage reports one net estimate and shows retrieval overhead in the breakdo
   const summary = report.locator("summary");
   expect(await summary.innerText()).toContain("50.0% less input · ≈ 100 tokens saved");
   await summary.click();
+  expect(await report.innerText()).toContain("Gross savings");
   expect(await report.innerText()).toContain("Retrieval overhead");
   expect(await report.innerText()).toContain("-20");
   expect(await report.innerText()).not.toContain("History summaries");
@@ -342,6 +343,27 @@ test("Usage reports one net estimate and shows retrieval overhead in the breakdo
   expect(await method.getAttribute("aria-expanded")).toBe("false");
   await method.click();
   expect(await report.innerText()).toContain("220 estimated without known savings → 120 used");
+}, 30000);
+
+test("missing originals never turn known retrieval costs into a positive headline", async () => {
+  fake.script({ chunks: ["Done"], usage: { input: 100, output: 20 } });
+  const id = await session("hello\n");
+  core = await serve(box);
+  await page.route(`**/sessions/${id}/savings`, route => route.fulfill({ json: {
+    requests: 1, preview: 15, reference: 0, summary: 0, missing: 1, retrieval: { overhead: 30, net: -15 },
+    usage: { requests: 1, input: 100, cached: 0, written: 0, output: 20, saved: 15, cacheReported: true },
+  } }));
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
+  await page.locator("#analysis-view").selectOption("usage");
+  const report = page.locator("#drawer .context-savings");
+  const summary = report.locator("summary");
+  expect(await summary.innerText()).toContain("Incomplete");
+  expect(await summary.innerText()).not.toContain("%");
+  await summary.click();
+  expect(await report.innerText()).toContain("Known gross savings");
+  expect(await report.innerText()).toContain("-30");
 }, 30000);
 
 test("partial context savings compare known input reductions with usage including output and cache", async () => {

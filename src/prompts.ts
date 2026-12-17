@@ -586,7 +586,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
         return [tool, resolvePrompt(`tools/evidence/${tool}.md`, cwd)] as const;
       }
       const name = toolPromptName(tool, true);
-      if (name !== prompt.name) return [tool, { ...prompt, name, text: normalizeText(BUILTIN_PROMPTS[name]!) }] as const;
+      if (name !== prompt.name) return [tool, resolvePrompt(name, cwd)] as const;
     }
     return [tool, prompt] as const;
   }));

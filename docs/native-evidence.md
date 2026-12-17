@@ -82,6 +82,12 @@ The median pair saved 45.6% of input and 35.0% of estimated cost. Across 9 pairs
 | 3 | Inventory | 92,407 → 44,065 | $0.253461 → $0.138556 | Yes |
 | 3 | UTC latency | 92,375 → 51,652 | $0.232662 → $0.151901 | Yes |
 
+### Retrospective
+
+The candidate used 52 fewer model requests. Avoiding refused writes and unnecessary shell calls coincided with the largest gains. Both arms used 15 explicit slices. No evidence-specific output compression, repeat references or history masking fired in these tasks. Avoid attributing the savings to one mechanism or projecting them onto all sessions. Usage measures reductions on the recorded requests and cannot count requests that never happened.
+
+The matched trial covers task accuracy and token costs. Matched desktop latency and peak memory for this configuration remain unmeasured. Keep search optional and measure these separately before widening the default.
+
 ### Reproduce this round
 
 Use the code at `cee7497` before the default changed. Follow the multi-file fixture setup below with `tools.interface` set to `compact` and search disabled in **both** arms. Run three fresh rounds with reversed starting order each time, starting with standard for refunds and inventory and with evidence for latency. Use `bun scripts/bench-cache.ts --without-search <round1> <round2> <round3>` to audit the resulting six-run directories. Earlier results below used different candidate settings.

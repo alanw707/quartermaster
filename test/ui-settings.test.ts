@@ -151,13 +151,17 @@ test("changing a setting writes its file and shows its new source", async () => 
 }, 30_000);
 
 test("values, prompts and rules from the project are marked as the project's", async () => {
-  write(projectConfig(), JSON.stringify({ tools: { ls: false } }));
+  write(projectConfig(), JSON.stringify({ tools: { ls: false }, masking: { keep: 8 } }));
   write(join(box.work, ".quartermaster", "prompts", "tools", "read.md"), "Read it.");
   write(join(box.work, ".quartermaster", "permissions.json"), JSON.stringify({ rules: [{ tool: "edit" }] }));
   write(join(box.home, "permissions.json"), JSON.stringify({ rules: [{ tool: "write" }] }));
   await openSettings("General");
 
   await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.locator(".config-paths summary").click();
+  await page.locator(".context-overrides .source.project").waitFor();
+  expect(await page.locator(".context-overrides").innerText()).toContain("masking.keep · 8");
+  expect(await row("masking.keep").count()).toBe(0);
   await row("tools.ls").locator(".source.project", { hasText: "project" }).waitFor();
   expect(await row("tools.ls").getAttribute("class")).toBe("from-project");
   expect(await row("tools.read").getAttribute("class")).toBeNull();

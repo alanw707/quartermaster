@@ -22,6 +22,11 @@ test("evidence trims annotations without changing constraints, overrides or late
     mkdirSync(overrides, { recursive: true });
     writeFileSync(join(overrides, "read.md"), "Project read instructions");
     const options = { cwd, shell: "PowerShell", tools: ["read", "write"] };
+    mkdirSync(join(overrides, "short"), { recursive: true });
+    writeFileSync(join(overrides, "short", "grep.md"), "Project grep instructions");
+    const custom = sessionPrompts({ ...options, tools: ["grep"], evidence: true });
+    expect(custom.tools.grep!.layer).toBe("project");
+    expect(custom.toolDescriptions.grep).toContain("Project grep instructions");
     const before = sessionPrompts(options);
     const lean = sessionPrompts({ ...options, evidence: true });
     expect(lean.toolDescriptions.read).toBe("Project read instructions");
