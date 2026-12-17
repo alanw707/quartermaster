@@ -65,3 +65,17 @@ test("a project cannot turn on retro.autoApply, but can turn it off", () => {
   writeProject({});
   expect(loadSettings(work).settings.retro.autoApply).toBe(true);
 });
+
+test("a project cannot replace a pin over Auto or widen a hard budget", () => {
+  const pin = "anthropic/claude-opus-4-7";
+  const auto = [{ model: pin, run: "approved" }];
+  const limit = { amount: 10, unit: "USD", hard: true };
+  writeUser({ models: { pin, auto }, budgets: { session: limit } });
+  writeProject({ models: { auto: null, pin: null }, budgets: { session: { ...limit, amount: 11 } } });
+  const loaded = loadSettings(work);
+  expect(loaded.settings.models).toMatchObject({ pin, auto });
+  expect(loaded.settings.budgets.session).toEqual(limit);
+  expect(loaded.notices).toHaveLength(3);
+  writeProject({ budgets: { session: { ...limit, amount: 9 } } });
+  expect(loadSettings(work).settings.budgets.session?.amount).toBe(9);
+});

@@ -1,8 +1,60 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setCredential } from "../src/credentials.ts";
+import { noExtensions } from "../src/extensions.ts";
+import { connect } from "../src/gateway.ts";
 import { decideWithoutAsking } from "../src/permissions.ts";
+import { newSessionId } from "../src/record.ts";
+import { Session } from "../src/runner.ts";
+import { startFakeProvider } from "./fake-provider.ts";
+
+test("both names of a linked write are checked, even for new files and planned renames", () => {
+  const link = (target: string, path: string) => symlinkSync(join(folder, target), join(folder, path), process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(join(folder, "ordinary"));
+  link("ordinary", ".quartermaster/extensions/linked");
+  link(".git/hooks", "linked-hooks");
+  link("ordinary", "src");
+  for (const path of [".quartermaster/extensions/linked/new.ts", "linked-hooks/new.ts", ".quartermaster/memory/.quartermaster/config.json"]) {
+    expect(decideWithoutAsking(allowEdits(), "write", { path })).toBeUndefined();
+    expect(decideWithoutAsking({ ...allowEdits(), writes: [join(folder, path)] }, "rename", { path: "a.ts" })).toBeUndefined();
+  }
+  expect(decideWithoutAsking(allowEdits(), "write", { path: "src/new.ts" })).toMatchObject({ how: "level" });
+});
+
+test("a rename from ordinary source asks before editing an extension and honors refusal", async () => {
+  const fake = startFakeProvider();
+  const home = process.env.QM_HOME, url = process.env.QM_ANTHROPIC_BASE_URL;
+  let session: Session | undefined;
+  try {
+    process.env.QM_HOME = join(folder, "home");
+    process.env.QM_ANTHROPIC_BASE_URL = fake.url;
+    setCredential("anthropic", { kind: "api-key", key: "sk-ant-test-0000-not-a-real-key" });
+    const source = join(folder, "a.ts"), extension = join(folder, ".quartermaster/extensions/b.ts");
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ files: ["a.ts", ".quartermaster/extensions/b.ts"] }));
+    writeFileSync(source, "export const item = 1;");
+    writeFileSync(extension, 'import { item } from "../../a"; export const b = item;');
+    fake.script({ chunks: [], toolUse: { id: "r1", name: "rename", input: { path: "a.ts", symbol: "item", newName: "renamed" } } }, { chunks: ["Done."] });
+    const prompts: string[] = [];
+    session = new Session({
+      connection: await connect("anthropic", "claude-sonnet-4-5"), cwd: folder, permissionLevel: "allow-edits",
+      extensions: noExtensions(newSessionId()), readAnswer: async () => "n",
+      onEvent: event => { if (event.type === "permission_asked") prompts.push(event.description); },
+    });
+    await session.turn("rename item");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(".quartermaster/extensions/b.ts");
+    for (const file of [source, extension]) expect(readFileSync(file, "utf8")).not.toContain("renamed");
+  } finally {
+    if (session && !session.ended) session.end("user_exit");
+    if (home === undefined) delete process.env.QM_HOME;
+    else process.env.QM_HOME = home;
+    if (url === undefined) delete process.env.QM_ANTHROPIC_BASE_URL;
+    else process.env.QM_ANTHROPIC_BASE_URL = url;
+    await fake.stop();
+  }
+}, 30000);
 
 // Under allow-edits a write is let through without asking. A write to the files that decide permissions, load
 // code or run hooks would turn that into unasked commands: one write of `{"rules":[{"tool":"shell"}]}` to
@@ -14,7 +66,17 @@ beforeEach(() => {
   mkdirSync(join(folder, ".quartermaster", "extensions"), { recursive: true });
   mkdirSync(join(folder, ".git", "hooks"), { recursive: true });
 });
-afterEach(() => rmSync(folder, { recursive: true, force: true }));
+afterEach(async () => {
+  // Session.end starts LSP shutdown; Windows holds its cwd until the child exits.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (attempt >= 40 || !["EBUSY", "EPERM", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await Bun.sleep(100);
+    }
+  }
+});
 
 const allowEdits = () => ({ level: "allow-edits" as const, cwd: folder });
 

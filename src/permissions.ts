@@ -185,18 +185,19 @@ export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rule
 /**
  * Whether a write to `path` could widen what runs unasked: the project's permission rules, settings (checks are
  * commands), MCP servers and extensions under .quartermaster/, or anything under .git/ (hooks, `core.hooksPath`).
- * The path is resolved through links and short names first, and compared without case on every platform: the
- * default macOS and Windows file systems ignore it, and refusing `.GIT/` on a case-sensitive disk costs only a prompt.
+ * Check both names: a protected path can itself be a link, and an ordinary link can point into a protected
+ * directory. Compare without case on every platform; on a case-sensitive disk this costs only a prompt.
  */
 export function isProtected(cwd: string | undefined, path: unknown): boolean {
   if (typeof path !== "string" || !path) return false;
   const folder = resolve(cwd ?? process.cwd());
-  const full = realOrNearest(resolve(folder, path));
-  const parts = relative(realOrNearest(folder), full)
-    .toLowerCase().split(sep === "\\" ? /[\\/]/ : "/");
-  if (parts.includes(".git")) return true;
-  const at = parts.indexOf(".quartermaster");
-  return at >= 0 && PROTECTED_PROJECT_FILES.has(parts[at + 1] ?? "");
+  const full = resolve(folder, path);
+  return protectedName(relative(folder, full)) || protectedName(relative(realOrNearest(folder), realOrNearest(full)));
+}
+
+function protectedName(path: string): boolean {
+  const parts = path.toLowerCase().split(sep === "\\" ? /[\\/]/ : "/");
+  return parts.some((part, i) => part === ".git" || (part === ".quartermaster" && PROTECTED_PROJECT_FILES.has(parts[i + 1] ?? "")));
 }
 
 const PROTECTED_PROJECT_FILES = new Set(["permissions.json", "config.json", "mcp.json", "extensions"]);

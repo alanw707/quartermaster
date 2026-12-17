@@ -4,13 +4,14 @@ import { loadRules, removeRule, ruleProblem, type PermissionRule } from "../perm
 import { copyBuiltinPrompt, previewPrompts, promptFiles, PromptFileExists } from "../prompt-preview.ts";
 import { findInstructionFiles } from "../prompts.ts";
 import { qmHome } from "../paths.ts";
-import { isPermissionLevel, PERMISSION_LEVELS } from "../permissions.ts";
+import { PERMISSION_LEVELS } from "../permissions.ts";
 import { PROVIDERS } from "../gateway.ts";
 import {
   defaultOf,
   isSettingKey,
   loadSettings,
   PROJECT_FOLDER,
+  projectSettingProblem,
   readConfig,
   SETTING_KEYS,
   SHELLS,
@@ -176,18 +177,10 @@ export function addSettingsRoutes(router: Router): void {
     const cwd = folderOf(body.cwd);
     if (layer === "project" && cwd === undefined) throw new ApiError(400, "a project value needs cwd, the project's folder");
     const clear = body.clear === true;
-    if (!clear && layer === "project" && key === "memory.integrity") throw new ApiError(400, "Choose Memory Integrity in your user settings.");
-    if (!clear && layer === "project" && key === "desktop.autoCollapseOutput") throw new ApiError(400, "Choose command output behavior in your user settings.");
-    if (!clear && layer === "project" && key === "desktop.graphics") throw new ApiError(400, "Choose graphics in your user settings.");
-    if (!clear && layer === "project" && key === "models.auto") throw new ApiError(400, "Approve Auto in your user settings.");
     if (!clear && !Object.hasOwn(body, "value")) throw new ApiError(400, 'give a "value", or "clear": true');
-    // Loading ignores a project value that widens what runs unasked (src/settings.ts), so it is not saved either.
-    if (!clear && layer === "project" && key === "retro.autoApply" && body.value === true && !loadSettings().settings.retro.autoApply)
-      throw new ApiError(400, "Choose automatic Improvements in your user settings.");
-    if (!clear && layer === "project" && key === "permissionLevel" && typeof body.value === "string" && isPermissionLevel(body.value)) {
-      const user = loadSettings().settings.permissionLevel;
-      if (PERMISSION_LEVELS.indexOf(body.value) > PERMISSION_LEVELS.indexOf(user))
-        throw new ApiError(400, `A project cannot raise the permission level above ${user}. Choose ${body.value} in your user settings.`);
+    if (!clear && layer === "project") {
+      const problem = projectSettingProblem(loadSettings().settings, key, body.value);
+      if (problem) throw new ApiError(400, problem, { key });
     }
     const file = layer === "user" ? loadSettings().files.user : loadSettings(cwd).files.project!;
     try {
