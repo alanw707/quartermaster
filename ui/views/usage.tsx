@@ -9,7 +9,7 @@ import { Coverage } from "../components/coverage.tsx";
  * cost report, `qm cost`). Then the largest parts of the last request, folded.
  * Every figure comes from the core; this only lays it out.
  */
-import { api } from "../api.ts";
+import { api, loadContext } from "../api.ts";
 import { count, money, percent, tokens } from "../format.ts";
 import { Notes, useLoad } from "../components/common.tsx";
 import { shownSegments } from "../state/bars.ts";
@@ -38,16 +38,6 @@ const CATEGORIES: [key: string, label: string][] = [
 ];
 
 const LIMIT_SOURCES: Record<string, string> = { session_start: "the provider", model_changed: "the model switch", price_table: "the price table" };
-
-async function load(id: string, full = false, signal?: AbortSignal) {
-  const base = `/api/sessions/${encodeURIComponent(id)}`;
-  const [cost, context, requests] = await Promise.all([
-    api(`${base}/cost`, { signal }),
-    api(`${base}/context`, { signal, headers: full ? {} : { Prefer: "return=minimal" } }),
-    api(requestsPath(id), { signal }),
-  ]);
-  return { cost, context, requests: requests.requests, heads: requests.turns as { turn: number; message: string | null }[] };
-}
 
 type Unpriced = { provider: string; model: string };
 
@@ -123,20 +113,23 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
 }
 
 function UsageDetails({ id }: { id: string }) {
-  const initial = useLoad(() => load(id));
+  const cost = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/cost`));
+  const initial = useLoad(() => loadContext(id, "latest"));
+  // Coverage and turn labels can arrive independently of the current split.
+  const metadata = useLoad(() => api(requestsPath(id)).catch(() => null));
   const [expanded, setExpanded] = useState(false);
-  const [history, setHistory] = useState<Awaited<ReturnType<typeof load>> | null>();
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof loadContext>> | null>();
   useEffect(() => {
-    if (!expanded || !initial?.context.deferred) return;
+    if (!expanded || !initial?.deferred) return;
     const controller = new AbortController();
-    load(id, true, controller.signal)
+    loadContext(id, "full", controller.signal)
       .then(report => { if (!controller.signal.aborted) setHistory(report); })
       .catch(() => { if (!controller.signal.aborted) setHistory(null); });
     return () => controller.abort();
   }, [id, expanded, initial]);
-  const loaded = history ?? initial;
-  if (!loaded) return null;
-  const { cost, context, heads } = loaded;
+  const context = history ?? initial;
+  if (!cost || !context) return null;
+  const heads: { turn: number; message: string | null }[] = metadata?.turns ?? [];
   const reveal = (e: Event) => {
     if ((e.currentTarget as HTMLDetailsElement).open) setExpanded(true);
   };
@@ -253,7 +246,8 @@ function UsageDetails({ id }: { id: string }) {
         </table>
       </div>}
       </details>}
-      <Coverage value={cost.coverage} requests={loaded.requests} />
+      <Coverage value={cost.coverage} requests={metadata?.requests} />
+      {metadata === null && <p>Request activity and turn labels unavailable.</p>}
       <UnpricedHint unpriced={unpriced} />
       {/* A chief or a worker: the Session Tree's total by unit (milestone ten, ticket 07). */}
       {hasTree(id) && <TreeTotal id={id} />}

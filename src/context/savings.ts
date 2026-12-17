@@ -19,8 +19,24 @@ function add(to: Reduction, delta: Reduction, sign = 1) {
   to.missing += sign * delta.missing;
 }
 
-// Overlap cold file opens on the desktop. Reserve space in record order so
-// concurrency never changes which originals fit in the report's read budget.
+const SMALL_OUTPUT_BYTES = 1_000_000;
+const PREFETCH_BYTES = 8 * 1024 * 1024;
+
+function validHash(hash: unknown): hash is string {
+  return typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash);
+}
+
+function needsOriginal(hash: string, text: string) {
+  return sha256Of(text) !== hash;
+}
+
+function originalFile(store: FileOutputStore, hash: string) {
+  const path = store.pathOf(hash);
+  return { path, bytes: statSync(path).size };
+}
+
+// Overlap small file opens. Only the serial pass charges the read budget,
+// in record order, including large originals that bypass the buffer.
 export async function sessionSavings(events: SessionEvent[], directory: string) {
   const store = new FileOutputStore(directory);
   const pending = new Map<string, { path: string; bytes: number }>();
@@ -29,14 +45,14 @@ export async function sessionSavings(events: SessionEvent[], directory: string) 
     if (event.type !== "tool_result") continue;
     const message = event.message as any;
     const hash = message?.details?.shown?.sha256;
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash) || pending.has(hash) || sha256Of(textOf(message)) === hash) continue;
-    const path = store.pathOf(hash);
-    let bytes: number;
-    try { bytes = statSync(path).size; } catch { continue; }
-    if (bytes > 1_000_000) break;
-    buffered += bytes;
-    if (buffered > 8 * 1024 * 1024 || pending.size >= 256) break;
-    pending.set(hash, { path, bytes });
+    if (!validHash(hash) || pending.has(hash) || !needsOriginal(hash, textOf(message))) continue;
+    try {
+      const file = originalFile(store, hash);
+      if (file.bytes > SMALL_OUTPUT_BYTES || buffered + file.bytes > PREFETCH_BYTES) continue;
+      buffered += file.bytes;
+      pending.set(hash, file);
+      if (pending.size >= 256 || buffered === PREFETCH_BYTES) break;
+    } catch { /* the serial pass accounts for missing originals */ }
   }
   const queue = pending.entries();
   const texts = new Map<string, string>();
@@ -88,12 +104,11 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     if (originals.has(hash)) return originals.get(hash);
     originals.set(hash, undefined);
     try {
-      const path = store.pathOf(hash);
-      const bytes = statSync(path).size;
+      const { path, bytes } = originalFile(store, hash);
       if (bytes > readBudget) return;
       readBudget -= bytes;
       let size: number;
-      if (bytes > 1_000_000) {
+      if (bytes > SMALL_OUTPUT_BYTES) {
         const chars = verifiedLength(path, hash, bytes);
         if (chars === undefined) return;
         result.approximateSize = true;
@@ -108,8 +123,8 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
     } catch { return; }
   }
   function preview(hash: unknown, text: string, size: number, delta: Reduction) {
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) { delta.missing++; return; }
-    if (sha256Of(text) === hash) return;
+    if (!validHash(hash)) { delta.missing++; return; }
+    if (!needsOriginal(hash, text)) return;
     const full = original(hash);
     if (full === undefined) delta.missing++;
     else delta.preview = full - size;

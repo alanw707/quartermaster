@@ -9,6 +9,11 @@ export type SessionIndex = {
   facts: SessionEvent[]; spans: Span[]; digest: string;
 };
 
+export function recordSizeFromRevision(revision: string): number {
+  const [, , , size] = revision.split(":");
+  return Number(size);
+}
+
 export function recordRevision(path: string): string {
   const s = statSync(path, { bigint: true });
   return [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs].join(":");

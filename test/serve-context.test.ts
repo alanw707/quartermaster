@@ -64,6 +64,9 @@ test("a turn's context is split by category, adding up to the reported total of 
   expect(report.limit).toEqual({ tokens: 200000, source: "price_table" });
   expect(report.turns).toHaveLength(1);
   const [turn] = report.turns;
+  const latest = await (await core.api(`/api/sessions/${id}/context`, { headers: { Prefer: "return=minimal" } })).json();
+  expect(latest).toMatchObject({ deferred: true, largestParts: [], turns: [turn] });
+  expect(report.largestParts.length).toBeGreaterThan(0);
   // The turn's last successful request is the second; its reported input total is 300 + 2000 + 100.
   expect(turn).toMatchObject({ turn: 1, request: 2, total: 2400, basis: "reported", countedLocally: false });
   expect(turn.categories.system_prompt).toBe(0);
@@ -107,7 +110,7 @@ test("each category grows across a multi-turn session with tool results, and a t
   const latest = await (await core.api(`/api/sessions/${id}/context`, { headers: { Prefer: "return=minimal" } })).json();
   expect(latest).toMatchObject({ deferred: true, lastRequest: 5, largestParts: [], turns: [third] });
   const events = box.records()[0]!.map(e => e.type === "request" && e.index === 5 ? { ...e, hash: "bad" } : e);
-  expect(contextReport(events, undefined, true).turns[0]).toEqual(first);
+  expect(contextReport(events, undefined, "latest").turns[0]).toEqual(first);
   expect(third.categories.tool_result).toBeGreaterThan(first.categories.tool_result);
   expect(third.categories.user_message).toBeGreaterThan(0);
   expect(third.categories.model_reply).toBeGreaterThan(0);

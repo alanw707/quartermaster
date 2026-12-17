@@ -194,6 +194,9 @@ export function allRequests(events: SessionEvent[]): RequestSummary[] {
   return summarise(placements(events));
 }
 
+export type ContextMode = "latest" | "full";
+export const LARGE_REQUEST_BYTES = 1_000_000;
+
 /** The report needs each answered request's split, not its predecessor or the full body after inspection. */
 export function contextRequests(events: SessionEvent[]) {
   const provenance = provenanceOf(events.find(e => e.type === "session_start"));
@@ -208,8 +211,8 @@ export function contextRequests(events: SessionEvent[]) {
     turn: place.turn,
     successful: !place.failed && !place.interruption && !!place.response,
     bytes: Number(place.event.byteLength),
-    inspect(overview = false) {
-      const result = analyse(events, place, overview);
+    inspect(mode: ContextMode) {
+      const result = analyse(events, place, mode === "latest");
       if (!result.ok) return result;
       const seq = place.event.seq;
       const align = firstMcpEvidence < seq;
@@ -1060,7 +1063,7 @@ export function inspectRequest(events: SessionEvent[], index: number, overview =
   }
 
   // Avoid holding both requests' temporary JSON strings during comparison.
-  if (overview && Number(place.event.byteLength) > 1_000_000) Bun.gc(true);
+  if (overview && Number(place.event.byteLength) > LARGE_REQUEST_BYTES) Bun.gc(true);
   const beforePlace = all.find((p) => p.index === index - 1);
   const before = beforePlace ? analyse(events, beforePlace, true) : undefined;
   const previous = before?.ok ? before.parts : [];

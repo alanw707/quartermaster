@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,26 @@ import type { SessionEvent } from "../src/record.ts";
 import { contextSavings, sessionSavings } from "../src/context/savings.ts";
 import { FileOutputStore } from "../src/context/output-store.ts";
 import { masksInForce } from "../src/context/masking.ts";
+
+test("a large original does not prevent prefetching the next 256 small outputs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-mixed-"));
+  const store = new FileOutputStore(dir);
+  const reads = spyOn(FileOutputStore.prototype, "get");
+  try {
+    const outputs = [store.put("x".repeat(1_000_001)), ...Array.from({ length: 257 }, (_, i) => store.put("small " + i))];
+    const events: SessionEvent[] = outputs.map((shown, seq) => ({
+      type: "tool_result", seq, time: "", message: { toolCallId: String(seq), details: { shown }, content: "x" },
+    }));
+    events.push({ type: "request", index: 1, seq: events.length, time: "" });
+    const savings = await sessionSavings(events, dir);
+    expect(reads.mock.calls).toEqual([[outputs.at(-1)!.sha256]]);
+    expect(savings).toEqual(contextSavings(events, dir));
+  } finally {
+    reads.mockRestore();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("desktop savings match serial counts across batches, duplicates, corrupt and missing originals", async () => {
   const dir = mkdtempSync(join(tmpdir(), "qm-parallel-"));

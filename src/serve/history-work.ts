@@ -6,7 +6,7 @@ import { DamagedRecordError } from "../record.ts";
 import { outputProfile } from "../output-profile.ts";
 import { contextReport, contextLimitOf } from "../context-report.ts";
 import { contextSavings, sessionSavings } from "../context/savings.ts";
-import { allRequests, turnHeads, inspectRequest, requestOverview, partText, rawRequest, toolResultCosts } from "../inspect.ts";
+import { type ContextMode, allRequests, turnHeads, inspectRequest, requestOverview, partText, rawRequest, toolResultCosts } from "../inspect.ts";
 import { project } from "../session-index.ts";
 import { cachedHistory, indexedSession, readSession } from "../sessions.ts";
 
@@ -30,7 +30,7 @@ export type HistoryWork = { mode: "warm" } | { mode: "index"; paths: string[] } 
   { mode: "trash-recovery"; home: string; id: string; revision?: string } |
   { mode: "worktree-usage"; home: string } |
   { mode: "trash-preview"; home: string; ids: string[] } |
-  { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number; latestOnly?: boolean };
+  { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number; contextMode?: ContextMode };
 
 export function executeHistory(work: HistoryWork) {
   if (work.mode === "warm") {
@@ -77,7 +77,7 @@ export function executeHistory(work: HistoryWork) {
   if (mode === "request-list") return project(path, index, mode, requestList);
   if (mode === "context") {
     const latest = index.spans.findLast(span => span.header)?.header?.index;
-    return project(path, index, { request: Number(latest) }, events => contextReport(events, undefined, work.latestOnly));
+    return project(path, index, { request: Number(latest) }, events => contextReport(events, undefined, work.contextMode));
   }
   const n = work.number!;
   if (mode === "tool-costs") return project(path, index, { savings: work.number }, events => toolResultCosts(events));

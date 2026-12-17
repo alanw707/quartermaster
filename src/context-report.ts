@@ -1,5 +1,5 @@
 import { loadPriceTable, type PriceTable } from "./cost.ts";
-import { contextRequests, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
+import { contextRequests, LARGE_REQUEST_BYTES, type ContextMode, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
 import type { SessionEvent } from "./record.ts";
 import { modelInEffect } from "./model-switch.ts";
 
@@ -107,7 +107,7 @@ export function contextLimitOf(events: SessionEvent[], table?: PriceTable | null
   return contextLimit(events, table);
 }
 
-export function contextReport(events: SessionEvent[], table?: PriceTable | null, latestOnly = false): ContextReport {
+export function contextReport(events: SessionEvent[], table?: PriceTable | null, mode: ContextMode = "full"): ContextReport {
   const tables = new Map<string, PriceTable>();
   const limit = contextLimit(events, table, Infinity, tables);
   const requests = contextRequests(events);
@@ -119,7 +119,7 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null,
   let latest: { turn: number; request: number; parts: ReportPart[] } | undefined;
   // The collapsed Usage view only needs the most recent verifiable split.
   // First-seen positions require all turns, so defer them with the history.
-  const deferred = latestOnly && turnCount > 1;
+  const deferred = mode === "latest" && turnCount > 0;
   for (let i = 1; i <= turnCount; i++) {
     const turn = deferred ? turnCount - i + 1 : i;
     const last = successes.get(turn);
@@ -127,7 +127,7 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null,
       turns.push({ turn, request: null, reason: "no successful request" });
       continue;
     }
-    const inspection = last.inspect(deferred);
+    const inspection = last.inspect(mode);
     if (!inspection.ok) {
       turns.push({ turn, request: null, reason: `request ${last.index} could not be verified: ${inspection.reason}` });
       continue;
@@ -155,7 +155,7 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null,
     });
     if (deferred) break;
     // Drop expanded wire bodies between large turns while retaining the split.
-    if (last.bytes > 1_000_000) Bun.gc(true);
+    if (last.bytes > LARGE_REQUEST_BYTES) Bun.gc(true);
   }
 
   if (deferred) return { deferred, estimated: true, label: LABEL, limit, turns: turns.reverse(), lastRequest: latest?.request ?? null, largestParts: [] };
