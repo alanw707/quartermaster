@@ -233,7 +233,7 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
   const reasoning = listed.reasoning ?? model.reasoning;
   const efforts = listed.reasoningEfforts;
   const thinkingLevelMap = efforts?.length ? Object.fromEntries([
-    ["minimal", efforts.includes("minimal") ? "minimal" : efforts.find(effort => effort !== "none") ?? "low"],
+    ["minimal", efforts.includes("minimal") ? "minimal" : efforts.find(effort => effort !== "none") ?? null],
     ["low", efforts.includes("low") ? "low" : null],
     ["medium", efforts.includes("medium") ? "medium" : null],
     ["high", efforts.includes("high") ? "high" : null],
@@ -246,13 +246,13 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
   return { ...model, reasoning, input: images ? ["text", "image"] : ["text"], thinkingLevelMap, compat, baseUrl, headers: { ...COPILOT_HEADERS } };
 }
 
-function adaptiveCopilotRequest(body: string, reasoning?: string): string {
-  let payload: Record<string, any>;
-  try { payload = JSON.parse(body); } catch { return body; }
-  if (payload.thinking?.type !== "enabled") return body;
+// Pi uses budget thinking for Claude names it doesn't recognise. Adapt before
+// SDK serialization so capture and every retry see the same bytes.
+function adaptiveCopilotPayload(payload: any, effort?: string | null) {
+  if (payload.thinking?.type !== "enabled") return payload;
   payload.thinking = { type: "adaptive", ...(payload.thinking.display ? { display: payload.thinking.display } : {}) };
-  if (reasoning && reasoning !== "off") payload.output_config = { ...payload.output_config, effort: reasoning === "minimal" ? "low" : reasoning };
-  return JSON.stringify(payload);
+  if (effort) payload.output_config = { ...payload.output_config, effort };
+  return payload;
 }
 
 /**
@@ -362,15 +362,13 @@ type Access = {
   renew?: Renew;
   /** Stream options this provider needs from Pi, given the loop's own options. */
   streamOptions?(options: { sessionId?: string } | undefined): Record<string, unknown>;
-  /** Rewrite a provider-compatible request before it is captured and sent. */
-  rewriteRequest?(body: string, reasoning?: string): string;
+  adaptiveThinking?: boolean;
   /** Set when Pi's provider retries on its own: qm then records its attempts and retries nothing itself. */
   providerRetries?: ProviderRetries;
 };
 
 function connection(provider: ProviderName, model: Model<Api>, access: Access, contextLimit: ContextLimit | undefined, windows: ContextLimit[]): Connection {
   let attemptLog: { refused?(reason: string): void } | undefined;
-  let reasoning: string | undefined;
   const made: Connection = {
     provider,
     model,
@@ -378,7 +376,6 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
     contextWindows: windows,
     thinkingLevels: thinkingLevelsOf(model),
     stream: async (m, context, options) => {
-      reasoning = options?.reasoning;
       let key: string;
       try {
         key = await access.key(options?.signal);
@@ -397,17 +394,19 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
         }) };
       }
       // The session id changes the bytes sent, so only a provider that asks for it gets it.
-      return streamSimple(m, context, { ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key });
+      const level = options?.reasoning;
+      const effort = level && m.thinkingLevelMap?.[level];
+      return streamSimple(m, context, {
+        ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key,
+        ...(access.adaptiveThinking && m.api === "anthropic-messages"
+          ? { onPayload: (payload: unknown) => adaptiveCopilotPayload(payload, effort) }
+          : {}),
+      });
     },
     watch(listener, attempts, responses, beforeAttempt) {
       attemptLog = attempts;
       const real = routeRequests();
-      const outgoing = access.rewriteRequest
-        ? (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => typeof init?.body === "string"
-          ? real(input, { ...init, body: access.rewriteRequest!(init.body, reasoning) })
-          : real(input, init)
-        : real;
-      const captured = captureRequests(outgoing, model.baseUrl, access.secrets, listener, beforeAttempt);
+      const captured = captureRequests(real, model.baseUrl, access.secrets, listener, beforeAttempt);
       // Outside the capture, so each retry is recorded as its own request.
       const retried = retryRequests(captured, model.baseUrl, attempts, { renew: access.renew, providerRetries: access.providerRetries });
       // Outside the retries, so only the response handed to Pi is read.
@@ -451,7 +450,7 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
       },
       // Copilot can drop a token before its stated expiry.
       renew: async (signal) => ({ authorization: `Bearer ${(await copilotAccess({ forceRenew: true, signal })).token}` }),
-      rewriteRequest: listed.adaptiveThinking ? adaptiveCopilotRequest : undefined,
+      adaptiveThinking: listed.adaptiveThinking,
     };
     const windows = copilotWindows(listed);
     const defaultLimit = windows.find((window) => window.tier === "default") ?? contextLimit;

@@ -263,9 +263,9 @@ function listedImages(capabilities: Record<string, any> | undefined): boolean | 
 function listedReasoning(capabilities: Record<string, any> | undefined): boolean | undefined {
   const supports = capabilities?.supports;
   if (!supports || typeof supports !== "object") return undefined;
+  if (supports.adaptive_thinking === true) return true;
   const efforts = supports.reasoning_effort;
   if (Array.isArray(efforts)) return efforts.length > 0;
-  if (typeof supports.adaptive_thinking === "boolean" && supports.adaptive_thinking) return true;
   if (typeof supports.max_thinking_budget === "number") return supports.max_thinking_budget > 0;
   return undefined;
 }

@@ -87,17 +87,45 @@ test("a session refuses to start before logging in to Copilot, and says how", as
   expect(chatCalls()).toHaveLength(0);
 });
 
-test("Copilot's advertised adaptive thinking wins over a new Claude model name", async () => {
-  fake.models = [{ id: "claude-haiku-5.5", contextWindow: 200000, maxPrompt: 100000, maxOutput: 100000,
-    endpoints: ["/v1/messages", "/chat/completions"],
-    supports: { adaptive_thinking: true, reasoning_effort: ["low", "medium", "high", "xhigh", "max"] } }];
+for (const [thinking, efforts, expected, retry] of [
+  ["high", ["low", "medium", "high", "xhigh", "max"], "high", true],
+  ["xhigh", ["low", "high", "max"], "max"],
+  ["minimal", ["high"], "high"],
+  ["minimal", ["none"], undefined],
+  ["high", [], undefined],
+] as const) {
+  test(`adaptive Claude maps ${thinking} to ${expected ?? "no effort"}${retry ? " including retries" : ""}`, async () => {
+    const id = "claude-haiku-5.5";
+    fake.models = [{ id, contextWindow: 200000, maxPrompt: 100000, maxOutput: 100000,
+      endpoints: ["/v1/messages", "/chat/completions"], supports: { adaptive_thinking: true, reasoning_effort: [...efforts] } }];
+    mkdirSync(box.home, { recursive: true });
+    writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking }));
+    await login();
+    if (retry) fake.chat.script(failure({ status: 429, errorType: "rate_limit_error", errorMessage: "rate limit", retryAfter: "0" }));
+    fake.chat.script({ chunks: ["Hello."] });
+    expect((await run(["run", "--provider", "copilot", "--model", id], "hello\n")).code).toBe(0);
+    expect(fake.chat.requests).toHaveLength(retry ? 2 : 1);
+    for (const { json } of fake.chat.requests) {
+      expect(json.thinking).toMatchObject({ type: "adaptive" });
+      expect(json.output_config?.effort).toBe(expected);
+    }
+    expect(events("request").map(e => e.hash)).toEqual(fake.chat.requests.map(r => sha256(r.bytes)));
+    await expectAllVerified();
+  });
+}
+
+test("a new Copilot Responses model receives reasoning on the Responses wire", async () => {
+  const id = "gpt-6-luna";
+  fake.models = [{ id, contextWindow: 200000, maxPrompt: 100000, maxOutput: 100000,
+    endpoints: ["/responses"], supports: { reasoning_effort: ["low", "high", "xhigh"] } }];
   mkdirSync(box.home, { recursive: true });
-  writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "high" }));
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "xhigh" }));
   await login();
   fake.chat.script({ chunks: ["Hello."] });
-  const result = await run(["run", "--provider", "copilot", "--model", "claude-haiku-5.5"], "hello\n");
-  expect(result.code).toBe(0);
-  expect(fake.chat.requests[0]!.json).toMatchObject({ thinking: { type: "adaptive" }, output_config: { effort: "high" } });
+  expect((await run(["run", "--provider", "copilot", "--model", id], "hello\n")).code).toBe(0);
+  expect(fake.chat.requests[0]!.json.reasoning?.effort).toBe("xhigh");
+  expect(fake.chat.requests[0]!.json.thinking).toBeUndefined();
+  await expectAllVerified();
 });
 
 test("Copilot's advertised reasoning efforts reach a chat-completions model", async () => {
