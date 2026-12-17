@@ -122,3 +122,17 @@ test("Stop goal cancels a delegated worker from the banner", async () => {
   await page.locator(".run-bar, .activity-card").first().waitFor({ state: "detached", timeout: 8000 });
   expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun.status).toBe("stopped");
 }, 30000);
+
+test("Enter answers the goal question and resumes without Retry", async () => {
+  fake.script({ chunks: ["BLOCKED: Which phases?"] }, { chunks: ["Implemented."] },
+    { chunks: [JSON.stringify({ verdict: "met", evidence: ["All phases checked."] })] });
+  const id = await openLive();
+  await enter("goal: implement next phase");
+  await page.locator('.run-bar[data-status="blocked"]').waitFor();
+  await composer().fill("All three phases");
+  await page.getByRole("button", { name: "Answer & resume" }).waitFor();
+  await composer().press("Enter");
+  await page.locator('.run-bar[data-status="complete"]').waitFor();
+  expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun).toMatchObject({ attempt: 1, used: 3 });
+  expect(fake.requests).toHaveLength(3);
+}, 30000);

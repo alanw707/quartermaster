@@ -2,7 +2,7 @@ import { Icon } from "./studio-icon.tsx";
 export { Icon };
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
+import { goalQuestion, runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
 import { api, ApiProblem, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { catalogue, loadCatalogue } from "../state/model-menu.ts";
@@ -437,7 +437,7 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
   const p = r.plan;
   const canAdjust = r.status === "paused" || r.status === "blocked";
   const busy = canAdjust && session.busy.value;
-  const canQueue = r.status === "paused" && p.kind === "goal";
+  const canQueue = (r.status === "paused" && p.kind === "goal") || !!goalQuestion(r);
   const minRequests = Math.max(p.requests, r.used + 1);
   const minMinutes = Math.max(p.minutes, Math.floor(r.elapsed / 60000) + 1);
   const validLimits = limits && Number.isInteger(limits.requests) && limits.requests >= minRequests && limits.requests <= 1000
@@ -530,7 +530,7 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
               disabled={waiting || (busy && !canQueue) || ((r.used >= p.requests || r.elapsed >= p.minutes * 60000) && r.status !== "running")}
               onClick={() => act(r.status === "running" ? "pause" : "resume")}
             >
-              {r.status === "running" ? "Pause" : r.status === "blocked" ? "Retry" : "Resume"}
+              {r.status === "running" ? "Pause" : r.status === "blocked" && !goalQuestion(r) ? "Retry" : "Resume"}
             </button>
           )}
           {canAdjust && !r.resumeQueued && <button type="button" disabled={waiting} aria-expanded={!!limits}

@@ -2245,10 +2245,11 @@ export class Session {
   }
 
   /** A continuation requested by the desktop, never a simulated developer message. */
-  async desktopTurn(text: string, goalId?: string): Promise<boolean> {
+  async desktopTurn(text: string, goalId?: string, answer?: string): Promise<boolean> {
     this.stageDue = false;
     const finish = goalId ? this.beginGoalTurn(goalId) : undefined;
     try {
+      if (answer) return await this.turn(answer);
       return await this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow" } }]);
     } finally { finish?.(); }
   }

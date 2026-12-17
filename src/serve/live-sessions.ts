@@ -26,7 +26,7 @@ import { MessageQueue, type QueuedMessage, type QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { DesktopRun } from "./studio.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
-import { HANDOFF_PAUSE, templates, type Plan, type Progress } from "../studio.ts";
+import { goalQuestion, HANDOFF_PAUSE, templates, type Plan, type Progress } from "../studio.ts";
 import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
@@ -300,7 +300,7 @@ export class LiveSession {
       }
       return;
     }
-    if (action === "resume" && this.running && !this.ended && run.plan.kind === "goal" && run.status === "paused") {
+    if (action === "resume" && this.running && !this.ended && run.plan.kind === "goal" && (run.status === "paused" || goalQuestion(run))) {
       this.studio.resumeLimits(limits);
       if (!this.queuedResume) {
         this.queuedResume = { id, limits };
@@ -720,7 +720,7 @@ export class LiveSession {
         const safe = !this.unsafeToResume && !this.ended && !this.handoff && !this.session.handoffDue && !this.session.pendingGate;
         this.unsafeToResume = false;
         if (queued && !this.ended) {
-          if (safe && this.studio.state?.id === queued.id && this.studio.state.status === "paused") {
+          if (safe && this.studio.state?.id === queued.id && (this.studio.state.status === "paused" || goalQuestion(this.studio.state))) {
             try {
               this.controlPlan("resume", queued.id, queued.limits);
             } catch {
@@ -736,6 +736,12 @@ export class LiveSession {
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
+  answerGoal(id: string, text: string) {
+    this.refuseUnlessIdle();
+    try { this.trackPlan(this.studio.answer(id, text)); }
+    catch (error) { throw new SwitchRefused((error as Error).message); }
+  }
+
   send(text: string, images?: ChatImage | ChatImage[]): void {
     this.refuseUnlessIdle();
     const list = Array.isArray(images) ? images : images ? [images] : [];

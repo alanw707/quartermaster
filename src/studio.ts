@@ -45,7 +45,7 @@ export type Progress = {
   openTasks?: number;
   review?: boolean;
   limitReached?: true;
-  blockReason?: "limit" | "rounds" | "interrupted" | "unconfirmedExit" | "other";
+  blockReason?: "limit" | "rounds" | "interrupted" | "unconfirmedExit" | "decision" | "other";
   /** Live snapshot only. A restart or Handoff never grants permission to resume. */
   resumeQueued?: true;
   continueAttempt?: true;
@@ -59,8 +59,16 @@ export function blockReason(r: Progress): Progress["blockReason"] {
   if (r.note.startsWith("Could not confirm command exit.")) return "unconfirmedExit";
 }
 
+/** Only a decision requested by the working goal can be answered in place. */
+export function goalQuestion(r?: Progress): string | undefined {
+  if (!r || r.plan.kind !== "goal" || r.status !== "blocked" || r.review || r.resumeQueued ||
+      r.used >= r.plan.requests || r.elapsed >= r.plan.minutes * 60000 || r.limitReached) return;
+  if (r.blockReason === "decision" || ((!r.blockReason || r.blockReason === "other") && /^BLOCKED:.*[?？]/is.test(r.note))) return r.id;
+}
+
 export function runStatus(r: Progress): string {
   if (r.resumeQueued) return "Resume queued";
+  if (goalQuestion(r)) return "Awaiting your answer";
   if (r.plan.kind === "goal" && r.status === "blocked") {
     const reason = blockReason(r);
     if (reason === "limit") {

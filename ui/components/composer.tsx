@@ -24,7 +24,7 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
-import { goalRequest, quickGoalLimits } from "../../src/studio.ts";
+import { goalQuestion, goalRequest, quickGoalLimits } from "../../src/studio.ts";
 import { DraftPanel } from "./saved-draft.tsx";
 import { StudioButton, Icon } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
@@ -46,6 +46,7 @@ export function Composer({ session }: { session: LiveSession }) {
   const draft = session.draft.value;
   const images = session.draftImages.value;
   const goal = !session.start?.chatOnly && !images.length && goalRequest(draft) !== undefined;
+  const answering = !busy && !goal && !images.length && !draft.trimStart().startsWith("/") && goalQuestion(session.run.value);
   const goalRole = goal && choice?.roles?.find(role => role.role === "goal");
   const attaching = session.readingImage.value || session.submitting.value;
   const fileInput = useRef<HTMLInputElement>(null);
@@ -357,7 +358,7 @@ export function Composer({ session }: { session: LiveSession }) {
               </>
             ) : (
               <>
-                <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line{!session.start?.chatOnly && <> · <kbd>@</kbd> file · <kbd>/</kbd> command</>}
+                {answering ? <><kbd>Enter</kbd> answers and resumes · <kbd>Ctrl+Enter</kbd> chat only</> : <><kbd>Enter</kbd> sends</>} · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line{!session.start?.chatOnly && <> · <kbd>@</kbd> file · <kbd>/</kbd> command</>}
               </>
             )}
           </span>
@@ -393,7 +394,7 @@ export function Composer({ session }: { session: LiveSession }) {
               <button key="submit" type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Redirect the current reply now. Running commands and workers continue in the background." : undefined} onClick={event => {
                 // A second pointer click at Stop must not send a draft as the controls move.
                 if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
-              }} aria-describedby={goal ? "goal-preview" : undefined}>{goal ? "Start goal" : busy ? "Steer" : "Send"}</button>
+              }} aria-describedby={goal ? "goal-preview" : undefined}>{goal ? "Start goal" : busy ? "Steer" : answering ? "Answer & resume" : "Send"}</button>
             )}
           </span>
         </div>

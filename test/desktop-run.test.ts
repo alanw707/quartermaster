@@ -393,3 +393,16 @@ for (const fails of [false, true]) {
     expect(fake.requests).toHaveLength(3);
   }, 15000);
 }
+
+test("answering a blocked question continues the same round within the original limits", async () => {
+  fake.script({ chunks: ["BLOCKED: Which phases should I implement?"] }, { chunks: ["Done."] }, met);
+  await run({ ...goal(), requests: 4, rounds: 1 });
+  const r = await wait("blocked");
+  const answer = { text: "All three phases", answerGoal: r.id };
+  expect((await post(base + "/messages", answer)).status).toBe(202);
+  const result = await wait("complete");
+  expect(result).toMatchObject({ id: r.id, plan: r.plan, attempt: 1, used: 3 });
+  expect(fake.requests).toHaveLength(3);
+  expect(JSON.stringify(fake.requests[1]!.json.messages).split(answer.text)).toHaveLength(2);
+  expect((await post(base + "/messages", answer)).ok).toBe(false);
+}, 15000);
