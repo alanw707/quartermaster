@@ -15,6 +15,8 @@ Merge these keys into settings for a new session. A list replaces the previous l
 
 The experimental rule considers text from 1,600 to 2,000,000 characters and requires at least 30% reduction including the recovery notice. It leaves failures and explicit head/tail requests to the ordinary rules. It groups consecutive passing test lines, removes whitespace outside JSON strings, and factors repeated JSON keys into columns only if a round trip preserves the original compact representation. In worker changes it removes unchanged context from fenced diff hunks while retaining additions, deletions and the report. The ordinary cap still applies if the rule declines.
 
+With evidence enabled, a successful shell slice or preview can also show a numbered sequence as its endpoints and an explicit inclusive range for the intervening lines. This requires at least 16 identical prefixes with consecutive decimal suffixes, at least 1,600 preview characters and a reduction of at least 30%. Gaps, duplicates and changes in padding break a sequence. The preview keeps the requested boundaries and recovery notice. Failed calls, stderr and previews with detected diagnostics bypass this step.
+
 ## Retrieve evidence on demand
 
 For a new session with the evidence rule above, enable search where needed. It shares an existing lookup when other hidden tools or late sources are present. Otherwise a compact entry accepts a single string. Explicit placement wins. Add result_search to tools.core for the full resident definition, or to tools.lookup to force discovery. Keep any other entries when editing either list.
@@ -60,6 +62,35 @@ Three fixed-provider controls (inventory, region and code) used identical calls 
 The 0.5.9 native Windows shell passed all seven WebView2 checks with both the shipped and candidate cores on a 10,000-entry synthetic session. Open times were 740 and 623 ms, worst scroll frames 35 and 35 ms, worst key-to-paint 14 and 13 ms, and Stop feedback 18 and 19 ms respectively. One run per core is a smoke check.
 
 Reproduce the fixtures with `bun scripts/evidence-fixtures.ts`. This only writes disposable projects and checks. Live evaluation consumes quota. Use one trial per task and arm, Codex GPT-5.6 Luna, low thinking, Maximum plus the explicit evidence list above, result_search enabled, workers, memory recall, language tools and model fallback disabled. Include ls in tools.lookup for batch, small and json. Use tools.core containing tasks and result_search for resident, only tasks for on-demand. Verify the session_start previewRules, tools and lookup before comparing.
+
+## Follow-up controls and counter replay, December 17, 2026
+
+Six additional Luna sessions exercised tasks where the search tool was available but unused. Each passed the independent check. Results below include input from cache.
+
+| Control | Resident input | On-demand input |
+| --- | ---: | ---: |
+| Active inventory | 5,982 | 5,709 |
+| Code fix | 7,493 | 7,253 |
+| Region | 5,910 | 5,690 |
+| Total | 19,385 | 18,652 |
+
+Across the six matched pairs, all 12 checks passed. This broader mix does not change the original search-only result. Each task ran once per configuration, before counter grouping.
+
+| Live measurement | Resident | On demand |
+| --- | ---: | ---: |
+| Model requests | 23 | 24 |
+| Input including cache | 54,051 | 55,060 |
+| Cached input | 38,823 | 40,235 |
+| Uncached input | 15,228 | 14,825 |
+| Output | 1,053 | 891 |
+| Total trial seconds | 88.82 | 73.04 |
+| Request to assistant message, p50 / p95 seconds | 2.37 / 6.92 | 2.08 / 3.68 |
+
+The extra 1,009 input tokens (+1.87%) came from 1,412 more cache reads offset by 403 fewer fresh tokens. The single-ID pair alone added 2,795 tokens. The first on-demand request was 58 tokens smaller, but the model requested 200 lines instead of 20 from each end. The preview grew from 1,444 to 5,771 characters and appeared in three subsequent requests. Both searches returned 70 characters. The batch task also required an extra discovery request. These are observed differences, with no causal estimate from a single trial.
+
+**Offline optimization check.** Rebuilt all 47 requests against their recorded hashes. Recomputed successful shell previews from verified originals under the same rules, counting just the text on each appearance with o200k_base. Grouping counters reduced repeated shell text from 9,168 to 1,720 estimated tokens on demand and 8,690 to 2,458 resident. This synthetic log is unusually repetitive. Do not subtract these estimates from provider totals or infer how a model would respond to the new representation.
+
+Replayed ten local records again as the active record reached 482 requests. Across 4,259 requests and 4,048 tool results, eight had no stored original and stayed unchanged. Every available original verified. The same seven previews changed versus Maximum, saving an estimated 222,338 tokens before lookup overhead. Counter grouping added **zero** savings here. No changed failures or flagged diagnostic losses. All 720 citations matched. Median batch time was 80 ms, p95 176 ms. The largest median preview overhead was 11.8 ms over a whole session. The 509-request prefix separately saved an estimated 85,242 tokens. Keep this experiment opt-in pending broader live validation.
 
 ## Earlier Windows validation, December 16, 2026
 

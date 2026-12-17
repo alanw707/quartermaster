@@ -16,6 +16,33 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+test("evidence packs only consecutive canonical counters within successful shell previews", () => {
+  const run = (from: number) => Array.from({ length: 80 }, (_, i) => "processed item " + (from + i));
+  const body = [...run(0), "processed item 081", ...run(83), ...run(162), "final status pending", ...run(300)];
+  const full = "Exit code: 0\n\n" + body.join("\r\n") + "\r\n";
+  const render = (text = full, exitCode = 0, rules = ["slice", "evidence"], args: object = { head: 242, tail: 40 }) =>
+    preview({ content: [{ type: "text", text }], details: { exitCode }, isError: false },
+      { toolName: "shell", args, cap: 32000, rules, store });
+  const packed = render();
+  const result = textOf(packed.content);
+  expect(result).toContain("processed item 081\r\nprocessed item 83");
+  expect(result).toContain("processed item 162\r\nprocessed item 162");
+  expect(result).toContain("final status pending");
+  expect(result).toContain("not shown");
+  const expanded = result.replace(/\[Same line for each final integer (\d+) through (\d+) inclusive, step 1\]\r/g,
+    (_, a, b) => Array.from({ length: +b - +a + 1 }, (_, i) => "processed item " + (+a + i) + "\r").join("\n"));
+  expect(result.length).toBeLessThan(expanded.length * 0.7);
+  expect(expanded).toBe(textOf(render(full, 0, ["slice"]).content));
+  expect(store.get((packed.details as any).shown.sha256)).toBe(full);
+  for (const marker of ["warning: bad", "[stderr]", "\x1b[0m", "error: bad"]) {
+    const text = full.replace("final status pending", marker);
+    expect(textOf(render(text).content)).toBe(textOf(render(text, 0, ["slice"]).content));
+  }
+  expect(textOf(render(full, 1).content)).toBe(expanded);
+  expect(textOf(render(full + run(400).join("\n").repeat(25), 0, ["evidence", "preview"], {}).content)).toContain("Same line");
+  expect(textOf(render(full + run(400).join("\n").repeat(6), 0, ["evidence", "shell-preview"], { command: "collect" }).content)).toContain("Same line");
+});
+
 test("ranked batch locates actual lines, deduplicates and isolates sessions", async () => {
   const one = store.put("hello\n\nfailed build error\n");
   store.put("working\nwarning only");
