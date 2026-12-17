@@ -285,7 +285,9 @@ Auto applies to this live session only. It does not reroute workers, queued stee
 
 ### Context and spending controls
 
-Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Local history summaries require their own setting. Continued sessions keep their recorded policy.
+In **Settings → General**, **Context savings** is on by default. Switching it off keeps the output safety limit and pauses compression. Under **Advanced**, **Deep context compression** optionally summarizes older turns. It starts off and retains your choice while savings are off. Both settings apply to new sessions. Automatic handoff stays independent. Open **Usage → Context savings** to see the estimated effect.
+
+Configuration files still accept all three policies. The desktop shows both `balanced` and `maximum` as on. Switching savings on explicitly selects `maximum`. Set `contextPolicy` to `balanced` (default) for the configured preview rules. `full` keeps the tool output cap and disables history masking and summarisation. `maximum` opts into local summarisers and masking unless you have explicitly configured them. Local history summaries require their own setting. Continued sessions keep their recorded policy.
 
 The following example limits the number of workers in one delegation, the models they may use and the size of the request budget.
 

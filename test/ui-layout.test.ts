@@ -319,6 +319,31 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
   expect(fake.requests).toHaveLength(2);
 }, 30_000);
 
+test("Usage reports one net estimate and shows retrieval overhead in the breakdown", async () => {
+  fake.script({ chunks: ["Done"], usage: { input: 100, output: 20 } });
+  const id = await session("hello\n");
+  core = await serve(box);
+  await page.route(`**/sessions/${id}/savings`, route => route.fulfill({ json: {
+    requests: 1, preview: 120, reference: 0, summary: 0, missing: 0, retrieval: { overhead: 20, net: 100 },
+    usage: { requests: 1, input: 100, cached: 0, written: 0, output: 20, saved: 120, cacheReported: true },
+  } }));
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
+  await page.locator("#analysis-view").selectOption("usage");
+  const report = page.locator("#drawer .context-savings");
+  const summary = report.locator("summary");
+  expect(await summary.innerText()).toContain("50.0% less input · ≈ 100 tokens saved");
+  await summary.click();
+  expect(await report.innerText()).toContain("Retrieval overhead");
+  expect(await report.innerText()).toContain("-20");
+  expect(await report.innerText()).not.toContain("History summaries");
+  const method = report.getByRole("button", { name: "How savings are estimated" });
+  expect(await method.getAttribute("aria-expanded")).toBe("false");
+  await method.click();
+  expect(await report.innerText()).toContain("220 estimated without known savings → 120 used");
+}, 30000);
+
 test("partial context savings compare known input reductions with usage including output and cache", async () => {
   fake.script({ chunks: ["Done"], usage: { input: 100, output: 20 } });
   const id = await session("hello\n");

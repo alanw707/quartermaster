@@ -14,8 +14,8 @@ import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
-import { DEFAULT_PREVIEW_RULES, preview } from "./context/preview.ts";
-import { SUMMARISER_NAMES, withSummarisers } from "./context/summarisers.ts";
+import { preview } from "./context/preview.ts";
+import { sessionPreviewRules } from "./context/session-policy.ts";
 import { applyMasks, estimateRequest, repeatedResults, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
 import { applySummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
@@ -220,19 +220,6 @@ export type AutoContinue = { do: "start"; count: number; limit: number } | { do:
 
 /** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
 type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
-
-/** Select once for a new session. Continuations use their recorded list. */
-export function sessionPreviewRules({ settings, sources }: LoadedSettings, provider: string, model: string, main: boolean): string[] {
-  if (settings.contextPolicy === "full") return ["cap"];
-  const maximum = settings.contextPolicy === "maximum";
-  const defaults = maximum && sources.summarisers === "default";
-  const astra = main && provider === "codex" && model === "gpt-6.3-astra" && settings.tools.interface === "compact";
-  let summaries = settings.summarisers;
-  if (defaults) summaries = astra ? ["evidence", ...SUMMARISER_NAMES] : SUMMARISER_NAMES;
-  const base = maximum && (defaults || summaries.includes("evidence"))
-    ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
-  return withSummarisers(base, summaries);
-}
 
 /** The session runner: drives one session's turns and records every event before acting on it. */
 export class Session {

@@ -22,7 +22,7 @@ Unattributed content, including older records without the corresponding provenan
 
 ## Context savings
 
-Open **Analysis → Usage** for the session total. Open **Inspector → a request** for the same calculation at a single point in time. Expand **Context savings** for the breakdown. The **≈ saved** column attributes the reduction to the relevant output or history summary. Hover over **≈ sent** to see the local size estimate.
+Open **Usage → Context savings** for one session estimate. Expand it to see which mechanisms contributed. When retrieval costs are measurable the total subtracts them once. If only some requests have reported usage and retrieval costs cover the entire session, the report omits the percentage. **How savings are estimated** explains the comparison. For a single request, open **Inspector → This request**. The **≈ saved** column attributes the reduction to the relevant output or history summary. Hover over **≈ sent** to see the local size estimate.
 
 - The baseline sends the full stored tool text on every recorded request that would have carried it. Previews count the difference from that text. References (including repeated results) count only the additional change from the preview.
 - A summary replaces its covered messages. Inside that prefix the comparison uses the original previews before masking, then subtracts the summary once. A later summary replaces the earlier summary. Expanding text can reduce net savings.

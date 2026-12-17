@@ -8,7 +8,7 @@ import { describeTools } from "../src/tools/index.ts";
 import { FileOutputStore, sha256Of } from "../src/context/output-store.ts";
 import { textOf } from "../src/context/preview.ts";
 import { withOverrides } from "../src/eval/run.ts";
-import { sessionPreviewRules } from "../src/runner.ts";
+import { sessionPreviewRules } from "../src/context/session-policy.ts";
 import { loadSettings } from "../src/settings.ts";
 import { compactSearch, createLookup, evidencePlacement, splitTools } from "../src/lookup.ts";
 import { resultSearchTool } from "../src/tools/result-search.ts";

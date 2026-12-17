@@ -71,6 +71,46 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
 
 const row = (key: string) => page.locator(`#settings-table tr[data-key="${key}"]`);
 
+test("context savings uses two switches, preserves advanced choices and keeps handoff independent", async () => {
+  write(userConfig(), JSON.stringify({ contextPolicy: "balanced", tools: { interface: "compact" },
+    masking: { keep: 7 }, handoff: { autoContinue: true } }));
+  await openSettings("General");
+  const flags = page.getByRole("region", { name: "Context preferences" });
+  const main = flags.getByRole("switch", { name: "Context savings" });
+  const deep = flags.getByRole("switch", { name: "Deep context compression" });
+  const saved = () => JSON.parse(readFileSync(userConfig(), "utf8"));
+  const toggle = async (target: typeof main) => {
+    await Promise.all([page.waitForResponse(r => r.url().includes("/api/config") && r.request().method() === "POST"), target.click()]);
+    await flags.locator('button.switch:not(:disabled)').first().waitFor();
+  };
+  expect(await main.getAttribute("aria-checked")).toBe("true");
+  expect(await deep.isVisible()).toBe(false);
+  await flags.locator("summary").click();
+  expect(await deep.getAttribute("aria-checked")).toBe("false");
+  await toggle(deep);
+  expect(saved().history.summarise).toBe(true);
+  await toggle(main);
+  expect(saved().contextPolicy).toBe("full");
+  expect(await deep.isDisabled()).toBe(true);
+  expect(saved().history.summarise).toBe(true);
+  await toggle(main);
+  expect(saved().contextPolicy).toBe("maximum");
+  expect(await deep.getAttribute("aria-checked")).toBe("true");
+  expect(saved().tools.interface).toBe("compact");
+  expect(saved().masking.keep).toBe(7);
+  expect(saved().handoff.autoContinue).toBe(true);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  for (const key of ["contextPolicy", "history.summarise", "masking.on", "summarisers", "tools.result_search", "tools.interface"]) {
+    expect(await row(key).count()).toBe(0);
+  }
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("deep context");
+  await deep.waitFor();
+  await flags.getByRole("checkbox").check();
+  await toggle(deep);
+  expect(JSON.parse(readFileSync(projectConfig(), "utf8")).history.summarise).toBe(false);
+  expect(saved().history.summarise).toBe(true);
+}, 30000);
+
 test("changing a setting writes its file and shows its new source", async () => {
   write(userConfig(), JSON.stringify({ zebra: "kept" }));
   await openSettings("General");

@@ -13,7 +13,7 @@ import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
 import { go } from "../state/route.ts";
 import { messageOf } from "../format.ts";
 import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
-import { Extensions, Mcp, Memory, Skills } from "./settings-extensible.tsx";
+import { Extensions, Mcp, Memory, Skills, Switch } from "./settings-extensible.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 
@@ -185,12 +185,12 @@ type SettingRow = {
 
 const settingNames: Record<string, string> = {
   "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "models.auto": "Automatic model selection",
-  "contextPolicy": "Tool output detail", "contextCap": "Usable context",
+  "contextPolicy": "Context savings", "contextCap": "Usable context",
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
   "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
   "workers.enabled": "Allow delegation", "memory.integrity": "Memory Integrity", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
-  "history.keep": "Recent turns to keep", "history.summarise": "Summarize older turns", "masking.on": "Shorten older tool results",
+  "history.summarise": "Deep context compression",
   "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
   "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",
 };
@@ -198,6 +198,60 @@ function settingName(key: string) {
   if (settingNames[key]) return settingNames[key]!;
   const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll(".", " · ").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const savingsKeys = new Set(["contextPolicy", "history.summarise"]);
+const fileOnly = /^(?:masking\.|history\.(?:keep|contextShare)$|summarisers$|tools\.(?:result_search|interface)$)/;
+
+function SavingsControls({ policy, deep, cwd, onSaved, expand }: {
+  policy: SettingRow; deep: SettingRow; cwd: string; onSaved: (view: any) => void; expand: boolean;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const [project, setProject] = useState(false);
+  const enabled = policy.value !== "full";
+  const save = async (row: SettingRow, layer: "user" | "project", value?: unknown) => {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      onSaved(await post("/api/config", { key: row.key, layer, ...(cwd ? { cwd } : {}),
+        ...(value === undefined ? { clear: true } : { value }) }));
+    } catch (e) { setError(messageOf(e)); }
+    finally { setSaving(false); }
+  };
+  function flag(row: SettingRow, on: boolean, help: string, paused = false) {
+    const layer = cwd && (project || row.source === "project") ? "project" : "user";
+    const label = settingName(row.key);
+    return <div class="savings-flag">
+      <div><strong>{label}</strong>
+        {row.source === "project" && <> <Source layer="project" /></>}
+        <p class="setting-help">{help}</p>
+      </div>
+      <Switch label={label} on={on} disabled={saving || paused}
+        onChange={next => save(row, layer, row === policy ? (next ? "maximum" : "full") : next)} />
+    </div>;
+  }
+  return <section class="savings-settings" aria-label="Context preferences">
+    {flag(policy, enabled, "Reduce repeated text and long tool results in new sessions.")}
+    <details open={expand || advanced} onToggle={e => { if (!expand) setAdvanced(e.currentTarget.open); }}>
+      <summary>Advanced</summary>
+      {flag(deep, enabled && deep.value === true, enabled
+        ? "Summarize older turns in long sessions. This experimental option can lose details."
+        : "Turn on context savings to use this option. Your preference is retained.", !enabled)}
+      <div class="setting-actions">
+        {cwd && <label><input type="checkbox" checked={project} disabled={saving}
+          onChange={e => setProject(e.currentTarget.checked)} /> Save new overrides for this project</label>}
+        {[policy, deep].map(row => {
+          const layer = row.source;
+          return layer === "default" ? null : <button class="small" type="button" disabled={saving}
+            onClick={() => save(row, layer)}>Reset {settingName(row.key).toLowerCase()} ({layer})</button>;
+        })}
+      </div>
+    </details>
+    {error && <p role="alert" class="error">{error}</p>}
+  </section>;
 }
 
 const everyday = new Set(["desktop.graphics", "provider", "model", "thinking", "permissionLevel", "contextPolicy", "handoff.autoContinue", "updates.check"]);
@@ -215,7 +269,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   if (config.error) return <ErrorLine message={config.error} />;
   if (!config.data) return <p class="muted">Loading…</p>;
   const view = config.data;
-  const rows = view.settings as SettingRow[];
+  const rows = (view.settings as SettingRow[]).filter(row => !fileOnly.test(row.key));
   const words = search.toLowerCase().trim().split(/\s+/);
   // Keep hidden rows mounted so filtering never drops an unfinished edit.
   const matches = new Set(rows.filter(row => {
@@ -227,6 +281,9 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
     const name = (settingGroup(row.key) + " " + settingName(row.key) + " " + row.key + (row.key === "desktop.graphics" ? " rendering smooth streaming system default" : "")).toLowerCase();
     return words.every(word => name.includes(word));
   }));
+  const policy = rows.find(row => row.key === "contextPolicy");
+  const deep = rows.find(row => row.key === "history.summarise");
+  const showFlags = (policy && matches.has(policy)) || (deep && matches.has(deep));
   const count = matches.size;
   // Search static control labels only. Never index loaded prompts, logs, keys or memory text.
   const keywords: Record<Exclude<typeof settingsSection.value, "general">, string> = {
@@ -279,7 +336,9 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
         }}>Open {label}</button>)}
       </div>}
       {!showProviders && !sections.length && count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
-      <table id="settings-table" aria-label="General settings" hidden={count === 0}>
+      {showFlags && policy && deep && <SavingsControls key={cwd} policy={policy} deep={deep} cwd={cwd} onSaved={config.set}
+        expand={!!search.trim() && matches.has(deep)} />}
+      <table id="settings-table" aria-label="General settings" hidden={![...matches].some(row => !savingsKeys.has(row.key))}>
         <thead>
           <tr>
             <th>Setting</th>
@@ -289,7 +348,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
           </tr>
         </thead>
         <tbody>
-          {rows.map(row => (
+          {rows.filter(row => !savingsKeys.has(row.key)).map(row => (
             <Row key={row.key} row={row} cwd={cwd} onSaved={config.set} hidden={!matches.has(row)} active={view.windowGraphics} />
           ))}
         </tbody>
@@ -394,7 +453,6 @@ function Row({ row, cwd, onSaved, hidden, active }: {
         </div>
         {row.key === "memory.integrity" && <p class="setting-help">Only automatically use locally verified, current memories without conflicts. Verify notes in Memory. Proposals require review, even with auto-apply on. Start a new session to apply.</p>}
         {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
-        {row.key === "tools.interface" && <p class="setting-help">Compact lets new sessions reuse numbered read ranges and update task status without repeating titles.</p>}
         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}
         {row.key === "desktop.graphics" && (
           <p id="graphics-hint" class="setting-help">
@@ -405,7 +463,6 @@ function Row({ row, cwd, onSaved, hidden, active }: {
           </p>
         )}
         {row.key === "models.auto" && <p class="setting-help">Approve models and matching evaluation IDs here. Turn on Auto from the model menu for each session.</p>}
-        {row.key === "contextPolicy" && <p class="setting-help">Full keeps the output limit. Balanced uses configured previews. Maximum adds tool-specific previews and replaces large identical reads with references when the original is visible. Explicit summary and masking settings take priority.</p>}
         {problem && (
           <p class="error" role="alert">
             {problem}

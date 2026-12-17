@@ -1,3 +1,4 @@
+import { sessionPreviewRules } from "./context/session-policy.ts";
 import { defaultModel } from "./model-roles.ts";
 import { compactDefinition } from "./tools/compact.ts";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
@@ -131,7 +132,8 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     const toolSource = (name: string) => extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
     const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: toolSource(tool.name) }));
     const lateNames = extensions.toolSources.map((source) => source.name);
-    const evidence = settings.contextPolicy !== "full" && settings.summarisers.includes("evidence");
+    const selected = defaultModel(settings);
+    const evidence = sessionPreviewRules(loaded, selected?.provider ?? settings.provider ?? "", selected?.model ?? settings.model ?? "", true).includes("evidence");
     const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, evidence);
     const split = splitTools(available, extensionTools, placement.lists);
     const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
@@ -157,7 +159,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       skills: found,
       memory: memoryStart.text,
       evidence,
-      codexPrefixTools: evidence && (defaultModel(settings)?.provider ?? settings.provider) === "codex" ? [...split.sent, ...extra] : undefined,
+      codexPrefixTools: evidence && (selected?.provider ?? settings.provider) === "codex" ? [...split.sent, ...extra] : undefined,
       shortDescriptions: settings.tools.interface === "short",
       ...(now ? { now } : {}),
     });
