@@ -374,6 +374,25 @@ Run the same journeys on the baseline and candidate. For each action, check both
 
 **Done when:** every inventory item has a disposition and every changed journey has before/after evidence. Resolve blocking issues, retest fixes and document remaining defects and trade-offs. Repeat the walkthrough with keyboard alone, screen reader, reduced motion, theme changes and display scaling. Agree on responsiveness limits from the baseline before comparing candidates. Show smoother delivery on the reproduced problem without delaying first text, losing content, moving the reader or regressing input and Stop responsiveness. If the cause is upstream, document the trace and remaining limitation rather than claiming a rendering fix.
 
+## Milestone seventeen: Native context savings and evidence retrieval
+
+**In validation.** Reduce total input sent to the model while preserving task accuracy and responsiveness. Build on the Output Store, Maximum previews, masking, optional history summaries and fresh-session handoffs. Keep this experimental until the quality gates pass. The existing defaults stay in place.
+
+### Delivery order
+
+1. **17A — Search and recovery.** Rank lines across the session's stored outputs with SQLite FTS5 and BM25. Batch related searches in one bounded response. Deduplicate hits, cite the output hash and line, and retain exact regex and ranged reads. Build the index only on demand. Mark partial searches and honor cancellation.
+2. **17B — Process before sending.** Apply local deterministic transformations to structured JSON, shell and test output. Use adaptive budgets. Keep small results intact, preserve diagnostics and explicit ranges, and include a recoverable source for every shortened result. Keep worker findings, changed lines, checks, open questions and blockers.
+3. **17C — Handoff continuity.** Keep the fresh model session and single desktop conversation. Allow explicit retrieval from the directly linked predecessor in the same workspace. Never replay the old transcript or expand search to unrelated projects, workers or Trash.
+4. **17D — Net input accounting.** Show gross savings and retrieval costs separately in Usage and Inspector. Count repeated inputs, tool definitions, queries and returned text. Measure extra turns, cache effects and provider costs separately in matched trials. Report missing evidence and negative savings.
+5. **17E — Optional interoperation.** Validate Context Mode through the existing MCP interface as an optional comparison. Keep native operation independent of external services, runtimes and third-party source code.
+
+### Acceptance gates
+
+- Replay real long sessions read-only against current Maximum, including the 509-request workload. Label prefixes separately from complete records. Never count overlapping requests twice. Record missing originals, failed calls, source-line accuracy, batch latency and incremental input tokens. Publish only aggregates.
+- Run matched tasks with and without the changes before promotion. Require no loss of verified task completions, diagnostic evidence, worker decisions or recovery accuracy. Include JSON precision, permission boundaries, cancelled searches, malformed outputs and stale handoffs. Offline replay alone cannot establish answer quality.
+- Measure cold and warm retrieval, p50 and p95 turn latency, peak memory, desktop responsiveness and net input after extra calls. Keep any feature with a regression opt-in. Recheck the largest sessions on Windows.
+- Stretch goals are 45–55% overall input savings, 60–75% tool-result savings and 25–35% median session savings relative to full resend. These are targets, not measured results. Report incremental savings against the shipping strategy separately.
+
 ## After every major milestone: The week
 
 Use the desktop app for a full week of real work. Record each time I need another harness, intervene manually or undo an agent mistake. Turn repeatable failures into regression tests or evaluation tasks. Fix blockers and repeat until a week passes without falling back to another harness.
@@ -381,7 +400,7 @@ Use the desktop app for a full week of real work. Record each time I need anothe
 ## Kept as they are
 
 - The tool set is fixed when a session starts (ADR-0006). A Model Switch changes the model, not the tools.
-- No compaction; Handoffs instead (ADR-0002). Memory complements the Handoff, never replaces it.
+- A Handoff starts a fresh model session (ADR-0002). Optional history summaries reduce input inside a session (ADR-0028). Memory complements the Handoff.
 - Windows only.
 
 ## Later
