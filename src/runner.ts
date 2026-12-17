@@ -523,7 +523,7 @@ export class Session {
       }
     }
     if (this.masking && this.previewRules.includes("adaptive")) {
-      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks);
+      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks, this.previewRules.includes("evidence"));
       if (repeats.size) {
         this.record.append("context_masked", { toolCallIds: [...repeats.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
         for (const [id, line] of repeats) this.masks.set(id, line);
@@ -840,7 +840,9 @@ export class Session {
       // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
       this.repo = gitRepo(this.cwd);
       this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
-      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd) : new SeenFiles();
+      const explainReads = this.previewRules.includes("evidence") && toolInterface !== "file" &&
+        (recorded ? recorded.tools.some(t => t.name === "read") : settings.tools.read && !settings.tools.lookup.includes("read"));
+      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd, explainReads) : new SeenFiles(explainReads);
       // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
       this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
         shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;

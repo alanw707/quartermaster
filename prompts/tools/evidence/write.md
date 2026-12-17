@@ -1,1 +1,1 @@
-Create new files directly. Read an existing file first to replace its entire contents.
+Create new files directly. To overwrite, first call the read tool on that path. Shell and grep don't count.

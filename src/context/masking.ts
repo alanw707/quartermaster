@@ -154,7 +154,7 @@ export function estimateRequest(messages: readonly unknown[], fixedChars: number
 }
 
 /** Replace only fresh, byte-identical, unabridged reads. Never change a prior request's prefix. */
-export function repeatedResults(messages: readonly unknown[], masked: ReadonlyMap<string, string>) {
+export function repeatedResults(messages: readonly unknown[], masked: ReadonlyMap<string, string>, evidence = false) {
   const history = messages as AnyMessage[];
   const last = history.findLastIndex(m => m.role === "assistant");
   const references = new Map<string, string>();
@@ -170,13 +170,17 @@ export function repeatedResults(messages: readonly unknown[], masked: ReadonlyMa
     const shown = m.details?.shown;
     if (m.role !== "toolResult" || !id || masked.has(id) || m.isError || failedExit(m.details) !== undefined ||
         !args.has(id) || !["read", "find", "grep", "ls"].includes(m.toolName ?? "") ||
-        shown?.rule !== "whole" || !shown.path || !shown.sha256 || !(shown.chars >= 1000)) continue;
+        shown?.rule !== "whole" || !shown.path || !shown.sha256 || !(shown.chars >= (evidence ? 512 : 1000))) continue;
     const parts = textParts(m.content);
     if (parts.length !== 1 || parts[0]?.type !== "text" || parts[0].text?.length !== shown.chars) continue;
-    const key = JSON.stringify([m.toolName, args.get(id), shown.sha256]);
+    const input = args.get(id);
+    // Built-in reads and searches have flat arguments. Key order has no effect.
+    const fields = evidence && input && typeof input === "object" && !Array.isArray(input)
+      ? Object.keys(input).sort().map(key => [key, (input as Record<string, unknown>)[key]]) : input;
+    const key = JSON.stringify([m.toolName, fields, shown.sha256]);
     if (index > last && seen.has(key)) {
       const line = repeatLine(maskText(m.toolName!, args.get(id), shown));
-      if (line.length < shown.chars) references.set(id, line);
+      if (line.length < shown.chars && (!evidence || shown.chars - line.length >= 128)) references.set(id, line);
     } else seen.add(key);
   }
   return references;

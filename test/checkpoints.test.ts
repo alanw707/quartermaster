@@ -8,6 +8,7 @@ import { connect } from "../src/gateway.ts";
 import { Session } from "../src/runner.ts";
 import { noExtensions } from "../src/extensions.ts";
 import { newSessionId, readEvents, type SessionEvent } from "../src/record.ts";
+import { SeenFiles, textSha256 } from "../src/checkpoints/seen.ts";
 import { CheckpointStore, sha256 } from "../src/checkpoints/store.ts";
 import { continueSession } from "../src/continue.ts";
 import { headMovedText } from "../src/checkpoints/head.ts";
@@ -15,6 +16,26 @@ import { cliText } from "../src/cli-output.ts";
 import { exchange } from "../src/exchange.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { checkRecords } from "./harness.ts";
+
+test("evidence distinguishes missing snapshots from stale ones without trusting shell reads", () => {
+  const cwd = tmpdir(), path = "sample.ts", full = join(cwd, path);
+  const seen = new SeenFiles(true);
+  const bytes = Buffer.from("first");
+  const details = { fileSha256: textSha256(bytes) };
+  seen.check(full, path, null);
+  for (const name of ["shell", "grep"]) {
+    seen.noteResult(cwd, { name, args: { path } }, details);
+    expect(() => seen.check(full, path, bytes)).toThrow(/No file snapshot.*read tool on "sample.ts"/);
+    expect(seen.get(full)).toBeUndefined();
+  }
+  seen.noteResult(cwd, { name: "read", args: { path } }, details);
+  seen.check(full, path, bytes);
+  const newer = Buffer.from("second");
+  expect(() => seen.check(full, path, newer)).toThrow(/File changed.*read tool/);
+  expect(seen.get(full)).toBe(details.fileSha256);
+  seen.noteResult(cwd, { name: "read", args: { path } }, { fileSha256: textSha256(newer) });
+  seen.check(full, path, newer);
+});
 
 // Milestone eight: checkpoints of write and edit, the workspace event, the stale-file guard and HEAD moved,
 // through the runner in-process over the fake provider. Every record passes the rebuild check (ADR-0013).
@@ -85,6 +106,24 @@ function repository(): string {
 }
 
 const resultOf = (events: SessionEvent[], id: string) => events.find((e) => e.type === "tool_result" && (e.message as any).toolCallId === id)!;
+
+test("evidence refuses a blind overwrite, then accepts a reviewed retry", async () => {
+  writeFileSync(join(root, "home", "config.json"), JSON.stringify({ contextPolicy: "maximum", summarisers: ["evidence"] }));
+  writeFileSync(join(work, "a.txt"), "original");
+  fake.script(
+    call("blind", "write", { path: "a.txt", content: "blind" }),
+    call("review", "read", { path: "a.txt" }),
+    call("retry", "write", { path: "a.txt", content: "reviewed" }),
+    { chunks: ["Done."] },
+  );
+  const { s, record } = await session();
+  expect(await s.turn("update a.txt")).toBe(true);
+  const events = record();
+  expect((resultOf(events, "blind").message as any).content[0].text).toContain('read tool on "a.txt"');
+  expect((resultOf(events, "review").message as any).content[0].text).toContain("original");
+  expect(events.filter(e => e.type === "file_changed").map(e => e.toolCallId)).toEqual(["retry"]);
+  expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("reviewed");
+});
 
 test("write and edit record file_changed before their tool_result, with both contents stored", async () => {
   fake.script(

@@ -1,5 +1,5 @@
 /** Read-only verification for the three disposable cache-fixtures projects.
- * bun scripts/bench-cache.ts <six-run directory> [more rounds for the same model...]
+ * bun scripts/bench-cache.ts [--without-search] <six-run directory> [more rounds for the same model...]
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +9,9 @@ import { readEvents } from "../src/record.ts";
 import { rebuildRequest, requestEvents } from "../src/requests.ts";
 import { reportedUsageByRequest } from "../src/inspect.ts";
 
-const directories = Bun.argv.slice(2);
+const args = Bun.argv.slice(2);
+const withSearch = args[0] !== "--without-search";
+const directories = withSearch ? args : args.slice(1);
 if (!directories.length) throw Error("Give one directory of six completed runs per round");
 const tasks = ["orders","stock","telemetry"];
 const identity = new Map<string,string>();
@@ -39,7 +41,7 @@ function verifyRound(dir: string, round: number) {
     assert.equal(start.contextPolicy, "maximum");
     assert.equal((start.previewRules as string[]).includes("evidence"),candidate);
     const visible = (start.tools as {name:string}[]).some(t=>t.name==="result_search");
-    assert.equal(visible || ((start.lookup ?? []) as string[]).includes("result_search"), candidate);
+    assert.equal(visible || ((start.lookup ?? []) as string[]).includes("result_search"), candidate && withSearch, "Unexpected result_search placement");
     const prompt = events.find(e=>e.type==="user_message")?.message as {content?:unknown} | undefined;
     assert(prompt?.content, "Missing task prompt");
     const key = JSON.stringify([trial.taskHash,trial.accounting.revision,prompt.content]);
@@ -66,7 +68,15 @@ function verifyRound(dir: string, round: number) {
     }
     assert.deepEqual([input,cached,output],[trial.tokens.input,trial.tokens.cacheRead,trial.tokens.output]);
     assert(trial.cost.length === 1 && trial.cost[0]?.notional && trial.cost[0].unit==="USD" && !trial.unpriced.length);
-    rows.push({round,label:run.label,verified:trial.verified,requests:requests.length,firstHit,total:input+cached,
+    const refused = events.filter(e => {
+      if (e.type !== "tool_result") return false;
+      const result = e.message as { toolName: string; isError?: boolean; content?: { text?: string }[] };
+      if (result.toolName !== "write" && result.toolName !== "edit") return false;
+      return result.isError && /changed since you last read it|^No file snapshot\.|^File changed since the last snapshot\./.test(result.content?.[0]?.text ?? "");
+    }).length;
+    const repeats = events.filter(e => e.type === "context_masked" && e.rule === "repeat")
+      .reduce((n,e) => n + (e.toolCallIds as string[]).length, 0);
+    rows.push({round,refused,repeats,label:run.label,verified:trial.verified,requests:requests.length,firstHit,total:input+cached,
       input,cached,output,notionalUSD:trial.cost[0].amount,seconds:trial.durationMs/1000});
   }
   assert(!expected.size,"Missing pairs");
@@ -83,7 +93,7 @@ const pairs = rounds.flatMap(rows => tasks.map(task => {
     inputSaved, estimatedUSDSaved: +costSaved.toFixed(8),
     passed: base.verified && candidate.verified && inputSaved > 0 && costSaved > 1e-10 };
 }));
-console.log(model);
+console.log(model, withSearch ? "candidate search enabled" : "search disabled in both arms");
 console.table(rounds.flat());
 console.table(pairs);
 console.log(pairs.filter(pair => pair.passed).length + "/" + pairs.length +

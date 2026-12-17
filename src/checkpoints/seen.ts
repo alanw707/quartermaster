@@ -29,6 +29,8 @@ export function textSha256(bytes: Buffer): string {
 export type SeenCall = { name: string; args: unknown };
 
 export class SeenFiles {
+  constructor(private readonly explainReads = false) {}
+
   private readonly hashes = new Map<string, string>();
 
   /** Windows paths ignore case. */
@@ -52,7 +54,11 @@ export class SeenFiles {
    */
   check(full: string, path: string, current: Buffer | null): void {
     if (current === null) return;
-    if (this.get(full) !== textSha256(current)) throw new Error(staleFileText(path));
+    const known = this.get(full);
+    if (known === textSha256(current)) return;
+    if (!this.explainReads) throw new Error(staleFileText(path));
+    const reason = known === undefined ? "No file snapshot. Shell and grep do not count." : "File changed since the last snapshot.";
+    throw new Error(`${reason} Use the read tool on ${JSON.stringify(path)} and review it before retrying.`);
   }
 
   /** Remember what a `read`, `write` or `edit` result says the session saw; `cwd` is the session's folder its path is relative to. */
@@ -74,8 +80,8 @@ export class SeenFiles {
   }
 
   /** The memory a session's record holds: every `read`, `write`, `edit` and `rename` result in order, each matched to its call. */
-  static fromRecord(events: readonly SessionEvent[], cwd: string): SeenFiles {
-    const seen = new SeenFiles();
+  static fromRecord(events: readonly SessionEvent[], cwd: string, explainReads = false): SeenFiles {
+    const seen = new SeenFiles(explainReads);
     const calls = new Map<string, SeenCall>();
     for (const event of events) {
       if (event.type === "tool_call") calls.set(String(event.toolCallId), callOf(String(event.name), event.inner, event.arguments));

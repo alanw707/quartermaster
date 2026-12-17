@@ -51,6 +51,27 @@ test("protocol-shaped arguments, outputs and schemas stay literal", () => {
   expect(sizedJson(nested).images).toBe(1);
 });
 
+test("evidence references smaller identical results only while the original remains visible", async () => {
+  const { repeatedResults } = await import("../src/context/masking.ts");
+  const read = (id: string, args: object, hash = "abc", rule = "whole", name = "read") => [
+    { role: "assistant", content: [{ type: "toolCall", name, id, arguments: args }] },
+    { role: "toolResult", toolName: name, toolCallId: id,
+      details: { shown: { sha256: hash, chars: 800, path: "/a", rule } },
+      content: [{ type: "text", text: "x".repeat(800) }] }
+  ];
+  const first = read("1", { path: "a", offset: 1 });
+  const args = { offset: 1, path: "a" };
+  const same = [...first, ...read("2", args)];
+  expect(repeatedResults(same, new Map()).size).toBe(0);
+  expect([...repeatedResults(same, new Map(), true).keys()]).toEqual(["2"]);
+  expect(repeatedResults(same, new Map([["1", "masked"]]), true).size).toBe(0);
+  for (const next of [read("2", args, "changed"), read("2", args, "abc", "head"), read("2", { ...args, offset: 2 })]) {
+    expect(repeatedResults([...first, ...next], new Map(), true).size).toBe(0);
+  }
+  const writes = ["1", "2"].flatMap(id => read(id, args, "abc", "whole", "write"));
+  expect(repeatedResults(writes, new Map(), true).size).toBe(0);
+});
+
 test("cache decisions recognise recorded wire providers and reset on model changes", async () => {
   const { planMasks } = await import("../src/context/strategy.ts");
   const { repeatedResults } = await import("../src/context/masking.ts");

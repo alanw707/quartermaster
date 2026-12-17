@@ -41,6 +41,8 @@ import builtinRename from "../prompts/tools/rename.md" with { type: "text" };
 // The tool-interface comparison (milestone 7B, ticket 05): the `file` tool, and the shortened descriptions (`tools.interface`).
 import builtinFile from "../prompts/tools/file.md" with { type: "text" };
 import shortRead from "../prompts/tools/short/read.md" with { type: "text" };
+import evidenceRead from "../prompts/tools/evidence/read.md" with { type: "text" };
+import evidenceEdit from "../prompts/tools/evidence/edit.md" with { type: "text" };
 import evidenceWrite from "../prompts/tools/evidence/write.md" with { type: "text" };
 import shortWrite from "../prompts/tools/short/write.md" with { type: "text" };
 import shortEdit from "../prompts/tools/short/edit.md" with { type: "text" };
@@ -117,6 +119,8 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   // `tools.interface: "short"`: a new session's built-in tools described by these instead (`toolPromptName`).
   "tools/short/read.md": shortRead,
   "tools/short/write.md": shortWrite,
+  "tools/evidence/read.md": evidenceRead,
+  "tools/evidence/edit.md": evidenceEdit,
   "tools/evidence/write.md": evidenceWrite,
   "tools/short/edit.md": shortEdit,
   "tools/short/shell.md": shortShell,
@@ -577,7 +581,10 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     if (options.evidence && !options.shortDescriptions && prompt.layer === "builtin" &&
       ["read", "write", "edit", "shell", "job", "ls", "find", "grep", "memory_search", "memory_get", "tool_search", "use_tool"].includes(tool)) {
       if (keepHints && (tool === "memory_search" || tool === "shell")) return [tool, prompt] as const;
-      if (tool === "write") return [tool, resolvePrompt("tools/evidence/write.md", cwd)] as const;
+      if (["read", "edit", "write"].includes(tool)) {
+        if (!options.tools.includes("read")) return [tool, prompt] as const;
+        return [tool, resolvePrompt(`tools/evidence/${tool}.md`, cwd)] as const;
+      }
       const name = toolPromptName(tool, true);
       if (name !== prompt.name) return [tool, { ...prompt, name, text: normalizeText(BUILTIN_PROMPTS[name]!) }] as const;
     }
