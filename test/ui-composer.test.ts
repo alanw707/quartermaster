@@ -355,13 +355,13 @@ test("/refresh-skills makes a newly installed skill usable in the same chat", as
 
   await composer().fill("/refresh-skills");
   await composer().press("Control+Enter");
-  await page.getByText("Refreshed skill commands (1 available).").waitFor({ timeout: 5000 });
+  await page.getByText("Skills refreshed. Commands available: 1.").waitFor({ timeout: 5000 });
   expect(fake.requests).toHaveLength(0);
   await composer().fill("/newly-installed");
   await composer().press("Control+Enter");
   await page.getByText("Skill ran.").waitFor({ timeout: 5000 });
   expect(JSON.stringify(fake.requests[0]!.json.messages)).toContain("Run the refreshed skill.");
-  expect(JSON.stringify(fake.requests[0]!.json.system)).not.toContain("newly-installed");
+  expect(JSON.stringify(fake.requests[0]!.json.system)).toContain("newly-installed");
 }, 30_000);
 
 test("after automatic handoff Resume waits quietly for the new reply and retains the goal", async () => {

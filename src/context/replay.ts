@@ -151,7 +151,8 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
   const initial = limit ? cappedLimit(limit, contextCap) : null;
   const masking: ReplayedMasking | undefined = options.masking ? { ...options.masking, limit: initial, batches: [] } : undefined;
   const results = events.filter((event) => event.type === "tool_result");
-  const fixedChars = fixedCharacters(String(start.systemPrompt ?? ""), Array.isArray(start.tools) ? start.tools : []);
+  const tools = Array.isArray(start.tools) ? start.tools : [];
+  let fixedChars = fixedCharacters(String(start.systemPrompt ?? ""), tools);
   const replayLines = new Map<string, string>();
   /** Masked by the replay: tool call id to the characters taken off every later request. */
   const replayMasked = new Map<string, number>();
@@ -172,6 +173,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
   for (const request of requestEvents(all)) {
     while (cursor < events.length && events[cursor]!.seq < request.seq) {
       const event = events[cursor++]!;
+      if (event.type === "skills_refreshed" && typeof event.systemPrompt === "string") fixedChars = fixedCharacters(event.systemPrompt, tools);
       if (event.type === "history_summarised") {
         const n = Number((event.range as { messages?: number })?.messages);
         covered = conversation[n - 1]?.seq ?? covered;

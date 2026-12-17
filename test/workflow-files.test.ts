@@ -251,6 +251,19 @@ test("/workflow runs a workflow's stages: each claimed done, judged by its check
   expect(items.find((i) => i.kind === "user")).toMatchObject({ source: "quartermaster", label: "Quartermaster (workflow feature, stage spec)" });
 }, 60_000);
 
+test("workflow skills follow explicit refresh rather than mid-session config edits", async () => {
+  project();
+  const { s } = await session();
+  try {
+    writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ skills: { off: ["careful"] } }));
+    fake.script({ chunks: ["Spec."] });
+    await s.startWorkflow("feature");
+    s.stopWorkflow();
+    s.refreshSkills();
+    expect(() => s.startWorkflow("feature")).toThrow('names the skill "careful", which is not found');
+  } finally { s.end("user_exit"); }
+});
+
 test("/workflow refuses a missing workflow, a second one while one runs, and a stage_done with no workflow", async () => {
   project();
   fake.script(done("x1"), { chunks: ["Ok."] });

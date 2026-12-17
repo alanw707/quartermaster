@@ -15,6 +15,7 @@ import { useState } from "preact/hooks";
 import { post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { ErrorLine, FilePath, Source, useFresh } from "./settings.tsx";
+import { RefreshSkills } from "./refresh-skills.tsx";
 import { SessionLink } from "../components/common.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
@@ -158,7 +159,6 @@ export function Extensions({ cwd }: { cwd: string }) {
 // ----------------------------------------------------------------- Skills
 
 export function Skills({ cwd }: { cwd: string }) {
-  // Keep the focused switch mounted during saves. The parent keys Skills by cwd.
   const view = useFresh<any>(`/api/settings/skills${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
   if (view.error) return <ErrorLine message={view.error} />;
@@ -168,9 +168,8 @@ export function Skills({ cwd }: { cwd: string }) {
     <section id="settings-skills" aria-label="Skills">
       <div class="skills-controls">
         {chooser}
-        <button id="refresh-skills" type="button" class="small" onClick={view.reload}>Refresh skills</button>
+        <RefreshSkills reload={view.reload} />
       </div>
-      <p class="facts">Refresh updates this list. In an idle chat, run <code>/refresh-skills</code> to reload skill commands. Start a fresh session to update the model’s skill list.</p>
       <details class="skills-folders">
         <summary>Skill folders</summary>
         <ul>{v.folders.map((f: { path: string }) => <li key={f.path}><code>{f.path}</code></li>)}</ul>

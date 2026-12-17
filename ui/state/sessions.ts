@@ -432,6 +432,11 @@ export class LiveSession {
   }
 
   private applyNow(event: LiveWireEvent): void {
+    if (event.type === "commands_changed") {
+      this.commandsLoad = Promise.resolve();
+      this.commands.value = event.commands;
+      return;
+    }
     if (this.refreshing.peek() && (event.type === "text_delta" || event.type.startsWith("thinking_"))) return;
     if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) this.endReply();
     if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
@@ -751,16 +756,27 @@ export class LiveSession {
     }
   }
 
-  /** The slash commands this session offers, loaded once from the core (`GET /api/sessions/:id/commands`). */
+  async refreshSkills() {
+    // Do not let an earlier command load overwrite the refreshed list.
+    await this.commandsLoad;
+    const result = await post(`${this.base}/commands/refresh-skills`, {});
+    this.commands.value = result.commands;
+    this.commandNotice.value = `Skills refreshed. Commands available: ${result.count}.`;
+    for (const notice of result.notices) this.line("warning", notice);
+  }
+
   loadCommands(): Promise<void> {
-    this.commandsLoad ??= api(`${this.base}/commands`).then(
-      (body) => void (this.commands.value = body.commands),
+    if (this.commandsLoad) return this.commandsLoad;
+    const pending = api(`${this.base}/commands`).then(
+      (body) => { if (this.commandsLoad === pending) this.commands.value = body.commands; },
       (error) => {
+        if (this.commandsLoad !== pending) return;
         this.commandsLoad = undefined;
         this.say(error);
       },
     );
-    return this.commandsLoad;
+    this.commandsLoad = pending;
+    return pending;
   }
 
   /** Up to 50 paths in the session's folder matching `prefix`, for `@` completion (`GET /api/sessions/:id/files`). */
@@ -968,15 +984,10 @@ export class LiveSession {
     }
   }
 
-  /**
-   * Run a slash command (`POST /api/sessions/:id/commands/:name`). One that
-   * starts a turn shows it running at once, as Hand off does, and stops
-   * showing it if the core refuses.
-   */
   async runCommand(command: SlashCommand, argument?: string): Promise<void> {
     const original = this.takeDraft();
     const text = original.trim();
-    // A skill (ticket 06) is the developer's message: shown as typed before it goes, as Send shows one.
+    // Show the typed command, not its expanded instructions.
     const mine: LiveEntry | undefined = command.sendsMessage ? { kind: "exchange", item: { kind: "user", text } } : undefined;
     batch(() => {
       this.problem.value = undefined;
@@ -988,12 +999,8 @@ export class LiveSession {
       }
     });
     try {
-      const result = await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
-      if (command.name === "refresh-skills") {
-        this.commands.value = result.commands;
-        this.commandNotice.value = `Refreshed skill commands (${result.count} available).`;
-        for (const notice of result.notices) this.line("warning", notice);
-      }
+      if (command.name === "refresh-skills" && !argument) await this.refreshSkills();
+      else await post(`${this.base}/commands/${encodeURIComponent(command.name)}`, argument === undefined ? {} : { argument });
       this.remember(text);
     } catch (error) {
       batch(() => {

@@ -8,7 +8,7 @@ import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStateme
 import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type ExplainedMessage, type MessageCheck } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
 import { prefixChangeAt } from "./warnings.ts";
-import { SYSTEM_SPAN_KINDS, type SystemSpan } from "./prompt-provenance.ts";
+import { validSystemSpans, type SystemSpan } from "./prompt-provenance.ts";
 
 /**
  * The Inspector (GLOSSARY): pure functions of a session's events that list
@@ -201,6 +201,7 @@ export const LARGE_REQUEST_BYTES = 1_000_000;
 export function contextRequests(events: SessionEvent[]) {
   const provenance = provenanceOf(events.find(e => e.type === "session_start"));
   const mcp = mcpRegistrations(provenance);
+  const refreshes = events.filter(e => e.type === "skills_refreshed");
   const firstAttributedMessage = events.find(hasUserAttribution)?.seq ?? Infinity;
   const firstMcpEvidence = mcp.size ? events.find(e => e.type === "tool_call" && (e.name === "tool_search" ||
     (e.name === "use_tool" && typeof e.inner === "string" && mcp.has(e.inner)) ||
@@ -217,7 +218,7 @@ export function contextRequests(events: SessionEvent[]) {
       const seq = place.event.seq;
       const align = firstMcpEvidence < seq;
       const checked = align || firstAttributedMessage < seq ? checkMessagesInBody(events, seq, result.body, align) : undefined;
-      const parts = withBreakdown(events, seq, result, checked);
+      const parts = withBreakdown(events, seq, result, checked, undefined, refreshes);
       return { ok: true as const, parts, split: result.split };
     },
   }));
@@ -864,7 +865,7 @@ const hasUserAttribution = (event: SessionEvent) => event.type === "user_message
 
 /** Optional attribution for verified bytes. Missing or inconsistent evidence leaves the wire part intact. */
 function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined,
-  indexes?: { bySeq: Map<number, SessionEvent>; positions: Map<number, ExplainedMessage> }): (Omit<SplitPart, "change"> & { item?: number })[] {
+  indexes?: { bySeq: Map<number, SessionEvent>; positions: Map<number, ExplainedMessage> }, refreshes = events): (Omit<SplitPart, "change"> & { item?: number })[] {
   const start = events.find(e => e.type === "session_start" && e.seq < before);
   const provenance = provenanceOf(start);
   const aligned = checked?.ok && checked.messages.some(item => item.tools);
@@ -905,7 +906,8 @@ function withBreakdown(events: SessionEvent[], before: number, analysis: Extract
     const cache = analysis.cache[i]!;
     let texts: BreakdownText[] | undefined;
     if (part.category === "system_prompt") {
-      texts = systemBreakdown(wire[i]!.value, start?.systemPrompt, provenance?.system);
+      const refresh = refreshes.findLast(e => e.seq < before && e.type === "skills_refreshed");
+      texts = systemBreakdown(wire[i]!.value, refresh?.systemPrompt ?? start?.systemPrompt, refresh?.systemSpans ?? provenance?.system);
     } else if (part.category === "tool_definitions") {
       texts = tools?.map(({ name: _name, ...tool }) => tool);
     } else if (part.category === "user_message" && part.item !== undefined) {
@@ -946,15 +948,8 @@ function systemBreakdown(raw: Json, recorded: unknown, spans: unknown): Breakdow
   const blocks = typeof value === "string" ? [value] : Array.isArray(value) && value.every(block => isObject(block) && TEXT_TYPES.has(block.type) && typeof block.text === "string")
     ? value.map(block => block.text as string) : [];
   if (blocks.filter(text => text === recorded).length !== 1) return undefined;
-  const sections: BreakdownText[] = [];
-  let end = 0;
-  for (const span of spans) {
-    if (!isObject(span) || span.start !== end || !Number.isInteger(span.end) || span.end <= end || span.end > recorded.length ||
-        !SYSTEM_SPAN_KINDS.includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
-    sections.push({ category: span.kind, text: recorded.slice(end, span.end), source: span.source });
-    end = span.end;
-  }
-  if (end !== recorded.length) return undefined;
+  if (!validSystemSpans(recorded, spans)) return undefined;
+  const sections: BreakdownText[] = spans.map(s => ({ category: s.kind, text: recorded.slice(s.start, s.end), source: s.source }));
   return blocks.flatMap(text => text === recorded ? sections : [{ category: "system_prompt", text }]);
 }
 

@@ -424,7 +424,7 @@ export class UsageMeter {
   /** The model's context limit in tokens; null when unknown. Changes with the model (`switchTo`). */
   contextLimit: number | null;
   /** Characters sent with every request: the system prompt and tool definitions. */
-  private readonly fixedCharacters: number;
+  private fixedCharacters: number;
   /** Characters of every message that the next request would carry. */
   private contextCharacters = 0;
   private context = { tokens: 0, countedLocally: false };
@@ -437,12 +437,11 @@ export class UsageMeter {
     this.fixedCharacters = fixedCharacters(options.systemPrompt, options.tools);
   }
 
-  /**
-   * The session switched model (ADR-0018): its next turns are priced at the
-   * new model's table and measured against `contextLimit` (else the table's).
-   * Turns already metered keep the provider, model and price they had. Loads
-   * the table first, so a broken one changes nothing.
-   */
+  updatePrompt(prompt: string) {
+    this.fixedCharacters = fixedCharacters(prompt, this.options.tools);
+  }
+
+  /** Reprice future turns only. Load first so invalid tables leave the meter intact. */
   switchTo(to: { provider: string; model: string; contextLimit?: number }): void {
     const table = this.table = loadPriceTable(to.provider);
     this.price = priceFor(table, to.model);
