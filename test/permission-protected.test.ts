@@ -28,7 +28,6 @@ test.each([
   "src/../.quartermaster/permissions.json",
   ".QuarterMaster/Permissions.json",
 ])("allow-edits asks before a write to %s", (path) => {
-  if (path !== path.toLowerCase() && process.platform !== "win32") return; // case folds only on Windows
   expect(decideWithoutAsking(allowEdits(), "write", { path, content: "{}" })).toBeUndefined();
   expect(decideWithoutAsking(allowEdits(), "edit", { path, oldText: "a", newText: "b" })).toBeUndefined();
 });
@@ -36,6 +35,13 @@ test.each([
 test("allow-edits asks before a write given as an absolute path, or through the file tool", () => {
   expect(decideWithoutAsking(allowEdits(), "write", { path: join(folder, ".quartermaster", "permissions.json"), content: "{}" })).toBeUndefined();
   expect(decideWithoutAsking(allowEdits(), "file", { op: "write", path: ".quartermaster/permissions.json", content: "{}" })).toBeUndefined();
+});
+
+test("allow-edits asks before a rename that would edit a protected file, whichever file it starts from", () => {
+  const rename = { path: "src/a.ts", line: 1, column: 1, newName: "b" };
+  const writes = [join(folder, "src", "a.ts"), join(folder, ".quartermaster", "extensions", "x.ts")];
+  expect(decideWithoutAsking({ ...allowEdits(), writes }, "rename", rename)).toBeUndefined();
+  expect(decideWithoutAsking({ ...allowEdits(), writes: writes.slice(0, 1) }, "rename", rename)).toMatchObject({ how: "level" });
 });
 
 test("an always-allow write rule does not reach the protected files either", () => {

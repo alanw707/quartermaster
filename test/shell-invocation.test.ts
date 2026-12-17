@@ -85,4 +85,6 @@ test("PowerShell reports a failing native command's own exit code", async () => 
   expect((await runPowerShell("cmd /c exit 4")).exitCode).toBe(4);
   expect((await runPowerShell("cmd /c exit 4\n'recovered'")).exitCode).toBe(0);
   expect((await runPowerShell("Get-Item ./qm-no-such-file")).exitCode).toBe(1);
+  // A trailing backtick continues the line, but not across the blank line before the exit-code check.
+  expect((await runPowerShell("cmd /c exit 4 `")).exitCode).toBe(4);
 });

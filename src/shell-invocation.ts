@@ -22,12 +22,16 @@ export type ShellInvocation = {
  * stop the script, all with exit code 0. So stdin carries one line that builds
  * the command as a single script block, base64-encoded so no quoting or line in
  * it can end that line early. The trailer runs in the script's own scope, right
- * after its last statement: when that failed, the process exits with the native
- * command's own code, or 1, as `-Command` would (`exit N` in the script still wins).
+ * after its last statement, behind a blank line so a trailing backtick cannot
+ * join it to that statement. When the last statement failed, the process exits
+ * with `$LASTEXITCODE` if set, else 1 (`exit N` in the script still wins). Unlike
+ * `-Command`, which only exits 0 or 1, a native command's own code is kept; and a
+ * failed cmdlet after an earlier failed native command reuses that command's code.
+ * On Windows PowerShell 5.1 a top-level `Write-Error` also prints the script text.
  */
 export function shellInvocation(shell: Pick<ShellChoice, "name" | "program">, command: string): ShellInvocation {
   if (shell.name === "bash") return { argv: [shell.program, "-c", command] };
-  const script = Buffer.from(command + "\n" + POWERSHELL_TRAILER, "utf8").toString("base64");
+  const script = Buffer.from(command + "\n\n" + POWERSHELL_TRAILER, "utf8").toString("base64");
   return {
     argv: [shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],
     stdin:
