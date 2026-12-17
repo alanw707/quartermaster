@@ -311,6 +311,16 @@ describe("the client's lifecycle, on a stand-in server", () => {
     expect(refused.kind).toBe("stopped");
   });
 
+  test("concurrent shutdown shares one exit even when the server closes during shutdown", async () => {
+    const client = await start({ command: [process.execPath, FAKE_SERVER, "--exit-on-shutdown"] });
+    const pending = failure(client.request("test/hang", {}));
+    const stopping = client.stop();
+    expect(client.stop()).toBe(stopping);
+    await stopping;
+    expect((await pending).kind).toBe("stopped");
+    expect(client.status).toBe("stopped");
+  });
+
   test("a request with no answer times out", async () => {
     const client = await start({ requestTimeoutMs: 200 });
     try {
