@@ -189,7 +189,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browser: { origins: null, headless: true },
 };
 
-export type SettingSource = "default" | "user" | "project";
+export type SettingSource = "default" | "user" | "project" | "evaluation";
 
 // ------------------------------------------------------------------ schema
 

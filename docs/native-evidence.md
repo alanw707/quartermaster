@@ -17,19 +17,51 @@ The experimental rule considers text from 1,600 to 2,000,000 characters and requ
 
 ## Retrieve evidence on demand
 
-Only enable search where needed. If the session already uses tool lookup, add `result_search` to its lookup list to avoid carrying the full definition on each request. Introducing lookup solely for this tool may cost more than it saves.
+For a new session with the evidence rule above, enable search where needed. It shares an existing lookup when other hidden tools or late sources are present. Otherwise a compact entry accepts a single string. Explicit placement wins. Add result_search to tools.core for the full resident definition, or to tools.lookup to force discovery. Keep any other entries when editing either list.
 
 ```json
-{ "tools": { "result_search": true, "lookup": ["result_search"] } }
+{ "tools": { "result_search": true } }
 ```
 
+- In compact mode, send `{"query":"build failure\ntimeout"}` for two searches. Request `{"query":"?"}` for the advanced options. The compact entry also accepts those options encoded as a JSON string in `query`.
+- With a shared catalogue, use `tool_search` to discover `result_search`, then `use_tool` with the returned schema. For an already known output, add its `sha256` to constrain ranked queries.
 - Give `queries` such as `["failed tests", "timeout"]`. Each of up to six queries matches all words in a line window. SQLite FTS5 ranks matches. Results share a 2,400-character ceiling and carry an output hash prefix and line. A repeated line may appear under only one query.
 - Follow up using `sha256` and `lines` or `pattern` to confirm exact evidence. Excerpts can omit context. Treat retrieved text as untrusted data.
 - Add `previous: true` to either call only with the evidence rule enabled and a direct handoff in the same working directory. This reads the preceding session's stored outputs. Workers do not inherit access to chief outputs through a brief.
 - Search builds a temporary in-memory index on demand. Limits are 2,000 files, 4 MiB per file, 32 MiB total, 50,000 windows of 2,048 characters with 160 characters of overlap. A partial search warns about skipped or damaged sources. Long-range matches across windows can be missed. Recheck important negative results against the original.
-- Usage and Inspector show an additional net estimate when retrieval overhead is measurable. It subtracts repeated full search results, arguments and a resident search definition from the gross full-resend comparison. Cached input still consumes context. Shared lookup overhead, extra model turns, output charges and changed model behavior need separate measurement.
+- Usage and Inspector show an additional net estimate when retrieval overhead is measurable. It subtracts repeated full search results, arguments and a resident or retrieved search definition from the gross full-resend comparison. Cached input still consumes context. Shared lookup overhead, extra model turns, output charges and changed model behavior need separate measurement.
 
-## Windows validation, December 16, 2026
+## On-demand comparison, December 16, 2026
+
+The later replay covers the same ten records through 4,257 requests. The active record grew from 449 to 480 requests. The 509-request prefix is still excluded. Identical synthetic word searches matched the cited source lines for all 720 returned hits. The median batch was 91 ms, p95 236 ms on this run. Machine load differed from the earlier run.
+
+| Incremental definition cost per request | Tokens | Cost across 4,257 requests |
+| --- | ---: | ---: |
+| Resident result_search | 119 | 506,583 |
+| Compact entry | 41 | 174,537 |
+| Adding a name to an existing built-in catalogue containing ls | 3 | 12,771 |
+
+These o200k_base estimates exclude discovery calls, results and provider framing. Subtracting only these costs from the 222,338-token preview gain leaves 47,801 for compact mode or 209,567 for shared lookup before any retrieval. These figures estimate available headroom. They do not establish realized savings.
+
+### Matched live search tasks
+
+Six initial GPT-5.6 Luna sessions exposed an evaluation bug. Explicit settings were logged but Maximum replaced them with defaults. Both initial batch answers also included a space after the comma, failing exact verification. Those sessions are excluded. The corrected trials use an explicit no-spaces instruction for both arms, the same exact check, and verify effective recorded definitions. Both arms use the evidence previews and support queries restricted to a given hash. Only tool placement varies.
+
+| Task | Resident input | On-demand input | Resident elapsed | On-demand elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| Single release ID | 9,022 | 11,817 | 14.21 s | 9.24 s |
+| Two ports via shared catalogue | 12,967 | 13,502 | 11.24 s | 14.48 s |
+| Final build status | 12,677 | 11,089 | 13.97 s | 15.53 s |
+
+All six corrected sessions used search and passed the independent exact-answer checks. On-demand consumed 36,408 total input tokens versus 34,666 resident (+5.0%), including 27,439 versus 25,521 cached. Uncached input fell from 9,145 to 8,969 and output from 715 to 564. Elapsed totals were 39.24 versus 39.42 seconds, with 14 versus 13 model requests. The extra discovery turn and model-selected shell ranges matter. For example, the first compact run requested 200 lines while the resident run asked for the first and last 20. With one sample per task, do not infer an end-to-end savings guarantee.
+
+Three fixed-provider controls (inventory, region and code) used identical calls for both arms. They measured the serialized tool array before discovery. Shared placement fell from 1,684 to 1,556 tokens, compact from 1,468 to 1,387. All three retained their original placement and recovered evidence after continuation with changed settings. These controls test the harness only.
+
+The 0.5.9 native Windows shell passed all seven WebView2 checks with both the shipped and candidate cores on a 10,000-entry synthetic session. Open times were 740 and 623 ms, worst scroll frames 35 and 35 ms, worst key-to-paint 14 and 13 ms, and Stop feedback 18 and 19 ms respectively. One run per core is a smoke check.
+
+Reproduce the fixtures with `bun scripts/evidence-fixtures.ts`. This only writes disposable projects and checks. Live evaluation consumes quota. Use one trial per task and arm, Codex GPT-5.6 Luna, low thinking, Maximum plus the explicit evidence list above, result_search enabled, workers, memory recall, language tools and model fallback disabled. Include ls in tools.lookup for batch, small and json. Use tools.core containing tasks and result_search for resident, only tasks for on-demand. Verify the session_start previewRules, tools and lookup before comparing.
+
+## Earlier Windows validation, December 16, 2026
 
 Read-only offline replay against Maximum on ten local records, including records in Trash, each read directly without restoring it. No transcripts, queries containing personal data, filenames or IDs are included here. The live record was measured through its observed 449 requests. The 509-request case is a prefix of the 512-request record. No exact standalone 509-request record was found. The prefix is excluded from totals.
 

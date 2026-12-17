@@ -160,6 +160,9 @@ function checkOverride(key: string, value: unknown): asserts key is SettingKey {
 
 /** The settings with the overrides put over them, a copy; the checks' list as a whole value. */
 export function withOverrides(loaded: LoadedSettings, overrides: SettingOverrides): LoadedSettings {
+  // A CLI override is explicit even if the underlying config used defaults.
+  // Otherwise Maximum silently replaces it when selecting preview rules.
+  const sources = { ...loaded.sources };
   const settings = structuredClone(loaded.settings) as unknown as Record<string, any>;
   for (const key of SETTING_KEYS) {
     if (!Object.hasOwn(overrides, key)) continue;
@@ -168,8 +171,9 @@ export function withOverrides(loaded: LoadedSettings, overrides: SettingOverride
     let node = settings;
     for (const part of parts) node = node[part];
     node[leaf] = structuredClone(overrides[key]);
+    sources[key] = "evaluation";
   }
-  return { ...loaded, settings: settings as unknown as Settings };
+  return { ...loaded, sources, settings: settings as unknown as Settings };
 }
 
 export type EvalRunResult = { ran: true; run: RunFile; path: string } | { ran: false; reason: string };

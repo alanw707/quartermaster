@@ -48,7 +48,7 @@ import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompt
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, matchSkillRead, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
-import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
+import { BUILTIN_SOURCE, catalogueText, compactSearch, createLookup, evidencePlacement, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
 import type { SessionWorktree } from "./workspace.ts";
 import { logicalTurns } from "./checkpoints/restore.ts";
@@ -973,11 +973,14 @@ export class Session {
             delegate.find((t) => t.name === definition.name) ??
             stageTools.find((t) => t.name === definition.name);
           if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
-          return { ...tool, description: definition.description, parameters: definition.parameters };
+          const restored = definition.name === "result_search" && definition.parameters.properties?.query
+            ? compactSearch(describedBuiltin(tool)) : tool;
+          return { ...restored, description: definition.description, parameters: definition.parameters };
         });
       } else {
         // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
-        const split = splitTools(available, extensionTools, settings.tools);
+        const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, this.previewRules.includes("evidence"));
+        const split = splitTools(available, extensionTools, placement.lists);
         this.hiddenNames = split.hidden.map((tool) => tool.name);
         // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
         // A late source counts: its tools are there to be listed (ticket 08).
@@ -994,12 +997,12 @@ export class Session {
         this.handoffPrompts = this.prompts;
         this.systemPrompt = this.prompts.systemPrompt;
         const descriptions = this.prompts.toolDescriptions;
-        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
+        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, placement.lists);
         this.lookup =
           lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
         // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
         const describe = (name: string) => descriptions[name]!;
-        this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+        this.tools = [...(placement.compact ? sent.map(compactSearch) : sent), ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
       }
       if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
         const compact = this.compact = new CompactCalls(this.cwd, this.seen);

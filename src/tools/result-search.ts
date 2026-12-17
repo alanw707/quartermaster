@@ -57,9 +57,12 @@ export function resultSearchTool(context: ToolContext, store: () => OutputStore,
         source = await previousOutputs(source, parent, context.cwd);
       }
       if (queries) {
-        if (ref !== undefined || pattern !== undefined || range !== undefined) throw Error("Use queries separately from a single output");
+        if (pattern !== undefined || range !== undefined) throw Error("Use queries separately from pattern and lines");
         if (!(source instanceof FileOutputStore)) throw Error("Search requires a session output folder");
-        const { text, ...details } = await searchEvidence(source, queries, outputCapOf(context), signal);
+        const limit = ref === undefined ? undefined : source.find(ref);
+        if (ref !== undefined && !limit) throw Error("No stored output with that reference");
+        const { text, ...details } = await searchEvidence(source, queries, outputCapOf(context), signal,
+          limit ? new Set([limit.sha256]) : undefined);
         return { content: [{ type: "text", text }], details };
       }
       if (!ref) throw Error("Give sha256 or queries");

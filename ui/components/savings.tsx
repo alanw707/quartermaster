@@ -56,7 +56,7 @@ export function SavingsLine({ data }: { data: Report }) {
     {u && !comparable && <p class="facts">No reliable percentage available for this comparison.</p>}
     {data.toolText && data.toolText.original > 0 && <p>Tool text · {count(data.toolText.original)} original → {count(data.toolText.sent)} sent
       {saved > 0 && <strong class="ok"> · {percent(saved / data.toolText.original)} less</strong>}</p>}
-    {data.retrieval && <p>≈ {count(Math.abs(data.retrieval.net))} net {data.retrieval.net < 0 ? "extra tokens" : "tokens saved"} after subtracting {count(data.retrieval.overhead)} for result_search arguments, full results and any resident definition across requests. Excludes shared lookup costs and extra turns.</p>}
+    {data.retrieval && <p>≈ {count(Math.abs(data.retrieval.net))} net {data.retrieval.net < 0 ? "extra tokens" : "tokens saved"} after subtracting {count(data.retrieval.overhead)} for result_search arguments, full results and resident or retrieved definitions across requests. Excludes shared catalogue costs and extra turns.</p>}
     <p>Tool previews {count(data.preview)} · References and repeats {count(data.reference)} · History summaries {count(data.summary)}</p>
     <p class="facts">Compared with sending full tool text and unsummarized history on each recorded request, including retries.
       Cached input still counts as sent. Excludes images, cross-session handoffs and tools never sent.

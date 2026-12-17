@@ -114,6 +114,15 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
       preview(m?.details?.shown?.sha256, text, size, delta);
       if (m?.toolName === "result_search" || searches.has(m?.toolCallId))
         retrieval += size + delta.preview + (searches.get(m.toolCallId) ?? 0);
+      // Attribute only the returned search definition when a shared lookup
+      // also found unrelated tools. Its offsets are into the original result.
+      const matches = m?.details?.lookupDefinitions?.definitions;
+      if (m?.toolName === "tool_search" && Array.isArray(matches)) {
+        const hit = matches.find(entry => entry?.name === "result_search");
+        if (hit && Number.isInteger(hit.start) && Number.isInteger(hit.end) &&
+            hit.start >= 0 && hit.end <= text.length && hit.end > hit.start)
+          retrieval += measure(text.slice(hit.start, hit.end));
+      }
       previewTokens += size;
       active.set(e.seq, delta);
       add(running, delta);

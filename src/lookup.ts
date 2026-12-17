@@ -49,6 +49,41 @@ export function splitTools<T extends { name: string }>(builtins: readonly T[], e
   };
 }
 
+// Share an existing catalogue, but never pay for two lookup tools just
+// to hide one search. Respect explicit lookup and core placement.
+export function evidencePlacement(
+  builtins: readonly {name: string}[], extensions: readonly {name: string}[],
+  lists: ToolLists, late: readonly string[], enabled: boolean,
+) {
+  const name = "result_search";
+  if (!enabled || !builtins.some(t => t.name === name) || lists.lookup.includes(name) || lists.core.includes(name))
+    return { lists, compact: false };
+  if (late.length || splitTools(builtins, extensions, lists).hidden.length)
+    return { lists: { ...lists, lookup: [...lists.lookup, name] }, compact: false };
+  return { lists, compact: true };
+}
+
+/** A single-purpose entry point for sessions with no shared tool catalogue.
+ * Its help is delivered as a result only on request, never in the stable prefix.
+ * Advanced calls use the same argument validator and implementation as lookup.
+ */
+export function compactSearch(tool: AgentTool<any>): AgentTool<any> {
+  if (tool.name !== "result_search") return tool;
+  return {
+    ...tool, description: "Search stored outputs, one query per line. ? for options.",
+    parameters: Type.Object({ query: Type.String() }),
+    async execute(id, input, signal, update) {
+      const { query } = input as { query: string };
+      if (query.trim() === "?") return { content: [{ type:"text", text:
+        "Enter words, one search per line, or a JSON object encoded in query. " +
+        describeMatch({tool, source:BUILTIN_SOURCE}) }], details: {} };
+      const args = query.trimStart().startsWith("{") ? JSON.parse(query) : { queries: query.trim().split(/\r?\n/) };
+      const checked = validateToolArguments(tool, {type:"toolCall", id, name:tool.name, arguments:args});
+      return tool.execute(id, checked, signal, update);
+    },
+  };
+}
+
 /** How many of a source's tool names its catalogue line shows. */
 const NAMES_SHOWN = 5;
 /** How many matches `tool_search` answers. */

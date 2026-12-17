@@ -5,6 +5,8 @@ import { createReadStream, readFileSync } from "node:fs";
 import { FileOutputStore, sha256Of } from "../src/context/output-store.ts";
 import { searchEvidence } from "../src/context/evidence-search.ts";
 import { choose, textOf, type PreviewInput } from "../src/context/preview.ts";
+import { compactSearch, catalogueText, BUILTIN_SOURCE } from "../src/lookup.ts";
+import { describeTools, toolDefinitions } from "../src/tools/index.ts";
 import { resultSearchTool } from "../src/tools/result-search.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../src/tools/cap.ts";
@@ -86,9 +88,13 @@ async function run(file: string, limit: number) {
       if (/\(fail\)|^error\b|^warning\b|^fatal\b|^exit code: [^0]|^### (Open questions|Checks)/i.test(line) && !next.includes(line)) lostDiagnostics++;
     }
   }
-  const {name,parameters} = resultSearchTool({cwd:"."},()=>store);
+  const search = resultSearchTool({cwd:"."},()=>store);
   const description = readFileSync(new URL("../prompts/tools/result_search.md", import.meta.url),"utf8").trim();
-  const residentSchema = tokens(JSON.stringify({name,description,parameters})) * requests;
+  const tools = describeTools([search],()=>description);
+  const residentSchema = tokens(JSON.stringify(toolDefinitions(tools)[0])) * requests;
+  const compactSchema = tokens(JSON.stringify(toolDefinitions(tools.map(compactSearch))[0])) * requests;
+  const catalogue = (names:string[]) => catalogueText(names.map(name=>({source:BUILTIN_SOURCE,tool:{name}})));
+  const sharedCatalogue = (tokens(catalogue(["ls",search.name])) - tokens(catalogue(["ls"]))) * requests;
   const timings = [[],[]] as [number[],number[]];
   for (let rep = 0; rep < 9; rep++) for (const rules of rep % 2 ? [baseline,proposed] : [proposed,baseline]) {
     const t = performance.now();
@@ -114,7 +120,7 @@ async function run(file: string, limit: number) {
       found: found.size, present: present.size, replyTokens: localCount(result.text,sha256Of(result.text)) });
   }
   console.log(JSON.stringify({ requests,calls,missing,withoutOriginal,changed,changedFailures,lostDiagnostics,
-    incrementalTokens,residentSchema,
+    incrementalTokens,residentSchema,compactSchema,sharedCatalogue,
     medianPreviewMs: timings.map(v => round(v.sort((a,b)=>a-b)[4]!)), batches }));
 }
 const args = Bun.argv.slice(2);
