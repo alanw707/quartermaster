@@ -2,7 +2,7 @@ import { Icon } from "./studio-icon.tsx";
 export { Icon };
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { goalQuestion, runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
+import { blockReason, canQueueResume, goalQuestion, runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
 import { api, ApiProblem, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { catalogue, loadCatalogue } from "../state/model-menu.ts";
@@ -437,7 +437,10 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
   const p = r.plan;
   const canAdjust = r.status === "paused" || r.status === "blocked";
   const busy = canAdjust && session.busy.value;
-  const canQueue = (r.status === "paused" && p.kind === "goal") || !!goalQuestion(r);
+  const canQueue = canQueueResume(r);
+  const unconfirmed = r.status === "blocked" && blockReason(r) === "unconfirmedExit";
+  const exhausted = canAdjust && (r.used >= p.requests || r.elapsed >= p.minutes * 60000);
+  const actionLabel = r.status === "running" ? "Pause" : r.status === "blocked" && !goalQuestion(r) ? "Retry" : "Resume";
   const minRequests = Math.max(p.requests, r.used + 1);
   const minMinutes = Math.max(p.minutes, Math.floor(r.elapsed / 60000) + 1);
   const validLimits = limits && Number.isInteger(limits.requests) && limits.requests >= minRequests && limits.requests <= 1000
@@ -451,7 +454,8 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
       </div>
       {p.request && <p class="run-objective">{p.request}</p>}
       <div role="status">{r.resumeQueued ? "Resume queued. Your goal will continue after this reply finishes."
-        : busy && canQueue ? "Choose Resume to continue your goal after this reply."
+        : exhausted && !unconfirmed ? `${r.note} Choose Adjust limits to raise the exhausted limit before resuming.`
+        : busy && canQueue ? `Choose ${actionLabel} to continue your goal after this reply.`
         : turnConflict ? "A reply was in progress. Please try again when it finishes." : r.note}</div>
       {r.status === "running" && session.asking.value && (
         <button type="button" onClick={hide}>
@@ -527,13 +531,13 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
             <button
               type="button"
               class="primary"
-              disabled={waiting || (busy && !canQueue) || ((r.used >= p.requests || r.elapsed >= p.minutes * 60000) && r.status !== "running")}
+              disabled={waiting || (busy && !canQueue) || exhausted || unconfirmed}
               onClick={() => act(r.status === "running" ? "pause" : "resume")}
             >
-              {r.status === "running" ? "Pause" : r.status === "blocked" && !goalQuestion(r) ? "Retry" : "Resume"}
+              {actionLabel}
             </button>
           )}
-          {canAdjust && !r.resumeQueued && <button type="button" disabled={waiting} aria-expanded={!!limits}
+          {canAdjust && !unconfirmed && !r.resumeQueued && <button type="button" disabled={waiting} aria-expanded={!!limits}
             onClick={() => setLimits(limits ? undefined : { requests: Math.min(1000, minRequests), minutes: Math.min(1440, minMinutes) })}>
             Adjust limits
           </button>}
@@ -542,7 +546,7 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
           </button>
         </div>
       )}
-      {canAdjust && !r.resumeQueued && limits && (
+      {canAdjust && !unconfirmed && !r.resumeQueued && limits && (
         <fieldset class="run-limits" disabled={waiting}>
           <legend>Adjust limits</legend>
           <p>These are totals. Requests and time already used still count.</p>

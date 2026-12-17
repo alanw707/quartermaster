@@ -406,3 +406,20 @@ test("answering a blocked question continues the same round within the original 
   expect(JSON.stringify(fake.requests[1]!.json.messages).split(answer.text)).toHaveLength(2);
   expect((await post(base + "/messages", answer)).ok).toBe(false);
 }, 15000);
+
+for (const action of ["cancelResume", "interrupt"]) {
+  test(`a queued blocked-goal Retry is discarded on ${action}`, async () => {
+    fake.script({ chunks: ["BLOCKED: Need input."] }, { chunks: ["Side", " reply"], holdLast: true });
+    await run(goal());
+    const blocked = await wait("blocked");
+    await post(base + "/messages", { text: "Side question" });
+    for (let n = 0; n < 100 && fake.requests.length < 2; n++) await Bun.sleep(20);
+    expect((await control(blocked.id, "resume")).ok).toBe(true);
+    expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBe(true);
+    if (action === "interrupt") expect((await post(base + "/interrupt", {})).ok).toBe(true);
+    else expect((await control(blocked.id, action)).ok).toBe(true);
+    fake.release();
+    expect(await wait("blocked")).toEqual(blocked);
+    expect(fake.requests).toHaveLength(2);
+  }, 15000);
+}

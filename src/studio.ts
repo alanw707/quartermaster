@@ -59,6 +59,12 @@ export function blockReason(r: Progress): Progress["blockReason"] {
   if (r.note.startsWith("Could not confirm command exit.")) return "unconfirmedExit";
 }
 
+/** Explicit Retry and Resume may wait behind a side reply. The core still
+ * validates limits and approvals both when queued and when consumed. */
+export function canQueueResume(r: Progress): boolean {
+  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit";
+}
+
 /** Only a decision requested by the working goal can be answered in place. */
 export function goalQuestion(r?: Progress): string | undefined {
   if (!r || r.plan.kind !== "goal" || r.status !== "blocked" || r.review || r.resumeQueued ||

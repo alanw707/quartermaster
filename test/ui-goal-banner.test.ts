@@ -136,3 +136,24 @@ test("Enter answers the goal question and resumes without Retry", async () => {
   expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun).toMatchObject({ attempt: 1, used: 3 });
   expect(fake.requests).toHaveLength(3);
 }, 30000);
+
+test("Retry can be queued during a side reply to a blocked goal", async () => {
+  fake.script({ chunks: ["BLOCKED: Need the selected phases."] }, { chunks: ["Side reply", " done"], holdLast: true },
+    { chunks: ["Completed."] }, { chunks: [JSON.stringify({ verdict: "met", evidence: ["All checked."] })] });
+  const id = await openLive();
+  await enter("goal: implement next phase");
+  const bar = page.locator('.run-bar[data-status="blocked"]');
+  await bar.waitFor();
+  await enter("All three phases");
+  await page.getByText("Side reply", { exact: false }).first().waitFor({ timeout: 4000 });
+  await bar.getByRole("button", { name: "Progress" }).click();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  expect(await retry.isEnabled()).toBe(true);
+  await retry.click();
+  await page.getByRole("button", { name: "Cancel resume" }).waitFor({ timeout: 3000 });
+  expect(fake.requests).toHaveLength(2);
+  fake.release();
+  await page.locator('.run-bar[data-status="complete"]').waitFor({ state: "attached", timeout: 5000 });
+  expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun).toMatchObject({ used: 3, attempt: 1 });
+  expect(fake.requests).toHaveLength(4);
+}, 30000);
