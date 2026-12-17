@@ -35,6 +35,90 @@ For a new session with the evidence rule above, enable search where needed. It s
 - Search builds a temporary in-memory index on demand. Limits are 2,000 files, 4 MiB per file, 32 MiB total, 50,000 windows of 2,048 characters with 160 characters of overlap. A partial search warns about skipped or damaged sources. Long-range matches across windows can be missed. Recheck important negative results against the original.
 - Usage and Inspector show an additional net estimate when retrieval overhead is measurable. It subtracts repeated full search results, arguments and a resident or retrieved search definition from the gross full-resend comparison. Cached input still consumes context. Shared lookup overhead, extra model turns, output charges and changed model behavior need separate measurement.
 
+## Repeated validation, December 17, 2026
+
+**Keep evidence opt-in.** Both models had regressions on individual tasks. The promotion rule required lower total input and lower estimated cost in every matched pair with both repairs verified. Negative savings in the tables indicate a regression. Percentages compare sums except where the median of pairwise savings is named explicitly.
+
+This round used 36 new sessions at commit 67ebbb5, three pairs per task per model. No earlier trials were reused. Each pair used the same fixture revision, prompt and low thinking effort. Standard Maximum ran with search off. The candidate used the cache-aware evidence configuration with on-demand search. The two arms alternated starting order across rounds and across models. Different tasks ran concurrently in separate worktrees. This comparison evaluates the combined change and does not isolate individual optimizations.
+
+All prices are estimates from the repository’s Codex price table using provider-reported uncached input, cached input and output. They do not measure subscription charges. The sample is too small to predict savings in every project.
+
+All 36 repairs passed. The checker rebuilt 506 requests, checked the recorded model and stable prefix, and reconciled input, cache and output totals. The generated tests from every session failed on the original project and passed with the repair. Each repair passed another 100 cases with changed ordering. Neither model invoked result_search in this round.
+
+Astra improved on all six refund and UTC latency pairs. Inventory missed the joint target in all three rounds. In rounds one and three the candidate attempted four writes per run without a current read, triggering the stale-file safeguard. Keep that safeguard intact. Investigate read and write guidance before considering promotion. Luna’s regressions were on refunds and inventory.
+
+To audit the repeated runs, pass three six-run directories for the same model to `bun scripts/bench-cache.ts`. The script checks for matching task revisions and prompts, distinct sessions and a consistent model.
+
+### GPT-6.3 Astra
+
+| Metric | Standard Maximum | Candidate |
+| --- | ---: | ---: |
+| Total input | 784,506 | 729,223 |
+| Uncached input | 140,772 | 123,411 |
+| Cached input | 643,734 | 605,812 |
+| Output | 20,109 | 20,758 |
+| Model requests | 140 | 134 |
+| Tool calls | 170 | 170 |
+| Sessions using result search | 0 | 0 |
+| Estimated USD | $2.188030 | $2.059933 |
+| Verified sessions | 9 | 9 |
+
+| Task | Pairs saving both | Input saved | Estimated cost saved |
+| --- | ---: | ---: | ---: |
+| All tasks | 6/9 | 7.0% | 5.9% |
+| Refunds | 3/3 | 8.9% | 7.7% |
+| Inventory | 0/3 | −12.2% | −10.5% |
+| UTC latency | 3/3 | 24.5% | 20.1% |
+
+The median pair saved 3.1% of input and 5.9% of estimated cost. Across 9 pairs, 6 used less input and 7 had lower estimated cost.
+
+| Round | Task | Input, standard → candidate | Estimated USD, standard → candidate | Saved both and verified |
+| ---: | --- | ---: | ---: | --- |
+| 1 | Refunds | 81,375 → 80,727 | $0.222268 → $0.219290 | Yes |
+| 1 | Inventory | 81,094 → 89,179 | $0.237904 → $0.272199 | No |
+| 1 | UTC latency | 109,855 → 68,224 | $0.306140 → $0.204644 | Yes |
+| 2 | Refunds | 72,437 → 63,147 | $0.208750 → $0.188616 | Yes |
+| 2 | Inventory | 90,718 → 91,825 | $0.252520 → $0.251070 | No |
+| 2 | UTC latency | 92,112 → 66,770 | $0.253708 → $0.209431 | Yes |
+| 3 | Refunds | 67,493 → 57,743 | $0.200082 → $0.174288 | Yes |
+| 3 | Inventory | 107,393 → 132,135 | $0.271966 → $0.319486 | No |
+| 3 | UTC latency | 82,029 → 79,473 | $0.234691 → $0.220908 | Yes |
+
+### GPT-5.6 Luna
+
+| Metric | Standard Maximum | Candidate |
+| --- | ---: | ---: |
+| Total input | 848,603 | 759,880 |
+| Uncached input | 86,425 | 82,740 |
+| Cached input | 762,178 | 677,140 |
+| Output | 19,457 | 18,609 |
+| Model requests | 120 | 112 |
+| Tool calls | 199 | 189 |
+| Sessions using result search | 0 | 0 |
+| Estimated USD | $0.055877 | $0.052422 |
+| Verified sessions | 9 | 9 |
+
+| Task | Pairs saving both | Input saved | Estimated cost saved |
+| --- | ---: | ---: | ---: |
+| All tasks | 6/9 | 10.5% | 6.2% |
+| Refunds | 1/3 | −5.2% | −4.7% |
+| Inventory | 2/3 | 11.1% | 11.9% |
+| UTC latency | 3/3 | 23.5% | 10.1% |
+
+The median pair saved 18.0% of input and 10.8% of estimated cost. Across 9 pairs, 7 used less input and 6 had lower estimated cost.
+
+| Round | Task | Input, standard → candidate | Estimated USD, standard → candidate | Saved both and verified |
+| ---: | --- | ---: | ---: | --- |
+| 1 | Refunds | 84,224 → 76,096 | $0.005829 → $0.005020 | Yes |
+| 1 | Inventory | 90,997 → 58,639 | $0.006350 → $0.004792 | Yes |
+| 1 | UTC latency | 131,415 → 96,067 | $0.007489 → $0.006549 | Yes |
+| 2 | Refunds | 104,879 → 127,187 | $0.006258 → $0.007321 | No |
+| 2 | Inventory | 67,532 → 92,527 | $0.005594 → $0.006107 | No |
+| 2 | UTC latency | 97,487 → 79,935 | $0.006109 → $0.005718 | Yes |
+| 3 | Refunds | 75,702 → 75,398 | $0.005124 → $0.005673 | No |
+| 3 | Inventory | 120,131 → 96,515 | $0.007528 → $0.006249 | Yes |
+| 3 | UTC latency | 76,236 → 57,516 | $0.005597 → $0.004991 | Yes |
+
 ## Cache-aware Codex experiment, December 17, 2026
 
 The evidence setting now selects the tool descriptions once at session start. On Codex, when the system text plus the original visible tool names and parameter schemas occupy fewer than 7,000 characters, it keeps the standard argument guidance and the longer built-in shell and memory search instructions. This heuristic came from local cache observations. It is neither a provider threshold nor a guarantee of a hit. No padding is inserted. Larger prefixes still qualify for compact hints. Continued sessions use their recorded definitions.
