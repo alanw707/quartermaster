@@ -325,6 +325,12 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
   const inspect = async (chat: typeof live) => {
     await chat.locator("details.worked > summary").click();
     expect(await chat.locator(".card[data-tool='job']").count()).toBe(2);
+    const unknown = chat.locator(".card[data-tool='job'].failed", { hasText: "#99" });
+    expect(await unknown.locator(".status").textContent()).toBe("error");
+    await unknown.locator("summary").first().click();
+    await unknown.locator(".result > summary").click();
+    expect(await unknown.locator(".arguments").count()).toBe(0);
+    expect(await unknown.locator(".result pre").innerText()).toContain("There is no job 99.");
     const history = chat.locator(".job-activity .job-polls");
     const exit = chat.locator(".card[data-tool='job'].failed", { hasText: "exit 7" });
     await exit.locator("summary").first().click();
