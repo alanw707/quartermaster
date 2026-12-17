@@ -77,6 +77,24 @@ test("pause and resume preserve the goal and reject duplicate starts and stale c
   expect((await control(r.id, "resume")).ok).toBe(true);
   expect((await wait("complete")).id).toBe(r.id);
 });
+test("interrupting a side turn cancels queued Resume without changing the goal limits", async () => {
+  fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Side turn", " hold"], holdLast: true });
+  expect((await run(goal())).ok).toBe(true);
+  const r = await wait("running");
+  while (!fake.requests.length) await Bun.sleep(10);
+  expect((await control(r.id, "pause")).ok).toBe(true);
+  const paused = await wait("paused");
+  expect((await post(base + "/messages", { text: "Explain the result" })).ok).toBe(true);
+  while (fake.requests.length < 2) await Bun.sleep(10);
+  expect((await control("stale", "resume")).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { minutes: 0 } })).ok).toBe(false);
+  expect((await control(r.id, "resume")).status).toBe(202);
+  expect((await control(r.id, "resume")).status).toBe(202);
+  expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBe(true);
+  expect((await post(base + "/interrupt", {})).ok).toBe(true);
+  expect(await wait("paused")).toEqual(paused);
+  expect(fake.requests).toHaveLength(2);
+});
 test("saved workflow honours a gate and advances only on approval", async () => {
   const plan = structuredClone(templates[1]!);
   plan.steps[0]!.gate = true;
@@ -192,6 +210,41 @@ test("a built-in workflow can start from the composer and rejects another active
   expect((await control(r.id, "stop")).ok).toBe(true);
   await wait("stopped");
   expect(fake.requests).toHaveLength(2);
+});
+
+test("two consecutive automatic Handoffs keep the same goal request ceiling", async () => {
+  const full = { chunks: ["Work done."], usage: { input: 111_000, output: 100 } };
+  fake.script(full, { chunks: ["First Handoff."] }, full, { chunks: ["Second Handoff."] }, { chunks: ["Ready."] });
+  const started = await run({ ...goal(), requests: 5 });
+  const id = ((await started.json()) as any).progress.id;
+  for (let hop = 0; hop < 2; hop++) {
+    let next: string | undefined;
+    for (let i = 0; i < 150 && !next; i++) {
+      next = (await app.json(base + "/handoff")).handoff?.startedSessionId;
+      if (!next) await Bun.sleep(20);
+    }
+    expect(next).toBeTruthy();
+    base = "/api/sessions/" + next;
+  }
+  expect(await wait("paused")).toMatchObject({ id, used: 5, plan: { requests: 5 } });
+  expect((await control(id, "resume")).ok).toBe(false);
+  expect(fake.requests).toHaveLength(5);
+});
+
+test("a goal with one request left drafts a Handoff but cannot spend another to start a session", async () => {
+  fake.script({ chunks: ["Work done."], usage: { input: 111_000, output: 100 } }, { chunks: ["Carry over."] });
+  expect((await run({ ...goal(), requests: 2 })).ok).toBe(true);
+  for (let i = 0; i < 150; i++) {
+    const result = await app.json(base + "/handoff");
+    if (result.handoff) {
+      expect(result.handoff.startedSessionId).toBeNull();
+      expect(result.handoff.desktopRun).toMatchObject({ used: 2, status: "paused", plan: { requests: 2 } });
+      expect(fake.requests).toHaveLength(2);
+      return;
+    }
+    await Bun.sleep(20);
+  }
+  throw Error("No automatic Handoff");
 });
 
 test("same-folder handoff carries the goal, without auto-resuming the loop", async () => {

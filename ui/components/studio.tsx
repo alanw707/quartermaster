@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
-import { api, post } from "../api.ts";
+import { api, ApiProblem, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { catalogue, loadCatalogue } from "../state/model-menu.ts";
 import { sessionName } from "../state/session-list.ts";
@@ -105,7 +105,7 @@ export function RunBar({ session }: { session: LiveSession }) {
     <div class="run-bar" data-status={r.status}>
       <button type="button" class="run-label" onClick={() => show(session.id, "progress")} title={r.note}>
         <Icon name={r.plan.kind} />
-        <strong>{r.status === "running" ? "Running" : r.status[0]!.toUpperCase() + r.status.slice(1)}</strong>
+        <strong>{r.resumeQueued ? "Resume queued" : r.status === "running" ? "Running" : r.status[0]!.toUpperCase() + r.status.slice(1)}</strong>
         <span>
           {r.plan.kind === "workflow" && r.stage + 1 + "/" + r.plan.steps.length + " · "}
           {describe(r)}
@@ -115,7 +115,7 @@ export function RunBar({ session }: { session: LiveSession }) {
         {r.used}/{r.plan.requests} requests
       </span>
       <button type="button" onClick={() => show(session.id, "progress")}>
-        {r.call ? "Reports" : "Progress"}
+        {r.call ? "Reports" : r.status === "paused" && r.plan.kind === "goal" ? "Review & resume" : "Progress"}
       </button>
       {!active(r) && (
         <button type="button" aria-label="Dismiss progress" onClick={() => setHidden(r.id)}>
@@ -430,20 +430,25 @@ export function GoalReview({ text }: { text: string }) {
 function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; error: (s: string) => void }) {
   const [waiting, setWaiting] = useState(false);
   const [limits, setLimits] = useState<Pick<Plan, "requests" | "minutes">>();
+  const [turnConflict, setTurnConflict] = useState(false);
   const act = async (action: string, nextLimits?: typeof limits) => {
+    setTurnConflict(false);
     setWaiting(true);
     error("");
     try {
       await post(endpoint(session.id) + "/run", { action, id: r.id, limits: nextLimits });
       setLimits(undefined);
     } catch (e) {
-      error(messageOf(e));
+      if (e instanceof ApiProblem && e.status === 409) setTurnConflict(true);
+      else error(messageOf(e));
     } finally {
       setWaiting(false);
     }
   };
   const p = r.plan;
   const canAdjust = r.status === "paused" || r.status === "blocked";
+  const busy = canAdjust && session.busy.value;
+  const canQueue = r.status === "paused" && p.kind === "goal";
   const minRequests = Math.max(p.requests, r.used + 1);
   const minMinutes = Math.max(p.minutes, Math.floor(r.elapsed / 60000) + 1);
   const validLimits = limits && Number.isInteger(limits.requests) && limits.requests >= minRequests && limits.requests <= 1000
@@ -456,7 +461,9 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
         <span class="run-state">{r.status}</span>
       </div>
       {p.request && <p class="run-objective">{p.request}</p>}
-      <div role="status">{r.note}</div>
+      <div role="status">{r.resumeQueued ? "Resume queued. Your goal will continue after this reply finishes."
+        : busy && canQueue ? "Choose Resume to continue your goal after this reply."
+        : turnConflict ? "A reply was in progress. Please try again when it finishes." : r.note}</div>
       {r.status === "running" && session.asking.value && (
         <button type="button" onClick={hide}>
           Return to session to answer
@@ -521,7 +528,9 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
       {r.report && <pre class="studio-report">{r.report}</pre>}
       {active(r) && (
         <div class="run-actions">
-          {r.status === "approval" ? (
+          {r.resumeQueued ? (
+            <button type="button" disabled={waiting} onClick={() => act("cancelResume")}>Cancel resume</button>
+          ) : r.status === "approval" ? (
             <button type="button" onClick={hide}>
               Return to approval
             </button>
@@ -529,29 +538,29 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
             <button
               type="button"
               class="primary"
-              disabled={waiting || ((r.used >= p.requests || r.elapsed >= p.minutes * 60000) && r.status !== "running")}
+              disabled={waiting || (busy && !canQueue) || ((r.used >= p.requests || r.elapsed >= p.minutes * 60000) && r.status !== "running")}
               onClick={() => act(r.status === "running" ? "pause" : "resume")}
             >
               {r.status === "running" ? "Pause" : r.status === "blocked" ? "Retry" : "Resume"}
             </button>
           )}
-          {canAdjust && <button type="button" disabled={waiting} aria-expanded={!!limits}
+          {canAdjust && !r.resumeQueued && <button type="button" disabled={waiting} aria-expanded={!!limits}
             onClick={() => setLimits(limits ? undefined : { requests: Math.min(1000, minRequests), minutes: Math.min(1440, minMinutes) })}>
             Adjust limits
           </button>}
-          <button type="button" disabled={waiting} onClick={() => act("stop")}>
+          <button type="button" disabled={waiting || busy} onClick={() => act("stop")}>
             Stop run
           </button>
         </div>
       )}
-      {canAdjust && limits && (
+      {canAdjust && !r.resumeQueued && limits && (
         <fieldset class="run-limits" disabled={waiting}>
           <legend>Adjust limits</legend>
           <p>These are totals. Requests and time already used still count.</p>
           <div class="run-actions">
             <Count name="Request limit" value={limits.requests} min={Math.min(1000, minRequests)} max={1000} onPick={(requests) => setLimits({ ...limits, requests })} />
             <Count name="Time limit (minutes)" value={limits.minutes} min={Math.min(1440, minMinutes)} max={1440} onPick={(minutes) => setLimits({ ...limits, minutes })} />
-            <button type="button" class="primary" disabled={!validLimits} onClick={() => act("resume", limits)}>Resume with limits</button>
+            <button type="button" class="primary" disabled={(busy && !canQueue) || !validLimits} onClick={() => act("resume", limits)}>Resume with limits</button>
           </div>
         </fieldset>
       )}

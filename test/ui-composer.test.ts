@@ -364,6 +364,48 @@ test("/refresh-skills makes a newly installed skill usable in the same chat", as
   expect(JSON.stringify(fake.requests[0]!.json.system)).not.toContain("newly-installed");
 }, 30_000);
 
+test("after automatic handoff Resume waits quietly for the new reply and retains the goal", async () => {
+  writeFileSync(join(box.home, "config.json"), JSON.stringify({ handoff: { contextShare: 0.5, autoContinue: true } }));
+  const id = await openLive();
+  fake.script(
+    { chunks: ["Work done."], usage: { input: 111_000, output: 100 } },
+    { chunks: [HANDOFF] },
+    { chunks: ["Continuing now", "."], holdLast: true },
+  );
+  const plan = { ...blankPlan("goal"), request: "Finish work", criteria: "Show evidence", requests: 150, minutes: 90 };
+  const started = await core!.api(`/api/sessions/${id}/run`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "start", plan }),
+  });
+  expect(started.status).toBe(202);
+  const runId = ((await started.json()) as any).progress.id;
+  await page.getByText("Continuing now").first().waitFor({ timeout: 5000 });
+  const bar = page.locator('.run-bar[data-status="paused"]');
+  await bar.getByText("3/150 requests").waitFor({ timeout: 3000 });
+  await bar.getByRole("button", { name: /Progress|Review & resume/ }).click();
+  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  const studio = page.locator(".studio");
+  expect(await studio.innerText()).toContain("Choose Resume to continue your goal after this reply.");
+  expect(await bar.innerText()).toContain("Review & resume");
+  await resume.click();
+  const cancel = studio.getByRole("button", { name: "Cancel resume" });
+  await cancel.waitFor({ timeout: 3000 });
+  expect(await studio.innerText()).toContain("Resume queued");
+  expect(await studio.locator(".error").count()).toBe(0);
+  await cancel.click();
+  const resumed = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/run"));
+  await resume.click({ timeout: 5000 });
+  const response = await resumed;
+  expect(response.status()).toBe(202);
+  expect(response.url()).not.toContain(id);
+  const path = new URL(response.url()).pathname;
+  expect(await core!.json(path)).toMatchObject({ busy: true, desktopRun: { id: runId, resumeQueued: true, used: 3 } });
+  expect(fake.requests).toHaveLength(3);
+  fake.script({ chunks: [JSON.stringify({ verdict: "met", evidence: ["Confirmed result."] })] });
+  fake.release();
+  await page.locator('.run-bar[data-status="complete"]').getByText("4/150 requests").waitFor({ timeout: 5000 });
+  expect((await core!.json(new URL(response.url()).pathname)).desktopRun).toMatchObject({ id: runId, used: 4, attempt: 1, plan: { minutes: 90, requests: 150 } });
+}, 30_000);
+
 test("Progress raises exhausted goal limits and resumes the same run", async () => {
   const id = await openLive();
   fake.script({ chunks: ["Completed initial work."] });

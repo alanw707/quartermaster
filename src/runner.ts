@@ -2,7 +2,7 @@ import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
-import { recoverRun } from "./studio.ts";
+import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
 import { dirname, resolve } from "node:path";
@@ -732,7 +732,11 @@ export class Session {
     }
     const { connection } = options;
     const earlier = options.continuing;
-    this.previousRun = earlier ? recoverRun(earlier) : options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
+    const inherited = options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
+    this.previousRun = earlier ? recoverRun(earlier)
+      : inherited?.status === "paused" && inherited.note === HANDOFF_PAUSE
+        ? { ...inherited, note: "Handoff complete. Review progress and resume when ready." }
+        : inherited;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
     const chat = this.chatOnly = earlier ? earlier[0]?.chatOnly === true : options.chatOnly === true;
     if (chat && (options.extensions.sources.length || options.startedFrom || recorded?.tools.length)) throw new Error("A chat cannot inherit project capabilities");

@@ -25,7 +25,7 @@ import { MessageQueue, type QueuedMessage, type QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { DesktopRun } from "./studio.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
-import { templates, type Plan, type Progress } from "../studio.ts";
+import { HANDOFF_PAUSE, templates, type Plan, type Progress } from "../studio.ts";
 import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
@@ -70,7 +70,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = { type: "desktop_progress"; progress: Progress } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = { type: "desktop_progress"; progress: Progress; busy?: boolean } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -123,6 +123,40 @@ export type AutoContinue = (handoff: Handoff, trigger: HandoffTrigger, decision:
 /** `qm serve`'s auto-continue, as `qm run`'s: start when the session's decision says so, carrying the count. */
 export const followDecision: AutoContinue = (_handoff, _trigger, decision) =>
   decision.do === "start" ? { autoContinueCount: decision.count } : undefined;
+
+function hasGoalBudget(run: Progress) {
+  return run.used < run.plan.requests && run.elapsed < run.plan.minutes * 60000;
+}
+
+/** The goal loop is paused, but an automatic draft and the successor's first
+ * turn are still work it initiated. Share its limits, including retries and
+ * workers, without letting a later developer message spend this allowance. */
+function boundHandoffTurn(session: Session, run: Progress) {
+  const started = Date.now(), elapsed = run.elapsed;
+  const account = () => {
+    run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
+    session.record.append("desktop_run", { progress: run });
+  };
+  const timer = setTimeout(() => session.interrupt(), Math.max(1, run.plan.minutes * 60000 - elapsed));
+  let active = true;
+  session.desktopPermit = () => {
+    if (!active || !hasGoalBudget(run) || elapsed + Date.now() - started >= run.plan.minutes * 60000) return false;
+    run.used++;
+    account();
+    return true;
+  };
+  // A successful draft closes the record before requestHandoff returns.
+  const unwatch = session.record.watch(event => {
+    if (event.type === "turn_usage") account();
+  });
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    unwatch();
+    session.desktopPermit = undefined;
+    if (!session.ended) account();
+  };
+}
 
 /** A message sent to a session that has ended. The API answers 409. */
 export class SessionEnded extends Error {}
@@ -213,7 +247,7 @@ type Hooks = {
 };
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
-type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
+type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown>; boundedGoal?: Progress };
 
 export class LiveSession {
   /** Keep terminal outcomes for reconnects until the combined record supersedes them. */
@@ -231,13 +265,48 @@ export class LiveSession {
   readonly studio: DesktopRun;
   startPlan(plan: Plan) {
     this.refuseUnlessIdle();
-    this.track(this.studio.start(plan));
+    this.trackPlan(this.studio.start(plan));
   }
-  controlPlan(action: "resume" | "pause" | "stop", id: string, limits?: unknown) {
-    if (this.studio.state?.id !== id) throw new Error("This run has changed. Refresh the session.");
-    if (action === "resume" || this.studio.state.status !== "running") this.refuseUnlessIdle();
+  private trackPlan(work: Promise<void>) {
+    this.track(work.then(async () => {
+      const run = this.studio.state;
+      const due = this.session.handoffDue;
+      if (!this.ended && due && run?.plan.kind === "goal" && run.status === "paused" && run.note === HANDOFF_PAUSE && hasGoalBudget(run)) {
+        await this.draft(due, run);
+      }
+    }));
+  }
+  private queuedResume?: { id: string; limits?: unknown };
+  private unsafeToResume = false;
+  get runProgress(): Progress | undefined {
+    const run = this.studio.state;
+    return run && this.queuedResume?.id === run.id ? { ...run, resumeQueued: true } : run;
+  }
+  private announceResume() {
+    const progress = this.runProgress;
+    if (progress) this.broadcast({ type: "desktop_progress", progress, busy: !!this.running });
+  }
+  controlPlan(action: "resume" | "pause" | "stop" | "cancelResume", id: string, limits?: unknown) {
+    const run = this.studio.state;
+    if (!run || run.id !== id) throw new Error("This run has changed. Refresh the session.");
+    if (action === "cancelResume") {
+      if (this.queuedResume?.id === id) {
+        this.queuedResume = undefined;
+        this.announceResume();
+      }
+      return;
+    }
+    if (action === "resume" && this.running && !this.ended && run.plan.kind === "goal" && run.status === "paused") {
+      this.studio.resumeLimits(limits);
+      if (!this.queuedResume) {
+        this.queuedResume = { id, limits };
+        this.announceResume();
+      }
+      return;
+    }
+    if (action === "resume" || run.status !== "running") this.refuseUnlessIdle();
     const work = this.studio.control(action, limits);
-    if (work) this.track(work);
+    if (work) this.trackPlan(work);
   }
   private readonly listeners = new Set<StreamListener>();
   /** The running turn (and any Handoff drafted after it); undefined between turns. */
@@ -301,6 +370,7 @@ export class LiveSession {
   constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged"> & Partial<Pick<LiveSessions, "workerStarted" | "workersReported">>) {
     const made = make({
       onEvent: (event) => {
+        if (event.type === "failure" || event.type === "interrupted" || event.type === "budget_stopped") this.unsafeToResume = true;
         if (event.type === "turn_started") this.turnStartedAt = Date.now();
         if (event.type === "turn_ended") this.turnStartedAt = undefined;
         // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
@@ -364,7 +434,12 @@ export class LiveSession {
     });
     // Warnings about the prompt files and skills (skipped, or shadowed by a built-in command) are said once, at start, as `qm run` says them.
     for (const notice of [...(this.session.prompts?.notices ?? []), ...this.session.skillNotices]) console.error(`qm serve: session ${this.id}: ${notice}`);
-    if (made.firstTurn) this.track(made.firstTurn.then(() => this.afterTurn()));
+    if (made.firstTurn) this.track(made.firstTurn.then(() => {
+      if (!made.boundedGoal) return this.afterTurn();
+      if (this.studio.state) this.broadcast({ type: "desktop_progress", progress: this.runProgress!, busy: false });
+      const due = this.session.handoffDue;
+      if (due && !this.ended && !this.unsafeToResume && hasGoalBudget(made.boundedGoal)) return this.draft(due, made.boundedGoal);
+    }));
     else if (!this.studio.engaged && this.session.workflowStageDue) this.track(this.afterTurn());
   }
 
@@ -622,6 +697,7 @@ export class LiveSession {
       .then(
         () => {},
         (error) => {
+          this.unsafeToResume = true;
           // The runner reports provider failures as events; this is anything else.
           console.error(`qm serve: a turn of session ${this.id} failed: ${(error as Error).stack ?? error}`);
           this.broadcast({ type: "failure", text: `qm: ${(error as Error).message ?? error}` });
@@ -629,6 +705,20 @@ export class LiveSession {
       )
       .finally(() => {
         this.running = undefined;
+        // Consume once, after the whole tracked turn (including follow-ups and checks).
+        const queued = this.queuedResume;
+        this.queuedResume = undefined;
+        const safe = !this.unsafeToResume && !this.ended && !this.handoff && !this.session.handoffDue && !this.session.pendingGate;
+        this.unsafeToResume = false;
+        if (queued && !this.ended) {
+          if (safe && this.studio.state?.id === queued.id && this.studio.state.status === "paused") {
+            try {
+              this.controlPlan("resume", queued.id, queued.limits);
+            } catch {
+              this.announceResume();
+            }
+          } else this.announceResume();
+        }
         this.owner.changed(this);
       });
     this.running = turn;
@@ -706,7 +796,7 @@ export class LiveSession {
   }
 
   /** The drafting turn (`requestHandoff`, the core operation), told to the streams as it goes. */
-  private async draft(trigger?: HandoffTrigger): Promise<void> {
+  private async draft(trigger?: HandoffTrigger, goal?: Progress): Promise<void> {
     const decision = trigger ? this.session.autoContinueDecision : undefined;
     const automatic = decision?.do === "start" ? { automatic: true as const } : {};
     if (automatic.automatic) this.carrying.openForTurn();
@@ -714,7 +804,12 @@ export class LiveSession {
     this.broadcast({ type: "handoff_drafting", ...automatic, label: HANDOFF_REQUESTED, text: this.session.handoffPrompts.handoff.text, ...(trigger ? { trigger: describeTrigger(trigger) } : {}) });
     let result;
     try {
-      result = await requestHandoff(this.session);
+      const finish = goal && boundHandoffTurn(this.session, goal);
+      try {
+        result = await requestHandoff(this.session);
+      } finally {
+        finish?.();
+      }
     } catch (error) {
       // Not a provider failure (those come back as results): nothing is being drafted any more.
       this.handoff = undefined;
@@ -738,7 +833,7 @@ export class LiveSession {
     if (trigger && decision && this.ended === "handoff") {
       if (decision.do === "limit") {
         this.broadcast({ type: "auto_continue_stopped", limit: decision.limit, text: describeAutoContinueStop(decision.limit) });
-      } else {
+      } else if (!goal || hasGoalBudget(goal)) {
         const started = await this.owner.continueFrom(result.handoff, trigger, decision, session => {
           if (!this.carrying.open) return;
           const carried = this.carrying.close();
@@ -746,7 +841,7 @@ export class LiveSession {
             session.queue.openForTurn();
             for (const item of carried) session.queue.add(item.text, item.kind, item.by, item.images ?? item.image);
           }
-        });
+        }, goal?.id);
         if (started) this.broadcast({ type: "handoff_started", startedSessionId: started.id, auto: true });
       }
     }
@@ -814,6 +909,7 @@ export class LiveSession {
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt(byUser = false) {
+    if (this.running) this.unsafeToResume = true;
     if (this.studio.state?.status === "running") {
       this.studio.control("pause");
       return "interrupted" as const;
@@ -995,15 +1091,25 @@ export class LiveSessions {
    * that does: `HandoffAlreadyStarted` for a second start, `GatewayError`
    * when the provider cannot be reached.
    */
-  async startFromHandoff(handoff: Handoff, choices: HandoffChoices): Promise<LiveSession> {
+  async startFromHandoff(handoff: Handoff, choices: HandoffChoices, goalId?: string): Promise<LiveSession> {
     // The core makes the runner session itself, so its events reach the live
     // session through a relay; any sent before the live session exists are kept for it.
     // A permission prompt asked in that moment waits for the live session too, rather than be denied.
     let relay: Hooks | undefined;
     const early: RunnerEvent[] = [];
     const relayed = Promise.withResolvers<void>();
+    let boundedGoal: Progress | undefined;
+    let finish: (() => void) | undefined;
     const started = await startFromHandoff(handoff, {
       ...choices,
+      beforeFirstTurn: session => {
+        choices.beforeFirstTurn?.(session);
+        const run = session.previousRun;
+        if (goalId && run?.id === goalId && run.plan.kind === "goal" && run.status === "paused") {
+          boundedGoal = run;
+          finish = boundHandoffTurn(session, run);
+        }
+      },
       onWorker: (worker) => relay?.onWorker(worker),
       onEvent: (event) => {
         if (relay) relay.onEvent(event);
@@ -1023,7 +1129,8 @@ export class LiveSessions {
         model: choices.model ?? handoff.model,
         cwd: choices.cwd ?? handoff.cwd,
         permissionLevel: choices.permissionLevel ?? handoff.permissionLevel,
-        firstTurn: started.firstTurn,
+        firstTurn: finish ? started.firstTurn.finally(finish) : started.firstTurn,
+        boundedGoal,
       };
     }, this);
     for (const event of early) relay!.onEvent(event);
@@ -1059,11 +1166,11 @@ export class LiveSessions {
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
-  async continueFrom(handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision, beforeFirstTurn: (session: Session) => void): Promise<LiveSession | undefined> {
+  async continueFrom(handoff: Handoff, trigger: HandoffTrigger, decision: AutoContinueDecision, beforeFirstTurn: (session: Session) => void, goalId?: string): Promise<LiveSession | undefined> {
     const choices = (this.options.autoContinue ?? followDecision)(handoff, trigger, decision);
     if (!choices) return undefined;
     try {
-      return await this.startFromHandoff(handoff, { ...choices, beforeFirstTurn });
+      return await this.startFromHandoff(handoff, { ...choices, beforeFirstTurn }, goalId);
     } catch (error) {
       // The Handoff stays unstarted; the developer can start it from the session's view.
       console.error(`qm serve: auto-continue from session ${handoff.sessionId} failed: ${(error as Error).message ?? error}`);

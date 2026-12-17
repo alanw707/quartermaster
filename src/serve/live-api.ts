@@ -237,7 +237,7 @@ export function liveEntry(live: LiveSession) {
     permissionLevel: live.permissionLevel,
     busy: live.busy,
     ...(live.turnStartedAt !== undefined ? { turnStartedAt: live.turnStartedAt } : {}),
-    ...(live.studio.state ? { desktopRun: live.studio.state } : {}),
+    ...(live.runProgress ? { desktopRun: live.runProgress } : {}),
     // The permission prompt waiting for an answer, if any.
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
     // A reached budget's question waiting for an answer (milestone twelve, ticket 03), if any.
@@ -289,7 +289,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   });
   router.get("/api/sessions/:id/run", ({ params }) => {
     const live = running(params.id!);
-    return json({ desktopRun: live.studio.state, busy: live.busy });
+    return json({ desktopRun: live.runProgress, busy: live.busy });
   });
   router.post("/api/sessions/:id/run", async ({ params, request }) => {
     const data = await body(request);
@@ -297,13 +297,13 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     try {
       if (live.chatOnly) throw new Error("Start a project session to run a plan.");
       if (data.action === "start") live.startPlan(data.plan as Plan);
-      else if (data.action === "stop" || data.action === "pause" || data.action === "resume")
+      else if (data.action === "stop" || data.action === "pause" || data.action === "resume" || data.action === "cancelResume")
         live.controlPlan(data.action, String(data.id), data.limits);
       else throw new Error("Choose a valid action.");
     } catch (e) {
       throw new ApiError(e instanceof TurnRunning ? 409 : 400, (e as Error).message);
     }
-    return json({ progress: live.studio.state }, 202);
+    return json({ progress: live.runProgress }, 202);
   });
 
   router.post("/api/sessions", async ({ request }) => {
