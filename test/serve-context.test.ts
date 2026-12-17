@@ -67,6 +67,9 @@ test("a turn's context is split by category, adding up to the reported total of 
   const latest = await (await core.api(`/api/sessions/${id}/context`, { headers: { Prefer: "return=minimal" } })).json();
   expect(latest).toMatchObject({ deferred: true, largestParts: [], turns: [turn] });
   expect(report.largestParts.length).toBeGreaterThan(0);
+  const pinned = (tag: string) => core!.api(`/api/sessions/${id}/context`, { headers: { "If-Match": tag } });
+  expect((await pinned((latest as { snapshot: string }).snapshot)).status).toBe(200);
+  expect((await pinned('"obsolete"')).status).toBe(412);
   // The turn's last successful request is the second; its reported input total is 300 + 2000 + 100.
   expect(turn).toMatchObject({ turn: 1, request: 2, total: 2400, basis: "reported", countedLocally: false });
   expect(turn.categories.system_prompt).toBe(0);

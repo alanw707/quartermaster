@@ -122,7 +122,7 @@ function UsageDetails({ id }: { id: string }) {
   useEffect(() => {
     if (!expanded || !initial?.deferred) return;
     const controller = new AbortController();
-    loadContext(id, "full", controller.signal)
+    loadContext(id, "full", controller.signal, initial.snapshot)
       .then(report => { if (!controller.signal.aborted) setHistory(report); })
       .catch(() => { if (!controller.signal.aborted) setHistory(null); });
     return () => controller.abort();

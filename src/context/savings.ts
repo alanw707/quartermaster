@@ -35,19 +35,27 @@ function originalFile(store: FileOutputStore, hash: string) {
   return { path, bytes: statSync(path).size };
 }
 
-// Overlap small file opens. Only the serial pass charges the read budget,
-// in record order, including large originals that bypass the buffer.
+const READ_BUDGET = 64 * 1024 * 1024;
+
+// Reserve bytes in the same order as the serial pass, even for originals
+// that bypass the buffer. Each distinct changed output consumes budget once.
 export async function sessionSavings(events: SessionEvent[], directory: string) {
   const store = new FileOutputStore(directory);
   const pending = new Map<string, { path: string; bytes: number }>();
+  const seen = new Set<string>();
+  let remaining = READ_BUDGET;
   let buffered = 0;
   for (const event of events) {
     if (event.type !== "tool_result") continue;
     const message = event.message as any;
     const hash = message?.details?.shown?.sha256;
-    if (!validHash(hash) || pending.has(hash) || !needsOriginal(hash, textOf(message))) continue;
+    if (!validHash(hash) || seen.has(hash) || !needsOriginal(hash, textOf(message))) continue;
+    seen.add(hash);
     try {
       const file = originalFile(store, hash);
+      if (file.bytes > remaining) continue;
+      remaining -= file.bytes;
+      if (!remaining && file.bytes > SMALL_OUTPUT_BYTES) break;
       if (file.bytes > SMALL_OUTPUT_BYTES || buffered + file.bytes > PREFETCH_BYTES) continue;
       buffered += file.bytes;
       pending.set(hash, file);
@@ -89,7 +97,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
   const sizes = new Map<number, number>();
   const originals = new Map<string, number | undefined>();
   let remaining = 2_000_000;
-  let readBudget = 64 * 1024 * 1024;
+  let readBudget = READ_BUDGET;
   // Give each intermediate text one weight. Subtract that same weight when
   // replacing it, even if the tokenizer budget has since run out.
   function measure(text: string) {

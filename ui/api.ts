@@ -117,8 +117,8 @@ export async function desktopTool<T>(command: "browser" | "terminal", args: Reco
   return invoke<T>(command, { ...args, token });
 }
 
-export function loadContext(id: string, mode: ContextMode, signal?: AbortSignal) {
+export function loadContext(id: string, mode: ContextMode, signal?: AbortSignal, snapshot?: string) {
   return api(`/api/sessions/${encodeURIComponent(id)}/context`, {
-    signal, headers: mode === "latest" ? { Prefer: "return=minimal" } : {},
+    signal, headers: mode === "latest" ? { Prefer: "return=minimal" } : snapshot ? { "If-Match": snapshot } : {},
   });
 }

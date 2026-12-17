@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { LARGE_RECORD_BYTES } from "../session-index.ts";
 import { COMPILED } from "../version.ts";
 import { hasIndex, recordPaths, recordRevision } from "../sessions.ts";
 import { executeHistory, reportModes, type HistoryWork } from "./history-work.ts";
@@ -7,7 +8,7 @@ type HistoryResult = Awaited<ReturnType<typeof executeHistory>>;
 
 // Serialize large parses on one worker. A missing worker or an unreadable
 // index falls back to the ordinary reader, which owns damage diagnostics.
-function lane(smol = false) {
+function lane({ smol = false } = {}) {
   type BackgroundWorker = Worker & Pick<Bun.Worker, "ref" | "unref">;
   let worker: BackgroundWorker | undefined;
   let tail = Promise.resolve();
@@ -40,11 +41,11 @@ function lane(smol = false) {
   };
 }
 
-const background = lane(true);
+const background = lane({ smol: true });
 // Share one tokenizer vocabulary and digest cache across analytical views.
-const reports = lane(true);
+const reports = lane({ smol: true });
 
-const builders = [background, lane(true), lane(true)];
+const builders = [background, lane({ smol: true }), lane({ smol: true })];
 
 let preparing: Promise<void> | undefined;
 export function prepareLibrary() {
@@ -97,7 +98,7 @@ export function historyRead(work: Exclude<HistoryWork, {mode: "warm" | "index" |
       if (work.mode === "worktree-usage" || work.mode === "trash-preview") return await reports(work);
       // Initialize only the vocabulary during a large archive open. No request
       // bodies or output files are inspected until the user asks for a report.
-      if (work.mode === "history" && statSync(work.path).size > 8 * 1024 * 1024)
+      if (work.mode === "history" && statSync(work.path).size > LARGE_RECORD_BYTES)
         void reports({ mode: "warm" }).catch(() => {});
       if (work.mode === "context" || work.mode === "overview" || work.mode === "inspect") return await reports(work);
       if (reportModes.some(mode => mode === work.mode)) return await reports(work);
