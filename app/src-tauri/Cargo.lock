@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "quartermaster"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "portable-pty",
  "serde_json",
