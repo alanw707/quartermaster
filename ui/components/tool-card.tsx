@@ -349,23 +349,24 @@ export function ToolCard({
   const retained = result && streamed.current && !autoCollapseOutput.value && !open
     ? shellOutput(result.text).output : undefined;
   const tail = name === "shell" && (result ? !!retained?.trim() : running || live !== undefined);
+  const heading = <>
+    <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
+    {(skillName || about !== undefined) && (
+      <code class="subject" title={command ?? about}>
+        {skillName ?? about}
+      </code>
+    )}
+    {more > 0 && <span class="more">{`+${more} more`}</span>}
+    {state && <span class="status">{state}</span>}
+  </>;
   return (
     <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name} data-skill={skillName ? "true" : undefined} data-running={running && !result ? "true" : undefined}>
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
-      <details open={open} onToggle={onToggle}>
-        <summary>
-          <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
-          {(skillName || about !== undefined) && (
-            <code class="subject" title={command ?? about}>
-              {skillName ?? about}
-            </code>
-          )}
-          {more > 0 && <span class="more">{`+${more} more`}</span>}
-          {state && <span class="status">{state}</span>}
-        </summary>
-        {open && <Body name={name} args={a} previous={previous} result={result} />}
+      {name === "job" && !result ? <div class="job-pending">{heading}</div> : <details open={open} onToggle={onToggle}>
+        <summary>{heading}</summary>
+        {open && name !== "job" && <Body name={name} args={a} previous={previous} result={result} />}
         {open && result && <FullOutput result={result} />}
-      </details>
+      </details>}
       {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} waitForOutput={autoCollapseOutput.value && !open} />}
       {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
