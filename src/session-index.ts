@@ -9,9 +9,22 @@ export type SessionIndex = {
   facts: SessionEvent[]; spans: Span[]; digest: string;
 };
 
+export const LARGE_RECORD_BYTES = 8 * 1024 * 1024;
+
+type Revision = { identity: string; size: number; modified: string; changed: string };
+export function parseRevision(value: string): Revision {
+  const [dev, ino, birth, size, modified, changed] = value.split(":");
+  return { identity: [dev, ino, birth].join(":"), size: Number(size), modified: modified!, changed: changed! };
+}
+
+function serializeRevision({ identity, size, modified, changed }: Revision) {
+  return [identity, size, modified, changed].join(":");
+}
+
 export function recordRevision(path: string): string {
   const s = statSync(path, { bigint: true });
-  return [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs].join(":");
+  return serializeRevision({ identity: [s.dev, s.ino, s.birthtimeNs].join(":"), size: Number(s.size),
+    modified: String(s.mtimeNs), changed: String(s.ctimeNs) });
 }
 
 // A disposable local cache. Never store prompts, transcripts, request bodies or blocks.
@@ -88,7 +101,7 @@ export function observeAppend(path: string, write: () => void) {
 // Read bounded chunks. When another process grew a log, verify the old bytes
 // before extending its index so a rewrite followed by growth cannot hide damage.
 export function buildIndex(path: string, revision: string, fact: (event: SessionEvent) => SessionEvent | undefined, old = loadIndex(path)) {
-  const size = Number(revision.split(":")[3]);
+  const { size, identity } = parseRevision(revision);
   let hash = new Bun.CryptoHasher("sha256");
   const witness = witnesses.get(path);
   let prefixBytes = 0;
@@ -96,7 +109,7 @@ export function buildIndex(path: string, revision: string, fact: (event: Session
   try {
     let start = 0;
     if (old?.complete && old.strict && old.size < size &&
-        old.revision.split(":", 3).join(":") === revision.split(":", 3).join(":")) {
+        parseRevision(old.revision).identity === identity) {
       if (witness?.base === old.revision && witness.latest === revision) {
         hash = witness.hash.copy();
         start = old.size;
@@ -178,6 +191,9 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
     let bytes = 0;
     const detail = typeof mode === "object" && "request" in mode;
     const savings = typeof mode === "object" && "savings" in mode;
+    // Keep only the currently accessed request. A full report walks many
+    // turns, but never needs every parsed request body resident together.
+    let current: { start: number; event: SessionEvent } | undefined;
     const target = detail ? index.spans.find(s => s.header?.index === mode.request)?.start : undefined;
     for (const span of index.spans) {
       const { kind, start, end, header } = span;
@@ -187,8 +203,10 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
         if (!detail) events.push(header);
         else {
           // rebuildRequest reads hash before encoding and body. Never expose these lazy events outside use().
-          let full: SessionEvent | undefined;
-          const request = () => full ??= JSON.parse(readAt(fd, start, end - start).toString("utf8"));
+          const request = () => {
+            if (current?.start !== start) current = { start, event: JSON.parse(readAt(fd, start, end - start).toString("utf8")) };
+            return current.event;
+          };
           const lazy = { ...header };
           for (const name of ["hash", "encoding", "body", "acceptsImages"]) Object.defineProperty(lazy, name, { get: () => request()![name] });
           events.push(lazy);
@@ -201,6 +219,7 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
       bytes += data.length;
       for (const line of data.toString("utf8").split("\n")) if (line) events.push(JSON.parse(line));
     }
+    if (detail && bytes > LARGE_RECORD_BYTES) Bun.gc(true);
     const result = use(events, bytes);
     if (index.revision === recordRevision(path)) return result;
   } finally { closeSync(fd); }
