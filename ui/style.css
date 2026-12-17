@@ -474,7 +474,8 @@ td.warning { color: var(--warn); }
 
 /* A tool call is one quiet line (milestone six): dim, small, never wrapping; opened, it shows its parts. */
 .card { font-size: var(--text-sm); color: var(--muted); }
-.card > details > summary { cursor: pointer; display: flex; gap: var(--s-2); align-items: baseline; white-space: nowrap; min-width: 0; padding: 0.0625rem 0; list-style: none; }
+.card > details > summary { cursor: pointer; }
+.card > details > summary, .card > .job-pending { display: flex; gap: var(--s-2); align-items: baseline; white-space: nowrap; min-width: 0; padding: 0.0625rem 0; list-style: none; }
 .card > details > summary::-webkit-details-marker { display: none; }
 .card > details > summary::before { content: "▸"; font-size: var(--text-xs); flex: none; }
 .card > details[open] > summary::before { content: "▾"; }

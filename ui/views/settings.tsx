@@ -30,13 +30,13 @@ export function Source({ layer }: { layer: string }) {
 }
 
 /** A section's data, read each time it is shown or `reload` is called; `error` when the core refused. */
-export function useFresh<T>(path: string | undefined): { data?: T; error?: string; reload: () => void; set: (data: T) => void } {
+export function useFresh<T>(path: string | undefined, { keepOnReload = false } = {}): { data?: T; error?: string; reload: () => void; set: (data: T) => void } {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (path === undefined) return;
     let current = true;
-    setState({});
+    if (!keepOnReload) setState({});
     api(path).then(
       (data) => current && setState({ data }),
       (error) => current && setState({ error: messageOf(error) }),
@@ -44,7 +44,7 @@ export function useFresh<T>(path: string | undefined): { data?: T; error?: strin
     return () => {
       current = false;
     };
-  }, [path, round]);
+  }, [path, round, keepOnReload]);
   return { ...state, reload: () => setRound((n) => n + 1), set: (data) => setState({ data }) };
 }
 

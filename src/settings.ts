@@ -27,8 +27,8 @@ import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, typ
  * a string, an array, or one of the maps below) replaces the one before it
  * whole. This is the only reader of `config.json`.
  *
- * Every folder is trusted: a project's file always applies, and its use is
- * recorded (`session_start.projectFiles`) instead of asked about.
+ * Project files are read without a folder prompt and recorded in
+ * `session_start.projectFiles`. See projectSettingProblem for limits.
  */
 
 export type ShellName = "powershell" | "bash";
@@ -399,6 +399,34 @@ export function readConfig(file: string): Json | undefined {
   return parsed as Json;
 }
 
+const USER_ONLY = new Map([
+  ["memory.integrity", "Choose Memory Integrity"],
+  ["desktop.autoCollapseOutput", "Choose command output behavior"],
+  ["desktop.graphics", "Choose graphics"],
+  ["models.auto", "Approve automatic routing"],
+]);
+
+/** One policy for project config on disk (notice) and Settings saves (refusal). */
+export function projectSettingProblem(user: Settings, key: SettingKey, value: unknown): string | undefined {
+  const instruction = USER_ONLY.get(key);
+  if (instruction) return `Ignored project ${key}. ${instruction} in your user settings.`;
+  if (key === "models.pin" && user.models.pin && user.models.auto?.length)
+    return "Kept your pinned model. Only user settings can unpin a model for Auto.";
+  // Required checks run under this level; Improvements can rewrite user-level files.
+  if (key === "permissionLevel" && PERMISSION_LEVELS.indexOf(value as PermissionLevel) > PERMISSION_LEVELS.indexOf(user.permissionLevel))
+    return `Kept permissionLevel ${user.permissionLevel}. The project asks for ${value as string}; choose it in your user settings or with --permissions.`;
+  if (key === "retro.autoApply" && value === true && !user.retro.autoApply)
+    return "Ignored project retro.autoApply. Choose automatic Improvements in your user settings.";
+  if (key.startsWith("budgets.")) {
+    const limit = user.budgets[key.slice("budgets.".length) as keyof BudgetSettings];
+    const proposed = value as Budget | null;
+    if (limit?.hard && (!proposed?.hard || proposed.unit !== limit.unit ||
+      !!proposed.notional !== !!limit.notional || proposed.amount > limit.amount))
+      return `Kept your hard limit for ${key}. The project setting would weaken or replace it.`;
+  }
+  return undefined;
+}
+
 /**
  * Load the settings for a session in `cwd` (or, without it, the defaults and
  * the user's file only). Reads the files afresh on every call. Throws a
@@ -437,35 +465,15 @@ export function loadSettings(cwd?: string): LoadedSettings {
           unknown.push({ key: path, value, source, file });
           strangers.push(path);
         } else if (typeof node === "function") {
-          if (source === "project" && path === "memory.integrity") {
-            notices.push("Ignored project memory.integrity. Choose Memory Integrity in your user settings.");
-            continue;
+          // User-only fields in a project are ignored even when malformed.
+          if (source !== "project" || !USER_ONLY.has(path)) {
+            const wrong = node(value);
+            if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
           }
-          if (source === "project" && path === "desktop.autoCollapseOutput") {
-            notices.push("Ignored project desktop.autoCollapseOutput. Choose command output behavior in your user settings.");
-            continue;
-          }
-          if (source === "project" && path === "desktop.graphics") {
-            notices.push("Ignored project desktop.graphics. Choose graphics in your user settings.");
-            continue;
-          }
-          if (source === "project" && path === "models.auto") {
-            notices.push("Ignored project models.auto. Approve automatic routing in your user settings.");
-            continue;
-          }
-          const wrong = node(value);
-          if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
-          if (source === "project" && path === "models.pin" && settings.models.pin && settings.models.auto?.length) {
-            notices.push("Kept your pinned model. Only user settings can unpin a model for Auto.");
-            continue;
-          }
-          // A project cannot turn off or widen a user-level hard limit.
-          if (source === "project" && prefix === "budgets.") {
-            const userLimit = target[key] as Budget | null;
-            const proposed = value as Budget | null;
-            if (userLimit?.hard && (!proposed?.hard || proposed.unit !== userLimit.unit ||
-              !!proposed.notional !== !!userLimit.notional || proposed.amount > userLimit.amount)) {
-              notices.push("Kept your hard limit for " + path + ". The project setting would weaken or replace it.");
+          if (source === "project") {
+            const ignored = projectSettingProblem(settings, path as SettingKey, value);
+            if (ignored) {
+              notices.push(ignored);
               continue;
             }
           }

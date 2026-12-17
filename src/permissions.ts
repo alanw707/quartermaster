@@ -1,4 +1,6 @@
+import { relative, resolve, sep } from "node:path";
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import { realOrNearest } from "./tools/context.ts";
 import { asOp } from "./tools/file-op.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
 
@@ -87,6 +89,10 @@ export type PermissionCheck = {
   readOnly?: ReadonlySet<string>;
   /** What the prompt shows, in place of `describeCall`: a rename's diff per file, worked out before it is asked about (milestone eleven). */
   description?: string;
+  /** The session's folder, which a write's path is resolved against to tell whether it is a protected file. */
+  cwd?: string;
+  /** Files the call writes besides its `path`: a rename's planned files, each checked like the path. */
+  writes?: readonly string[];
 };
 
 /**
@@ -163,15 +169,38 @@ export async function decide(check: PermissionCheck, calledName: string, calledA
  * The decision `decide` makes without asking anyone (a read-only tool, the level, a rule), or undefined when
  * it would ask. A Worker's calls (milestone ten, ticket 03) queue for their chief's one prompt only when they ask.
  */
-export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
+export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly" | "cwd" | "writes">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
   const { name: toolName, args } = asOp(calledName, calledArgs);
   if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
   if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
+  // Neither the level nor a rule lets a write through to a file that grants permissions or runs code.
+  const paths = [(args as { path?: unknown } | undefined)?.path, ...(check.writes ?? [])];
+  if (EDITS.has(toolName) && paths.some((path) => isProtected(check.cwd, path))) return undefined;
   if (check.level === "allow-edits" && EDITS.has(toolName)) return { decision: "allowed", by: "level", how: "level" };
   const matched = check.rules?.match(toolName, args);
   if (matched) return { decision: "allowed", by: "rule", how: "rule", rules: matched.map(use) };
   return undefined;
 }
+
+/**
+ * Whether a write to `path` could widen what runs unasked: the project's permission rules, settings (checks are
+ * commands), MCP servers and extensions under .quartermaster/, or anything under .git/ (hooks, `core.hooksPath`).
+ * Check both names: a protected path can itself be a link, and an ordinary link can point into a protected
+ * directory. Compare without case on every platform; on a case-sensitive disk this costs only a prompt.
+ */
+export function isProtected(cwd: string | undefined, path: unknown): boolean {
+  if (typeof path !== "string" || !path) return false;
+  const folder = resolve(cwd ?? process.cwd());
+  const full = resolve(folder, path);
+  return protectedName(relative(folder, full)) || protectedName(relative(realOrNearest(folder), realOrNearest(full)));
+}
+
+function protectedName(path: string): boolean {
+  const parts = path.toLowerCase().split(sep === "\\" ? /[\\/]/ : "/");
+  return parts.some((part, i) => part === ".git" || (part === ".quartermaster" && PROTECTED_PROJECT_FILES.has(parts[i + 1] ?? "")));
+}
+
+const PROTECTED_PROJECT_FILES = new Set(["permissions.json", "config.json", "mcp.json", "extensions"]);
 
 /** The result text the model gets for a denied call. */
 export function deniedReason(toolName: string): string {

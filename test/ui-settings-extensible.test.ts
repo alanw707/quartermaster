@@ -136,6 +136,26 @@ test("Skills: each with its source and use; the switch writes skills.off", async
   await page.locator(".facts", { hasText: "skills.off" }).locator(".source", { hasText: "user" }).waitFor();
 }, 30_000);
 
+test("Skills: toggling deep in the list keeps the switch in place", async () => {
+  for (let i = 10; i < 40; i++) {
+    write(join(box.home, "skills", `example-${i}`, "SKILL.md"), `---\nname: example-${i}\ndescription: Sample skill\n---\nInstructions.\n`);
+  }
+  await openSettings("Skills");
+  const toggle = page.getByRole("switch", { name: "Skill example-30", exact: true });
+  await toggle.evaluate(el => el.scrollIntoView({ block: "center" }));
+  const top = () => toggle.evaluate(el => el.getBoundingClientRect().top);
+  const before = await top();
+  await toggle.click();
+  await page.locator('[aria-label="Skill example-30"][aria-checked="false"]').waitFor();
+  await page.locator(".facts", { hasText: "skills.off" }).getByText("user", { exact: true }).waitFor();
+  expect(Math.round(await top())).toBe(Math.round(before));
+  expect(await toggle.evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
+  await page.keyboard.press("Space");
+  await page.locator('[aria-label="Skill example-30"][aria-checked="true"]').waitFor();
+  expect(Math.round(await top())).toBe(Math.round(before));
+  expect(await toggle.evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
+}, 15_000);
+
 test("MCP: servers with their source and catalogue; Refresh builds a catalogue, a failing start says why; the switch writes mcp.off", async () => {
   const entry = { command: process.execPath, args: [join(FIXTURES, "mcp", "stdio-server.ts")] };
   write(join(box.home, "mcp.json"), JSON.stringify({ mcpServers: { fx: entry } }));

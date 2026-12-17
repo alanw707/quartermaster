@@ -94,3 +94,18 @@ test("Empty Trash requires confirmation, includes filtered sessions and leaves l
     expect(readFileSync(keep, "utf8")).toContain("keep");
   } finally { await browser.close(); await core?.stop(); box.cleanup(); }
 }, 30000);
+
+// The outputs folder also holds the browser tool's screenshots (`<sha>.png`) and, after an interrupted store,
+// a `<sha>.txt.<pid>.part`: both are Quartermaster's own files, and refusing them blocked Empty Trash for good.
+test("Empty Trash removes a session's screenshots and interrupted output writes", () => {
+  const { box, trash, output } = fixture();
+  try {
+    writeFileSync(join(output, "b".repeat(64) + ".png"), "png");
+    writeFileSync(join(output, "c".repeat(64) + ".txt.4242.part"), "half");
+    const plan = emptyTrash(box.home).preview!;
+    expect(plan).toMatchObject({ ids: ["first", "second"], outputs: 2 });
+    expect(emptyTrash(box.home, plan.revision)).toEqual({ deleted: 2 });
+    expect(existsSync(join(trash, "first.outputs"))).toBe(false);
+    expect(existsSync(join(trash, "first.jsonl"))).toBe(false);
+  } finally { box.cleanup(); }
+});
