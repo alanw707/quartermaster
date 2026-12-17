@@ -128,6 +128,17 @@ export function addProjectRoutes(router: Router) {
     }
     return save(data);
   }
+  router.post("/api/maintenance/empty-trash", async ({ request }) => {
+    const body = await request.json().catch(() => null) as { revision?: unknown; confirmation?: unknown } | null;
+    if (!body || typeof body !== "object" || (body.revision !== undefined &&
+        (typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision) || body.confirmation !== "EMPTY"))) {
+      throw new ApiError(400, "Review all of Trash and type EMPTY to confirm.");
+    }
+    const result = await recoverTrash({ mode: "empty-trash", home: qmHome(), revision: body.revision });
+    if (!result || typeof result !== "object") throw new ApiError(503, "Refresh storage to check the result.");
+    if ("problem" in result && result.problem) throw new ApiError(409, result.problem);
+    return json(result);
+  });
   router.post("/api/maintenance/restore", async ({ request }) => {
     const body = await request.json().catch(() => null) as { id?: unknown; revision?: unknown } | null;
     if (typeof body?.id !== "string" || !validRestoreId(body.id) ||

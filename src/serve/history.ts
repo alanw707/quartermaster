@@ -80,12 +80,12 @@ async function prepare() {
 }
 
 const maintenance = lane();
-export function recoverTrash(work: Extract<HistoryWork, { mode: "trash-recovery" }>) {
+export function recoverTrash(work: Extract<HistoryWork, { mode: "trash-recovery" | "empty-trash" }>) {
   return maintenance(work);
 }
 
 const reads = new Map<string, Promise<ReturnType<typeof executeHistory>>>();
-export function historyRead(work: Exclude<HistoryWork, {mode: "index" | "trash-recovery"}>) {
+export function historyRead(work: Exclude<HistoryWork, {mode: "index" | "trash-recovery" | "empty-trash"}>) {
   const key = JSON.stringify(work);
   const pending = reads.get(key);
   if (pending) return pending;
