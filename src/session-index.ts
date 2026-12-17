@@ -178,6 +178,9 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
     let bytes = 0;
     const detail = typeof mode === "object" && "request" in mode;
     const savings = typeof mode === "object" && "savings" in mode;
+    // Keep only the currently accessed request. A full report walks many
+    // turns, but never needs every parsed request body resident together.
+    let current: { start: number; event: SessionEvent } | undefined;
     const target = detail ? index.spans.find(s => s.header?.index === mode.request)?.start : undefined;
     for (const span of index.spans) {
       const { kind, start, end, header } = span;
@@ -187,8 +190,10 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
         if (!detail) events.push(header);
         else {
           // rebuildRequest reads hash before encoding and body. Never expose these lazy events outside use().
-          let full: SessionEvent | undefined;
-          const request = () => full ??= JSON.parse(readAt(fd, start, end - start).toString("utf8"));
+          const request = () => {
+            if (current?.start !== start) current = { start, event: JSON.parse(readAt(fd, start, end - start).toString("utf8")) };
+            return current.event;
+          };
           const lazy = { ...header };
           for (const name of ["hash", "encoding", "body", "acceptsImages"]) Object.defineProperty(lazy, name, { get: () => request()![name] });
           events.push(lazy);
@@ -201,6 +206,7 @@ export function project<T>(path: string, index: SessionIndex, mode: Projection, 
       bytes += data.length;
       for (const line of data.toString("utf8").split("\n")) if (line) events.push(JSON.parse(line));
     }
+    if (detail && bytes > 8 * 1024 * 1024) Bun.gc(true);
     const result = use(events, bytes);
     if (index.revision === recordRevision(path)) return result;
   } finally { closeSync(fd); }

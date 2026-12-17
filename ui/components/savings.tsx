@@ -23,7 +23,7 @@ export function useSavings(id: string, n?: number, enabled = true): Report {
         } else setLoaded({ path, data: null });
       }
     }
-    let timer = setTimeout(() => load(true), 140);
+    let timer = setTimeout(() => load(true), n ? 140 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [path, enabled]);
   return !enabled ? null : loaded?.path === path ? loaded.data : undefined;

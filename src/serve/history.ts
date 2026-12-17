@@ -3,9 +3,11 @@ import { COMPILED } from "../version.ts";
 import { hasIndex, recordPaths, recordRevision } from "../sessions.ts";
 import { executeHistory, reportModes, type HistoryWork } from "./history-work.ts";
 
+type HistoryResult = Awaited<ReturnType<typeof executeHistory>>;
+
 // Serialize large parses on one worker. A missing worker or an unreadable
 // index falls back to the ordinary reader, which owns damage diagnostics.
-function lane() {
+function lane(smol = false) {
   type BackgroundWorker = Worker & Pick<Bun.Worker, "ref" | "unref">;
   let worker: BackgroundWorker | undefined;
   let tail = Promise.resolve();
@@ -16,9 +18,9 @@ function lane() {
   }
 
   return (work: HistoryWork) => {
-    const done = tail.then(() => new Promise<ReturnType<typeof executeHistory>>((resolve, reject) => {
+    const done = tail.then(() => new Promise<HistoryResult>((resolve, reject) => {
       clearTimeout(idle);
-      worker ??= new Worker(new URL(COMPILED ? "./serve/history-worker.ts" : "./history-worker.ts", import.meta.url).href) as BackgroundWorker;
+      worker ??= new Worker(new URL(COMPILED ? "./serve/history-worker.ts" : "./history-worker.ts", import.meta.url).href, { smol }) as BackgroundWorker;
       worker.ref();
       worker.onmessage = ({ data }) => {
         worker?.unref();
@@ -38,10 +40,11 @@ function lane() {
   };
 }
 
-const background = lane();
-const reports = lane();
-const context = lane();
-const builders = [background, lane(), lane()];
+const background = lane(true);
+// Share one tokenizer vocabulary and digest cache across analytical views.
+const reports = lane(true);
+
+const builders = [background, lane(true), lane(true)];
 
 let preparing: Promise<void> | undefined;
 export function prepareLibrary() {
@@ -84,17 +87,21 @@ export function recoverTrash(work: Extract<HistoryWork, { mode: "trash-recovery"
   return maintenance(work);
 }
 
-const reads = new Map<string, Promise<ReturnType<typeof executeHistory>>>();
-export function historyRead(work: Exclude<HistoryWork, {mode: "index" | "trash-recovery" | "empty-trash"}>) {
+const reads = new Map<string, Promise<HistoryResult>>();
+export function historyRead(work: Exclude<HistoryWork, {mode: "warm" | "index" | "trash-recovery" | "empty-trash"}>) {
   const key = JSON.stringify(work);
   const pending = reads.get(key);
   if (pending) return pending;
   const read = (async () => {
     try {
       if (work.mode === "worktree-usage" || work.mode === "trash-preview") return await reports(work);
-      if (work.mode === "context") return await context(work);
+      // Initialize only the vocabulary during a large archive open. No request
+      // bodies or output files are inspected until the user asks for a report.
+      if (work.mode === "history" && statSync(work.path).size > 8 * 1024 * 1024)
+        void reports({ mode: "warm" }).catch(() => {});
+      if (work.mode === "context" || work.mode === "overview" || work.mode === "inspect") return await reports(work);
       if (reportModes.some(mode => mode === work.mode)) return await reports(work);
-      if (work.mode === "overview" || work.mode === "part" || work.mode === "inspect" || work.mode === "raw" || statSync(work.path).size > 1024 * 1024) return await background(work);
+      if (work.mode === "part" || work.mode === "raw" || statSync(work.path).size > 1024 * 1024) return await background(work);
       return executeHistory(work);
     } catch { return undefined; }
   })().finally(() => reads.delete(key));

@@ -104,6 +104,10 @@ test("each category grows across a multi-turn session with tool results, and a t
   const [first, , third] = report.turns;
   expect(sum(first.categories)).toBe(1200);
   expect(sum(third.categories)).toBe(2600);
+  const latest = await (await core.api(`/api/sessions/${id}/context`, { headers: { Prefer: "return=minimal" } })).json();
+  expect(latest).toMatchObject({ deferred: true, lastRequest: 5, largestParts: [], turns: [third] });
+  const events = box.records()[0]!.map(e => e.type === "request" && e.index === 5 ? { ...e, hash: "bad" } : e);
+  expect(contextReport(events, undefined, true).turns[0]).toEqual(first);
   expect(third.categories.tool_result).toBeGreaterThan(first.categories.tool_result);
   expect(third.categories.user_message).toBeGreaterThan(0);
   expect(third.categories.model_reply).toBeGreaterThan(0);

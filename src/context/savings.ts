@@ -19,9 +19,42 @@ function add(to: Reduction, delta: Reduction, sign = 1) {
   to.missing += sign * delta.missing;
 }
 
+// Overlap cold file opens on the desktop. Reserve space in record order so
+// concurrency never changes which originals fit in the report's read budget.
+export async function sessionSavings(events: SessionEvent[], directory: string) {
+  const store = new FileOutputStore(directory);
+  const pending = new Map<string, { path: string; bytes: number }>();
+  let buffered = 0;
+  for (const event of events) {
+    if (event.type !== "tool_result") continue;
+    const message = event.message as any;
+    const hash = message?.details?.shown?.sha256;
+    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash) || pending.has(hash) || sha256Of(textOf(message)) === hash) continue;
+    const path = store.pathOf(hash);
+    let bytes: number;
+    try { bytes = statSync(path).size; } catch { continue; }
+    if (bytes > 1_000_000) break;
+    buffered += bytes;
+    if (buffered > 8 * 1024 * 1024 || pending.size >= 256) break;
+    pending.set(hash, { path, bytes });
+  }
+  const queue = pending.entries();
+  const texts = new Map<string, string>();
+  await Promise.all(Array.from({ length: Math.min(8, pending.size) }, async () => {
+    for (const [hash, { path, bytes }] of queue) {
+      try {
+        // Bound the read even if the file grows between stat and open.
+        const buffer = await Bun.file(path).slice(0, bytes + 1).arrayBuffer();
+        if (buffer.byteLength === bytes) texts.set(hash, Buffer.from(buffer).toString("utf8"));
+      } catch { /* retry through the store */ }
+    }
+  }));
+  return contextSavings(events, directory, undefined, texts);
+}
+
 // Text only. Each intermediate size is shared by both steps that use it.
 // Charge a reduction once per subsequent request, never once per cache hit.
-export function contextSavings(events: SessionEvent[], directory: string, request?: number): Savings {
+export function contextSavings(events: SessionEvent[], directory: string, request?: number, texts?: Map<string, string>): Savings {
   const result: Savings = { ...empty(), requests: 0, bySeq: {}, approximateSize: false };
   // A single-request projection ends at its request header, before the reply.
   const reported = request === undefined ? reportedUsageByRequest(events) : undefined;
@@ -66,7 +99,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
         result.approximateSize = true;
         size = estimate(chars);
       } else {
-        const full = store.get(hash);
+        const full = texts?.get(hash) ?? store.get(hash);
         if (full === undefined || sha256Of(full) !== hash) return;
         size = measure(full);
       }

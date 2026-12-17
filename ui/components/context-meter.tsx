@@ -19,7 +19,7 @@ export function useLastContext(session: LiveSession): Context | undefined {
   useEffect(() => {
     if (busy) return;
     let current = true;
-    api(`/api/sessions/${encodeURIComponent(session.id)}/context`)
+    api(`/api/sessions/${encodeURIComponent(session.id)}/context`, { headers: { Prefer: "return=minimal" } })
       .then((report) => {
         const meter = current ? meterOf(report, limit) : undefined;
         if (current) setContext(meter && { tokens: meter.used, limit: meter.limit });

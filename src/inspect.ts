@@ -207,8 +207,9 @@ export function contextRequests(events: SessionEvent[]) {
     seq: place.event.seq,
     turn: place.turn,
     successful: !place.failed && !place.interruption && !!place.response,
-    inspect() {
-      const result = analyse(events, place);
+    bytes: Number(place.event.byteLength),
+    inspect(overview = false) {
+      const result = analyse(events, place, overview);
       if (!result.ok) return result;
       const seq = place.event.seq;
       const align = firstMcpEvidence < seq;
@@ -1058,6 +1059,8 @@ export function inspectRequest(events: SessionEvent[], index: number, overview =
     return { ...summary, verified: false, ...why };
   }
 
+  // Avoid holding both requests' temporary JSON strings during comparison.
+  if (overview && Number(place.event.byteLength) > 1_000_000) Bun.gc(true);
   const beforePlace = all.find((p) => p.index === index - 1);
   const before = beforePlace ? analyse(events, beforePlace, true) : undefined;
   const previous = before?.ok ? before.parts : [];

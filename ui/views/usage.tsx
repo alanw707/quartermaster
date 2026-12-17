@@ -1,3 +1,4 @@
+import { useEffect, useState } from "preact/hooks";
 import { OutputDetails } from "../components/output-details.tsx";
 import { SessionSavings } from "../components/savings.tsx";
 import { Coverage } from "../components/coverage.tsx";
@@ -38,9 +39,13 @@ const CATEGORIES: [key: string, label: string][] = [
 
 const LIMIT_SOURCES: Record<string, string> = { session_start: "the provider", model_changed: "the model switch", price_table: "the price table" };
 
-async function load(id: string) {
+async function load(id: string, full = false, signal?: AbortSignal) {
   const base = `/api/sessions/${encodeURIComponent(id)}`;
-  const [cost, context, requests] = await Promise.all([api(`${base}/cost`), api(`${base}/context`), api(requestsPath(id))]);
+  const [cost, context, requests] = await Promise.all([
+    api(`${base}/cost`, { signal }),
+    api(`${base}/context`, { signal, headers: full ? {} : { Prefer: "return=minimal" } }),
+    api(requestsPath(id), { signal }),
+  ]);
   return { cost, context, requests: requests.requests, heads: requests.turns as { turn: number; message: string | null }[] };
 }
 
@@ -113,14 +118,29 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
     {!embedded && <BackToSession id={id} />}
     {!embedded && <h2>Usage</h2>}
     <SessionSavings id={id} />
-    <UsageDetails id={id} />
+    <UsageDetails key={id} id={id} />
   </>;
 }
 
 function UsageDetails({ id }: { id: string }) {
-  const loaded = useLoad(() => load(id));
+  const initial = useLoad(() => load(id));
+  const [expanded, setExpanded] = useState(false);
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof load>> | null>();
+  useEffect(() => {
+    if (!expanded || !initial?.context.deferred) return;
+    const controller = new AbortController();
+    load(id, true, controller.signal)
+      .then(report => { if (!controller.signal.aborted) setHistory(report); })
+      .catch(() => { if (!controller.signal.aborted) setHistory(null); });
+    return () => controller.abort();
+  }, [id, expanded, initial]);
+  const loaded = history ?? initial;
   if (!loaded) return null;
   const { cost, context, heads } = loaded;
+  const reveal = (e: Event) => {
+    if ((e.currentTarget as HTMLDetailsElement).open) setExpanded(true);
+  };
+  const pending = <p role="status">{history === null ? "Context history unavailable. Reopen Usage to retry." : "Loading context history…"}</p>;
   // The per-turn bars compare the turns with each other: the largest fills its cell. The limit is said beside each.
   const scale = Math.max(0, ...context.turns.map((t: any) => t.total ?? 0));
   const latest = [...context.turns].reverse().find((t: any) => t.request !== null);
@@ -135,7 +155,7 @@ function UsageDetails({ id }: { id: string }) {
 
   const contexts = new Map<number, any>(context.turns.map((turn: any) => [turn.turn, turn]));
   const messages = new Map(heads.map(h => [h.turn, h.message]));
-  const rows = cost.turns.map((turn: any) => {
+  const rows = context.deferred ? [] : cost.turns.map((turn: any) => {
     const c = contexts.get(turn.turn);
     const message = messages.get(turn.turn) ?? "";
     return (
@@ -183,9 +203,9 @@ function UsageDetails({ id }: { id: string }) {
         <strong><CostCell cost={cost.total.cost} text={cost.total.costText} unpriced={allUnpriced ? responded[0].priceUnknown : undefined} total={cost.total} /></strong>
       </p> : <p class="muted">Usage will appear after the first reply.</p>}
       <OutputDetails key={id} id={id} />
-      {cost.turns.length > 0 && <details class="usage-turns">
+      {cost.turns.length > 0 && <details class="usage-turns" onToggle={reveal}>
         <summary>Usage by turn</summary>
-      <div class="usage-breakdown">
+      {context.deferred ? pending : <div class="usage-breakdown">
         <p class="key muted compact-key">Tokens by turn · estimated breakdown</p>
         <p class="key muted wide-key">By turn, in tokens; the kinds are estimated. Hover a heading for what it counts.</p>
         <table id="context-turns">
@@ -231,15 +251,15 @@ function UsageDetails({ id }: { id: string }) {
             </tr>
           </tbody>
         </table>
-      </div>
+      </div>}
       </details>}
       <Coverage value={cost.coverage} requests={loaded.requests} />
       <UnpricedHint unpriced={unpriced} />
       {/* A chief or a worker: the Session Tree's total by unit (milestone ten, ticket 07). */}
       {hasTree(id) && <TreeTotal id={id} />}
-      {context.largestParts.length > 0 && <details class="largest">
+      {(context.largestParts.length > 0 || (context.deferred && latest)) && <details class="largest" onToggle={reveal}>
         <summary>{context.lastRequest === null ? "Largest parts" : `Largest parts of the last request (${context.lastRequest})`}</summary>
-        {context.largestParts.length === 0 ? (
+        {context.deferred ? pending : context.largestParts.length === 0 ? (
           <p>No successful request.</p>
         ) : (
           <table id="largest-parts">

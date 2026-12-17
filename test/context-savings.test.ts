@@ -4,9 +4,26 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent } from "../src/record.ts";
-import { contextSavings } from "../src/context/savings.ts";
+import { contextSavings, sessionSavings } from "../src/context/savings.ts";
 import { FileOutputStore } from "../src/context/output-store.ts";
 import { masksInForce } from "../src/context/masking.ts";
+
+test("desktop savings match serial counts across batches, duplicates, corrupt and missing originals", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-parallel-"));
+  try {
+    const store = new FileOutputStore(dir);
+    const outputs = Array.from({ length: 20 }, (_, i) => store.put("output ".repeat(200) + i));
+    const events: SessionEvent[] = [...outputs, outputs[0], { sha256: "0".repeat(64) }].map((shown, seq) => ({
+      type: "tool_result", seq, time: "", message: { toolCallId: String(seq), details: { shown }, content: "small" },
+    }));
+    events.push({ type: "request", index: 1, seq: events.length, time: "" });
+    expect(await sessionSavings(events, dir)).toEqual(contextSavings(events, dir));
+    writeFileSync(outputs[0]!.path, "corrupt");
+    const report = await sessionSavings(events, dir);
+    expect(report).toEqual(contextSavings(events, dir));
+    expect(report.missing).toBe(3);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("session usage matches known reductions to reported attempts and counts cached tokens once", () => {
   const dir = mkdtempSync(join(tmpdir(), "qm-savings-"));
