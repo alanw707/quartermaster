@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { worktreeUsage } from "../../src/serve/worktree-usage.ts";
 import type { storageInventory } from "../../src/serve/storage.ts";
+import type { EmptyPreview } from "../../src/serve/empty-trash.ts";
 import type { RestorePreview } from "../../src/serve/restore-trash.ts";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
@@ -49,9 +50,21 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
     if (!groups.has(folder)) groups.set(folder, []);
     groups.get(folder)!.push(row);
   }
+  const [empty, setEmpty] = useState<EmptyPreview>();
+  const [confirmation, setConfirmation] = useState("");
+  async function emptyTrash(revision?: string) {
+    if (busy) return;
+    setBusy(true); setReview(undefined); setError(""); setConfirmation(""); setEmpty(undefined);
+    try {
+      const result = await post("/api/maintenance/empty-trash", { revision, confirmation });
+      if (result.preview?.ids.length) setEmpty(result.preview);
+      else refresh(result.preview ? "Trash is empty." : `Permanently deleted ${result.deleted} trashed sessions.`);
+    } catch (e) { setError(messageOf(e)); }
+    finally { setBusy(false); }
+  }
   async function recover(id: string, revision?: string) {
     if (busy) return;
-    setBusy(true); setError(""); setReview(undefined);
+    setBusy(true); setError(""); setReview(undefined); setEmpty(undefined);
     try {
       const result = await post("/api/maintenance/restore", { id, revision });
       if (result.preview) setReview({ id, plan: result.preview });
@@ -66,6 +79,16 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
   return <section style={{overflowWrap:"anywhere"}}>
     <h3>Session sizes and recovery</h3>
     <p>Archive only hides history. Moving to Trash frees 0 bytes. No automatic removal or purge.</p>
+    {rows.some(row => row.trash) && !empty && <button type="button" disabled={busy} onClick={() => void emptyTrash()}>Empty Trash…</button>}
+    {empty && <fieldset>
+      <legend>Empty all session Trash?</legend>
+      <p>This permanently deletes {empty.ids.length} records, {empty.drafts} saved drafts and {empty.outputs} stored outputs across all projects, including hidden matches. This cannot be undone.</p>
+      <p>{size(empty.bytes)} logical size, not guaranteed free space. Live sessions, project files, worktrees and shared checkpoints stay. Links to deleted sessions will break.</p>
+      <details><summary>Review all session IDs</summary><ul>{empty.ids.map(id => <li key={id}>{id}</li>)}</ul></details>
+      <label>Type EMPTY to confirm <input value={confirmation} onInput={e => setConfirmation(e.currentTarget.value)} /></label>
+      <button type="button" onClick={() => setEmpty(undefined)}>Cancel</button>{" "}
+      <button type="button" disabled={busy || confirmation !== "EMPTY"} onClick={() => void emptyTrash(empty.revision)}>Permanently delete all trashed sessions</button>
+    </fieldset>}
     <label><input type="checkbox" checked={older} onChange={e => setOlder(e.currentTarget.checked)} /> Review unpinned sessions ended over 90 days ago</label>
     {older && <p>Excludes workers and saved drafts. Age alone does not mean a session is safe to remove.</p>}
     <label>Find by session ID <input type="search" value={filter} onInput={e => setFilter(e.currentTarget.value.trim())} /></label>
