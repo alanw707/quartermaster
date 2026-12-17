@@ -163,17 +163,18 @@ export function dropSession(id: string): void {
   });
 }
 
-/** Only a confirmed live deletion may end a session. DELETE still enforces ownership. */
-export async function deleteSession(id: string, stopFirst = false): Promise<void> {
-  if (stopFirst) await post(`/api/sessions/${encodeURIComponent(id)}/end`, {});
-  await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+export async function deleteSession(id: string): Promise<void> {
+  // A new worker or a resumed session invalidates the inline confirmation.
+  await post("/api/session-trash", { target: { chief: id }, ids: [id], stop: [] });
   dropSession(id);
 }
 
-export async function trashSessions(target: TrashTarget, entries: ListEntry[]) {
-  const ids = entries.map(e => e.id);
-  const stop = entries.filter(e => e.status === "running").map(e => e.id);
-  await post("/api/session-trash", { target, ids, stop });
+/** Confirm the whole tree, but stop and drop only the selected rows. */
+export async function trashSessions(target: TrashTarget, entries: ListEntry[], selected: ListEntry[]) {
+  const ids = selected.map(e => e.id);
+  const stop = selected.filter(e => e.status === "running").map(e => e.id);
+  const reviewed = selected.length === entries.length ? undefined : entries.map(e => e.id);
+  await post("/api/session-trash", { target, ids, stop, reviewed });
   batch(() => { for (const id of ids) if (byId.value.has(id)) dropSession(id); });
 }
 

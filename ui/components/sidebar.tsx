@@ -377,8 +377,7 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
         deleting.current = true;
         setPending(true);
         try {
-          if (chief && !include) await deleteSession(chief.id, !!live);
-          else await trashSessions(target, entries);
+          await trashSessions(target, entries, selected);
           close();
         } catch (err) {
           deleting.current = false;
