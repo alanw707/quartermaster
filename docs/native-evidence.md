@@ -17,6 +17,8 @@ The experimental rule considers text from 1,600 to 2,000,000 characters and requ
 
 With evidence enabled, a successful shell slice or preview can also show a numbered sequence as its endpoints and an explicit inclusive range for the intervening lines. This requires at least 16 identical prefixes with consecutive decimal suffixes, at least 1,600 preview characters and a reduction of at least 30%. Gaps, duplicates and changes in padding break a sequence. The preview keeps the requested boundaries and recovery notice. Failed calls, stderr and previews with detected diagnostics bypass this step.
 
+Evidence also selects shorter built-in descriptions for common tools and removes redundant parameter text. Custom descriptions stay in effect. Result search accepts a leading `(?i)` for case-insensitive JavaScript patterns.
+
 ## Retrieve evidence on demand
 
 For a new session with the evidence rule above, enable search where needed. It shares an existing lookup when other hidden tools or late sources are present. Otherwise a compact entry accepts a single string. Explicit placement wins. Add result_search to tools.core for the full resident definition, or to tools.lookup to force discovery. Keep any other entries when editing either list.
@@ -32,6 +34,36 @@ For a new session with the evidence rule above, enable search where needed. It s
 - Add `previous: true` to either call only with the evidence rule enabled and a direct handoff in the same working directory. This reads the preceding session's stored outputs. Workers do not inherit access to chief outputs through a brief.
 - Search builds a temporary in-memory index on demand. Limits are 2,000 files, 4 MiB per file, 32 MiB total, 50,000 windows of 2,048 characters with 160 characters of overlap. A partial search warns about skipped or damaged sources. Long-range matches across windows can be missed. Recheck important negative results against the original.
 - Usage and Inspector show an additional net estimate when retrieval overhead is measurable. It subtracts repeated full search results, arguments and a resident or retrieved search definition from the gross full-resend comparison. Cached input still consumes context. Shared lookup overhead, extra model turns, output charges and changed model behavior need separate measurement.
+
+## Shorter tool descriptions, December 17, 2026
+
+**Keep this experiment opt-in.** All three models used less total input across six tasks each. Astra and Sol used more uncached input. Shorter descriptions saved context space on these tasks but did not reliably lower estimated cost.
+
+For each row, the first number is standard Maximum with search off. The second is Maximum with evidence previews, compact parameter descriptions and on-demand search. Both sides use the same tool interface and enable the same lookup for ls on ports, inventory and region.
+
+| Model | Input including cache | Input saved | Uncached input | Output | Tool calls | Requests | Estimated USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPT-6.3 Astra | 40213 → 32882 | 18.2% | 20151 → 28115 | 599 → 531 | 15 → 15 | 21 → 21 | 0.19319 → 0.24807 |
+| GPT-6.2 Sol | 49216 → 34821 | 29.2% | 22661 → 27591 | 669 → 469 | 18 → 16 | 24 → 22 | 0.05467 → 0.06060 |
+| GPT-5.6 Luna | 51764 → 38619 | 25.4% | 13670 → 12705 | 1289 → 1081 | 18 → 15 | 24 → 21 | 0.00504 → 0.00436 |
+| Pooled | 141193 → 106322 | 24.7% | 56482 → 68411 | 2557 → 2081 | 51 → 46 | 69 → 64 | 0.25290 → 0.31302 |
+
+### Input including cache by task
+
+| Task | Astra | Sol | Luna |
+| --- | ---: | ---: | ---: |
+| Release ID | 7552 → 6180 | 11824 → 6166 | 13947 → 6823 |
+| Two ports | 8488 → 6962 | 8882 → 9044 | 13788 → 8591 |
+| Build status | 7726 → 6546 | 8227 → 6407 | 5644 → 9616 |
+| Inventory | 5722 → 4494 | 7625 → 4497 | 5735 → 4600 |
+| Code repair | 5105 → 4250 | 5102 → 4260 | 6980 → 4426 |
+| Region | 5620 → 4450 | 7556 → 4447 | 5670 → 4563 |
+
+- Astra used fewer tokens on every task with the same number of calls. Cache reads fell from 20,062 to 4,767. Sol's fell from 26,555 to 7,230. All six optimized inventory, code and region runs on these two models reported zero cached tokens. This is consistent with short prefixes missing cache reuse. The sample cannot establish a provider threshold or predict long-session cost. Prices are notional, not subscription charges.
+- In fixed-call replay, switching preview rules changed no Astra tool output. Comparing the serialized tool definitions per request for Astra's actual calls gave an estimated 7,108 fewer o200k_base tokens (11 requests × 278 and 10 × 405). This local estimate is separate from provider usage. The new search tool was used on one of Astra's six optimized tasks.
+- Sol's ports task used one discovery request and one successful search. It still cost 162 more input tokens than direct grep. The earlier retry with a leading case-insensitive regex flag is covered by a local test. The live run used an ordinary pattern.
+- All 18 optimized trials passed. The Luna baseline stopped without writing the build-status answer. Including that failure, 17 of 18 baselines passed. Excluding the entire unmatched pair, Luna used 46,120 → 29,003 tokens and the three models together used 135,549 → 96,706. There was only one trial per task per configuration.
+- Used the six disposable projects from `scripts/evidence-fixtures.ts`. In each log prompt replace the forced tool instructions with “Use the stored output to answer.” Use low thinking, no fallback, workers, memory recall or language tools. Alternate baseline and candidate order by task. Verified all 133 recorded request hashes and reconciled provider input totals. No personal transcript was submitted. Compare the combined change only, since calls can differ between runs.
 
 ## On-demand comparison, December 16, 2026
 

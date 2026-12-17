@@ -41,6 +41,7 @@ import builtinRename from "../prompts/tools/rename.md" with { type: "text" };
 // The tool-interface comparison (milestone 7B, ticket 05): the `file` tool, and the shortened descriptions (`tools.interface`).
 import builtinFile from "../prompts/tools/file.md" with { type: "text" };
 import shortRead from "../prompts/tools/short/read.md" with { type: "text" };
+import evidenceWrite from "../prompts/tools/evidence/write.md" with { type: "text" };
 import shortWrite from "../prompts/tools/short/write.md" with { type: "text" };
 import shortEdit from "../prompts/tools/short/edit.md" with { type: "text" };
 import shortShell from "../prompts/tools/short/shell.md" with { type: "text" };
@@ -116,6 +117,7 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   // `tools.interface: "short"`: a new session's built-in tools described by these instead (`toolPromptName`).
   "tools/short/read.md": shortRead,
   "tools/short/write.md": shortWrite,
+  "tools/evidence/write.md": evidenceWrite,
   "tools/short/edit.md": shortEdit,
   "tools/short/shell.md": shortShell,
   "tools/short/grep.md": shortGrep,
@@ -461,6 +463,8 @@ export type SessionPromptOptions = {
   memory?: string;
   /** The shortened descriptions, `tools/short/<name>.md`, where there are (`tools.interface: "short"`, milestone 7B). */
   shortDescriptions?: boolean;
+  /** Prefer terse built-ins for evidence sessions without displacing overrides. */
+  evidence?: boolean;
 };
 
 /**
@@ -473,7 +477,16 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const system = resolvePrompt("SYSTEM.md", cwd);
   const handoff = resolvePrompt("HANDOFF.md", cwd);
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
-  const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd)]));
+  const tools = Object.fromEntries(options.tools.map((tool) => {
+    const prompt = resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd);
+    if (options.evidence && !options.shortDescriptions && prompt.layer === "builtin" &&
+      ["read", "write", "edit", "shell", "job", "ls", "find", "grep", "memory_search", "memory_get", "tool_search", "use_tool"].includes(tool)) {
+      if (tool === "write") return [tool, resolvePrompt("tools/evidence/write.md", cwd)] as const;
+      const name = toolPromptName(tool, true);
+      if (name !== prompt.name) return [tool, { ...prompt, name, text: normalizeText(BUILTIN_PROMPTS[name]!) }] as const;
+    }
+    return [tool, prompt] as const;
+  }));
   const appends = appendSystemFiles(cwd);
   const builtin = system.layer === "builtin";
   const persona = builtin ? resolvePrompt("PERSONA.md", cwd) : undefined;

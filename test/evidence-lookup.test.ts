@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { sessionPrompts } from "../src/prompts.ts";
+import { readTool } from "../src/tools/read.ts";
 import { describeTools } from "../src/tools/index.ts";
 import { FileOutputStore, sha256Of } from "../src/context/output-store.ts";
 import { textOf } from "../src/context/preview.ts";
@@ -11,6 +13,29 @@ import { compactSearch, createLookup, evidencePlacement, splitTools } from "../s
 import { resultSearchTool } from "../src/tools/result-search.ts";
 import { localCount } from "../src/inspect.ts";
 
+
+test("evidence trims annotations without changing constraints, overrides or later sessions", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "lean-prompts-"));
+  try {
+    const overrides = join(cwd, ".quartermaster", "prompts", "tools");
+    mkdirSync(overrides, { recursive: true });
+    writeFileSync(join(overrides, "read.md"), "Project read instructions");
+    const options = { cwd, shell: "PowerShell", tools: ["read", "write"] };
+    const before = sessionPrompts(options);
+    const lean = sessionPrompts({ ...options, evidence: true });
+    expect(lean.toolDescriptions.read).toBe("Project read instructions");
+    expect(lean.tools.write!.name).toBe("tools/evidence/write.md");
+    expect(before.tools.write!.name).toBe("tools/write.md");
+    const tools = [readTool({ cwd })];
+    const describe = () => lean.toolDescriptions.read!;
+    const original = JSON.stringify(describeTools(tools, describe));
+    const compact = JSON.stringify(describeTools(tools, describe, true));
+    const constraints = (json: string) => JSON.parse(json, (k, v) => k === "description" ? undefined : v);
+    expect(compact.length).toBeLessThan(original.length);
+    expect(constraints(compact)).toEqual(constraints(original));
+    expect(JSON.stringify(describeTools(tools, describe))).toBe(original);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
 
 test("explicit eval overrides survive Maximum defaults without mutating the loaded settings", () => {
   const loaded = loadSettings();
@@ -52,6 +77,10 @@ test("compact help, shared lookup and direct search retrieve the same source, wi
     expect(scoped).not.toContain("unrelated");
     expect(await run(JSON.stringify({sha256:hash,lines:"2"}))).toContain("lyra port 592");
     await expect(run('{"queries":["atlas"],"previous":true}')).rejects.toThrow();
+    const insensitive = await run(JSON.stringify({sha256:hash,pattern:"(?i)ATLAS|LYRA"}));
+    expect(insensitive).toContain("441");
+    expect(insensitive).toContain("592");
+    await expect(run(JSON.stringify({sha256:hash,pattern:"(?i)["}))).rejects.toThrow("Invalid pattern");
     const lookup = createLookup([{tool:full,source:"built-in"}],{toolSearch:"discover",useTool:"call"});
     const found = await lookup.tools[0]!.execute("id",{query:"result_search"},undefined);
     expect(textOf(found.content)).toContain("queries");
