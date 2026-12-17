@@ -76,6 +76,16 @@ export function Composer({ session }: { session: LiveSession }) {
     area.current.setSelectionRange(at, at);
   });
 
+  // A refresh in another window can change an already open command menu.
+  const commands = session.commands.value;
+  useLayoutEffect(() => {
+    setMenu(current => {
+      if (current?.completing.kind !== "command") return current;
+      const choices = commandChoices(commands, current.completing.query);
+      return choices.length ? { ...current, choices, selected: 0 } : undefined;
+    });
+  }, [commands]);
+
   // The choice picked by ↑/↓ stays in view in a long menu.
   useEffect(() => {
     if (menu) document.getElementById(option(menu.selected))?.scrollIntoView({ block: "nearest" });

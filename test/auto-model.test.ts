@@ -154,6 +154,27 @@ test("the desktop chooses locally by keyboard, preserves a draft and lets a manu
   } finally { await browser.close(); await core?.stop(); await fake.stop(); box.cleanup(); }
 }, 40_000);
 
+test("refreshing the catalog invalidates Auto's prior context and cached prefix", async () => {
+  const box = sandbox(), fake = startFakeProvider();
+  let core;
+  try {
+    await setup(box);
+    core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    const post = (path: string, body: object = {}) => core!.api("/api/sessions" + path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const reply = await post("", { provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work });
+    const { id } = await reply.json() as { id: string };
+    fake.script({ chunks: ["Done."], usage: { input: 10, cacheRead: 50000, output: 10 } });
+    expect((await post("/" + id + "/messages", { text: "hello" })).status).toBe(202);
+    for (let n = 0; n < 150 && !box.records()[0]!.some(e => e.type === "turn_usage"); n++) await Bun.sleep(30);
+    expect(box.records()[0]!.some(e => e.type === "turn_usage")).toBe(true);
+    await Bun.write(join(box.home, "skills", "new-skill", "SKILL.md"), "---\nname: new-skill\ndescription: Fresh\n---\nBody");
+    expect((await post("/" + id + "/commands/refresh-skills")).ok).toBe(true);
+    expect((await post("/" + id + "/model", { auto: "quality" })).ok).toBe(true);
+    expect(box.records()[0]!.findLast(e => e.type === "model_changed")?.reason).toMatchObject({ note: expect.stringContaining("cold estimate"), estimate: expect.any(Number) });
+  } finally { await core?.stop(); await fake.stop(); box.cleanup(); }
+}, 30000);
+
 test("Auto rechecks the next message and switches away from a model without verified work", async () => {
   const box = sandbox(), fake = startFakeProvider();
   let core;

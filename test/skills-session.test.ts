@@ -281,13 +281,44 @@ test("the composer offers every skill as a command with its argument hint, built
   expect(message).toMatchObject({ typed: "/review src/app.ts", skill: { name: "review", source: paths.review, hash: sha256(paths.review) } });
 });
 
-test("a continued session keeps the refreshed catalog, not a later edit to the skill", async () => {
+test("continued refresh restores empty custom slots and removes their lines again", async () => {
+  const template = join(box.home, "prompts", "SYSTEM.md");
+  put(template, "Fixed instructions.\nAvailable: {{skills}}");
+  put(join(box.home, "APPEND_SYSTEM.md"), "Extra: {{skills}}");
   core = await serve(box, env);
   const post = (path: string, body: unknown = {}) => core!.api(path, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const created = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
   const { id } = await created.json() as { id: string };
+  const base = "/api/sessions/" + id;
+  const refresh = () => post(base + "/commands/refresh-skills");
+  put(join(box.home, "skills", "fresh", "SKILL.md"), "---\nname: fresh\ndescription: New skill\n---\nBody");
+  expect((await refresh()).ok).toBe(true);
+  expect((await post(base + "/end")).ok).toBe(true);
+  put(template, "Changed instructions.");
+  expect((await post(base + "/continue")).ok).toBe(true);
+  expect((await refresh()).ok).toBe(true);
+  const reports = () => box.records()[0]!.filter(e => e.type === "skills_refreshed");
+  const [first, second] = reports();
+  expect(second!.systemPrompt).toEqual(first!.systemPrompt);
+  expect(String(second!.systemPrompt).match(/fresh: New skill/g)).toHaveLength(2);
+  put(join(box.home, "config.json"), JSON.stringify({ skills: { off: ["fresh"] } }));
+  expect((await refresh()).ok).toBe(true);
+  expect(reports().at(-1)!.systemPrompt).toBe("Fixed instructions.");
+  expect(fake.requests).toHaveLength(0);
+}, 30000);
+
+test("a continued session keeps the refreshed catalog, not a later edit to the skill", async () => {
+  const heading = join(box.home, "prompts", "SKILLS-HEADING.md");
+  put(heading, "Original heading");
+  core = await serve(box, env);
+  const post = (path: string, body: unknown = {}) => core!.api(path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const created = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = await created.json() as { id: string };
+  put(heading, "Changed heading");
   const path = join(box.home, "skills", "fresh", "SKILL.md");
   put(path, "---\nname: fresh\ndescription: At refresh\n---\nBody");
   expect((await post(`/api/sessions/${id}/commands/refresh-skills`)).ok).toBe(true);
@@ -296,6 +327,7 @@ test("a continued session keeps the refreshed catalog, not a later edit to the s
   fake.script({ chunks: ["Hello."] });
   expect((await box.run(["run", "--continue", id], "hello\n", env)).code).toBe(0);
   expect(systemOf(fake.requests[0]!)).toContain("fresh: At refresh");
+  expect(systemOf(fake.requests[0]!)).toContain("Original heading");
   expect(start(box.records()[0]!).systemPrompt).not.toContain("fresh: At refresh");
 }, 30000);
 

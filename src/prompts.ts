@@ -1,3 +1,4 @@
+import { captureSkillLayout, promptBuilder, type SkillLayout } from "./skill-refresh.ts";
 import type { SystemSpan } from "./prompt-provenance.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { release, version } from "node:os";
@@ -420,6 +421,7 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
 
 /** Everything a session reads from prompt files, resolved once at its start. */
 export type SessionPrompts = {
+  skillLayout: SkillLayout;
   renderSystem(skills: readonly Skill[]): { systemPrompt: string; systemSpans: SystemSpan[] };
   compactHints: boolean;
   systemPrompt: string;
@@ -470,18 +472,13 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const memory = options.memory ?? "";
   const compact = !!options.evidence && !!options.codexPrefixTools;
   // Only the catalogue changes. Keep the original templates, environment, instructions and memory.
-  const renderSystem = (available: readonly Skill[]) => {
-    const skillsHeading = builtin && available.some(skill => !skill.commandOnly) ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
-    const skills = skillsText(available, compact && skillsHeading?.layer === "builtin");
+  const heading = builtin ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
+  const sharePaths = compact && heading?.layer === "builtin";
+  const renderCatalogue = (skills: string) => {
+    const skillsHeading = skills ? heading : undefined;
     const values = { ...environment, instructions: instructionsText(instructionFiles), skills, memory };
-    const systemSpans: SystemSpan[] = [];
-    let systemPrompt = "";
-    const add = (text: string, kind: SystemSpan["kind"], source: string) => {
-      if (!text) return;
-      const start = systemPrompt.length;
-      systemPrompt += text;
-      systemSpans.push({ start, end: systemPrompt.length, kind, source });
-    };
+    const builder = promptBuilder();
+    const { add } = builder;
     const memorySource = "Memory index";
     const skillsSource = "Discovered skills";
 
@@ -489,7 +486,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     // boundaries as the former built-in template. Custom files opt in instead.
     if (builtin) {
       const addLine = (text: string, kind: SystemSpan["kind"], source: string, gap = "\n") => {
-        if (text) add((systemPrompt ? gap : "") + text, kind, source);
+        if (text) add((builder.systemPrompt ? gap : "") + text, kind, source);
       };
       if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona));
       addLine(fillPlaceholders(system.text, environment), "base_instructions", spanSource(system));
@@ -509,9 +506,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
       }
       addLine(memory.trimEnd(), "startup_memory", memorySource);
       // As before, trim the complete built-in portion before joining an append.
-      systemPrompt = systemPrompt.trimEnd();
-      while (systemSpans.at(-1) && systemSpans.at(-1)!.start >= systemPrompt.length) systemSpans.pop();
-      if (systemSpans.length) systemSpans.at(-1)!.end = systemPrompt.length;
+      builder.trimEnd();
     }
 
     // Preserve custom inline, repeated and omitted placeholders, recording
@@ -532,7 +527,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
         }
       }).trimEnd();
       if (!text) return false;
-      let separator = systemPrompt ? "\n\n" : "";
+      let separator = builder.systemPrompt ? "\n\n" : "";
       let end = 0;
       for (const span of spans) {
         if (span.start >= text.length) break;
@@ -546,9 +541,11 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     };
     if (!builtin) render(system);
     const appendSystem = appends.filter(render);
-    return { systemPrompt, systemSpans, appendSystem, skillsHeading };
+    return { ...builder.result(), appendSystem, skillsHeading };
   };
+  const renderSystem = (available: readonly Skill[]) => renderCatalogue(skillsText(available, sharePaths));
   const { systemPrompt, systemSpans, appendSystem, skillsHeading } = renderSystem(found.skills);
+  const skillLayout = captureSkillLayout(systemPrompt, renderCatalogue, sharePaths);
   const hasSpan = (kind: SystemSpan["kind"]) => systemSpans.some(span => span.kind === kind);
   const appliedPersona = hasSpan("persona") ? persona : undefined;
   const appliedSkillsHeading = hasSpan("skills_heading") ? skillsHeading : undefined;
@@ -591,5 +588,5 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     ...found.notices,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { renderSystem, compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { renderSystem, skillLayout, compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

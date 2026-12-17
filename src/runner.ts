@@ -362,6 +362,7 @@ export class Session {
   readonly shell: ShellChoice;
   /** Built-in and extension commands shadow skills only in the slash menu. */
   private discoveredSkills: readonly Skill[];
+  private disabledSkills: string[] = [];
   private commandSkillList: Skill[];
   get skills(): readonly Skill[] { return this.commandSkillList; }
   private readonly skillReadRoots: string[];
@@ -536,6 +537,7 @@ export class Session {
    * pick, role, fallback or restart returns to manual selection. */
   private objective: Objective | undefined;
   private modelRevision = 0;
+  private promptChangedAfterTurn = false;
 
   keepModel(): void {
     if (this.objective) this.switchModel(this.connection, this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {});
@@ -553,7 +555,7 @@ export class Session {
     const turn = this.turns;
     const current = specText({ provider: this.connection.provider, model: this.model.id });
     const last = this.meter.turns.at(-1);
-    const warm = last?.model === this.model.id && last.provider === this.connection.provider;
+    const warm = !this.promptChangedAfterTurn && last?.model === this.model.id && last.provider === this.connection.provider;
     this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
     const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
     let pick;
@@ -804,7 +806,8 @@ export class Session {
       const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
       // Memory: the index brought up to date, and what a continued session has seen read from its record.
       this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
-      const found = discoverSkills(this.cwd, settings.skills.off);
+      this.disabledSkills = settings.skills.off;
+      const found = discoverSkills(this.cwd, this.disabledSkills);
       this.outputRoot = outputsDir(recorded?.sessionId ?? options.extensions.sessionId);
       const readRoots = this.skillReadRoots = [...new Set([this.outputRoot, ...(recorded?.skillFolders ?? []), ...found.skills.map(skill => skill.folder)])];
       this.discoveredSkills = found.skills;
@@ -1034,6 +1037,7 @@ export class Session {
       for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
       this.summary = summaryInForce(earlier);
       this.meter.carryOn(recorded.turns);
+      this.promptChangedAfterTurn = earlier.findLastIndex(e => e.type === "skills_refreshed") > earlier.findLastIndex(e => e.type === "turn_usage");
       const completed = logicalTurns();
       for (const event of earlier) this.turns = completed(event);
       this.autoContinueCount = recorded.autoContinueCount;
@@ -1065,6 +1069,7 @@ export class Session {
         ...(options.role !== undefined ? { role: options.role } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
+        skillLayout: this.prompts?.skillLayout,
         promptProvenance: {
           version: 1,
           system: this.prompts?.systemSpans ?? [],
@@ -1835,6 +1840,7 @@ export class Session {
     // Every response of the turn has been read for what it said about usage.
     await this.responses.settled();
     const usage = this.meter.endTurn();
+    this.promptChangedAfterTurn = false;
     this.record.append("turn_usage", { ...usage, logicalTurn: this.turns });
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
@@ -2092,12 +2098,18 @@ export class Session {
   /** Refresh between turns, without rewriting the prompt of any earlier request. */
   refreshSkills(): { count: number; notices: string[] } {
     if (!this.renderSystem) return { count: 0, notices: [] };
-    const found = discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off);
+    const disabled = loadSettings(this.cwd).settings.skills.off;
+    const found = discoverSkills(this.cwd, disabled);
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...this.extensions.commands.map(command => command.name)]);
     const { systemPrompt, systemSpans } = this.renderSystem(found.skills);
     this.record.append("skills_refreshed", { systemPrompt, systemSpans, skills: found.skills.map(recordedSkill) });
+    if (this.systemPrompt !== systemPrompt) {
+      this.promptChangedAfterTurn = true;
+      this.modelRevision++;
+    }
     this.systemPrompt = systemPrompt;
     this.fixedChars = undefined;
+    this.disabledSkills = disabled;
     this.meter.updatePrompt(systemPrompt);
     this.discoveredSkills = found.skills;
     this.commandSkillList = commands.skills;
@@ -2160,7 +2172,7 @@ export class Session {
       throw new WorkflowError(skipped?.replace(/^warning: /, "") ?? `no workflow "${name}" in .quartermaster/workflows${offered ? `: there are ${offered}` : ""}`);
     }
     // A skill a stage names is read now, and its body recorded: the rest of the run goes by it (ADR-0012).
-    const skills = workflow.stages.some((stage) => stage.skill) ? discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off).skills : [];
+    const skills = workflow.stages.some(stage => stage.skill) ? discoverSkills(this.cwd, this.disabledSkills).skills : [];
     const stages: RecordedStage[] = workflow.stages.map((stage) => {
       if (!stage.skill) return stage;
       const skill = skills.find((each) => each.name === stage.skill);

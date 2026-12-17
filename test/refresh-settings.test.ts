@@ -23,6 +23,13 @@ test("Settings refresh removes disabled commands and model listings from open ch
     await link.click();
     const input = page.locator("#composer textarea");
     await input.fill("keep my draft");
+    const second = await browser.newPage();
+    second.setDefaultTimeout(6000);
+    await second.goto(core.open);
+    await second.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+    await second.locator("#composer textarea").fill("/");
+    const otherMenu = second.getByRole("listbox", { name: "Commands" });
+    await otherMenu.getByText("/to-remove", { exact: true }).waitFor();
     const commands = async () => (await core!.json(`/api/sessions/${id}/commands`)).commands.map((c: any) => c.name);
     expect(await commands()).toContain("to-remove");
     await openSettingsPage(page, "Settings");
@@ -34,6 +41,8 @@ test("Settings refresh removes disabled commands and model listings from open ch
     await link.click();
     await input.waitFor();
     expect(await commands()).not.toContain("to-remove");
+    await otherMenu.getByText("/manual-only", { exact: true }).waitFor();
+    expect(await otherMenu.getByText("/to-remove", { exact: true }).count()).toBe(0);
     expect(await input.inputValue()).toBe("keep my draft");
     expect(fake.requests).toHaveLength(0);
     await input.fill("/");

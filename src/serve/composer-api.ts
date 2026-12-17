@@ -86,7 +86,9 @@ const BUILTIN: Command[] = [
     whileBusy: false,
     run(live) {
       const refreshed = refusing(() => live.refreshSkills());
-      return json({ ...refreshed, commands: slashCommands(live) });
+      const commands = slashCommands(live);
+      live.commandsChanged(commands);
+      return json({ ...refreshed, commands });
     },
   },
   {

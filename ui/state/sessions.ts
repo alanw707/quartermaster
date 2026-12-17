@@ -432,6 +432,11 @@ export class LiveSession {
   }
 
   private applyNow(event: LiveWireEvent): void {
+    if (event.type === "commands_changed") {
+      this.commandsLoad = Promise.resolve();
+      this.commands.value = event.commands;
+      return;
+    }
     if (this.refreshing.peek() && (event.type === "text_delta" || event.type.startsWith("thinking_"))) return;
     if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) this.endReply();
     if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
@@ -761,14 +766,17 @@ export class LiveSession {
   }
 
   loadCommands(): Promise<void> {
-    this.commandsLoad ??= api(`${this.base}/commands`).then(
-      (body) => void (this.commands.value = body.commands),
+    if (this.commandsLoad) return this.commandsLoad;
+    const pending = api(`${this.base}/commands`).then(
+      (body) => { if (this.commandsLoad === pending) this.commands.value = body.commands; },
       (error) => {
+        if (this.commandsLoad !== pending) return;
         this.commandsLoad = undefined;
         this.say(error);
       },
     );
-    return this.commandsLoad;
+    this.commandsLoad = pending;
+    return pending;
   }
 
   /** Up to 50 paths in the session's folder matching `prefix`, for `@` completion (`GET /api/sessions/:id/files`). */
