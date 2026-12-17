@@ -9,6 +9,18 @@ import { sandbox } from "./harness.ts";
  * as a job, the `job` tool asks after it, and jobs end with the session.
  */
 
+test("activity retains observed counts across split output and preview eviction", () => {
+  const jobs = new Jobs();
+  const end = Promise.withResolvers<number>();
+  const job = jobs.adopt({ command: "bun test", startedAt: 12, exited: end.promise, kill() {}, initialOutput: "47 pa" })!;
+  expect(jobs.snapshot()[0]?.passed).toBeUndefined();
+  job.heard("ss\r\n5 fail\n");
+  job.heard("unrelated output".repeat(100));
+  expect(jobs.snapshot()[0]).toMatchObject({ passed: 47, failed: 5, startedAt: 12, endedAt: undefined });
+  expect(jobs.snapshot()[0]?.lastOutputAt).toBeGreaterThan(12);
+  end.resolve(0);
+});
+
 const shell = chooseShell("powershell")!;
 const text = (result: any): string => result.content[0].text.replaceAll("\r", "");
 

@@ -1,3 +1,4 @@
+import { checkActivity, type CheckActivity } from "../checks/activity.ts";
 import type { EndReason, RunnerEvent, RunnerEventListener, WorkerLabel } from "../events.ts";
 import type { CancelOutcome, RunningWorker } from "../workers/running.ts";
 import type { ChatImage } from "../chat-image.ts";
@@ -262,6 +263,7 @@ export class LiveSession {
   get budgets() {
     return this.session.settings.settings.budgets;
   }
+  activeChecks?: CheckActivity;
   readonly studio: DesktopRun;
   startPlan(plan: Plan) {
     this.refuseUnlessIdle();
@@ -371,6 +373,7 @@ export class LiveSession {
     const made = make({
       onEvent: (event) => {
         if (event.type === "failure" || event.type === "interrupted" || event.type === "budget_stopped") this.unsafeToResume = true;
+        this.activeChecks = checkActivity(this.activeChecks, event);
         if (event.type === "turn_started") this.turnStartedAt = Date.now();
         if (event.type === "turn_ended") this.turnStartedAt = undefined;
         // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before

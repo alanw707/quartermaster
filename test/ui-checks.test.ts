@@ -219,3 +219,30 @@ test("Checks loads a visual capture only when expanded and keeps its console evi
     app.stop(true);
   }
 }, 45000);
+
+test("a running project check survives a new snapshot and hands off to the verdict", async () => {
+  mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
+  writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ checks: [
+    { name: "First step", command: "'(pass) first'; exit 0", format: "bun" },
+    { name: "Slow check", command: "while (-not (Test-Path 'finish.txt')) { Start-Sleep -Milliseconds 100 }; exit 1" },
+  ] }));
+  const id = await openLive("yolo");
+  expect((await post(`/api/sessions/${id}/verify`)).status).toBe(202);
+  const row = page.locator(".activity-task", { hasText: "Slow check" });
+  await row.waitFor({ timeout: 7000 });
+  const key = await row.getAttribute("data-task");
+  expect(await row.innerText()).toContain("1 passed");
+  await page.goto("about:blank");
+  await page.goto(core!.open);
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await row.waitFor({ timeout: 7000 });
+  expect(await row.getAttribute("data-task")).toBe(key);
+  expect(await row.innerText()).toContain("Check 2/2");
+  await row.click();
+  await page.getByRole("button", { name: /Slow check.*Open Checks/ }).click({ timeout: 4000 });
+  expect(await page.locator("#analysis-view").inputValue()).toBe("checks");
+  writeFileSync(join(box.work, "finish.txt"), "done");
+  await row.waitFor({ state: "detached", timeout: 5000 });
+  await footLine().filter({ hasText: /Slow check failed/i }).waitFor({ timeout: 4000 });
+  expect(fake.requests).toHaveLength(0);
+}, 30000);

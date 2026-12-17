@@ -218,7 +218,7 @@ export async function reachProvider<T>(reach: () => Promise<T>): Promise<T> {
 
 /** What the API says about a running session. */
 export type LiveWireEvent = Exclude<StreamEvent, RunnerEvent> |
-  (RunnerEvent & { cli: ReturnType<typeof cliText>; text?: string }) | {
+  (RunnerEvent & { cli: ReturnType<typeof cliText>; text?: string; activeChecks?: LiveSession["activeChecks"] }) | {
   type: "stream_opened";
   session: ReturnType<typeof liveEntry>;
   exchange: ReturnType<typeof exchange>;
@@ -246,6 +246,7 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
     // The messages queued for the running turn (milestone five, ticket 05).
     queue: live.queued,
+    ...(live.activeChecks ? { activeChecks: live.activeChecks } : {}),
     ...(backgroundJobs?.length ? { backgroundJobs } : {}),
     // A workflow gate waiting for the developer's approval (milestone thirteen), if any.
     ...(live.pendingGate ? { gate: live.pendingGate } : {}),
@@ -376,7 +377,8 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
         if (event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
         else {
           const cli = cliText(event);
-          send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
+          if (event.type === "checks_started" || event.type === "check_run") send({ ...event, cli, activeChecks: live.activeChecks });
+          else send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
         }
       });
     };
