@@ -1,3 +1,4 @@
+import { selectionRevision } from "./storage-evidence.ts";
 import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
 import { treeReport } from "../workers/tree-cost.ts";
@@ -80,7 +81,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 
   router.post("/api/session-trash", async ({ request }) => {
-    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown } | null;
+    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown; reviewed?: unknown; revision?: unknown } | null;
     const target = body?.target;
     const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(id => typeof id === "string");
     if (!body || !target || typeof target !== "object" ||
@@ -90,18 +91,26 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     }
     const confirmed = new Set<string>(body.ids);
     const stop = new Set<string>(body.stop);
+    const reviewed = body.reviewed === undefined ? confirmed : new Set(strings(body.reviewed) ? body.reviewed : []);
+    const chiefOnly = body.reviewed !== undefined;
+    if (chiefOnly && (!("chief" in target) || "folder" in target || confirmed.size !== 1 || !confirmed.has(target.chief) || !reviewed.has(target.chief))) {
+      throw new ApiError(400, "Only a Chief can be moved without its workers.");
+    }
     const active = (id: string) => !!(live?.get(id) || live?.workerRunning(id));
     const review = () => {
       const group = trashGroup(sessionList().sessions, target);
-      if (group.length !== confirmed.size || group.some(e => !confirmed.has(e.id))) {
+      if (group.length !== reviewed.size || group.some(e => !reviewed.has(e.id))) {
         throw new ApiError(409, "The session list changed. Review the selection again.");
       }
-      return group;
+      return chiefOnly ? group.filter(e => confirmed.has(e.id)) : group;
     };
     await prepareLibrary();
     let moved = 0;
     try {
       const group = review();
+      if (body.revision !== undefined && body.revision !== selectionRevision(qmHome(), [...confirmed])) {
+        throw new ApiError(409, "Stored evidence changed. Cancel and preview storage again before moving sessions.");
+      }
       // Check the entire selection before stopping any live Chiefs. Never resolve a missing ID as a prefix.
       for (const { id } of group) {
         if (active(id)) {
