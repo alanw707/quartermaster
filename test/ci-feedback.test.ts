@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { failures } from "../scripts/ci-failures.ts";
+import { failures, summary } from "../scripts/ci-failures.ts";
 import { earlyTests } from "../scripts/test-affected.ts";
 
 test("early feedback prioritizes changed tests without changing the full list", () => {
@@ -36,4 +36,24 @@ test("timeouts take precedence over browser classification and do not leak into 
   const log = "test/session-browser.test.ts:\n(fail) crash [30000ms]\n  ^ this test timed out after 30000ms.\n(fail) restore [98ms]";
   expect([...failures(log).values()]).toEqual(["Timeout", "Browser"]);
   expect(failures("##[error]build failed").size).toBe(0);
+});
+
+
+test("release checks include unsharded and sharded jobs and discard partial history", () => {
+  const job = (id: number, name: string) => ({ id, name, conclusion: "failure", html_url: "job" });
+  const report = summary(10, 1, path => {
+    if (path.startsWith("workflows/")) return JSON.stringify({ workflow_runs: [9,8].map(id => ({ id, conclusion: "failure" })) });
+    if (path.startsWith("runs/10/")) return JSON.stringify({ jobs: [job(1,"checks / test"), job(2,"checks / test (3)"), job(3,"build")] });
+    if (path.startsWith("runs/9/")) return JSON.stringify({ jobs: [job(4,"test (1)"), job(5,"test (2)")] });
+    if (path.startsWith("runs/8/")) return JSON.stringify({ jobs: [job(6,"test (1)")] });
+    if (path === "jobs/5/logs") throw Error("missing");
+    return "test/sample.test.ts:\n(fail) example";
+  });
+  expect(report).toContain("[checks / test]");
+  expect(report).toContain("[checks / test (3)]");
+  expect(report).not.toContain("[build]");
+  expect(report).toContain("Compared with 1 earlier");
+  expect(report).toContain("[run 8]");
+  expect(report).not.toContain("[run 9]");
+  expect(report).toContain("historical logs were unavailable");
 });

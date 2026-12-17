@@ -37,27 +37,32 @@ const api = (path: string) => execFileSync("gh", ["api", "--allow-escape-sequenc
 type Run = { id: number; run_attempt: number; conclusion: string };
 type Job = { id: number; conclusion: string; name: string; html_url: string; steps: { name: string; conclusion: string }[] };
 
-function failedJobs(id: number, attempt: number) {
-  const jobs: Job[] = JSON.parse(api("runs/" + id + "/attempts/" + attempt + "/jobs?per_page=100")).jobs;
-  return jobs.filter(j => j.conclusion === "failure" && /^(test \(\d+\)|affected|previous)$/.test(j.name));
+function failedJobs(id: number, attempt: number, read: typeof api) {
+  const jobs: Job[] = JSON.parse(read("runs/" + id + "/attempts/" + attempt + "/jobs?per_page=100")).jobs;
+  return jobs.filter(j => j.conclusion === "failure" && /^(?:checks \/ )?(?:test(?: \(\d+\))?|affected|previous)$/.test(j.name));
 }
 
 // Only display a bounded test identifier. Never echo raw logs or provider output.
 const label = (s: string) => stripVTControlCharacters(s).replace(/[\r\n<>|\x60@]/g, " ").slice(0, 180);
 
-export function summary(id: number, attempt: number) {
-  const jobs = failedJobs(id, attempt);
+export function summary(id: number, attempt: number, read = api) {
+  const jobs = failedJobs(id, attempt, read);
   const history = new Map<string, Set<number>>();
   let scanned = 0, unavailable = 0;
   try {
-    const runs: Run[] = JSON.parse(api("workflows/ci.yml/runs?per_page=100")).workflow_runs;
+    const runs: Run[] = JSON.parse(read("workflows/ci.yml/runs?per_page=100")).workflow_runs;
     for (const prior of runs.filter(r => r.id < id && (r.conclusion === "failure" || r.run_attempt > 1)).slice(0, 6)) {
       try {
-        for (const job of failedJobs(prior.id, 1)) {
-          for (const key of failures(api("jobs/" + job.id + "/logs")).keys()) {
-            const ids = history.get(key) ?? new Set<number>();
-            history.set(key, ids.add(prior.id));
-          }
+        // Count only complete runs: a missing log must not contribute a partial match.
+        const priorJobs = failedJobs(prior.id, 1, read);
+        if (!priorJobs.length) continue;
+        const keys = new Set<string>();
+        for (const job of priorJobs) {
+          for (const key of failures(read("jobs/" + job.id + "/logs")).keys()) keys.add(key);
+        }
+        for (const key of keys) {
+          const ids = history.get(key) ?? new Set<number>();
+          history.set(key, ids.add(prior.id));
         }
         scanned++;
       } catch { unavailable++; }
@@ -69,7 +74,7 @@ export function summary(id: number, attempt: number) {
   for (const job of jobs) {
     lines.push("### [" + label(job.name) + "](" + job.html_url + ")", "");
     try {
-      const cases = failures(api("jobs/" + job.id + "/logs"));
+      const cases = failures(read("jobs/" + job.id + "/logs"));
       if (!cases.size) lines.push("Failed step — " + label(job.steps.find(s => s.conclusion === "failure")?.name ?? "See job log"));
       for (const [key, kind] of cases) {
         const matches = [...(history.get(key) ?? [])];
