@@ -77,6 +77,24 @@ test("pause and resume preserve the goal and reject duplicate starts and stale c
   expect((await control(r.id, "resume")).ok).toBe(true);
   expect((await wait("complete")).id).toBe(r.id);
 });
+test("interrupting a side turn cancels queued Resume without changing the goal limits", async () => {
+  fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Side turn", " hold"], holdLast: true });
+  expect((await run(goal())).ok).toBe(true);
+  const r = await wait("running");
+  while (!fake.requests.length) await Bun.sleep(10);
+  expect((await control(r.id, "pause")).ok).toBe(true);
+  const paused = await wait("paused");
+  expect((await post(base + "/messages", { text: "Explain the result" })).ok).toBe(true);
+  while (fake.requests.length < 2) await Bun.sleep(10);
+  expect((await control("stale", "resume")).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { minutes: 0 } })).ok).toBe(false);
+  expect((await control(r.id, "resume")).status).toBe(202);
+  expect((await control(r.id, "resume")).status).toBe(202);
+  expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBe(true);
+  expect((await post(base + "/interrupt", {})).ok).toBe(true);
+  expect(await wait("paused")).toEqual(paused);
+  expect(fake.requests).toHaveLength(2);
+});
 test("saved workflow honours a gate and advances only on approval", async () => {
   const plan = structuredClone(templates[1]!);
   plan.steps[0]!.gate = true;

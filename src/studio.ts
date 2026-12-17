@@ -45,6 +45,8 @@ export type Progress = {
   openTasks?: number;
   review?: boolean;
   limitReached?: true;
+  /** Live snapshot only. A restart or Handoff never grants permission to resume. */
+  resumeQueued?: true;
   continueAttempt?: true;
 };
 /** A failed or interrupted update cannot replace the last known list. */
@@ -56,6 +58,8 @@ export function goalTaskCount(event: import("./record.ts").SessionEvent): number
   if (!Array.isArray(items) || !items.every(item => item && ["pending", "done", "in_progress"].includes(item.status))) return;
   return items.filter(item => item.status !== "done").length;
 }
+
+export const HANDOFF_PAUSE = "Context limit approaching. Hand off before continuing.";
 
 /** Recover the last reservation too, even if the app exited during a request. */
 export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {

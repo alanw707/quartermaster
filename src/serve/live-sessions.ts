@@ -70,7 +70,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = { type: "desktop_progress"; progress: Progress } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = { type: "desktop_progress"; progress: Progress; busy?: boolean } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -233,9 +233,35 @@ export class LiveSession {
     this.refuseUnlessIdle();
     this.track(this.studio.start(plan));
   }
-  controlPlan(action: "resume" | "pause" | "stop", id: string, limits?: unknown) {
-    if (this.studio.state?.id !== id) throw new Error("This run has changed. Refresh the session.");
-    if (action === "resume" || this.studio.state.status !== "running") this.refuseUnlessIdle();
+  private queuedResume?: { id: string; limits?: unknown };
+  private unsafeToResume = false;
+  get runProgress(): Progress | undefined {
+    const run = this.studio.state;
+    return run && this.queuedResume?.id === run.id ? { ...run, resumeQueued: true } : run;
+  }
+  private announceResume() {
+    const progress = this.runProgress;
+    if (progress) this.broadcast({ type: "desktop_progress", progress, busy: !!this.running });
+  }
+  controlPlan(action: "resume" | "pause" | "stop" | "cancelResume", id: string, limits?: unknown) {
+    const run = this.studio.state;
+    if (!run || run.id !== id) throw new Error("This run has changed. Refresh the session.");
+    if (action === "cancelResume") {
+      if (this.queuedResume?.id === id) {
+        this.queuedResume = undefined;
+        this.announceResume();
+      }
+      return;
+    }
+    if (action === "resume" && this.running && !this.ended && run.plan.kind === "goal" && run.status === "paused") {
+      this.studio.resumeLimits(limits);
+      if (!this.queuedResume) {
+        this.queuedResume = { id, limits };
+        this.announceResume();
+      }
+      return;
+    }
+    if (action === "resume" || run.status !== "running") this.refuseUnlessIdle();
     const work = this.studio.control(action, limits);
     if (work) this.track(work);
   }
@@ -301,6 +327,7 @@ export class LiveSession {
   constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged"> & Partial<Pick<LiveSessions, "workerStarted" | "workersReported">>) {
     const made = make({
       onEvent: (event) => {
+        if (event.type === "failure" || event.type === "interrupted" || event.type === "budget_stopped") this.unsafeToResume = true;
         if (event.type === "turn_started") this.turnStartedAt = Date.now();
         if (event.type === "turn_ended") this.turnStartedAt = undefined;
         // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
@@ -622,6 +649,7 @@ export class LiveSession {
       .then(
         () => {},
         (error) => {
+          this.unsafeToResume = true;
           // The runner reports provider failures as events; this is anything else.
           console.error(`qm serve: a turn of session ${this.id} failed: ${(error as Error).stack ?? error}`);
           this.broadcast({ type: "failure", text: `qm: ${(error as Error).message ?? error}` });
@@ -629,6 +657,20 @@ export class LiveSession {
       )
       .finally(() => {
         this.running = undefined;
+        // Consume once, after the whole tracked turn (including follow-ups and checks).
+        const queued = this.queuedResume;
+        this.queuedResume = undefined;
+        const safe = !this.unsafeToResume && !this.ended && !this.handoff && !this.session.handoffDue && !this.session.pendingGate;
+        this.unsafeToResume = false;
+        if (queued && !this.ended) {
+          if (safe && this.studio.state?.id === queued.id && this.studio.state.status === "paused") {
+            try {
+              this.controlPlan("resume", queued.id, queued.limits);
+            } catch {
+              this.announceResume();
+            }
+          } else this.announceResume();
+        }
         this.owner.changed(this);
       });
     this.running = turn;
@@ -814,6 +856,7 @@ export class LiveSession {
 
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt(byUser = false) {
+    if (this.running) this.unsafeToResume = true;
     if (this.studio.state?.status === "running") {
       this.studio.control("pause");
       return "interrupted" as const;

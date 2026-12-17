@@ -448,7 +448,7 @@ export class LiveSession {
           this.reports.value++;
         }
         this.run.value = event.progress;
-        this.busy.value = event.progress.status === "running";
+        this.busy.value = event.busy ?? (event.progress.status === "running");
         if (!this.busy.peek()) this.stopping.value = false;
         break;
       }
