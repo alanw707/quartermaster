@@ -379,3 +379,28 @@ test("graphics accepts only two user choices and ignores project overrides", asy
   expect((await send("/api/config", "POST", { ...body, layer: "user" })).status).toBe(200);
   expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ desktop: { graphics: "system" } });
 });
+
+test("a project cannot save a weaker hard budget, but can tighten or clear its override", async () => {
+  const limit = { amount: 10, unit: "USD", hard: true };
+  write(userConfig(), JSON.stringify({ budgets: { session: limit } }));
+  core = await serve(box);
+  const project = { layer: "project", cwd: box.work, key: "budgets.session" };
+  for (const value of [null, { ...limit, hard: false }, { ...limit, amount: 11 }]) {
+    expect((await send("/api/config", "POST", { ...project, value })).status).toBe(400);
+  }
+  expect(existsSync(projectConfig())).toBe(false);
+  expect((await send("/api/config", "POST", { ...project, value: { ...limit, amount: 9 } })).status).toBe(200);
+  expect((await send("/api/config", "POST", { ...project, clear: true })).status).toBe(200);
+});
+
+test("a project value that loading would ignore for widening trust is refused on save", async () => {
+  core = await serve(box);
+  const project = { layer: "project", cwd: box.work };
+  expect((await send("/api/config", "POST", { ...project, key: "permissionLevel", value: "allow-edits" })).status).toBe(400);
+  expect((await send("/api/config", "POST", { ...project, key: "retro.autoApply", value: true })).status).toBe(400);
+  expect(existsSync(projectConfig())).toBe(false);
+  // Narrowing is still a project's to choose.
+  expect((await send("/api/config", "POST", { ...project, key: "retro.autoApply", value: false })).status).toBe(200);
+  expect((await send("/api/config", "POST", { layer: "user", key: "permissionLevel", value: "allow-edits" })).status).toBe(200);
+  expect((await send("/api/config", "POST", { ...project, key: "permissionLevel", value: "allow-edits" })).status).toBe(200);
+});

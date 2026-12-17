@@ -11,6 +11,7 @@ import {
   isSettingKey,
   loadSettings,
   PROJECT_FOLDER,
+  projectSettingProblem,
   readConfig,
   SETTING_KEYS,
   SHELLS,
@@ -176,11 +177,11 @@ export function addSettingsRoutes(router: Router): void {
     const cwd = folderOf(body.cwd);
     if (layer === "project" && cwd === undefined) throw new ApiError(400, "a project value needs cwd, the project's folder");
     const clear = body.clear === true;
-    if (!clear && layer === "project" && key === "memory.integrity") throw new ApiError(400, "Choose Memory Integrity in your user settings.");
-    if (!clear && layer === "project" && key === "desktop.autoCollapseOutput") throw new ApiError(400, "Choose command output behavior in your user settings.");
-    if (!clear && layer === "project" && key === "desktop.graphics") throw new ApiError(400, "Choose graphics in your user settings.");
-    if (!clear && layer === "project" && key === "models.auto") throw new ApiError(400, "Approve Auto in your user settings.");
     if (!clear && !Object.hasOwn(body, "value")) throw new ApiError(400, 'give a "value", or "clear": true');
+    if (!clear && layer === "project") {
+      const problem = projectSettingProblem(loadSettings().settings, key, body.value);
+      if (problem) throw new ApiError(400, problem, { key });
+    }
     const file = layer === "user" ? loadSettings().files.user : loadSettings(cwd).files.project!;
     try {
       writeSetting(file, key, clear ? undefined : body.value);

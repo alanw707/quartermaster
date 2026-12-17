@@ -1393,11 +1393,15 @@ export class Session {
     // A rename (milestone eleven, ticket 04) is worked out before it is decided: the prompt shows its diff per file, and
     // the call applies exactly those edits. One that cannot be worked out changes nothing, so it is decided as read-only.
     let description: string | undefined;
+    let writes: string[] | undefined;
     let readOnly = this.readOnlyTools;
     if (asked === RENAME && this.code && !readJob) {
       const plan = await this.code.planRename(toolCallId, askedArgs);
       if ("error" in plan) readOnly = new Set([...readOnly, RENAME]);
-      else description = plan.description;
+      else {
+        description = plan.description;
+        writes = plan.files.map((file) => file.full);
+      }
     }
     const decision =
       readJob && (asOp(asked, askedArgs).name === "write" || asOp(asked, askedArgs).name === "edit" || asked === RENAME)
@@ -1405,7 +1409,7 @@ export class Session {
         : readJob
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
           : await this.decideGated(
-              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, ...(description ? { description } : {}) },
+              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
               asked,
               askedArgs,
             );

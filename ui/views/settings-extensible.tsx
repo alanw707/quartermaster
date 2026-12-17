@@ -158,7 +158,8 @@ export function Extensions({ cwd }: { cwd: string }) {
 // ----------------------------------------------------------------- Skills
 
 export function Skills({ cwd }: { cwd: string }) {
-  const view = useFresh<any>(`/api/settings/skills${query(cwd)}`);
+  // Keep the focused switch mounted during saves. The parent keys Skills by cwd.
+  const view = useFresh<any>(`/api/settings/skills${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
   if (view.error) return <ErrorLine message={view.error} />;
   if (!view.data) return <p class="muted">Loading…</p>;
@@ -190,7 +191,7 @@ export function Skills({ cwd }: { cwd: string }) {
           </thead>
           <tbody>
             {v.skills.map((s: any) => (
-              <tr data-skill={s.name} class={`${s.layer === "project" ? "from-project" : ""}${s.on ? "" : " off"}`.trim() || undefined}>
+              <tr key={s.name} data-skill={s.name} class={`${s.layer === "project" ? "from-project" : ""}${s.on ? "" : " off"}`.trim() || undefined}>
                 <td>
                   <Switch on={s.on} label={`Skill ${s.name}`} onChange={(on) => write("skills.off", s.name, !on)} />
                 </td>

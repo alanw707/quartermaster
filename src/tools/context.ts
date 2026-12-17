@@ -45,7 +45,7 @@ function inside(root: string, full: string): boolean {
 }
 
 /** The real path of `full`, or of the nearest folder above it that exists, with the rest joined on. */
-function realOrNearest(full: string): string {
+export function realOrNearest(full: string): string {
   let at = full;
   for (;;) {
     try {
