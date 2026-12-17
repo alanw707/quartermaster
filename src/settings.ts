@@ -459,6 +459,19 @@ export function loadSettings(cwd?: string): LoadedSettings {
             notices.push("Kept your pinned model. Only user settings can unpin a model for Auto.");
             continue;
           }
+          // A cloned repo's config is not the developer's choice: it may lower trust, never raise it. A raised level
+          // ran the project's own required checks unasked; autoApply let a retrospective rewrite user-level files.
+          if (source === "project" && path === "permissionLevel") {
+            const rank = (level: PermissionLevel) => PERMISSION_LEVELS.indexOf(level);
+            if (rank(value as PermissionLevel) > rank(settings.permissionLevel)) {
+              notices.push(`Kept permissionLevel ${settings.permissionLevel}. The project asks for ${value as string}; choose it in your user settings or with --permissions.`);
+              continue;
+            }
+          }
+          if (source === "project" && path === "retro.autoApply" && value === true && !settings.retro.autoApply) {
+            notices.push("Ignored project retro.autoApply. Choose automatic Improvements in your user settings.");
+            continue;
+          }
           // A project cannot turn off or widen a user-level hard limit.
           if (source === "project" && prefix === "budgets.") {
             const userLimit = target[key] as Budget | null;

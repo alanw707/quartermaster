@@ -49,9 +49,10 @@ function inventory(home: string) {
     if (remaining.delete(folder)) {
       folders.set(folder, folderId(join(trash, folder)));
       for (const name of readdirSync(join(trash, folder)).sort()) {
-        if (!/^(?:[a-f0-9]{64}\.txt|index\.db(?:-shm|-wal|-journal)?)$/.test(name)) throw Error(changed);
+        // Stored outputs, the browser tool's screenshots, a store's interrupted write, and the outputs index.
+        if (!/^(?:[a-f0-9]{64}\.(?:txt|png)|[a-f0-9]{64}\.txt\.\d+\.part|index\.db(?:-shm|-wal|-journal)?)$/.test(name)) throw Error(changed);
         include(join(folder, name));
-        if (name.endsWith(".txt")) outputs++;
+        if (/\.(?:txt|png)$/.test(name)) outputs++;
       }
     }
     remaining.delete(record);
