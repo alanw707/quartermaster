@@ -319,6 +319,25 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
   expect(fake.requests).toHaveLength(2);
 }, 30_000);
 
+test("partial context savings compare known input reductions with usage including output and cache", async () => {
+  fake.script({ chunks: ["Done"], usage: { input: 100, output: 20 } });
+  const id = await session("hello\n");
+  core = await serve(box);
+  await page.route(`**/sessions/${id}/savings`, route => route.fulfill({ json: {
+    requests: 3, preview: 100, reference: 100, summary: 0, missing: 1,
+    usage: { requests: 2, input: 30, cached: 50, written: 20, output: 50, saved: 100, cacheReported: true },
+  } }));
+  await page.goto(core.open);
+  await item(id).getByRole("link").click();
+  await page.getByRole("button", { name: "Tools panel" }).click();
+  await page.locator("#analysis-view").selectOption("usage");
+  const savings = page.locator("#drawer .context-savings");
+  await savings.locator("summary").click();
+  expect(await savings.locator("summary").textContent()).toContain("40.0% on 2 of 3 requests · partial");
+  expect(await savings.textContent()).toContain("50.0% input · 40.0% including output");
+  expect(await savings.textContent()).toContain("250 estimated without known savings → 150 used");
+}, 30000);
+
 test("the drawer's tabs show the current session's cost, context, requests and Handoff", async () => {
   await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
   fake.script(
@@ -367,6 +386,10 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   await page.setViewportSize(viewport);
   await drawer.locator(".context-savings summary").waitFor();
   expect(await drawer.locator(".context-savings summary").textContent()).toContain("across 2 requests");
+  expect(await drawer.locator(".context-savings summary").textContent()).toContain("0.0% overall");
+  await drawer.locator(".context-savings summary").click();
+  expect(await drawer.locator(".context-savings").textContent()).toContain("3,030 tokens used");
+  await drawer.locator(".context-savings summary").click();
   // Usage: one row per turn, and the total; the context by kind.
   await drawer.locator(".usage-turns > summary").click();
   await drawer.locator("#context-turns tbody tr", { hasText: "total" }).waitFor();

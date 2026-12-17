@@ -11,7 +11,7 @@
   },
   "files": ["bin", "README.md"],
   "engines": { "node": ">=18" },
-  "optionalDependencies": {
+  "dependencies": {
     "@alanw707/quartermaster-win32-x64": "0.0.0"
   }
 }

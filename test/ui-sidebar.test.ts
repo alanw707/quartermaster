@@ -97,6 +97,55 @@ function seed(id: string, cwd: string, link?: Record<string, unknown>) {
 const childOf = (chief: string) => ({ kind: "brief", chief, job: 1, toolCallId: "delegate" });
 const inTrash = (id: string) => existsSync(join(box.home, "trash", "sessions", id + ".jsonl"));
 
+test("a collision after preview refuses Trash without ending the live Chief", async () => {
+  await open();
+  const id = await startByApi();
+  const row = page.locator(`#sidebar [data-session="${id}"]`);
+  await row.hover();
+  await row.locator(".delete-session").click();
+  const modal = page.getByRole("dialog", { name: "Delete session?" });
+  await modal.getByRole("button", { name: "Preview storage" }).click();
+  await modal.getByText(/logical bytes/).waitFor({ timeout: 5000 });
+  const trash = join(box.home, "trash", "sessions");
+  mkdirSync(trash, { recursive: true });
+  writeFileSync(join(trash, id + ".draft.txt"), "older draft");
+  await modal.getByRole("button", { name: "Stop and delete" }).click();
+  await modal.getByText(/Trash already contains/).waitFor({ timeout: 5000 });
+  expect(inTrash(id)).toBe(false);
+  const sessions = (await core!.json("/api/sessions")).sessions;
+  expect(sessions.find((s: { id: string }) => s.id === id)?.status).toBe("running");
+}, 30_000);
+
+test("preview checks selected sidecars and clears stale totals without moving anything", async () => {
+  seed("parent", box.work);
+  seed("child", box.work, childOf("parent"));
+  const dir = join(box.home, "sessions");
+  writeFileSync(join(dir, "child.draft.txt"), "private text");
+  mkdirSync(join(dir, "parent.outputs"));
+  writeFileSync(join(dir, "parent.outputs", "output.txt"), "private output");
+  await open();
+  const item = page.locator('#sidebar [data-session="parent"]');
+  await item.hover();
+  await item.locator(".delete-session").click();
+  const modal = page.getByRole("dialog", { name: "Delete session?" });
+  const preview = modal.getByRole("button", { name: "Preview storage" });
+  await preview.click();
+  await modal.getByText(/Saved drafts: 0 · Output files: 1/).waitFor();
+  await modal.getByRole("checkbox").check();
+  expect(await modal.getByText(/Saved drafts: 0/).count()).toBe(0);
+  await preview.click();
+  await modal.getByText(/Saved drafts: 1 · Output files: 1/).waitFor();
+  expect(await modal.textContent()).not.toContain("private");
+  writeFileSync(join(dir, "child.draft.txt"), "a draft saved after review");
+  await modal.getByRole("button", { name: "Delete", exact: true }).click();
+  await modal.getByText(/Stored evidence changed/).waitFor({ timeout: 5000 });
+  expect(inTrash("child")).toBe(false);
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  expect(inTrash("parent")).toBe(false);
+  expect(existsSync(join(dir, "child.draft.txt"))).toBe(true);
+  expect((await post("/api/session-trash/preview", { ids: ["../outside"] })).status).toBe(400);
+}, 30000);
+
 test("Chief deletion keeps workers by default and offers all nested workers across worktrees", async () => {
   for (const root of ["keep", "all"]) {
     seed(root, box.work);
@@ -104,6 +153,12 @@ test("Chief deletion keeps workers by default and offers all nested workers acro
     seed(root + "-nested", box.work, childOf(root + "-child"));
   }
   await open();
+  const choice = { target: { chief: "keep" }, ids: ["keep"], stop: [] };
+  // A new nested worker changes the reviewed tree even when only the Chief would move.
+  expect((await post("/api/session-trash", { ...choice, reviewed: ["keep", "keep-child"] })).status).toBe(409);
+  const reviewed = ["keep", "keep-child", "keep-nested"];
+  expect((await post("/api/session-trash", { ...choice, reviewed, ids: ["keep-child"] })).status).toBe(400);
+  for (const id of reviewed) expect(inTrash(id)).toBe(false);
   for (const root of ["keep", "all"]) {
     const item = page.locator(`#sidebar [data-session="${root}"]`);
     await item.hover();

@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
+import { HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -173,26 +173,32 @@ export class DesktopRun {
     this.state = { id: crypto.randomUUID(), plan, stage: 0, attempt: 0, used: 0, elapsed: 0, note: "Starting", status: "running" };
     return this.run();
   }
+  resumeLimits(limits?: unknown) {
+    const r = this.state;
+    requireValue(r && active(r), "No active run.");
+    requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
+      "Wait for the current action or approval.");
+    let { requests, minutes } = r.plan;
+    if (limits !== undefined) {
+      const proposed = limits as Partial<Pick<Plan, "requests" | "minutes">> | null;
+      requireValue(proposed && typeof proposed === "object", "Set valid request and time limits.");
+      const nextRequests = proposed.requests === undefined ? requests : proposed.requests;
+      const nextMinutes = proposed.minutes === undefined ? minutes : proposed.minutes;
+      requireValue(count(nextRequests, requests, 1000) && count(nextMinutes, minutes, 1440),
+        "Limits cannot decrease or exceed 1,000 requests and 1,440 minutes.");
+      requests = nextRequests;
+      minutes = nextMinutes;
+    }
+    requireValue(r.used < requests && r.elapsed < minutes * 60000,
+      "Run limit reached. Raise the exhausted limits in Progress → Adjust limits.");
+    return { requests, minutes };
+  }
   control(action: "stop" | "pause" | "resume", limits?: unknown) {
     const r = this.state;
     requireValue(r && active(r), "No active run.");
     requireValue(action === "resume" || limits === undefined, "Limits can only be adjusted when resuming.");
     if (action === "resume") {
-      requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
-        "Wait for the current action or approval.");
-      let { requests, minutes } = r.plan;
-      if (limits !== undefined) {
-        const proposed = limits as Partial<Pick<Plan, "requests" | "minutes">> | null;
-        requireValue(proposed && typeof proposed === "object", "Set valid request and time limits.");
-        const nextRequests = proposed.requests === undefined ? requests : proposed.requests;
-        const nextMinutes = proposed.minutes === undefined ? minutes : proposed.minutes;
-        requireValue(count(nextRequests, requests, 1000) && count(nextMinutes, minutes, 1440),
-          "Limits cannot decrease or exceed 1,000 requests and 1,440 minutes.");
-        requests = nextRequests;
-        minutes = nextMinutes;
-      }
-      requireValue(r.used < requests && r.elapsed < minutes * 60000,
-        "Run limit reached. Raise the exhausted limits in Progress → Adjust limits.");
+      const { requests, minutes } = this.resumeLimits(limits);
       const budgetBlocked = r.limitReached || r.note.startsWith("Request or time limit reached.");
       if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
         r.attempt = 0;
@@ -276,7 +282,7 @@ export class DesktopRun {
           exhausted = true;
           break;
         }
-        if (session.handoffDue) return this.update("paused", "Context limit approaching. Hand off before continuing.");
+        if (session.handoffDue) return this.update("paused", HANDOFF_PAUSE);
         if (step.model) {
           const target = resolveModel(step.model, session.settings.settings.models);
           if ("problem" in target) throw new Error(target.problem);
@@ -376,7 +382,21 @@ export class DesktopRun {
         }
         r.evidence = Array.isArray(audit?.evidence) ? audit.evidence.filter((s: unknown) => typeof s === "string" && s.trim()) : [];
         if (audit?.verdict === "met" && r.evidence!.length >= p.criteria.split("\n").filter((s) => s.trim()).length) {
-          if (r.openTasks || (session.checks.length && !session.verdict().verified)) continue;
+          if (r.openTasks) continue;
+          if (session.checks.length) {
+            // Even read-only audit shell calls invalidate autoIgnore results.
+            // Refresh those checks once, without consuming another goal round.
+            let verdict = session.verdict();
+            const names = verdict.checks.filter(c => c.required && c.outcome === "stale").map(c => c.name);
+            if (names.length) {
+              verdict = await session.runChecks({ names });
+              if (!alive()) break;
+            }
+            if (!verdict.verified) {
+              if (r.attempt >= p.rounds) return this.update("blocked", verdict.whyNot.join(", "));
+              continue;
+            }
+          }
           return this.update(
             "complete",
             session.checks.length

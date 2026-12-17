@@ -77,6 +77,24 @@ test("pause and resume preserve the goal and reject duplicate starts and stale c
   expect((await control(r.id, "resume")).ok).toBe(true);
   expect((await wait("complete")).id).toBe(r.id);
 });
+test("interrupting a side turn cancels queued Resume without changing the goal limits", async () => {
+  fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Side turn", " hold"], holdLast: true });
+  expect((await run(goal())).ok).toBe(true);
+  const r = await wait("running");
+  while (!fake.requests.length) await Bun.sleep(10);
+  expect((await control(r.id, "pause")).ok).toBe(true);
+  const paused = await wait("paused");
+  expect((await post(base + "/messages", { text: "Explain the result" })).ok).toBe(true);
+  while (fake.requests.length < 2) await Bun.sleep(10);
+  expect((await control("stale", "resume")).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { minutes: 0 } })).ok).toBe(false);
+  expect((await control(r.id, "resume")).status).toBe(202);
+  expect((await control(r.id, "resume")).status).toBe(202);
+  expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBe(true);
+  expect((await post(base + "/interrupt", {})).ok).toBe(true);
+  expect(await wait("paused")).toEqual(paused);
+  expect(fake.requests).toHaveLength(2);
+});
 test("saved workflow honours a gate and advances only on approval", async () => {
   const plan = structuredClone(templates[1]!);
   plan.steps[0]!.gate = true;
@@ -194,6 +212,41 @@ test("a built-in workflow can start from the composer and rejects another active
   expect(fake.requests).toHaveLength(2);
 });
 
+test("two consecutive automatic Handoffs keep the same goal request ceiling", async () => {
+  const full = { chunks: ["Work done."], usage: { input: 111_000, output: 100 } };
+  fake.script(full, { chunks: ["First Handoff."] }, full, { chunks: ["Second Handoff."] }, { chunks: ["Ready."] });
+  const started = await run({ ...goal(), requests: 5 });
+  const id = ((await started.json()) as any).progress.id;
+  for (let hop = 0; hop < 2; hop++) {
+    let next: string | undefined;
+    for (let i = 0; i < 150 && !next; i++) {
+      next = (await app.json(base + "/handoff")).handoff?.startedSessionId;
+      if (!next) await Bun.sleep(20);
+    }
+    expect(next).toBeTruthy();
+    base = "/api/sessions/" + next;
+  }
+  expect(await wait("paused")).toMatchObject({ id, used: 5, plan: { requests: 5 } });
+  expect((await control(id, "resume")).ok).toBe(false);
+  expect(fake.requests).toHaveLength(5);
+});
+
+test("a goal with one request left drafts a Handoff but cannot spend another to start a session", async () => {
+  fake.script({ chunks: ["Work done."], usage: { input: 111_000, output: 100 } }, { chunks: ["Carry over."] });
+  expect((await run({ ...goal(), requests: 2 })).ok).toBe(true);
+  for (let i = 0; i < 150; i++) {
+    const result = await app.json(base + "/handoff");
+    if (result.handoff) {
+      expect(result.handoff.startedSessionId).toBeNull();
+      expect(result.handoff.desktopRun).toMatchObject({ used: 2, status: "paused", plan: { requests: 2 } });
+      expect(fake.requests).toHaveLength(2);
+      return;
+    }
+    await Bun.sleep(20);
+  }
+  throw Error("No automatic Handoff");
+});
+
 test("same-folder handoff carries the goal, without auto-resuming the loop", async () => {
   fake.script({ chunks: ["BLOCKED: Clarify the goal"] }, { chunks: ["Carry over the goal."] }, { chunks: ["Understood."] });
   expect((await run(goal())).ok).toBe(true);
@@ -302,3 +355,24 @@ test("steering during review still respects the request cap", async () => {
   expect((await wait("blocked")).limitReached).toBe(true);
   expect(fake.requests).toHaveLength(3);
 }, 15000);
+
+for (const fails of [false, true]) {
+  test(`a read-only shell audit refreshes stale checks without another goal round (${fails ? "failure" : "pass"})`, async () => {
+    // Use a flag outside the project so the shell checkpoint sees no file changes.
+    const command = fails ? "if (Test-Path ../fail) { exit 1 }" : "exit 0";
+    await Bun.write(box.work + "/.quartermaster/config.json", JSON.stringify({ checks: [
+      { name: "fixture", command, autoIgnore: ["README.md"] },
+    ] }));
+    const live = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+    expect(live.status).toBe(201);
+    base = "/api/sessions/" + ((await live.json()) as any).id;
+    const inspect = fails ? "Set-Content ../fail yes" : "Get-Location";
+    fake.script({ chunks: ["Done."] }, { chunks: [], toolUse: { id: "inspect", name: "shell", input: { command: inspect } } }, met);
+    expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+    const r = await wait(fails ? "blocked" : "complete");
+    if (fails) expect(r.note).toContain("fixture failed");
+    expect(r.evidence).toEqual(["Replayed the check"]);
+    expect(r.attempt).toBe(1);
+    expect(fake.requests).toHaveLength(3);
+  }, 15000);
+}

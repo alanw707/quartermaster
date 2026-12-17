@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { qmHome } from "./paths.ts";
 import type { SessionEvent } from "./record.ts";
@@ -185,10 +185,10 @@ export async function removeWorktree(path: string, branch?: string, { force = fa
 /** The folders in `<home>/worktrees`, by full path. */
 export function worktreeFolders(): string[] {
   const dir = worktreesDir();
-  if (!existsSync(dir)) return [];
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
   return readdirSync(dir)
     .map((name) => join(dir, name))
-    .filter((path) => statSync(path).isDirectory());
+    .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory());
 }
 
 /** The short id a session's worktree is named by: the random end of its id (`20261211-093000-a1b2c3` → `a1b2c3`). */

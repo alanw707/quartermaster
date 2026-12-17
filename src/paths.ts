@@ -35,7 +35,7 @@ export function sessionsDir(): string {
 
 /**
  * Where a deleted session's record goes (delete.ts): `<home>/trash/sessions/`.
- * Nothing in Quartermaster reads it; emptying it removes the records for good.
+ * Storage & maintenance can restore linked records and their sidecars.
  */
 export function sessionsTrashDir(): string {
   return join(qmHome(), "trash", "sessions");

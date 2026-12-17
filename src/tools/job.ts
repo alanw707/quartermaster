@@ -23,6 +23,9 @@ type Job = {
   id: number;
   command: string;
   startedAt: number;
+  lastOutputAt?: number;
+  passed?: number;
+  failed?: number;
   /** Output since the last poll, both pipes in the order it arrived. */
   unread: string;
   /** Characters dropped from the start of `unread`. */
@@ -39,6 +42,8 @@ type Job = {
 
 /** What the shell tool hands over when a command passes its timeout. */
 export type Adopted = {
+  initialOutput?: string;
+  lastOutputAt?: number;
   command: string;
   startedAt: number;
   /** Resolves with the shell's exit code. */
@@ -48,7 +53,7 @@ export type Adopted = {
   kill(): void;
 };
 
-export type JobStatus = { output?: string; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
+export type JobStatus = { passed?: number; failed?: number; output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
 
 /** Derive a short purpose from the whole script, not its truncated first line. No model call. */
 export function jobPurpose(command: string): string {
@@ -81,8 +86,8 @@ export class Jobs {
 
   snapshot(): JobStatus[] {
     return [...this.jobs.values()]
-      .map(({ id, command, startedAt, endedAt, exitCode, stopped }) =>
-        ({ id, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
+      .map(({ id, command, startedAt, lastOutputAt, endedAt, exitCode, stopped, passed, failed }) =>
+        ({ id, lastOutputAt, passed, failed, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
   }
 
   // An interrupt kills foreground processes. Steering only releases the wait.
@@ -129,6 +134,7 @@ export class Jobs {
       id: this.next++,
       command: run.command.length > JOB_COMMAND_CHARS ? run.command.slice(0, JOB_COMMAND_CHARS) + "\n… [script truncated in job status]" : run.command,
       startedAt: run.startedAt,
+      lastOutputAt: run.lastOutputAt,
       unread: "",
       dropped: 0,
       exitCode: undefined,
@@ -156,6 +162,21 @@ export class Jobs {
         this.compact();
       },
     );
+    // Read only complete summary lines. Keep the last observed counts even
+    // after the corresponding output scrolls out of the bounded preview.
+    let partial = "";
+    const observe = (piece: string) => {
+      const lines = (partial + piece).split(/\r?\n/);
+      partial = lines.pop()!.slice(-160);
+      for (const line of lines) {
+        const match = /^\s*(\d{1,9})\s+(pass|fail)(?:ed)?\s*$/.exec(line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""));
+        if (match) job[match[2] === "pass" ? "passed" : "failed"] = Number(match[1]);
+      }
+    };
+    if (run.initialOutput) {
+      observe(run.initialOutput);
+      this.previews.set(job.id, run.initialOutput.slice(-500));
+    }
     this.jobs.set(job.id, job);
     for (const id of this.previews.keys()) {
       if (id < this.next - 8 && this.jobs.get(id)?.endedAt) this.previews.delete(id);
@@ -165,6 +186,7 @@ export class Jobs {
     return {
       id: job.id,
       heard: (piece) => {
+        if (piece) { job.lastOutputAt = Date.now(); observe(piece); }
         if (this.onChange) {
           this.previews.set(job.id, ((this.previews.get(job.id) ?? "") + piece).slice(-500));
           this.publishTimer ??= setTimeout(() => {

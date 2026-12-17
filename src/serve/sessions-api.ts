@@ -1,7 +1,9 @@
+import { selectionRevision } from "./storage-evidence.ts";
+import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
 import { treeReport } from "../workers/tree-cost.ts";
 import { trashGroup, type TrashTarget } from "../workers/trash.ts";
-import { CannotDelete, checkDeletion, deleteSession } from "../delete.ts";
+import { CannotDelete, checkDeletion, checkTrashDestination, deleteSession } from "../delete.ts";
 import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
@@ -68,8 +70,18 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
 
+  router.post("/api/session-trash/preview", async ({ request }) => {
+    const ids = (await request.json().catch(() => null) as { ids?: unknown } | null)?.ids;
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string" && /^[a-z0-9_-]+$/i.test(id))) {
+      throw new ApiError(400, "Choose sessions to preview.");
+    }
+    const report = await historyRead({ mode: "trash-preview", home: qmHome(), ids });
+    if (!report) throw new ApiError(503, "Could not verify storage dependencies.");
+    return json(report);
+  });
+
   router.post("/api/session-trash", async ({ request }) => {
-    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown } | null;
+    const body = await request.json().catch(() => null) as { target?: TrashTarget; ids?: unknown; stop?: unknown; reviewed?: unknown; revision?: unknown } | null;
     const target = body?.target;
     const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(id => typeof id === "string");
     if (!body || !target || typeof target !== "object" ||
@@ -79,22 +91,31 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     }
     const confirmed = new Set<string>(body.ids);
     const stop = new Set<string>(body.stop);
+    const reviewed = body.reviewed === undefined ? confirmed : new Set(strings(body.reviewed) ? body.reviewed : []);
+    const chiefOnly = body.reviewed !== undefined;
+    if (chiefOnly && (!("chief" in target) || "folder" in target || confirmed.size !== 1 || !confirmed.has(target.chief) || !reviewed.has(target.chief))) {
+      throw new ApiError(400, "Only a Chief can be moved without its workers.");
+    }
     const active = (id: string) => !!(live?.get(id) || live?.workerRunning(id));
     const review = () => {
       const group = trashGroup(sessionList().sessions, target);
-      if (group.length !== confirmed.size || group.some(e => !confirmed.has(e.id))) {
+      if (group.length !== reviewed.size || group.some(e => !reviewed.has(e.id))) {
         throw new ApiError(409, "The session list changed. Review the selection again.");
       }
-      return group;
+      return chiefOnly ? group.filter(e => confirmed.has(e.id)) : group;
     };
     await prepareLibrary();
     let moved = 0;
     try {
       const group = review();
+      if (body.revision !== undefined && body.revision !== selectionRevision(qmHome(), [...confirmed])) {
+        throw new ApiError(409, "Stored evidence changed. Cancel and preview storage again before moving sessions.");
+      }
       // Check the entire selection before stopping any live Chiefs. Never resolve a missing ID as a prefix.
       for (const { id } of group) {
         if (active(id)) {
           if (!stop.has(id)) throw new ApiError(409, "A session started running. Review the selection again.");
+          checkTrashDestination(id);
         } else checkDeletion(id, { exact: true });
       }
       for (const { id } of group) {
@@ -112,6 +133,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error instanceof CannotDelete && !moved) {
+        if (error.reason === "collision") throw new ApiError(409, error.message);
         throw new ApiError(409, error.reason === "running" ? "A session is still running. Stop it before trying again." : "A session is no longer available.");
       }
       throw new ApiError(409, `Moved ${moved} of ${confirmed.size} sessions to Trash. Check the remaining sessions and try again.`);
@@ -141,17 +163,19 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
  * folder is not in a git repository (its last `workspace` event has no `git`), so shell changes are not
  * tracked (ticket 02); absent in git, and for a record written before milestone eight.
  */
-export type StartFacts = { chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
+export type StartFacts = { fromChat?: string; chatOnly?: true; permissionLevel: string | null; projectFiles: string[]; extensions: { name: string; layer: string }[]; worktree?: SessionWorktree; shellUntracked?: true };
 
 export type SessionDetail = { pendingHandoff?: import("./live-sessions.ts").PendingHandoff; session: ServedListEntry; start: StartFacts; notice?: string; exchange: ReturnType<typeof exchange> };
 
 export function startFacts(events: readonly SessionEvent[]): StartFacts {
   const start = events.find((e) => e.type === "session_start");
+  const source = events.find(e => e.type === "chat_link")?.source;
   const level = start?.permissionLevel;
   const files = start?.projectFiles;
   const worktree = recordedWorktree(events);
   const workspace = events.findLast((e) => e.type === "workspace");
   return {
+    ...(typeof source === "string" && /^[a-z0-9-]+$/i.test(source) && source !== start?.sessionId ? { fromChat: source } : {}),
     ...(start?.chatOnly === true ? { chatOnly: true as const } : {}),
     permissionLevel: typeof level === "string" ? level : null,
     projectFiles: Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [],

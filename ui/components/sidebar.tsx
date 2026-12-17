@@ -9,8 +9,10 @@
  * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
+import { post } from "../api.ts";
+import type { trashPreview as previewStorage } from "../../src/serve/trash-preview.ts";
 import { localTime, messageOf } from "../format.ts";
-import { trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
+import { splitLinks, trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
 import { signal } from "@preact/signals";
 import {
   sidebar, saveSidebar, conversationKey,
@@ -305,6 +307,34 @@ function askTrash(target: TrashTarget, name: string, entries = trashGroup(listed
   if (entries.length) trashPreview.value = { target, name, entries };
 }
 
+function StorageImpact({ ids, onReview }: { ids: string[]; onReview: (revision: string | null) => void }) {
+  const [report, setReport] = useState<ReturnType<typeof previewStorage>>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <div>
+    <button type="button" disabled={busy} onClick={async () => {
+      setBusy(true);
+      setError("");
+      setReport(undefined);
+      onReview(null);
+      try {
+        const result = await post("/api/session-trash/preview", { ids });
+        setReport(result);
+        onReview(result.revision);
+      }
+      catch (e) { setError(messageOf(e)); }
+      finally { setBusy(false); }
+    }}>{busy ? "Checking storage…" : report ? "Refresh storage preview" : "Preview storage"}</button>
+    {error && <p role="alert">{error}</p>}
+    {report && <div role="status">
+      <p>Saved drafts: {report.drafts} · Output files: {report.outputs} · Recorded checks: {report.checks}</p>
+      <p>Checkpoint references: {report.checkpoints} · Also referenced elsewhere: {report.shared}</p>
+      <p>{report.bytes.toLocaleString()} logical bytes. Moving to Trash does not free this space. Project folder availability is unverified.</p>
+      {report.unknown > 0 && <p class="discard-warning">Incomplete preview: {report.unknown} entries could not be verified.</p>}
+    </div>}
+  </div>;
+}
+
 /** Keep confirmation mounted across live-to-ended transitions and sidebar reordering. */
 function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -312,10 +342,14 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [include, setInclude] = useState(false);
+  const [storage, setStorage] = useState<{ key: string; revision: string | null }>();
   useEffect(() => { modal.current?.showModal(); }, []);
   const chief = "chief" in target ? entries.find(e => e.id === target.chief) : undefined;
   const workers = entries.length - 1;
   const selected = chief && !include ? [chief] : entries;
+  const key = selected.map(e => e.id).join(",");
+  const revision = storage?.key === key ? storage.revision : undefined;
+  const split = splitLinks(listed.value, selected);
   const live = selected.filter(e => e.status === "running").length;
   const hasDraft = selected.some(e => {
     const s = openSessions.value.get(e.id);
@@ -337,18 +371,21 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
       {count === 1 ? "One session will" : `${count} sessions will`} move to Trash. Project files stay as they are.</p>
     {chief && workers > 0 && !include && <p>Worker sessions will stay in your history.</p>}
     {chief?.autoFrom && <p>Earlier sessions from automatic handoffs will remain in your history.</p>}
+    {split.handoffs > 0 && <p class="discard-warning">This breaks {split.handoffs} Handoff link{split.handoffs === 1 ? "" : "s"} in your history.</p>}
+    {split.workers > 0 && <p class="discard-warning">This separates {split.workers} worker session{split.workers === 1 ? "" : "s"} from the chief.</p>}
     {live > 0 && <p class="discard-warning">This stops {live === 1 ? "the active session" : `${live} active sessions`} and any running work.</p>}
     {hasDraft && <p class="discard-warning">Unsent drafts, attachments and queued messages will be lost.</p>}
+    {selected.some(e => sidebar.value.pins.includes(conversationKey(e))) && <p class="discard-warning">Includes a pinned conversation.</p>}
+    <StorageImpact key={key} ids={selected.map(e => e.id)} onReview={revision => setStorage({ key, revision })} />
     {error && <p role="alert" class="error">{error}</p>}
     <div class="answer">
       <button type="button" autofocus disabled={pending} onClick={() => modal.current?.close()}>Cancel</button>
-      <button type="button" class="danger" disabled={pending || !!error} onClick={async () => {
+      <button type="button" class="danger" disabled={pending || !!error || revision === null} onClick={async () => {
         if (deleting.current) return;
         deleting.current = true;
         setPending(true);
         try {
-          if (chief && !include) await deleteSession(chief.id, !!live);
-          else await trashSessions(target, entries);
+          await trashSessions(target, entries, selected, revision ?? undefined);
           close();
         } catch (err) {
           deleting.current = false;

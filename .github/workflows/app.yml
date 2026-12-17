@@ -151,6 +151,7 @@ jobs:
     needs: [build, smoke]
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: windows-latest
+    environment: npm-publish
     permissions:
       contents: write
       id-token: write
@@ -171,6 +172,54 @@ jobs:
         run: ./scripts/unpack-desktop.ps1
       - run: bun run npm:stage portable
 
+      # Verify the platform package before publishing the launcher that requires it.
+      # Prereleases use the `next` dist-tag.
+      - uses: actions/setup-node@v7
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          # Node 24 ships with npm 11. Use a current patch for trusted publishing.
+          node-version: '24.x'
+
+      - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+        run: |
+          # npm exchanges the GitHub Actions identity for each package separately.
+          if (!$env:ACTIONS_ID_TOKEN_REQUEST_URL -or !$env:ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
+            throw 'GitHub Actions OIDC credentials unavailable'
+          }
+          $npmVersion = [version](npm --version)
+          if ($npmVersion -lt [version]'11.5.1') { throw "Trusted publishing requires npm 11.5.1 or newer (found $npmVersion)" }
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = if ($version.Contains("-")) { "next" } else { "latest" }
+          foreach ($pkg in "win32-x64", "quartermaster") {
+            # A rerun after a publish that failed part-way (0.4.2: the signing service failed on the
+            # second package) leaves a package already out as it is: npm refuses to publish a version twice.
+            $name = (Get-Content "dist/npm/$pkg/package.json" | ConvertFrom-Json).name
+            $published = npm view "$name@$version" version --prefer-online 2>$null
+            if ($published -ne $version) {
+              npm publish "dist/npm/$pkg" --access public --provenance --tag $tag
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            # npm can accept a publish minutes before installs work. Check even on reruns.
+            $prefix = Join-Path $env:RUNNER_TEMP "verify-$pkg"
+            $deadline = (Get-Date).AddMinutes(45)
+            do {
+              npm install --prefix $prefix --prefer-online --ignore-scripts --no-audit --no-fund --fetch-retries=1 "$name@$version"
+              if ($LASTEXITCODE -eq 0) { break }
+              if ((Get-Date) -ge $deadline) { throw "$name@$version is not installable" }
+              Start-Sleep -Seconds 30
+            } while ($true)
+            $platform = Join-Path $prefix 'node_modules/@alanw707/quartermaster-win32-x64'
+            foreach ($exe in 'qm.exe', 'quartermaster.exe') {
+              if ((Get-FileHash "$platform/$exe").Hash -ne (Get-FileHash "portable/$exe").Hash) {
+                throw "$name@$version did not install the expected $exe"
+              }
+            }
+          }
+
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
@@ -179,31 +228,3 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: "Install with `npx @alanw707/quartermaster` or `npm install -g @alanw707/quartermaster`, or download the setup exe (or the portable zip if installers are blocked). No Rust, Bun or build tools needed: see docs/install.md."
-
-      # npm: the platform package holds the two exes, the launcher names it as an
-      # optionalDependency at the same version, so it goes up first. A version with
-      # a pre-release part (0.2.0-rc.1) is published under the `next` dist-tag.
-      - uses: actions/setup-node@v7
-        if: startsWith(github.ref, 'refs/tags/v')
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-
-      - name: Publish to npm
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          $version = (Get-Content package.json | ConvertFrom-Json).version
-          $tag = if ($version.Contains("-")) { "next" } else { "latest" }
-          foreach ($pkg in "win32-x64", "quartermaster") {
-            # A rerun after a publish that failed part-way (0.4.2: the signing service failed on the
-            # second package) leaves a package already out as it is: npm refuses to publish a version twice.
-            $name = (Get-Content "dist/npm/$pkg/package.json" | ConvertFrom-Json).name
-            $published = npm view "$name@$version" version 2>$null
-            if ($published -eq $version) { Write-Host "$name@$version is already published"; continue }
-            npm publish "dist/npm/$pkg" --access public --provenance --tag $tag
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          exit 0

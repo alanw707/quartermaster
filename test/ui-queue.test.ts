@@ -269,3 +269,240 @@ test("repeated steering keeps workers alive until Stop and returns queued text",
   expect(fake.requests).toHaveLength(5);
   expect(lastUserText(4)).toBe("try again");
 }, 30000);
+
+test("Stop racing a delayed failed Send cannot leave an idle composer locked", async () => {
+  const id = await openLive();
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/messages", async route => {
+    pending.resolve();
+    await release.promise;
+    await route.fulfill({ status: 503, json: { error: "Send unavailable" } });
+  }, { times: 1 });
+  try {
+    await enter("keep this draft");
+    await pending.promise;
+    const answer = page.waitForResponse(r => r.url().endsWith("/interrupt"));
+    await page.locator(".stop-turn").click();
+    expect((await (await answer).json()).outcome).toBe("idle");
+    await page.locator(`#sidebar [data-session="${id}"] .status`, { hasText: "idle" }).waitFor();
+  } finally { release.resolve(); }
+  await page.getByText("Send unavailable", {exact:false}).first().waitFor();
+  expect(await composer().inputValue()).toBe("keep this draft");
+  fake.script({ chunks: ["Back online."] });
+  await composer().press("Enter");
+  await page.getByText("Back online.", {exact:true}).waitFor({timeout:3000});
+  expect(fake.requests).toHaveLength(1);
+}, 20000);
+
+test("a late idle response cannot release a newer Stop", async () => {
+  await openLive();
+  fake.script({ chunks: ["First", " done"], holdLast: true }, { chunks: ["Second", " done"], holdLast: true });
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route("**/interrupt", async route => {
+    if (++count === 1) {
+      started.resolve();
+      await first.promise;
+      await route.fulfill({ json: { outcome: "idle" } });
+    } else {
+      await second.promise;
+      await route.continue();
+    }
+  });
+  const stop = page.locator(".stop-turn");
+  try {
+    await enter("one");
+    await page.getByText("First", { exact: true }).waitFor();
+    await stop.click();
+    await started.promise;
+    fake.release();
+    await stop.waitFor({ state: "detached" });
+    await enter("two");
+    await page.getByText("Second", { exact: true }).waitFor();
+    await stop.click();
+    const answer = page.waitForResponse(r => r.url().endsWith("/interrupt"));
+    first.resolve();
+    await (await answer).finished();
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    expect(await page.locator(".stop-turn:disabled").count()).toBe(1);
+  } finally {
+    first.resolve();
+    second.resolve();
+  }
+  await stop.waitFor({ state: "detached" });
+}, 20000);
+
+test("a missing heartbeat after simulated sleep refreshes the snapshot without sending the draft", async () => {
+  await page.clock.install();
+  const id = await openLive();
+  await composer().fill("after wake");
+  const snapshot = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${id}/events`), { timeout: 5000 });
+  await page.clock.fastForward(36_000);
+  expect((await snapshot).status()).toBe(200);
+  expect(await composer().inputValue()).toBe("after wake");
+  expect(fake.requests).toHaveLength(0);
+}, 15000);
+
+test("a follow-up starting a worker keeps both visible commands until one finishes", async () => {
+  const command = (id: string) => ({ chunks: [], toolUse: { id, name: "shell", input: {
+    command: `while (-not (Test-Path '${id}.txt')) { Start-Sleep -Milliseconds 100 }`, timeout: 1,
+  } } });
+  fake.script(
+    command("first"), command("second"), { chunks: ["Jobs started."] },
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the index" }] } } },
+    { chunks: ["Reviewing ", "done."], holdLast: true },
+    { chunks: ["Review complete."] },
+  );
+  await openLive("yolo");
+  await enter("start checks");
+  await page.locator(".working-line.last").waitFor();
+  const card = page.locator(".activity-card");
+  const labels = card.locator(".activity-label");
+  const before = await labels.allTextContents();
+  expect(before).toHaveLength(2);
+  await enter("also review the index");
+  await card.filter({ hasText: "3 active" }).waitFor();
+  expect(await labels.allTextContents()).toEqual(before);
+  await Bun.write(`${box.work}/first.txt`, "done");
+  await card.filter({ hasText: "Review the index" }).waitFor();
+  expect(await labels.allTextContents()).toContain(before[1]!);
+  await Bun.write(`${box.work}/second.txt`, "done");
+  fake.release();
+  await card.waitFor({ state: "detached" });
+}, 30000);
+
+test("Activity distinguishes a job wait from processing the completed result without steering", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "start", name: "shell", input: {
+      command: "while (-not (Test-Path 'finish.txt')) { 'progress'; Start-Sleep -Milliseconds 500 }", timeout: 1,
+    } } },
+    { chunks: [], toolUse: { id: "poll", name: "job", input: { id: 1, wait: 240 } } },
+    { chunks: ["Finished."], holdLast: true },
+  );
+  await openLive("yolo");
+  await enter("run checks");
+
+  const activity = page.locator(".activity-card");
+  await activity.filter({ hasText: /\d+s · Waiting for command #1/ }).click();
+  await page.locator(".team-map time[datetime]").first().waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await activity.waitFor();
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  await page.getByText("Processing results…", {exact:true}).waitFor({ timeout: 5000 });
+  expect(await activity.count()).toBe(0);
+  fake.release();
+  await page.locator(".working-line.last").waitFor();
+  expect(fake.requests).toHaveLength(3);
+}, 30000);
+
+async function enableOutages() {
+  await page.addInitScript(`{
+    const fetch = window.fetch;
+    window.fetch = async function(input, init) {
+      if (input === "/api/live/events") {
+        const drop = new AbortController();
+        window.dropLiveStream = () => drop.abort(); if (window.pauseReconnect) await window.pauseReconnect;
+        init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
+      }
+      return fetch.call(window, input, init);
+    };
+  }`);
+}
+
+test("separate stream outages recover more than three times without resending the turn", async () => {
+  await enableOutages();
+  fake.script({chunks:["Still working", " and done."], holdLast:true});
+  const id = await openLive();
+  await enter("begin");
+  await page.getByText("Still working", {exact:true}).waitFor();
+  await composer().fill("new draft");
+  for (let i = 0; i < 4; i++) {
+    const snapshot = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${id}/events`), {timeout:3500});
+    const reconnecting = page.getByText(/Reconnecting… Activity/);
+    await page.evaluate("window.pauseReconnect = new Promise(resolve => window.resumeStream = resolve); window.dropLiveStream()");
+    await reconnecting.waitFor({ timeout: 2000 });
+    await page.evaluate("window.resumeStream()");
+    expect((await snapshot).status()).toBe(200);
+    await reconnecting.waitFor({ state: "hidden", timeout: 2500 });
+    await page.getByText("Still working", {exact:true}).waitFor({timeout:2500});
+    expect(await composer().inputValue()).toBe("new draft");
+  }
+  fake.release();
+  await page.getByText("Still working and done.", {exact:true}).waitFor({timeout:3500});
+  await page.locator(".working-line.last", {hasText:/Last turn/}).waitFor({timeout:3500});
+  expect(fake.requests).toHaveLength(1);
+  expect(await composer().inputValue()).toBe("new draft");
+},30000);
+
+test("Live activity persists through idle replies and a worker without moving the log or composer", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "slow", name: "shell", input: {
+      command: "'47 pass'; '5 fail'; while (-not (Test-Path 'finish.txt')) { Start-Sleep -Milliseconds 100 }", timeout: 1,
+    } } },
+    { chunks: ["Tests started."] }, { chunks: ["Still checking."] }, { chunks: ["Another reply."] },
+    { chunks: [], toolUse: { id: "review", name: "delegate", input: { jobs: [{ brief: "Review the index" }] } } },
+    { chunks: ["Reviewing ", "done."], holdLast: true }, { chunks: ["Review complete."] },
+  );
+  await enableOutages();
+  await openLive("yolo");
+  const card = page.locator(".activity-card");
+  const lane = page.locator(".activity-lane");
+  const layout = () => lane.evaluate(el => {
+    const doc = el.ownerDocument;
+    const rect = (s: string) => doc.querySelector(s)!.getBoundingClientRect();
+    return [rect(".exchange-pane").top, rect("#composer").top];
+  });
+  const before = await layout();
+  await enter("run checks");
+  await page.getByText("Tests started.", { exact: true }).waitFor();
+  const job = card.locator('[data-task="job-1"]');
+  await job.filter({ hasText: /47 passed · 5 failed · Last output/ }).waitFor({ timeout: 4000 });
+  expect(await layout()).toEqual(before);
+  const node = await job.elementHandle();
+  const age = await job.locator(".activity-progress").innerText();
+  await page.evaluate("window.pauseReconnect = new Promise(resolve => window.resumeStream = resolve); window.dropLiveStream()");
+  const offline = card.getByText(/Reconnecting… Activity/);
+  await offline.waitFor({ timeout: 3500 });
+  expect(await job.locator(".activity-label").evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).animationName)).toBe("none");
+  expect(await job.innerText()).toContain("47 passed");
+  await page.evaluate("window.resumeStream()");
+  await offline.waitFor({ state: "hidden", timeout: 4000 });
+  for (const reply of ["Still checking.", "Another reply."]) {
+    await enter("status?");
+    await page.getByText(reply, { exact: true }).waitFor();
+    expect(await node!.evaluate(el => el.isConnected)).toBe(true);
+    expect(await job.innerText()).toContain("47 passed");
+  }
+  await enter("also review the index");
+  await card.filter({ hasText: "Review the index" }).waitFor();
+  await composer().fill("keep this draft");
+  await job.getByText(age, { exact: true }).waitFor({ state: "hidden", timeout: 3000 });
+  expect(await job.locator(".activity-progress").innerText()).not.toBe(age);
+  for (const width of [320, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: width < 1000 ? "dark" : "light", reducedMotion: width === 768 ? "reduce" : "no-preference" });
+    const geometry = await card.evaluate(el => {
+      const doc = el.ownerDocument;
+      const label = el.querySelector(".activity-label")!;
+      return { overflow: doc.documentElement.scrollWidth > doc.documentElement.clientWidth,
+        overlap: el.getBoundingClientRect().bottom > doc.querySelector(".exchange-pane")!.getBoundingClientRect().top + 1,
+        motion: doc.defaultView!.getComputedStyle(label).animationName };
+    });
+    expect({ width, ...geometry }).toEqual({ width, overflow: false, overlap: false, motion: width === 768 ? "none" : "activity-sweep" });
+  }
+  const parallel = await layout();
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  await job.waitFor({ state: "detached" });
+  expect(await card.innerText()).toContain("Review the index");
+  expect(await layout()).toEqual(parallel);
+  expect(await composer().evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
+  fake.release();
+  await card.waitFor({ state: "detached" });
+  await page.getByText("Review complete.", { exact: true }).waitFor();
+  expect(await layout()).toEqual(parallel);
+  expect(await composer().inputValue()).toBe("keep this draft");
+  expect(fake.requests).toHaveLength(7);
+}, 30000);

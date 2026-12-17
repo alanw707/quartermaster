@@ -17,7 +17,8 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 import { goalRequest, quickGoal, teamUpdate } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
-import { api, ApiProblem, post, stream } from "../api.ts";
+import { api, ApiProblem, post } from "../api.ts";
+import { followTab } from "./live-channel.ts";
 import { messageOf, shownCall, type Money } from "../format.ts";
 import { asOp } from "../../src/tools/file-op.ts";
 import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
@@ -31,6 +32,7 @@ import type { PreviousContent } from "../components/tool-card.tsx";
 import type { StartFactsBody } from "../components/common.tsx";
 import type { TurnProgress, TurnTokens } from "./working-line.ts";
 import type { VerdictView } from "./verification.ts";
+import type { CheckActivity } from "../../src/checks/activity.ts";
 import type { GateView } from "../components/workflow-gate.tsx";
 
 /**
@@ -193,6 +195,7 @@ export class LiveSession {
   readonly queue = signal<QueuedMessage[]>([]);
   /** The workers its `delegate` calls started while this page watched, or were running as it opened, by worker id (milestone ten). */
   readonly reports = signal(0);
+  readonly activeChecks = signal<CheckActivity>();
   readonly backgroundJobs = signal<import("../../src/tools/job.ts").JobStatus[]>([]);
   readonly workers = signal<ReadonlyMap<string, WorkerView>>(new Map());
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
@@ -275,12 +278,26 @@ export class LiveSession {
   }
 
   /** Follow the session's events until closed. */
-  follow(): void {
+  follow(retries = 0): void {
     this.awaitingSnapshot.value = true;
-    stream(`${this.base}/events`, (event) => this.apply(event), this.stop.signal, decodeLiveEvent).then(() => {
+    followTab(`${this.base}/events`, this.stop.signal, value => {
+      const event = decodeLiveEvent(value);
+      this.apply(event);
+      if (event.type === "stream_opened") retries = 0;
+    }).then(() => {
       if (this.awaitingSnapshot.peek()) throw new Error("The session stream closed before its first update.");
     }).catch(async (error) => {
       if (this.stop.signal.aborted) return;
+      // Restore subscriptions, never replay messages or interruption requests.
+      const transient = !(error instanceof ApiProblem) || error.status === 409 || error.status >= 500;
+      if (this.running && transient) {
+        const delay = 250 * 2 ** Math.min(retries, 5);
+        setTimeout(() => {
+          if (this.running && !this.stop.signal.aborted) this.follow(retries + 1);
+        }, delay);
+        return;
+      }
+      this.stopping.value = false;
       if (this.awaitingSnapshot.peek()) {
         // The previous GET can still say running when the event stream is already gone.
         if (error instanceof ApiProblem && error.status === 404) {
@@ -433,7 +450,8 @@ export class LiveSession {
           this.reports.value++;
         }
         this.run.value = event.progress;
-        this.busy.value = event.progress.status === "running";
+        this.busy.value = event.busy ?? (event.progress.status === "running");
+        if (!this.busy.peek()) this.stopping.value = false;
         break;
       }
       case "stream_opened":
@@ -460,10 +478,13 @@ export class LiveSession {
         this.gate.value = event.session.gate;
         // Dialogs asked before this page opened still wait for their answers.
         this.dialogs.value = event.session.dialogs ?? [];
+        this.turnStartedAt = event.session.turnStartedAt;
         this.busy.value = event.session.busy;
+        if (!event.session.busy) this.stopping.value = false;
         this.queue.value = event.session.queue ?? [];
         if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
         // Workers running as the page opened (milestone ten), each still cancellable.
+        this.activeChecks.value = event.session.activeChecks;
         this.backgroundJobs.value = event.session.backgroundJobs ?? [];
         this.workers.value = new Map([...this.workers.peek()].filter(([, w]) => w.state !== "running" && w.state !== "cancelling"));
         for (const worker of event.session.workers ?? []) this.setWorker({ ...worker, state: worker.cancelling ? "cancelling" : "running" });
@@ -671,6 +692,7 @@ export class LiveSession {
         this.toast(event);
         return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
       case "checks_started":
+        this.activeChecks.value = event.activeChecks;
         // Milestone nine: the checks run between turns; the session is busy meanwhile, as in a turn.
         this.busy.value = true;
         return this.line("meta checks", cliLine(event));
@@ -679,6 +701,7 @@ export class LiveSession {
         if (event.screenshot || event.console || event.refused) return this.add({kind:"exchange", item:{...event,kind:"browser_action",sessionId:this.id}});
         return;
       case "check_run": {
+        this.activeChecks.value = event.activeChecks;
         this.loadVerdict();
         const { type: _type, cli: _cli, ...run } = event;
         return this.add({
@@ -699,6 +722,7 @@ export class LiveSession {
         this.loadVerdict(0);
         return;
       case "checks_ended":
+        this.activeChecks.value = undefined;
         // Only standalone Verify finishes here. Baseline and automatic checks belong to the turn.
         if (!event.withinTurn) {
           this.stopping.value = false;
@@ -717,6 +741,8 @@ export class LiveSession {
         this.gate.value = undefined;
         return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name: event.name, stage: event.stage, decision: event.decision } });
       case "session_ended":
+        this.activeChecks.value = undefined;
+        this.stopping.value = false;
         this.refreshing.value = false;
         this.dialogs.value = [];
         this.gate.value = undefined;
@@ -1114,13 +1140,21 @@ export class LiveSession {
     }
   }
 
+  private interruptId = 0;
   readonly stopping = signal(false);
   async interrupt(): Promise<void> {
     if (this.stopping.peek()) return;
+    const id = ++this.interruptId;
     this.stopping.value = true;
     try {
-      await post(`${this.base}/interrupt`, {});
+      const { outcome } = await post(`${this.base}/interrupt`, {});
+      // An idle core will never send turn_ended. Only release this request's latch.
+      if (id === this.interruptId && outcome === "idle" && this.stopping.peek()) {
+        this.stopping.value = false;
+        if (!this.submitting.peek() && this.run.peek()?.status !== "running") this.busy.value = false;
+      }
     } catch (error) {
+      if (id !== this.interruptId || !this.stopping.peek()) return;
       this.stopping.value = false;
       this.say(error);
     }

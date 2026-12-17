@@ -95,6 +95,27 @@ export function readRecord(path: string, notice: (text: string) => void): Sessio
   return parser.finish();
 }
 
+/** Up to `count` whole lines from the start of a file, read a piece at a time rather than whole. */
+export function firstLines(path: string, count: number, maxBytes = Infinity): string[] {
+  const file = openSync(path, "r");
+  try {
+    const piece = Buffer.alloc(64 * 1024);
+    const pieces: Buffer[] = [];
+    let newlines = 0;
+    while (newlines < count) {
+      const read = readSync(file, piece);
+      if (!read) break;
+      const got = Buffer.from(piece.subarray(0, read));
+      if (pieces.length * piece.length + read > maxBytes) throw Error("Record header too large");
+      pieces.push(got);
+      for (let i = got.indexOf(10); i >= 0 && newlines < count; i = got.indexOf(10, i + 1)) newlines++;
+    }
+    return Buffer.concat(pieces).toString("utf8").split("\n", count);
+  } finally {
+    closeSync(file);
+  }
+}
+
 /** Read a continuation record without retaining older captured request bodies. */
 export function readContinuationRecord(path: string, notice: (text: string) => void): SessionEvent[] {
   const parser = recordParser(path, notice, true);

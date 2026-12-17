@@ -1,3 +1,4 @@
+import { liveChannels } from "./live-channels.ts";
 import { noExtensions } from "../extensions.ts";
 import { loadSettings } from "../settings.ts";
 import { openRecord } from "./sessions-api.ts";
@@ -217,7 +218,7 @@ export async function reachProvider<T>(reach: () => Promise<T>): Promise<T> {
 
 /** What the API says about a running session. */
 export type LiveWireEvent = Exclude<StreamEvent, RunnerEvent> |
-  (RunnerEvent & { cli: ReturnType<typeof cliText>; text?: string }) | {
+  (RunnerEvent & { cli: ReturnType<typeof cliText>; text?: string; activeChecks?: LiveSession["activeChecks"] }) | {
   type: "stream_opened";
   session: ReturnType<typeof liveEntry>;
   exchange: ReturnType<typeof exchange>;
@@ -235,7 +236,8 @@ export function liveEntry(live: LiveSession) {
     ...(live.chatOnly ? { chatOnly: true } : {}),
     permissionLevel: live.permissionLevel,
     busy: live.busy,
-    ...(live.studio.state ? { desktopRun: live.studio.state } : {}),
+    ...(live.turnStartedAt !== undefined ? { turnStartedAt: live.turnStartedAt } : {}),
+    ...(live.runProgress ? { desktopRun: live.runProgress } : {}),
     // The permission prompt waiting for an answer, if any.
     ...(live.pendingPrompt ? { permission: live.pendingPrompt } : {}),
     // A reached budget's question waiting for an answer (milestone twelve, ticket 03), if any.
@@ -244,6 +246,7 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingHandoff ? { pendingHandoff: live.pendingHandoff } : {}),
     // The messages queued for the running turn (milestone five, ticket 05).
     queue: live.queued,
+    ...(live.activeChecks ? { activeChecks: live.activeChecks } : {}),
     ...(backgroundJobs?.length ? { backgroundJobs } : {}),
     // A workflow gate waiting for the developer's approval (milestone thirteen), if any.
     ...(live.pendingGate ? { gate: live.pendingGate } : {}),
@@ -287,7 +290,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   });
   router.get("/api/sessions/:id/run", ({ params }) => {
     const live = running(params.id!);
-    return json({ desktopRun: live.studio.state, busy: live.busy });
+    return json({ desktopRun: live.runProgress, busy: live.busy });
   });
   router.post("/api/sessions/:id/run", async ({ params, request }) => {
     const data = await body(request);
@@ -295,13 +298,13 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     try {
       if (live.chatOnly) throw new Error("Start a project session to run a plan.");
       if (data.action === "start") live.startPlan(data.plan as Plan);
-      else if (data.action === "stop" || data.action === "pause" || data.action === "resume")
+      else if (data.action === "stop" || data.action === "pause" || data.action === "resume" || data.action === "cancelResume")
         live.controlPlan(data.action, String(data.id), data.limits);
       else throw new Error("Choose a valid action.");
     } catch (e) {
       throw new ApiError(e instanceof TurnRunning ? 409 : 400, (e as Error).message);
     }
-    return json({ progress: live.studio.state }, 202);
+    return json({ progress: live.runProgress }, 202);
   });
 
   router.post("/api/sessions", async ({ request }) => {
@@ -364,35 +367,35 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     }
   });
 
-  router.get("/api/sessions/:id/events", ({ params }) => {
+  const subscribeTab = liveChannels(router);
+  router.get("/api/sessions/:id/events", ({ params, request }) => {
     const live = running(params.id!);
+    const subscribe = (send: (event: LiveWireEvent) => void) => {
+      // Snapshot and listener registration must be synchronous: no delta can fall between them.
+      send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
+      return live.subscribe(event => {
+        if (event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
+        else {
+          const cli = cliText(event);
+          if (event.type === "checks_started" || event.type === "check_run") send({ ...event, cli, activeChecks: live.activeChecks });
+          else send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
+        }
+      });
+    };
+    const channel = request.headers.get("X-QM-Channel");
+    if (channel !== null) return subscribeTab(channel, request.headers.get("X-QM-Subscription") ?? "", subscribe);
+
+    // Standalone clients still get the original per-session NDJSON stream.
     const encoder = new TextEncoder();
     let stop = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        const send = (event: LiveWireEvent) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
-        // First, the session as it stands: the client learns whether a turn
-        // is running, and the response's headers go out now rather than with
-        // the turn's first event. With it, the exchange so far, read in the
-        // same step as the subscription below, so no event falls between the
-        // two (a session started from a Handoff is already in its first turn).
-        // And the reply streamed so far that the record does not hold yet: its
-        // further pieces come as text deltas after this.
-        send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
-        stop = live.subscribe((event) => {
-          // The end, and the Handoff events (ticket 07), go as they are.
-          if (event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
-          else {
-            // What the command line prints for the event, so the page shows the same words.
-            const cli = cliText(event);
-            send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
-          }
+        stop = subscribe(event => {
+          controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
           if (event.type === "session_ended") controller.close();
         });
       },
-      cancel() {
-        stop();
-      },
+      cancel() { stop(); },
     });
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
   });

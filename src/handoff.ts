@@ -1,10 +1,9 @@
-import { closeSync, openSync, readSync } from "node:fs";
 import { isContextOverflow, type AssistantMessage } from "@mariozechner/pi-ai";
 import type { RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
-import { readEvents, type SessionEvent } from "./record.ts";
+import { firstLines, readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { cachedStart, recordRevision, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
@@ -338,26 +337,6 @@ export function startedFromHandoffOf(sessionId: string, useHistory = false): str
     if (first && second?.type === "started_from" && second.sessionId === sessionId) return String(first.sessionId);
   }
   return undefined;
-}
-
-/** Up to `count` whole lines from the start of a file, read a piece at a time rather than whole. */
-function firstLines(path: string, count: number): string[] {
-  const file = openSync(path, "r");
-  try {
-    const piece = Buffer.alloc(64 * 1024);
-    const pieces: Buffer[] = [];
-    let newlines = 0;
-    while (newlines < count) {
-      const read = readSync(file, piece);
-      if (!read) break;
-      const got = Buffer.from(piece.subarray(0, read));
-      pieces.push(got);
-      for (let i = got.indexOf(10); i >= 0 && newlines < count; i = got.indexOf(10, i + 1)) newlines++;
-    }
-    return Buffer.concat(pieces).toString("utf8").split("\n", count);
-  } finally {
-    closeSync(file);
-  }
 }
 
 /** A record line as an event, or undefined when it is not one (an incomplete or damaged line). */
