@@ -3,7 +3,7 @@ import { findRecord, ReprintError } from "../reprint.ts";
 import { FileOutputStore, outputsDir } from "./output-store.ts";
 import { PREVIEW_RULES } from "./preview.ts";
 import { replay } from "./replay.ts";
-import { SUMMARISER_NAMES, withSummarisers } from "./summarisers.ts";
+import { AVAILABLE_SUMMARISERS, withSummarisers } from "./summarisers.ts";
 import { DEFAULT_MASKING_SETTINGS } from "./masking.ts";
 import { DEFAULT_HISTORY_SETTINGS } from "./summary.ts";
 
@@ -47,7 +47,7 @@ export async function replayCommand(args: string[]): Promise<number> {
     if (arg === "--off") off.push(valueOf(i));
     else if (arg === "--on") {
       const name = valueOf(i);
-      if (!SUMMARISER_NAMES.includes(name)) throw new ReprintError(`--on adds a summariser, and "${name}" is not one; there are: ${SUMMARISER_NAMES.join(", ")}`);
+      if (!AVAILABLE_SUMMARISERS.includes(name)) throw new ReprintError(`--on adds a summariser, and "${name}" is not one; there are: ${AVAILABLE_SUMMARISERS.join(", ")}`);
       on.push(name);
     }
     else if (arg === "--only") only = valueOf(i);

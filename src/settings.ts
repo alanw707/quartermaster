@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
 import { DEFAULT_HISTORY_SETTINGS, type HistorySettings } from "./context/summary.ts";
-import { SUMMARISER_NAMES } from "./context/summarisers.ts";
+import { AVAILABLE_SUMMARISERS, SUMMARISER_NAMES, evidenceRule } from "./context/summarisers.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
@@ -189,7 +189,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browser: { origins: null, headless: true },
 };
 
-export type SettingSource = "default" | "user" | "project";
+export type SettingSource = "default" | "user" | "project" | "evaluation";
 
 // ------------------------------------------------------------------ schema
 
@@ -254,9 +254,9 @@ const SCHEMA = {
     keep: positiveInteger,
   },
   summarisers: (v) =>
-    Array.isArray(v) && v.every((name) => typeof name === "string" && SUMMARISER_NAMES.includes(name))
+    Array.isArray(v) && v.every((name) => typeof name === "string" && AVAILABLE_SUMMARISERS.includes(name))
       ? undefined
-      : `is not a list of summariser names (${SUMMARISER_NAMES.join(", ")}), such as ["bun-test", "tsc"]`,
+      : `is not a list of summariser names (${SUMMARISER_NAMES.join(", ")}) or the experimental "${evidenceRule.name}" rule, such as ["bun-test", "tsc"]`,
   memory: {
     recall: boolean,
     recallCount: positiveInteger,

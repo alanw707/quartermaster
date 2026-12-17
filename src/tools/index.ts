@@ -39,6 +39,7 @@ export type ToolChoices = {
    * default): sent right after `job`. A function, as the store is opened when a result is first stored.
    */
   outputs?: () => OutputStore;
+  previousOutputSession?: string;
   /**
    * `file` (milestone 7B, ticket 05; `tools.interface: "file"`): one `file` tool in place of `read`, `write`
    * and `edit`, where `read` was, offering the ops of those three that are on. Otherwise the three, as ever.
@@ -67,7 +68,7 @@ export function undescribedTools(context: ToolContext, choices: ToolChoices): Un
   const memory = choices.memory ? [memorySearchTool(choices.memory), memoryGetTool(choices.memory)] : [];
   // A timed-out command's job is asked after with `job`, so it goes where the shell tool goes.
   const job = choices.jobs && choices.on.shell ? [jobTool(choices.jobs)] : [];
-  const resultSearch = choices.outputs ? [resultSearchTool(context, choices.outputs)] : [];
+  const resultSearch = choices.outputs ? [resultSearchTool(context, choices.outputs, choices.previousOutputSession)] : [];
   const builtins = TOOL_NAMES.filter((name) => choices.on[name]).map((name) => make[name]());
   if (choices.fileTool) {
     const ops = Object.fromEntries(builtins.filter((tool) => isFileOp(tool.name)).map((tool) => [tool.name, tool]));

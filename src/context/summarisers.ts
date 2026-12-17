@@ -588,6 +588,91 @@ export const shellPreviewRule: PreviewRule = {
   },
 };
 
+// Preview only known structures. Leave failed calls, explicit slices and
+// non-text results to their original rules. Preserve every JSON lexeme, even
+// duplicate keys and integers that would be rounded by JSON.stringify.
+export const evidenceRule: PreviewRule = {
+  name: "evidence",
+  show(input) {
+    if (input.isError || input.content.some(b => b.type !== "text")) return;
+    const exitCode = (input.details as { exitCode?: unknown } | undefined)?.exitCode;
+    if (typeof exitCode === "number" && exitCode !== 0) return;
+    const first = input.content[0];
+    const full = input.content.length === 1 && first?.type === "text" ? first.text : textOf(input.content);
+    if (full.length < 1600 || full.length > 2_000_000) return;
+    const via = input.toolName === "use_tool" ? input.args as { name?: string; arguments?: unknown } : undefined;
+    const tool = via?.name ?? input.toolName;
+    const args = (via?.arguments ?? input.args) as { head?: number; tail?: number };
+    if (typeof tool !== "string" || args?.head !== undefined || args?.tail !== undefined) return;
+    let text: string, kind: string;
+    if (tool === "delegate" && full.startsWith("## Job ")) {
+      // Only elide unchanged context inside generated unified diffs. Preserve
+      // findings, open questions, checks, paths, hunks and every changed line.
+      let fence = "", hunk = false, omitted = 0, changes = false;
+      const lines = full.split("\n");
+      text = lines.filter(line => {
+        if (!fence) {
+          if (line.startsWith("## ")) changes = false;
+          if (line.trimEnd() === "### Changes") changes = true;
+          if (changes) fence = /^(\x60{3,})diff\r?$/.exec(line)?.[1] ?? "";
+        } else if (line.trimEnd() === fence) { fence = ""; hunk = false; }
+        else if (line.startsWith("diff --git ")) hunk = false;
+        else if (line.startsWith("@@ ")) hunk = true;
+        else if (hunk && line.startsWith(" ")) { omitted++; return false; }
+        return true;
+      }).join("\n");
+      if (!omitted || fence) return;
+      kind = omitted + " unchanged diff lines omitted";
+    } else {
+      const prefix = tool === "shell" ? /^Exit code: 0\r?\n(?:\r?\n)?/.exec(full)?.[0] : "";
+      if (prefix === undefined || (tool !== "shell" && !tool.startsWith("mcp__"))) return;
+      const body = full.slice(prefix.length);
+      if (/^\s*[\[{]/.test(body)) {
+        let data: unknown;
+        try { data = JSON.parse(body); } catch { return; }
+        text = prefix + body.replace(/"(?:[^"\\]|\\.)*"|\s+/g, s => s.startsWith('"') ? s : "");
+        kind = "JSON whitespace removed";
+        // Factor repeated object keys only when a byte comparison proves the
+        // round trip preserved numbers, duplicate keys, escapes and key order.
+        if (Array.isArray(data) && data.length >= 8 && data.length <= 10_000 &&
+            data[0] && typeof data[0] === "object" && !Array.isArray(data[0])) {
+          const columns = Object.keys(data[0]);
+          const keys = JSON.stringify(columns);
+          if (columns.length && data.every(row => row && typeof row === "object" &&
+              !Array.isArray(row) && JSON.stringify(Object.keys(row)) === keys)) {
+            try {
+              if (prefix + JSON.stringify(data) === text) {
+                const table = prefix + JSON.stringify({ columns, rows: data.map(row => Object.values(row)) });
+                if (table.length < text.length) { text = table; kind = "JSON array shown as columns and rows"; }
+              }
+            } catch { return; } // Deeply nested JSON cannot always be serialized.
+          }
+        }
+      } else {
+        if (tool !== "shell" || !body.includes("(pass) ") || body.includes("[stderr]")) return;
+        // Group long runs of successful test events only. Preserve all other
+        // lines verbatim, including failures from commands that exited zero.
+        let removed = 0;
+        const out: string[] = [];
+        const lines = full.split("\n");
+        for (let i = 0; i < lines.length;) {
+          const first = i;
+          while (i < lines.length && /^\(pass\) .+ \[[\d.]+ms\]$/.test(plain(lines[i]!))) i++;
+          if (i - first >= 6) {
+            removed += i - first;
+            out.push("[" + (i-first) + " passed tests, lines " + (first+1) + "-" + i + "]");
+          } else out.push(...lines.slice(first, i));
+          if (i < lines.length) out.push(lines[i++]!);
+        }
+        if (!removed) return;
+        text = out.join("\n");
+        kind = "passing tests grouped";
+      }
+    }
+    return answer(input, full, text + "\n" + notice(kind + ".", input.stored.path), kind, { kind: "evidence" });
+  },
+};
+
 /** The summarisers, by name, in the order the setting's documentation lists them. */
 export const SUMMARISERS: Record<string, PreviewRule> = {
   [bunTestRule.name]: bunTestRule,
@@ -599,6 +684,8 @@ export const SUMMARISERS: Record<string, PreviewRule> = {
 };
 
 export const SUMMARISER_NAMES = Object.keys(SUMMARISERS);
+// Keep the experimental rule out of Maximum until matched live trials pass.
+export const AVAILABLE_SUMMARISERS = [...SUMMARISER_NAMES, evidenceRule.name];
 
 /**
  * `rules` with the summarisers `names` added, in the order named: after

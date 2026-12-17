@@ -48,7 +48,7 @@ import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompt
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, matchSkillRead, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
-import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
+import { BUILTIN_SOURCE, catalogueText, compactSearch, createLookup, evidencePlacement, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
 import type { SessionWorktree } from "./workspace.ts";
 import { logicalTurns } from "./checkpoints/restore.ts";
@@ -780,7 +780,7 @@ export class Session {
     const maximum = settings.contextPolicy === "maximum";
     const summaries = maximum && this.settings.sources.summarisers === "default" ? SUMMARISER_NAMES : settings.summarisers;
     const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
-    const baseRules = maximum && this.settings.sources.summarisers === "default"
+    const baseRules = maximum && (this.settings.sources.summarisers === "default" || summaries.includes("evidence"))
       ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
     this.previewRules = recorded?.previewRules ?? (full ? ["cap"] : withSummarisers(baseRules, summaries));
     this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
@@ -830,7 +830,10 @@ export class Session {
       const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
       // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
       // is offered it and keeps it only if its record has it, as for the memory tools.
-      const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs() } : {};
+      const link = earlier ? earlier.find(e => e.type === "started_from") : options.startedFrom;
+      const previousOutputSession = this.previewRules.includes("evidence") && link?.kind === undefined &&
+        typeof link?.sessionId === "string" ? link.sessionId : undefined;
+      const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs(), previousOutputSession } : {};
       // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
       // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
       const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;
@@ -970,11 +973,14 @@ export class Session {
             delegate.find((t) => t.name === definition.name) ??
             stageTools.find((t) => t.name === definition.name);
           if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
-          return { ...tool, description: definition.description, parameters: definition.parameters };
+          const restored = definition.name === "result_search" && definition.parameters.properties?.query
+            ? compactSearch(describedBuiltin(tool)) : tool;
+          return { ...restored, description: definition.description, parameters: definition.parameters };
         });
       } else {
         // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
-        const split = splitTools(available, extensionTools, settings.tools);
+        const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, this.previewRules.includes("evidence"));
+        const split = splitTools(available, extensionTools, placement.lists);
         this.hiddenNames = split.hidden.map((tool) => tool.name);
         // Without anything behind it there is no lookup: two tools that could find nothing are not sent.
         // A late source counts: its tools are there to be listed (ticket 08).
@@ -991,12 +997,12 @@ export class Session {
         this.handoffPrompts = this.prompts;
         this.systemPrompt = this.prompts.systemPrompt;
         const descriptions = this.prompts.toolDescriptions;
-        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, settings.tools);
+        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!), extensionTools, placement.lists);
         this.lookup =
           lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
         // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
         const describe = (name: string) => descriptions[name]!;
-        this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+        this.tools = [...(placement.compact ? sent.map(compactSearch) : sent), ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
       }
       if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
         const compact = this.compact = new CompactCalls(this.cwd, this.seen);

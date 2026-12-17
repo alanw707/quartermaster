@@ -1,8 +1,9 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
+import { packCounters } from "./evidence.ts";
 import { capResult } from "../tools/cap.ts";
 import { asOp } from "../tools/file-op.ts";
 import type { OutputStore, Stored } from "./output-store.ts";
-import { SUMMARISERS } from "./summarisers.ts";
+import { SUMMARISERS, evidenceRule } from "./summarisers.ts";
 
 /**
  * The preview step (milestone seven): what the model is shown of a new tool
@@ -307,6 +308,7 @@ const adaptive: PreviewRule = {
 };
 
 export const PREVIEW_RULES: Record<string, PreviewRule> = {
+  [evidenceRule.name]: evidenceRule,
   [adaptive.name]: adaptive,
   [capRule.name]: capRule,
   [previewRule.name]: previewRule,
@@ -347,8 +349,17 @@ export function choose(called: PreviewInput, rules: readonly string[]): Choice {
   for (const name of rules) {
     const rule = PREVIEW_RULES[name];
     if (!rule) throw new Error(`no preview rule "${name}"`);
-    const shown = rule.show(input);
+    let shown = rule.show(input);
     if (!shown) continue;
+    // Keep the selected range and recovery notice. Only change its representation.
+    if ((name === "slice" || name === "shell-preview" || name === "preview") && rules.includes("evidence")
+      && input.toolName === "shell" && !input.isError && (input.details as { exitCode?: number })?.exitCode === 0
+      && shown.content.length === 1 && shown.content[0]?.type === "text"
+      && stored.chars <= 2_000_000 && !textOf(input.content).includes("[stderr]")) {
+      const original = shown.content[0].text;
+      const text = packCounters(original);
+      if (text !== original) shown = { ...shown, content: [{ type: "text", text }], reason: shown.reason + "; consecutive counters grouped" };
+    }
     return { content: shown.content, details: shown.details ?? {}, shown: { rule: name, reason: shown.reason, sha256: stored.sha256, chars: stored.chars, path: stored.path } };
   }
   return { content: input.content, details: {}, shown: { rule: "whole", reason: "within every rule's limits", sha256: stored.sha256, chars: stored.chars, path: stored.path } };
