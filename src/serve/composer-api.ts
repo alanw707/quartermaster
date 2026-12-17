@@ -81,7 +81,7 @@ const BUILTIN: Command[] = [
   },
   {
     name: "refresh-skills",
-    description: "Reload this chat’s skill commands without restarting the session",
+    description: "Reload this chat’s skill commands and model catalog",
     startsTurn: false,
     whileBusy: false,
     run(live) {

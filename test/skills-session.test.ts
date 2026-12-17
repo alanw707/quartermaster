@@ -281,6 +281,24 @@ test("the composer offers every skill as a command with its argument hint, built
   expect(message).toMatchObject({ typed: "/review src/app.ts", skill: { name: "review", source: paths.review, hash: sha256(paths.review) } });
 });
 
+test("a continued session keeps the refreshed catalog, not a later edit to the skill", async () => {
+  core = await serve(box, env);
+  const post = (path: string, body: unknown = {}) => core!.api(path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const created = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = await created.json() as { id: string };
+  const path = join(box.home, "skills", "fresh", "SKILL.md");
+  put(path, "---\nname: fresh\ndescription: At refresh\n---\nBody");
+  expect((await post(`/api/sessions/${id}/commands/refresh-skills`)).ok).toBe(true);
+  expect((await post(`/api/sessions/${id}/end`)).ok).toBe(true);
+  put(path, "---\nname: fresh\ndescription: After refresh\n---\nBody");
+  fake.script({ chunks: ["Hello."] });
+  expect((await box.run(["run", "--continue", id], "hello\n", env)).code).toBe(0);
+  expect(systemOf(fake.requests[0]!)).toContain("fresh: At refresh");
+  expect(start(box.records()[0]!).systemPrompt).not.toContain("fresh: At refresh");
+}, 30000);
+
 test("a continued session's read still reaches the skills its record lists", async () => {
   fixtureSkills();
   const notes = join(box.agents, "skills", "explain", "notes.md");

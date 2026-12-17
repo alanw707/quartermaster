@@ -126,7 +126,7 @@ A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter w
 - Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
 - `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
 
-- In an idle desktop chat, `/refresh-skills` picks up installed or edited slash commands and changes to `skills.off` without a model request. It does not rewrite the session’s system prompt; start a fresh session to update the model’s advertised skills.
+- Run `/refresh-skills` in one idle chat or **Settings → Skills → Refresh skills** for all open idle chats. Commands and the next model request use the new catalog. Command-only skills stay private. Retry after busy chats finish.
 
 ## Handoffs
 
