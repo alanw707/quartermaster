@@ -1,9 +1,24 @@
 import { expect, test } from "bun:test";
-import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, renameSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { sandbox, serve, type Served } from "./harness.ts";
 import { emptyTrash } from "../src/serve/empty-trash.ts";
+import { pinTrashEntry } from "../src/serve/trash-handle.ts";
+
+test("Trash cannot be redirected during the final identity check", () => {
+  const { box, output } = fixture();
+  try {
+    const path = join(output, "a".repeat(64) + ".txt");
+    pinTrashEntry(output, true, false, () => {
+      expect(() => renameSync(output, join(box.home, "swapped"))).toThrow();
+      pinTrashEntry(path, false, true, () => {
+        expect(() => renameSync(path, join(box.home, "moved"))).toThrow();
+      });
+    });
+    expect(existsSync(path)).toBe(false);
+  } finally { box.cleanup(); }
+});
 
 function fixture() {
   const box = sandbox();
@@ -21,12 +36,18 @@ function fixture() {
   return { box, trash, live, keep, output };
 }
 
-for (const risk of ["draft", "unknown", "conflict", "junction", "hard link", "new record"]) {
+for (const risk of ["draft", "unknown", "conflict", "junction", "hard link", "new record", "replacement directory"]) {
   test(`Empty Trash refuses ${risk} after review before removing anything`, () => {
     const { box, trash, live, keep, output } = fixture();
     try {
+      const folder = join(trash, "second.outputs");
+      if (risk === "replacement directory") mkdirSync(folder);
       const plan = emptyTrash(box.home).preview!;
       expect(plan).toMatchObject({ ids: ["first", "second"], drafts: 1, outputs: 1 });
+      if (risk === "replacement directory") {
+        renameSync(folder, join(box.home, "old"));
+        mkdirSync(folder);
+      }
       if (risk === "draft") writeFileSync(join(trash, "first.draft.txt"), "revised");
       if (risk === "unknown") writeFileSync(join(output, "unrelated.txt"), "protected");
       if (risk === "conflict") writeFileSync(join(live, "first.jsonl"), "live");
