@@ -244,7 +244,7 @@ export class LspClient {
 
   /** Sends a notification (params undefined: none sent); nothing comes back. Ignored once the server is gone. */
   notify(method: string, params: unknown): void {
-    if (this.state === "stopped" || this.state === "crashed") return;
+    if (this.state === "stopping" || this.state === "stopped" || this.state === "crashed") return;
     this.write({ jsonrpc: "2.0", method, params });
   }
 
@@ -314,7 +314,13 @@ export class LspClient {
   }
 
   /** `shutdown` then `exit`, killing the process if it has not exited within `graceMs`. */
-  async stop(graceMs = 3000): Promise<void> {
+  stop(graceMs = 3000): Promise<void> {
+    return this.stopping ??= this.shutdown(graceMs);
+  }
+
+  private stopping?: Promise<void>;
+
+  private async shutdown(graceMs: number): Promise<void> {
     if (this.state === "stopped" || this.state === "crashed") return;
     this.state = "stopping";
     try {
@@ -326,8 +332,11 @@ export class LspClient {
       // No params at all: TypeScript 7 refuses `"params": null` on shutdown.
       this.write({ jsonrpc: "2.0", id, method: "shutdown" });
       await answered;
-      this.write({ jsonrpc: "2.0", method: "exit" });
-      this.child.stdin.end();
+      if (this.child.exitCode === null && !this.exitError) {
+        this.write({ jsonrpc: "2.0", method: "exit" });
+        // Keep the exit deadline active even if the peer stops draining stdin.
+        void Promise.resolve(this.child.stdin.end()).catch(() => this.kill());
+      }
     } catch {
       // The pipe is already closed: the process is on its way out.
     }
@@ -348,8 +357,13 @@ export class LspClient {
 
   private write(message: object): void {
     try {
-      this.child.stdin.write(frame(message));
-      this.child.stdin.flush();
+      if (this.exitError || this.child.exitCode !== null) return;
+      // Bun can report a closed pipe asynchronously under backpressure.
+      // A broken transport cannot answer pending requests. Let onExit reject them.
+      const written = this.child.stdin.write(frame(message));
+      if (written instanceof Promise) void written.catch(() => this.kill());
+      const flushed = this.child.stdin.flush();
+      if (flushed instanceof Promise) void flushed.catch(() => this.kill());
     } catch {
       // The process has exited; `onExit` fails what was waiting.
     }

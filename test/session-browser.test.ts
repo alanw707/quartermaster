@@ -225,7 +225,20 @@ test("a crashed browser is reported, then starts again in a new profile", async 
   await browser.open(`${origin}/set`);
   const dir = browser.profileDir!;
 
-  killEdge(dir);
+  // Ask this isolated browser directly. A system-wide process scan can stall
+  // or race the Windows process list. Verify ownership before simulating a crash.
+  const context = (await browser.page()).context();
+  const instance = context.browser()!;
+  expect(instance.contexts()).toHaveLength(1);
+  expect(instance.contexts()[0]).toBe(context);
+  expect(dir.endsWith(`.pid${process.pid}`)).toBe(true);
+  const cdp = await instance.newBrowserCDPSession();
+  const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
+  const hosts = processInfo.filter(p => p.type === "browser");
+  expect(hosts).toHaveLength(1);
+  const pid = hosts[0]!.id;
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid browser PID");
+  process.kill(pid, "SIGKILL");
   for (let waited = 0; browser.started && waited < 10_000; waited += 100) await Bun.sleep(100);
   expect(browser.started).toBe(false);
   expect(crashes).toHaveLength(1);
@@ -244,15 +257,6 @@ test("a crashed browser is reported, then starts again in a new profile", async 
   expect(await said(browser)).toBe("cookie=;stored=null");
 });
 
-/** End the Edge whose profile is `dir` from outside, as a crash would. */
-function killEdge(dir: string): void {
-  const script =
-    `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ` +
-    `Where-Object { $_.CommandLine -like '*${dir}*' -and $_.CommandLine -notlike '*--type=*' } | ` +
-    `ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }`;
-  const result = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command", script]);
-  expect(result.stdout.toString().trim()).toMatch(/^\d+$/);
-}
 
 
 // Reproduce the Windows sharing violation directly. A real crash sometimes

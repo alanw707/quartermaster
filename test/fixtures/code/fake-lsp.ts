@@ -15,6 +15,7 @@ const push = (params: unknown) => {
 for await (const chunk of Bun.stdin.stream()) {
   for (const message of reader.push(chunk)) {
     if (message.method === "initialize") send({ jsonrpc: "2.0", id: message.id, result: { capabilities: { textDocumentSync: 1 } } });
+    else if (message.method === "shutdown" && process.argv.includes("--exit-on-shutdown")) process.exit(0);
     else if (message.method === "shutdown") send({ jsonrpc: "2.0", id: message.id, result: null });
     else if (message.method === "exit") process.exit(0);
     else if (message.method === "textDocument/didOpen" || message.method === "textDocument/didChange") push(message.params);
