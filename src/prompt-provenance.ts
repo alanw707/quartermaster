@@ -14,3 +14,14 @@ export type PromptProvenance = {
   /** MCP bridge registrations, not a list of definitions sent. The Inspector checks the wire separately. */
   mcp: { name: string; server: string }[];
 };
+
+export function validSystemSpans(prompt: string, spans: unknown): spans is SystemSpan[] {
+  if (!Array.isArray(spans)) return false;
+  let end = 0;
+  for (const span of spans) {
+    if (!span || typeof span !== "object" || span.start !== end || !Number.isInteger(span.end) || span.end <= end || span.end > prompt.length ||
+        !SYSTEM_SPAN_KINDS.includes(span.kind) || typeof span.source !== "string" || !span.source) return false;
+    end = span.end;
+  }
+  return end === prompt.length;
+}

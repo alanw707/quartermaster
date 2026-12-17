@@ -44,6 +44,7 @@ import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
+import { recordedSkillRenderer } from "./skill-refresh.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, matchSkillRead, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
@@ -253,8 +254,8 @@ export class Session {
   private readonly runningCalls = new Map<string, SeenCall>();
   /** The last HEAD the model was told of (ticket 04): the `workspace` event's at start, then each `head_moved`'s; null outside git. */
   private lastHead: string | null = null;
-  /** Sent as the system prompt of every request: from the prompt files at start, or what a continued session recorded. */
-  private readonly systemPrompt: string;
+  private systemPrompt: string;
+  private readonly renderSystem?: SessionPrompts["renderSystem"];
   /**
    * Every text a new session's model reads (system prompt, tool descriptions,
    * Handoff instruction and template), resolved from the prompt files once,
@@ -362,17 +363,13 @@ export class Session {
   readonly projectFiles: string[];
   /** The shell the shell tool runs commands in, from the `shell` setting; `shell.label` is what the system prompt's `{{shell}}` names. */
   readonly shell: ShellChoice;
-  /**
-   * The skills that are commands in this session, `/name args` (ticket 06):
-   * every skill found at start whose name no built-in command has. Found
-   * afresh when a session is continued; its `session_start` keeps what the
-   * model was told.
-   */
+  /** Built-in and extension commands shadow skills only in the slash menu. */
   private discoveredSkills: readonly Skill[];
+  private disabledSkills: string[] = [];
   private commandSkillList: Skill[];
   get skills(): readonly Skill[] { return this.commandSkillList; }
   private readonly skillReadRoots: string[];
-  private readonly baseReadRoots: readonly string[];
+  private readonly outputRoot: string;
   /** Warning lines about skills that are not commands because a built-in command has their name (and, continued, skills skipped). */
   readonly skillNotices: string[];
   /** The extensions loaded at start, in `session_start` order, with what they registered. */
@@ -543,6 +540,7 @@ export class Session {
    * pick, role, fallback or restart returns to manual selection. */
   private objective: Objective | undefined;
   private modelRevision = 0;
+  private promptChangedAfterTurn = false;
 
   keepModel(): void {
     if (this.objective) this.switchModel(this.connection, this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {});
@@ -560,7 +558,7 @@ export class Session {
     const turn = this.turns;
     const current = specText({ provider: this.connection.provider, model: this.model.id });
     const last = this.meter.turns.at(-1);
-    const warm = last?.model === this.model.id && last.provider === this.connection.provider;
+    const warm = !this.promptChangedAfterTurn && last?.model === this.model.id && last.provider === this.connection.provider;
     this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
     const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
     let pick;
@@ -794,7 +792,8 @@ export class Session {
       this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, disabled: true });
       this.checkpoints = CheckpointStore.forFolder(this.cwd);
       this.seen = new SeenFiles();
-      this.baseReadRoots = this.skillReadRoots = [];
+      this.outputRoot = "";
+      this.skillReadRoots = [];
       this.discoveredSkills = this.commandSkillList = [];
       this.skillNotices = [];
       this.extensions = options.extensions;
@@ -810,14 +809,10 @@ export class Session {
       const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
       // Memory: the index brought up to date, and what a continued session has seen read from its record.
       this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
-      // Skills, found once (ticket 06). `read` may read inside each skill's folder: for a continued
-      // session, those its `session_start` recorded, which are the ones its model was told of.
-      const found = discoverSkills(this.cwd, settings.skills.off);
-      // A continued session also reaches the folders of skills found now: one may be run as a command.
-      // And inside its own outputs folder, where a shortened result says the whole output is (milestone seven).
-      this.baseReadRoots = [...(recorded?.skillFolders ?? found.skills.map(skill => skill.folder)), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
-      const readRoots = this.skillReadRoots = [...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)])];
-      // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
+      this.disabledSkills = settings.skills.off;
+      const found = discoverSkills(this.cwd, this.disabledSkills);
+      this.outputRoot = outputsDir(recorded?.sessionId ?? options.extensions.sessionId);
+      const readRoots = this.skillReadRoots = [...new Set([this.outputRoot, ...(recorded?.skillFolders ?? []), ...found.skills.map(skill => skill.folder)])];
       this.discoveredSkills = found.skills;
       const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
       this.commandSkillList = commands.skills;
@@ -949,6 +944,7 @@ export class Session {
         this.prompts = undefined;
         this.handoffPrompts = { handoff: resolvePrompt("HANDOFF.md", this.cwd), handoffRules: resolvePrompt("HANDOFF-RULES.md", this.cwd) };
         this.systemPrompt = recorded.systemPrompt;
+        this.renderSystem = recorded.renderSystem;
         // Behind its lookup: the tools `session_start.lookup` names, as far as this version still has them; nothing
         // loaded since joins (ADR-0006). A built-in's description is resolved as a new session's would be.
         const environment = environmentOf(this.cwd, shell.label);
@@ -1002,6 +998,7 @@ export class Session {
         });
         this.handoffPrompts = this.prompts;
         this.systemPrompt = this.prompts.systemPrompt;
+        this.renderSystem = this.prompts.renderSystem;
         const descriptions = this.prompts.toolDescriptions;
         const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!, this.prompts.compactHints), extensionTools, placement.lists);
         this.lookup =
@@ -1043,6 +1040,7 @@ export class Session {
       for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
       this.summary = summaryInForce(earlier);
       this.meter.carryOn(recorded.turns);
+      this.promptChangedAfterTurn = earlier.findLastIndex(e => e.type === "skills_refreshed") > earlier.findLastIndex(e => e.type === "turn_usage");
       const completed = logicalTurns();
       for (const event of earlier) this.turns = completed(event);
       this.autoContinueCount = recorded.autoContinueCount;
@@ -1074,6 +1072,7 @@ export class Session {
         ...(options.role !== undefined ? { role: options.role } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
+        skillLayout: this.prompts?.skillLayout,
         promptProvenance: {
           version: 1,
           system: this.prompts?.systemSpans ?? [],
@@ -1847,6 +1846,7 @@ export class Session {
     // Every response of the turn has been read for what it said about usage.
     await this.responses.settled();
     const usage = this.meter.endTurn();
+    this.promptChangedAfterTurn = false;
     this.record.append("turn_usage", { ...usage, logicalTurn: this.turns });
     this.emit({ type: "turn_usage", usage, total: this.meter.total() });
     // Judged only here, once the turn has ended: never between its tool calls.
@@ -2101,14 +2101,25 @@ export class Session {
     return recorded;
   }
 
-  /** Reload explicit skill commands without changing the recorded prompt or tool definitions. */
+  /** Refresh between turns, without rewriting the prompt of any earlier request. */
   refreshSkills(): { count: number; notices: string[] } {
-    if (this.chatOnly) return { count: 0, notices: [] };
-    const found = discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off);
-    this.discoveredSkills = found.skills;
+    if (!this.renderSystem) return { count: 0, notices: [] };
+    const disabled = loadSettings(this.cwd).settings.skills.off;
+    const found = discoverSkills(this.cwd, disabled);
     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...this.extensions.commands.map(command => command.name)]);
+    const { systemPrompt, systemSpans } = this.renderSystem(found.skills);
+    this.record.append("skills_refreshed", { systemPrompt, systemSpans, skills: found.skills.map(recordedSkill) });
+    if (this.systemPrompt !== systemPrompt) {
+      this.promptChangedAfterTurn = true;
+      this.modelRevision++;
+    }
+    this.systemPrompt = systemPrompt;
+    this.fixedChars = undefined;
+    this.disabledSkills = disabled;
+    this.meter.updatePrompt(systemPrompt);
+    this.discoveredSkills = found.skills;
     this.commandSkillList = commands.skills;
-    this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)]));
+    this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([this.outputRoot, ...found.skills.map(skill => skill.folder)]));
     return { count: commands.skills.length, notices: [...found.notices, ...commands.notices] };
   }
 
@@ -2167,7 +2178,7 @@ export class Session {
       throw new WorkflowError(skipped?.replace(/^warning: /, "") ?? `no workflow "${name}" in .quartermaster/workflows${offered ? `: there are ${offered}` : ""}`);
     }
     // A skill a stage names is read now, and its body recorded: the rest of the run goes by it (ADR-0012).
-    const skills = workflow.stages.some((stage) => stage.skill) ? discoverSkills(this.cwd, this.settings.settings.skills.off).skills : [];
+    const skills = workflow.stages.some(stage => stage.skill) ? discoverSkills(this.cwd, this.disabledSkills).skills : [];
     const stages: RecordedStage[] = workflow.stages.map((stage) => {
       if (!stage.skill) return stage;
       const skill = skills.find((each) => each.name === stage.skill);
@@ -2641,6 +2652,7 @@ type Recorded = {
   sessionId: string;
   cwd: string;
   systemPrompt: string;
+  renderSystem: SessionPrompts["renderSystem"];
   tools: { name: string; description: string; parameters: any }[];
   toolOutputCap?: number;
   /** The preview rules it was started with; `["cap"]` for a record from before there were any, which is what it ran. */
@@ -2676,6 +2688,8 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
   if (!Array.isArray(start.tools)) throw damaged("no tool definitions");
   const permissionLevel = String(start.permissionLevel);
   if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
+  const refreshed = events.findLast(e => e.type === "skills_refreshed");
+  const skills = refreshed?.skills ?? start.skills;
   const saved = start.settings as Partial<import("./settings.ts").Settings> | undefined;
   const startedFrom = events.find((event) => event.type === "started_from");
   // The tools behind the lookup: those at start, then those a late source's search added (ticket 08).
@@ -2689,7 +2703,8 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
     summarising: recordedSummarising(start),
     sessionId: start.sessionId,
     cwd: start.cwd,
-    systemPrompt: start.systemPrompt,
+    systemPrompt: typeof refreshed?.systemPrompt === "string" ? refreshed.systemPrompt : start.systemPrompt,
+    renderSystem: recordedSkillRenderer(start),
     tools: start.tools as Recorded["tools"],
     ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
     previewRules: Array.isArray(start.previewRules) ? start.previewRules.filter((name: unknown): name is string => typeof name === "string") : ["cap"],
@@ -2697,7 +2712,7 @@ function recordedSettings(events: readonly SessionEvent[]): Recorded {
     // The level in effect at the end: `session_start`'s, or the last `model_changed`'s (ADR-0018).
     thinking: modelInEffect(events).thinking ?? "off",
     ...(typeof start.shell === "string" ? { shell: start.shell } : {}),
-    skillFolders: (Array.isArray(start.skills) ? start.skills : [])
+    skillFolders: (Array.isArray(skills) ? skills : [])
       .map((skill: { path?: unknown }) => skill?.path)
       .filter((path): path is string => typeof path === "string")
       .map((path) => dirname(path)),

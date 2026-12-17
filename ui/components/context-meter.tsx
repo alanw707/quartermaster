@@ -6,7 +6,7 @@
  * model or window switches.
  */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api.ts";
+import { loadContext } from "../api.ts";
 import { meterOf } from "../state/context-meter.ts";
 import type { LiveSession } from "../state/sessions.ts";
 import type { Context } from "../state/working-line.ts";
@@ -19,7 +19,7 @@ export function useLastContext(session: LiveSession): Context | undefined {
   useEffect(() => {
     if (busy) return;
     let current = true;
-    api(`/api/sessions/${encodeURIComponent(session.id)}/context`)
+    loadContext(session.id, "latest")
       .then((report) => {
         const meter = current ? meterOf(report, limit) : undefined;
         if (current) setContext(meter && { tokens: meter.used, limit: meter.limit });

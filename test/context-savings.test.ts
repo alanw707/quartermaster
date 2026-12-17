@@ -1,12 +1,69 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent } from "../src/record.ts";
-import { contextSavings } from "../src/context/savings.ts";
+import { contextSavings, sessionSavings } from "../src/context/savings.ts";
 import { FileOutputStore } from "../src/context/output-store.ts";
 import { masksInForce } from "../src/context/masking.ts";
+
+function previewEvents(outputs: { sha256: string }[], content: string): SessionEvent[] {
+  const events: SessionEvent[] = outputs.map((shown, seq) => ({
+    type: "tool_result", seq, time: "", message: { toolCallId: String(seq), details: { shown }, content },
+  }));
+  events.push({ type: "request", index: 1, seq: events.length, time: "" });
+  return events;
+}
+
+test("prefetch skips outputs beyond the serial read budget", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-budget-"));
+  const store = new FileOutputStore(dir);
+  const large = store.put("oversized");
+  const small = store.put("small original");
+  truncateSync(large.path, 64 * 1024 * 1024);
+  const files = spyOn(Bun, "file");
+  try {
+    const report = await sessionSavings(previewEvents([large, small], "x"), dir);
+    expect(files.mock.calls.some(([path]) => String(path) === small.path)).toBe(false);
+    expect(report.missing).toBe(2);
+  } finally {
+    files.mockRestore();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a large original does not prevent prefetching the next 256 small outputs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-mixed-"));
+  const store = new FileOutputStore(dir);
+  const reads = spyOn(FileOutputStore.prototype, "get");
+  try {
+    const outputs = [store.put("x".repeat(1_000_001)), ...Array.from({ length: 257 }, (_, i) => store.put("small " + i))];
+    const events = previewEvents(outputs, "x");
+    const savings = await sessionSavings(events, dir);
+    expect(reads.mock.calls).toEqual([[outputs.at(-1)!.sha256]]);
+    expect(savings).toEqual(contextSavings(events, dir));
+  } finally {
+    reads.mockRestore();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("desktop savings match serial counts across batches, duplicates, corrupt and missing originals", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "qm-parallel-"));
+  try {
+    const store = new FileOutputStore(dir);
+    const outputs = Array.from({ length: 20 }, (_, i) => store.put("output ".repeat(200) + i));
+    const events = previewEvents([...outputs, outputs[0]!, { sha256: "0".repeat(64) }], "small");
+    expect(await sessionSavings(events, dir)).toEqual(contextSavings(events, dir));
+    writeFileSync(outputs[0]!.path, "corrupt");
+    const report = await sessionSavings(events, dir);
+    expect(report).toEqual(contextSavings(events, dir));
+    expect(report.missing).toBe(3);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("session usage matches known reductions to reported attempts and counts cached tokens once", () => {
   const dir = mkdtempSync(join(tmpdir(), "qm-savings-"));

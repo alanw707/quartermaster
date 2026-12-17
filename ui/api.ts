@@ -1,3 +1,4 @@
+import type { ContextMode } from "../src/inspect.ts";
 /** The core's API, with the token held in memory only. */
 
 let token = "";
@@ -114,4 +115,10 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
 export async function desktopTool<T>(command: "browser" | "terminal", args: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(command, { ...args, token });
+}
+
+export function loadContext(id: string, mode: ContextMode, signal?: AbortSignal, snapshot?: string) {
+  return api(`/api/sessions/${encodeURIComponent(id)}/context`, {
+    signal, headers: mode === "latest" ? { Prefer: "return=minimal" } : snapshot ? { "If-Match": snapshot } : {},
+  });
 }

@@ -374,7 +374,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       // Snapshot and listener registration must be synchronous: no delta can fall between them.
       send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
       return live.subscribe(event => {
-        if (event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
+        if (event.type === "commands_changed" || event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
         else {
           const cli = cliText(event);
           if (event.type === "checks_started" || event.type === "check_run") send({ ...event, cli, activeChecks: live.activeChecks });
