@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, realpathSync, statSync, type Dirent } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { agentsHome, copilotHome, piHome, qmHome } from "./paths.ts";
 import { sha256 } from "./requests.ts";
 import { PROJECT_FOLDER } from "./settings.ts";
@@ -265,12 +265,34 @@ function scalar(raw: string): string {
  * it can follow its heading on the heading's line. Empty when there are none,
  * so the heading's line is left out.
  */
-export function skillsText(skills: readonly Pick<Skill, "name" | "description" | "path" | "commandOnly">[]): string {
+export function skillsText(skills: readonly Pick<Skill, "name" | "description" | "path" | "commandOnly">[], sharePaths = false): string {
   const listed = skills.filter((skill) => !skill.commandOnly);
   if (listed.length === 0) return "";
   // A folded or literal description keeps to its one line.
   const line = (skill: (typeof listed)[number]) => `- ${skill.name}: ${skill.description.replace(/\s*\n\s*/g, " ")} (${skill.path})\n`;
-  return "\n" + listed.map(line).join("");
+  if (!sharePaths) return "\n" + listed.map(line).join("");
+  // Only factor consecutive paths that match the template exactly. Preserve
+  // custom folder names, aliases, original order and all descriptions.
+  const template = (skill: (typeof listed)[number]) => {
+    const dir = dirname(skill.path);
+    if (basename(dir) !== skill.name || join(dir, "SKILL.md") !== skill.path) return;
+    return join(dirname(dir), "<name>", "SKILL.md");
+  };
+  let text = "\n";
+  for (let i = 0; i < listed.length;) {
+    const path = template(listed[i]!);
+    let end = i + 1;
+    while (path && end < listed.length && template(listed[end]!) === path) end++;
+    const group = listed.slice(i, end);
+    const full = group.map(line).join("");
+    const compact = path && group.length > 1
+      ? "Path for the next " + group.length + " skills: " + path + "\n" +
+        group.map(skill => "- " + skill.name + ": " + skill.description.replace(/\s*\n\s*/g, " ") + "\n").join("")
+      : full;
+    text += compact.length < full.length ? compact : full;
+    i = end;
+  }
+  return text;
 }
 
 /** A skill as `session_start.skills` records it. */

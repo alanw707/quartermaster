@@ -994,12 +994,13 @@ export class Session {
           skills: found,
           memory: memoryStart!.text,
           evidence,
+          codexPrefixTools: evidence && connection.provider === "codex" ? [...split.sent, ...code, ...browser, ...delegate, ...stageTools] : undefined,
           shortDescriptions: toolInterface === "short",
         });
         this.handoffPrompts = this.prompts;
         this.systemPrompt = this.prompts.systemPrompt;
         const descriptions = this.prompts.toolDescriptions;
-        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!, evidence), extensionTools, placement.lists);
+        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!, this.prompts.compactHints), extensionTools, placement.lists);
         this.lookup =
           lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
         // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.

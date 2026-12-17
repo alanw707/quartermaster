@@ -37,6 +37,26 @@ test("evidence trims annotations without changing constraints, overrides or late
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
+test("Codex retains useful hints only on short evidence prefixes and respects explicit short prompts", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "cache-prompts-"));
+  try {
+    const tools = ["shell", "memory_search", "write"];
+    const options = { cwd, shell: "PowerShell", tools, evidence: true };
+    const small = { ...options, codexPrefixTools: [readTool({ cwd })] };
+    const retained = sessionPrompts(small);
+    expect(retained.compactHints).toBe(false);
+    expect(retained.tools.shell!.name).toBe("tools/shell.md");
+    expect(retained.tools.write!.name).toBe("tools/evidence/write.md");
+    expect(sessionPrompts({ ...small, shortDescriptions: true }).tools.shell!.name).toBe("tools/short/shell.md");
+    const large = sessionPrompts({ ...small, codexPrefixTools: [{ name: "extension", parameters: { description: "a".repeat(7100) } }] });
+    expect(large.compactHints).toBe(true);
+    expect(large.tools.shell!.name).toBe("tools/short/shell.md");
+    expect(large.systemPrompt).toBe(retained.systemPrompt);
+    expect(sessionPrompts(options).compactHints).toBe(true);
+    expect(sessionPrompts({ ...small, evidence: false }).compactHints).toBe(false);
+  } finally { rmSync(cwd, {recursive:true, force:true}); }
+});
+
 test("explicit eval overrides survive Maximum defaults without mutating the loaded settings", () => {
   const loaded = loadSettings();
   const original = structuredClone(loaded.sources);

@@ -416,6 +416,7 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
 
 /** Everything a session reads from prompt files, resolved once at its start. */
 export type SessionPrompts = {
+  compactHints: boolean;
   /** One system string as sent: built-in composition or a custom base, then appends. */
   systemPrompt: string;
   systemSpans: SystemSpan[];
@@ -465,6 +466,8 @@ export type SessionPromptOptions = {
   shortDescriptions?: boolean;
   /** Prefer terse built-ins for evidence sessions without displacing overrides. */
   evidence?: boolean;
+  /** Original, visible schemas before compact annotations. Never include hidden tools. */
+  codexPrefixTools?: readonly { name: string; parameters: unknown }[];
 };
 
 /**
@@ -477,16 +480,6 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const system = resolvePrompt("SYSTEM.md", cwd);
   const handoff = resolvePrompt("HANDOFF.md", cwd);
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
-  const tools = Object.fromEntries(options.tools.map((tool) => {
-    const prompt = resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd);
-    if (options.evidence && !options.shortDescriptions && prompt.layer === "builtin" &&
-      ["read", "write", "edit", "shell", "job", "ls", "find", "grep", "memory_search", "memory_get", "tool_search", "use_tool"].includes(tool)) {
-      if (tool === "write") return [tool, resolvePrompt("tools/evidence/write.md", cwd)] as const;
-      const name = toolPromptName(tool, true);
-      if (name !== prompt.name) return [tool, { ...prompt, name, text: normalizeText(BUILTIN_PROMPTS[name]!) }] as const;
-    }
-    return [tool, prompt] as const;
-  }));
   const appends = appendSystemFiles(cwd);
   const builtin = system.layer === "builtin";
   const persona = builtin ? resolvePrompt("PERSONA.md", cwd) : undefined;
@@ -494,8 +487,8 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const environment = environmentOf(cwd, options.shell, options.now);
   const found = options.skills ?? discoverSkills(cwd);
 
-  const skills = skillsText(found.skills);
-  const skillsHeading = builtin && skills ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
+  const skillsHeading = builtin && found.skills.some(skill => !skill.commandOnly) ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
+  const skills = skillsText(found.skills, !!options.evidence && !!options.codexPrefixTools && skillsHeading?.layer === "builtin");
   const memory = options.memory ?? "";
   const values = { ...environment, instructions: instructionsText(instructionFiles), skills, memory };
   const systemSpans: SystemSpan[] = [];
@@ -574,6 +567,22 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const appliedPersona = hasSpan("persona") ? persona : undefined;
   const appliedSkillsHeading = hasSpan("skills_heading") ? skillsHeading : undefined;
   const instructions = hasSpan("instruction_file") ? instructionFiles : [];
+  // Small Codex sessions lost their early cache hits when both help and field
+  // hints were shortened. Keep useful guidance instead of padding or changing
+  // definitions mid-session. This is a local heuristic, not a provider limit.
+  const keepHints = !!options.evidence && !!options.codexPrefixTools &&
+    systemPrompt.length + JSON.stringify(options.codexPrefixTools.map(({ name, parameters }) => ({ name, parameters }))).length < 7000;
+  const tools = Object.fromEntries(options.tools.map((tool) => {
+    const prompt = resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd);
+    if (options.evidence && !options.shortDescriptions && prompt.layer === "builtin" &&
+      ["read", "write", "edit", "shell", "job", "ls", "find", "grep", "memory_search", "memory_get", "tool_search", "use_tool"].includes(tool)) {
+      if (keepHints && (tool === "memory_search" || tool === "shell")) return [tool, prompt] as const;
+      if (tool === "write") return [tool, resolvePrompt("tools/evidence/write.md", cwd)] as const;
+      const name = toolPromptName(tool, true);
+      if (name !== prompt.name) return [tool, { ...prompt, name, text: normalizeText(BUILTIN_PROMPTS[name]!) }] as const;
+    }
+    return [tool, prompt] as const;
+  }));
   const toolDescriptions = Object.fromEntries(
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
@@ -593,5 +602,5 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     ...found.notices,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

@@ -13,6 +13,20 @@ import {
   skillsText,
 } from "../src/skills.ts";
 
+test("shared skill paths preserve order, descriptions, exceptions and command-only privacy", () => {
+  const root = join(tmpdir(), "long-skill-root", "engineering");
+  const skill = (name: string) => ({ name, commandOnly: false, description: "Use for\n" + name, path: join(root, name, "SKILL.md") });
+  const alias = { ...skill("other"), name: "alias" };
+  const group = [skill("one"), skill("two"), skill("three"), { ...skill("private"), commandOnly: true }, alias];
+  const compact = skillsText(group, true);
+  expect(compact.length).toBeLessThan(skillsText(group).length);
+  expect(compact).toContain(join(root, "<name>", "SKILL.md"));
+  expect(compact).toContain("- one: Use for one\n- two: Use for two\n- three: Use for three\n");
+  expect(compact).toContain(alias.path);
+  expect(compact).not.toContain("private");
+  expect(skillsText([alias], true)).toEqual(skillsText([alias]));
+});
+
 /**
  * Skills (milestone five, ticket 06): the Agent Skills format found across
  * project and user folders, listed in `{{skills}}`, and run as `/name args` with Pi's argument

@@ -35,6 +35,42 @@ For a new session with the evidence rule above, enable search where needed. It s
 - Search builds a temporary in-memory index on demand. Limits are 2,000 files, 4 MiB per file, 32 MiB total, 50,000 windows of 2,048 characters with 160 characters of overlap. A partial search warns about skipped or damaged sources. Long-range matches across windows can be missed. Recheck important negative results against the original.
 - Usage and Inspector show an additional net estimate when retrieval overhead is measurable. It subtracts repeated full search results, arguments and a resident or retrieved search definition from the gross full-resend comparison. Cached input still consumes context. Shared lookup overhead, extra model turns, output charges and changed model behavior need separate measurement.
 
+## Cache-aware Codex experiment, December 17, 2026
+
+The evidence setting now selects the tool descriptions once at session start. On Codex, when the system text plus the original visible tool names and parameter schemas occupy fewer than 7,000 characters, it keeps the standard argument guidance and the longer built-in shell and memory search instructions. This heuristic came from local cache observations. It is neither a provider threshold nor a guarantee of a hit. No padding is inserted. Larger prefixes still qualify for compact hints. Continued sessions use their recorded definitions.
+
+The final variant also groups consecutive skill paths matching one exact directory template when that saves characters. Aliases and irregular paths retain their full locations. It leaves custom system prompts and custom skill headings alone. Names, descriptions, command-only exclusions and the underlying skill files are unchanged.
+
+### Multi-file coding trials
+
+GPT-6.3 Astra via Codex, low thinking. One trial per task and configuration. Each repair included TypeScript modules, a realistic data sample, new regression tests and a local test run. The three baselines were reused for the second candidate. All figures below refer to the whole trial, including follow-up requests.
+
+| Configuration | Requests | Total input | Fresh | Cached | Output | Estimated USD | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Maximum | 44 | 240976 | 44073 | 196903 | 5345 | $0.64515 | 3/3 |
+| Evidence with retained hints | 45 | 244609 | 44925 | 199684 | 6143 | $0.68499 | 3/3 |
+| Retained hints and shared paths | 42 | 210952 | 37731 | 173221 | 5744 | $0.60090 | 3/3 |
+
+| Task | Maximum input | Final input | Maximum estimated USD | Final estimated USD |
+| --- | ---: | ---: | ---: | ---: |
+| Refund accounting | 93586 | 78106 | $0.22271 | $0.21973 |
+| UTC latency | 64499 | 52106 | $0.19395 | $0.16977 |
+| Inventory reconciliation | 82891 | 80740 | $0.22849 | $0.21140 |
+
+The first candidate lost its aggregate advantage to three extra telemetry requests. The final sample saved 12.5% of total input, 14.4% of uncached input and 6.9% of estimated cost versus Maximum. Cache reads began on request two in all nine sessions. The subscription exposes usage, not a per-session bill. Dollar amounts use the repository's notional Codex prices. Tool choices varied, so these observations do not isolate the effect of one change. Keep the experiment opt-in.
+
+Tool calls fell from 51 to 46, while output rose from 5,345 to 5,744 tokens. No live run called result_search. The measured gain cannot be credited to retrieval.
+
+Separately, a local read-only comparison covered 4,297 requests in ten archived or active records. For each catalogue that matched the original formatting exactly, we replaced the path listings in the initial prompt, measured the o200k_base difference and multiplied it by the request count. Eight records matched and benefited. One had no listed skills, and one unmatched catalogue was held unchanged. Estimated reduction was 395,778 repeated input tokens. This assumes a fixed prompt and request sequence and says nothing about billing. The 512-request record had no listed skills, so its first 509 requests contributed no savings and were not counted separately.
+
+The reference implementation checked results and unchanged inputs for 100 datasets per repair. A separate local check used 100 additional forward and reverse sequences. Each generated regression suite failed against the original defect and passed with the repair. The sample cannot establish general accuracy.
+
+### Reproduction
+
+Generate disposable Git projects with `bun scripts/cache-fixtures.ts`. The generator does not start any model. For each of orders, telemetry and stock use the same revision and task for both arms. Use one Codex GPT-6.3 Astra trial per arm, Maximum, low effort, no fallback, no pin, workers off, recall off, code tools off and tasks in core. Hide ls only for telemetry. Use standard Maximum with result search off for base, the evidence list above and result search on for auto. Label each run with the task plus -base or -auto. Live evaluation consumes subscription quota.
+
+Run `bun scripts/bench-cache.ts <runs-directory>` on the six run directories together. It checks task identity, captured request hashes, model and reasoning effort, stable system and tool definitions, and provider usage totals. The intermediate arm used the same policy with path sharing disabled.
+
 ## Shorter tool descriptions, December 17, 2026
 
 **Keep this experiment opt-in.** All three models used less total input across six tasks each. Astra and Sol used more uncached input. Shorter descriptions saved context space on these tasks but did not reliably lower estimated cost.
