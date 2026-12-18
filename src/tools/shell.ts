@@ -71,6 +71,18 @@ export async function killProcessTree(pid: number): Promise<boolean> {
   }
 }
 
+/** `killProcessTree`, done before it returns (blocking, up to 8 s on Windows): for a process about to exit, which would cut off a kill still under way. */
+export function killProcessTreeSync(pid: number): boolean {
+  if (process.platform === "win32") {
+    return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 8000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
+  }
+  try {
+    return process.kill(pid, "SIGKILL");
+  } catch {
+    return false;
+  }
+}
+
 /** Seconds a command may run when the call names no timeout. */
 export const DEFAULT_SHELL_TIMEOUT = 120;
 /** The longest timeout a call may ask for, in seconds. */
@@ -225,7 +237,8 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         const waiting = [exit, timeoutPassed, aborted];
         let reason = await Promise.race(point ? [...waiting, point.ready] : waiting);
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
-          job = jobs?.adopt({ command, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
+          job = jobs?.adopt({ command, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop,
+            ...(timing.stop ? {} : { killSync: () => { if (!killProcessTreeSync(pid)) throw new Error("Stop request failed."); } }) });
           if (job) {
             // The job manager now owns future output and applies its own 1 MiB bound.
             // Keep only the pre-timeout report in this call, not a second growing copy.

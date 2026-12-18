@@ -39,6 +39,7 @@ type Job = {
   advice?: string;
   ended: Promise<void>;
   kill(): void | Promise<void>;
+  killSync?: () => void;
 };
 
 /** What the shell tool hands over when a command passes its timeout. */
@@ -52,6 +53,11 @@ export type Adopted = {
   onExit?: (code: number) => string | undefined;
   /** Stops the shell and everything it started; rejects (or throws) when the stop request failed. */
   kill(): void | Promise<void>;
+  /**
+   * The same, done before it returns: what the session's end uses, as the process may exit right after it and a
+   * stop still under way would be cut off with it, leaving the command running. Without it `kill` is used.
+   */
+  killSync?: () => void;
 };
 
 export type JobStatus = { passed?: number; failed?: number; output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
@@ -142,6 +148,7 @@ export class Jobs {
       if (keep.has(job.id)) continue;
       job.unread = "";
       job.kill = () => {};
+      job.killSync = undefined;
       this.jobs.delete(job.id);
       this.previews.delete(job.id);
     }
@@ -171,6 +178,7 @@ export class Jobs {
       stopRequested: false,
       ended: Promise.resolve(),
       kill: run.kill,
+      ...(run.killSync ? { killSync: run.killSync } : {}),
     };
     job.ended = run.exited.then(
       (code) => {
@@ -182,12 +190,14 @@ export class Jobs {
         }
         job.endedAt = Date.now();
         job.kill = () => {};
+        job.killSync = undefined;
         this.compact();
       },
       () => {
         if (job.goalId) this.lostExits.add(job.goalId);
         job.endedAt = Date.now();
         job.kill = () => {};
+        job.killSync = undefined;
         this.compact();
       },
     );
@@ -253,10 +263,22 @@ export class Jobs {
     return confirmed() && jobs.every(job => job.exitCode !== undefined);
   }
 
-  /** Stop every running job: the session is ending. */
+  /** Stop every running job: the session is ending, so each is stopped before this returns where it can be. */
   stopAll(): void {
     for (const job of this.running()) {
-      void requestStop(job);
+      if (job.stopRequested && !job.stopFailed) continue;
+      if (!job.killSync) {
+        void requestStop(job);
+        continue;
+      }
+      job.stopRequested = true;
+      try {
+        job.killSync();
+        job.stopFailed = false;
+      } catch {
+        // One failed request must not prevent cleanup of the other jobs.
+        job.stopFailed = true;
+      }
     }
   }
 }
@@ -265,7 +287,11 @@ async function requestStop(job: Job, retry = false) {
   if (!retry && job.stopRequested && !job.stopFailed) return;
   job.stopRequested = true;
   try {
-    await job.kill();
+    // A kill that stops it at once settles the request before its exit is seen (`stopped` reads it there);
+    // one under way is taken to succeed until it says otherwise, as the exit may come first.
+    job.stopFailed = undefined;
+    const pending = job.kill();
+    if (pending) await pending;
     job.stopFailed = false;
   } catch {
     // One failed request must not prevent cleanup of the other jobs.
