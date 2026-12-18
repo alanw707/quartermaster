@@ -2,10 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { ageRunningMarks, crashProcess, sandbox, type Sandbox } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
-import { killProcessTree } from "../src/tools/shell.ts";
 import { sha256 } from "../src/checkpoints/store.ts";
 
 /**
@@ -55,8 +54,8 @@ async function crashedCall(name: string, args: Record<string, unknown>, disk: ()
   for (const end = Date.now() + 20_000; ofType(box.records()[0] ?? [], "tool_call").length < 2; await Bun.sleep(20)) {
     if (Date.now() > end) throw new Error("the session never got that far");
   }
-  await killProcessTree(child.pid);
-  await child.exited;
+  await crashProcess(child);
+  ageRunningMarks(box.home);
   const id = String(box.records()[0]![0]!.sessionId);
 
   const path = join(box.home, "sessions", `${id}.jsonl`);
@@ -160,9 +159,9 @@ test("a killed shell and later user edits are reviewable but cannot be restored 
       if (Date.now() > end) throw Error("Shell never reached its write");
     }
   } finally {
-    await killProcessTree(child.pid);
-    await child.exited;
+    await crashProcess(child);
   }
+  ageRunningMarks(box.home);
   writeFileSync(b, "developer wrote\n");
   const id = String(box.records()[0]![0]!.sessionId);
   fake.script({ chunks: ["Continuing."] });

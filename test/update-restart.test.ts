@@ -48,6 +48,13 @@ function npmEnv(extra: Record<string, string> = {}): Record<string, string> {
   };
 }
 
+/**
+ * How long a test watches for something that must not happen (a quit, one more
+ * ask), once the state it waited for says nothing more is on its way: several
+ * of the 20 ms retry intervals these updaters use.
+ */
+const QUIET_MS = 100;
+
 /** Wait until `ready` is true, for up to five seconds. */
 const waitFor = (ready: () => Promise<boolean> | boolean) => eventually(ready.toString(), ready, { timeout: 5_000, interval: 50 });
 
@@ -71,7 +78,7 @@ test("a helper that cannot start does not quit the app: the update is reported f
   expect(state.applying).toBeNull();
   expect(state.failure).toMatchObject({ version: "0.3.0" });
   expect(state.failure.message).toContain("did not start");
-  await Bun.sleep(200);
+  await Bun.sleep(QUIET_MS);
   expect(lines).not.toContain(JSON.stringify({ exit: "update" }));
 });
 
@@ -87,7 +94,7 @@ test("a version whose platform tarball never comes is asked about a few times, t
     // The launch check, then one retry each time until the cap.
     updates.start();
     await waitFor(() => asked() >= 1 + MAX_UNREADY_RETRIES);
-    await Bun.sleep(300);
+    await Bun.sleep(QUIET_MS);
     expect(asked()).toBe(1 + MAX_UNREADY_RETRIES);
     expect(updates.get()).toMatchObject({ latest: "0.3.0", available: false });
 
@@ -150,7 +157,7 @@ test("a check that fails after one that offered a version does not let Restart q
     expect(updates.get()).toMatchObject({ latest: "0.3.0", available: true });
 
     const answer = await tryApply(updates);
-    await Bun.sleep(300);
+    await Bun.sleep(QUIET_MS);
     expect(quits).toHaveLength(0);
     expect(answer.status).toBe(409);
     expect(answer.details).toMatchObject({ reason: "not-ready" });
@@ -168,7 +175,7 @@ test("a version whose tarball has gone since the last check is not restarted for
     await updates.check();
     registry.platformTarballMissing = true;
     const answer = await tryApply(updates);
-    await Bun.sleep(300);
+    await Bun.sleep(QUIET_MS);
     expect(quits).toHaveLength(0);
     expect(answer.details).toMatchObject({ reason: "not-ready" });
     expect(updates.get()).toMatchObject({ applying: null, available: false, refused: { version: "0.3.0" } });
@@ -186,7 +193,7 @@ test("waiting for a session, then the registry fails: when the session ends hour
     registry.failWith = 503;
     end("s1");
     await waitFor(() => updates.get().applying === null);
-    await Bun.sleep(300);
+    await Bun.sleep(QUIET_MS);
     expect(quits).toHaveLength(0);
     expect(updates.get().refused).toMatchObject({ version: "0.3.0" });
   } finally {
@@ -208,7 +215,7 @@ test("a check that names a newer version not served yet, while waiting, does not
 
     end("s1");
     await waitFor(() => updates.get().applying === null);
-    await Bun.sleep(300);
+    await Bun.sleep(QUIET_MS);
     expect(quits).toHaveLength(0);
     expect(updates.get().refused).toMatchObject({ version: "0.4.0" });
 
@@ -229,7 +236,7 @@ test("Restart asked for twice while the registry is asked again starts one helpe
     expect(first).toEqual({ outcome: "restarting" });
     expect(second).toEqual({ outcome: "restarting" });
     await waitFor(() => quits.length > 0);
-    await Bun.sleep(300);
+    await Bun.sleep(QUIET_MS);
     expect(quits).toHaveLength(1);
     expect(updates.get()).toMatchObject({ applying: { state: "restarting" }, refused: null });
   } finally {
@@ -243,10 +250,13 @@ test("Cancel while the registry is asked again, on the way from waiting to resta
     await updates.check();
     busy("s1");
     await tryApply(updates, "idle");
+    const checkedAt = updates.get().checkedAt;
     end("s1");
     updates.cancel();
     expect(updates.get().applying).toBeNull();
-    await Bun.sleep(500);
+    // The registry asked again has answered: nothing is left to quit on.
+    await waitFor(() => updates.get().checkedAt !== checkedAt);
+    await Bun.sleep(QUIET_MS);
     expect(quits).toHaveLength(0);
     expect(updates.get().applying).toBeNull();
   } finally {

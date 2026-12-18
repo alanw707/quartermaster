@@ -1,10 +1,12 @@
 import { ApiError, json, type Router } from "./router.ts";
-import type { LiveWireEvent } from "./live-api.ts";
+
+/** What a channel carries: a live session's events (`LiveWireEvent` in live-api.ts), told apart by type. */
+type ChannelEvent = { type: string };
 
 /** A desktop window shares one authenticated stream across its open tabs.
  * Each tab opening has its own key so a late close cannot unsubscribe a reopened tab. */
 type Channel = {
-  send: (subscription: string, event: LiveWireEvent) => void;
+  send: (subscription: string, event: ChannelEvent) => void;
   listeners: Map<string, () => void>;
 };
 
@@ -46,7 +48,7 @@ export function liveChannels(router: Router) {
     return json({ closed: true });
   });
 
-  return (channel: string, subscription: string, subscribe: (send: (event: LiveWireEvent) => void) => () => void) => {
+  return (channel: string, subscription: string, subscribe: (send: (event: ChannelEvent) => void) => () => void) => {
     const target = channels.get(channel);
     if (!target) throw new ApiError(409, "Live channel disconnected");
     if (!/^[a-z0-9-]{1,64}$/i.test(subscription)) throw new ApiError(400, "Invalid subscription");

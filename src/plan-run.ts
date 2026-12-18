@@ -3,6 +3,7 @@ import { connect } from "./gateway.ts";
 import { resolveModel } from "./model-roles.ts";
 import { readJobs } from "./workers/jobs.ts";
 import { sha256 } from "./requests.ts";
+import { recordRun } from "./run-record.ts";
 import { stageMessage } from "./workflows/state.ts";
 import { discoverWorkflows } from "./workflows/file.ts";
 import { WorkflowError } from "./runner.ts";
@@ -267,7 +268,7 @@ export class PlanRun {
     if (status === "blocked") state.blockReason = reason;
     else delete state.blockReason;
     state.note = note;
-    this.session.record.append("desktop_run", { progress: state });
+    recordRun(this.session.record, state);
     this.tell();
   }
 
@@ -628,7 +629,7 @@ export function boundHandoffTurn(session: Session, run: Progress): () => void {
   // the whole run is recorded once, when the bound turn is done.
   const account = (snapshot = false) => {
     run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
-    if (snapshot) session.record.append("desktop_run", { progress: run });
+    if (snapshot) recordRun(session.record, run);
     else session.record.append("desktop_request", { id: run.id, used: run.used, elapsed: run.elapsed });
   };
   // No time limit, but a stuck drafting turn or first reply is interrupted.

@@ -254,16 +254,14 @@ test("a collapsed folder stays collapsed when a newer session moves its group to
   const other = join(box.home, "..", "other-project");
   mkdirSync(other, { recursive: true });
   await open();
-  // Ids sort by their start second: a second apart, the order is certain.
+  // Sessions started in the same second list by their start to the millisecond, as the core lists them.
   await startByApi(box.work);
-  await Bun.sleep(1100);
   await startByApi(other);
   // The newest session's folder is listed first.
   expect(await page.locator("#sidebar details.folder summary").first().getAttribute("title")).toBe(other);
 
   await group(box.work).locator("summary").click();
   expect(await group(box.work).getAttribute("open")).toBeNull();
-  await Bun.sleep(1100);
   await startByApi(box.work);
   for (let i = 0; i < 100 && (await page.locator("#sidebar details.folder summary").first().getAttribute("title")) !== box.work; i++) await Bun.sleep(50);
   expect(await page.locator("#sidebar details.folder summary").first().getAttribute("title")).toBe(box.work);
@@ -290,10 +288,9 @@ test("waiting to restart, the banner and its Cancel stay even when a later check
   expect(await Bun.file(join(launcher, "ran")).exists()).toBe(false);
 }, 30_000);
 
-/** Run a whole session with `qm run` and return its id. Session ids carry the start second, so wait one out first. */
+/** Run a whole session with `qm run` and return its id. */
 async function pastSession(): Promise<string> {
   const before = new Set(box.recordFiles());
-  await Bun.sleep(1100);
   fake.script({ chunks: ["Hello."], usage: { input: 10, output: 2 } });
   const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "hi\n", { QM_ANTHROPIC_BASE_URL: fake.url });
   expect(result.code).toBe(0);

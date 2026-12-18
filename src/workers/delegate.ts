@@ -16,7 +16,7 @@ import { createWorktree, shortIdOf, type SessionWorktree } from "../workspace.ts
 import { worktreeDiff } from "./evidence.ts";
 import type { RunningWorkers } from "./running.ts";
 import type { UndescribedTool } from "../tools/context.ts";
-import type { BriefStart, SessionOptions } from "../runner.ts";
+import type { BriefStart, SessionOptions } from "../session-options.ts";
 import { resolveModel, type ResolvedModel } from "../model-roles.ts";
 import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
 
@@ -69,7 +69,7 @@ export type Chief = {
   /** Tell the chief's client something: a worker's prompts (labelled), its start and its end. Never recorded in the chief's record. */
   emit(event: RunnerEvent): void;
   /** The chief's client's answers: a writing worker's prompts are answered where the chief's are (ticket 03). */
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("../session-phase.ts").ReadAnswer;
   /** The chief's running workers, to list and cancel (ticket 05). */
   workers: RunningWorkers;
   gate?: ReturnType<typeof promptGate>;

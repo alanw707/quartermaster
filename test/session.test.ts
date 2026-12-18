@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { eventually, sandbox, type Sandbox } from "./harness.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
@@ -130,8 +130,8 @@ test("a provider error is reported and recorded, and the session carries on", as
   const child = box.spawn(RUN, env);
   child.stdin.write("first\n");
   child.stdin.flush();
-  while (fake.requests.length < 1) await Bun.sleep(20);
-  await Bun.sleep(100);
+  // The failed reply recorded: a script given before then could answer the first message instead.
+  await eventually("the failed reply to be recorded", () => box.records()[0]?.some((e) => e.type === "assistant_message"));
   fake.script({ chunks: ["Recovered."] });
   child.stdin.write("second\n");
   child.stdin.end();

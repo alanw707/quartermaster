@@ -3,7 +3,7 @@ import { readFileSync, statSync, type BigIntStats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { FileChange } from "./change.ts";
-import { regularPath, regularStat } from "./shell-journal.ts";
+import { regularPath, regularStat } from "./regular-path.ts";
 import { git, gitAsync, statusPaths, type GitRepo } from "./git.ts";
 import type { CheckpointStore, Kept } from "./store.ts";
 

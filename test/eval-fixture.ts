@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setCredential } from "../src/credentials.ts";
 import { runEvaluation, type RunFile } from "../src/eval/run.ts";
 import type { FakeProvider } from "./fake-provider.ts";
+import { nextSecond } from "./harness.ts";
 
 /**
  * Two real evaluation runs over the fake provider, for the comparison's tests
@@ -66,7 +67,7 @@ export async function twoRuns(fake: FakeProvider, root: string, home: string, ag
     const baseline = await runEvaluation({ suite, provider: "anthropic", model: EVAL_MODEL, label: "baseline", ...quiet });
     if (!baseline.ran) throw new Error(baseline.reason);
     // Run ids carry the start second: the candidate starts in a later one.
-    await Bun.sleep(1100);
+    await nextSecond();
 
     // 3-changes is reworded between the runs: the same name, another task.json.
     writeTask("3-changes", { prompt: "Write three.txt saying three, and nothing else.", checks: [holds("three", "three.txt", "three")] });

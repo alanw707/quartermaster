@@ -336,7 +336,7 @@ test("Maximum sends a bounded shell preview with exact recovery lines and can re
     expect(sent).toEndWith(lines.slice(summary.offset - 1 + summary.omitted).join("\n"));
     expect(sent.length).toBeLessThan(full.length * 0.7);
     const outputs = new FileOutputStore(join(box.home, "sessions", sessionId + ".outputs"));
-    expect(replay(events, outputs).verification).toEqual({ requestFailures: [], notReproduced: [] });
+    expect(replay(events, outputs).verification).toEqual({ requestFailures: [], notReproduced: [], plan: { decisions: 0, reproduced: 0, mismatchBefore: null } });
   } finally {
     await fake.stop();
     box.cleanup();

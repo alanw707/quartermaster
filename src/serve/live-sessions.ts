@@ -33,7 +33,7 @@ import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
 import type { PendingGate } from "../workflows/state.ts";
-import type { SessionPhase } from "../session-phase.ts";
+import type { PendingQuestion, ReadAnswer, SessionPhase } from "../session-phase.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -73,7 +73,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = { type: "commands_changed"; commands: import("./composer-api.ts").SlashCommand[] } | { type: "desktop_progress"; progress: Progress; busy?: boolean } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = { type: "commands_changed"; commands: import("./slash-command.ts").SlashCommand[] } | { type: "desktop_progress"; progress: Progress; busy?: boolean } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -215,7 +215,7 @@ export type WorkerChangeListener = (change: WorkerChange) => void;
 /** How the runner reaches its live session. */
 type Hooks = {
   onEvent: RunnerEventListener;
-  readAnswer: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer: ReadAnswer;
   /** A turn an extension starts (ticket 03): run as the session's turn, so it is busy meanwhile. */
   startTurn: (run: () => Promise<boolean>) => void;
   /** A worker the session's `delegate` started (milestone ten, ticket 07). */
@@ -241,9 +241,9 @@ function relayHooks() {
     onEvent: (event) => later((to) => to.onEvent(event)),
     onWorker: (worker) => later((to) => to.onWorker(worker)),
     startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
-    readAnswer: async (signal) => {
+    readAnswer: async (signal, question) => {
       await relayed.promise;
-      return relay!.readAnswer(signal);
+      return relay!.readAnswer(signal, question);
     },
   };
   return {
@@ -439,7 +439,7 @@ export class LiveSession {
         if (event.type === "worker_ended") this.owner.workersReported?.(this.id, event.workerId);
         this.broadcast(event);
       },
-      readAnswer: (signal) => this.readAnswer(signal),
+      readAnswer: (signal, question) => this.readAnswer(signal, question),
       // Later than now: the session may start one while it is being made, before this live session is registered.
       startTurn: (run) => queueMicrotask(() => this.extensionTurn(run)),
       onWorker: (worker) => this.owner.workerStarted?.(this.id, worker),
@@ -497,6 +497,24 @@ export class LiveSession {
     return this.session.extensions;
   }
 
+  /**
+   * Every question waiting for the developer, each with the id its answer names (#11): the permission prompt (its
+   * tool call id), the budget question (its `questionId`), the extensions' dialogs (their ids), the workflow gate
+   * (`workflow/stage`). An answer is routed to the question its id names, never by when it came.
+   */
+  get pendingQuestions(): PendingQuestion[] {
+    const questions: PendingQuestion[] = [];
+    if (this.prompt) {
+      const { toolCallId, worker } = this.prompt;
+      questions.push({ id: toolCallId, kind: "permission", toolCallId, ...(worker !== undefined ? { worker } : {}) });
+    }
+    if (this.budgetAsk) questions.push({ id: this.budgetAsk.questionId, kind: "budget", questionId: this.budgetAsk.questionId });
+    for (const dialog of this.pendingDialogs) questions.push({ id: dialog.dialogId, kind: "dialog", dialogId: dialog.dialogId, by: dialog.by });
+    const gate = this.pendingGate;
+    if (gate) questions.push({ id: `${gate.name}/${gate.stage}`, kind: "gate", workflow: gate.name, stage: gate.stage });
+    return questions;
+  }
+
   /** The permission prompt waiting for an answer, if any. */
   get pendingPrompt(): PendingPrompt | undefined {
     if (!this.prompt) return undefined;
@@ -519,7 +537,7 @@ export class LiveSession {
     return this.session.skills;
   }
 
-  commandsChanged(commands: import("./composer-api.ts").SlashCommand[]) {
+  commandsChanged(commands: import("./slash-command.ts").SlashCommand[]) {
     this.broadcast({ type: "commands_changed", commands });
   }
 
@@ -598,42 +616,38 @@ export class LiveSession {
   }
 
   /**
-   * Answer the budget question: raise the budget by `by` (a positive amount, in its unit) or stop. Refused with
-   * `NoBudgetQuestion` when none waits.
+   * Answer the budget question: raise the budget by `by` (a positive amount, in its unit) or stop. `questionId`, when
+   * given, names the question answered (`budget_asked.questionId`); left out, the answer goes to the one waiting.
+   * Refused with `NoBudgetQuestion` when none waits, or when the one waiting is not the question named.
    */
-  answerBudget(answer: { raise: number } | "stop"): void {
+  answerBudget(answer: { raise: number } | "stop", questionId?: string): void {
     const asked = this.budgetAsk;
     if (!asked?.give) throw new NoBudgetQuestion(`no budget question waits in session ${this.id}`);
+    if (questionId !== undefined && asked.questionId !== questionId) throw new NoBudgetQuestion(`no budget question ${questionId} waits in session ${this.id}`);
     asked.give(answer === "stop" ? "stop" : String(answer.raise));
   }
 
-  /** The runner's `readAnswer`: waits for `answer`, or for an interrupt (undefined). */
-  private readAnswer(signal?: AbortSignal): Promise<string | undefined> {
-    // A budget's question just asked takes this read: the runner reads right after asking.
-    const budget = this.budgetAsk && !this.budgetAsk.give ? this.budgetAsk : undefined;
-    if (budget) {
-      if (signal?.aborted) return Promise.resolve(undefined);
-      return new Promise((resolve) => {
-        const onAbort = () => give(undefined);
-        const give = (answer: string | undefined) => {
-          signal?.removeEventListener("abort", onAbort);
-          budget.give = undefined;
-          resolve(answer);
-        };
-        budget.give = give;
-        signal?.addEventListener("abort", onAbort);
-      });
-    }
+  /**
+   * The runner's `readAnswer`: waits for `answer`, or for an interrupt (undefined). `question` names the question
+   * read for, a permission prompt's tool call id or a budget question's id (#11), and the read is that question's
+   * alone. A read naming none (an older caller) takes the budget question waiting unread, else the prompt.
+   */
+  private readAnswer(signal?: AbortSignal, question?: string): Promise<string | undefined> {
+    const budget = this.budgetAsk;
     const prompt = this.prompt;
-    if (!prompt || signal?.aborted) return Promise.resolve(undefined);
+    const asked = question === undefined
+      ? (budget && !budget.give ? budget : prompt)
+      : budget?.questionId === question ? budget : prompt?.toolCallId === question ? prompt : undefined;
+    // No such question waits (an interrupt took it, or it was never told): no answer, as a prompt with no client.
+    if (!asked || signal?.aborted) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       const onAbort = () => give(undefined);
       const give = (answer: string | undefined) => {
         signal?.removeEventListener("abort", onAbort);
-        prompt.give = undefined;
+        asked.give = undefined;
         resolve(answer);
       };
-      prompt.give = give;
+      asked.give = give;
       signal?.addEventListener("abort", onAbort);
     });
   }

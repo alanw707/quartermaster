@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setCredential } from "../src/credentials.ts";
@@ -197,7 +197,10 @@ test("a job still running at the session's end: its write is recorded at the end
   expect(changesOf(events, { turn: 2 })).toEqual([]);
   const store = CheckpointStore.forFolder(work, gitRepo(work)!.main);
   // The job's process is stopped; wait until its files can be written.
-  await Bun.sleep(500);
+  await eventually("the job's files to be writable", () => ["a.txt", "late.txt"].every((name) => {
+    closeSync(openSync(join(work, name), "r+"));
+    return true;
+  }));
   const plan = planRestore(changes, readIn(work), (sha) => store.get(sha));
   expect(plan.files.map((f) => f.result)).toEqual(["applied", "applied"]);
   applyRestore(plan, work, store);

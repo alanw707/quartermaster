@@ -1,4 +1,4 @@
-import { planMasks, planSummary, type PlanInput } from "./strategy.ts";
+import { contextPolicy, decideContext, planMismatch, reproducePlan, type PlanState } from "./planner.ts";
 import { modelInEffect } from "../model-switch.ts";
 import { cappedLimit } from "../handoff-settings.ts";
 import { contextCharacters, historyCharacters, estimate, fixedCharacters, IMAGE_TOKENS, sizedJson } from "./size.ts";
@@ -9,8 +9,8 @@ import { rebuildRequest, RequestRebuilder, requestEvents } from "../requests.ts"
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
 import type { OutputStore } from "./output-store.ts";
 import { choose, textOf, type PreviewInput } from "./preview.ts";
-import { applyMasks, maskItems, maskLines, masksInForce, type Masking } from "./masking.ts";
-import { summaryInForce, isMessageEvent, summaryMessage, type Summary, type Summarising } from "./summary.ts";
+import { applyMasks, maskItems, maskLines, masksInForce, recordedMasking, type Masking } from "./masking.ts";
+import { summaryInForce, isMessageEvent, recordedSummarising, summaryMessage, type Summary, type Summarising } from "./summary.ts";
 
 /**
  * Replay (milestone seven): what a recorded session would have sent with other
@@ -73,6 +73,12 @@ export type Replay = {
     requestFailures: { index: number; reason: string }[];
     /** Tool results the recorded rules, run again, do not reproduce. */
     notReproduced: string[];
+    /**
+     * The session's context plan (masking, repeats, summaries), planned again with the runner's planner:
+     * the decisions the record holds and the planner's, and the first request before which they differ
+     * (null when they agree). Absent for a session that planned nothing by size or repeat.
+     */
+    plan?: { decisions: number; reproduced: number; mismatchBefore: number | null };
   };
   /** Present when masking was asked for. */
   masking?: ReplayedMasking;
@@ -295,20 +301,21 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
       while (said < conversation.length && conversation[said]!.seq < request.seq) said++;
       const messages = rebuilder ? conversation.slice(0, said).map((event) => sentMessage.get(event)) : conversation.filter(event => event.seq < request.seq).map((event) => sentMessage.get(event));
       const { provider, model } = modelInEffect(events, request.seq);
-      const plan: PlanInput = { messages, masks, summary: summaries ? summary : rebuilder ? recordedSummary : summaryInForce(events, request.seq),
-        fixedChars, limit: limit ?? 0, model, provider };
-      if (masking && limit) {
-        const batch = planMasks(plan, masking);
-        if (batch) {
-          for (const [id, line] of batch.lines) {
-            replayLines.set(id, line);
-            replayMasked.set(id, (sentChars.get(id) ?? 0) - line.length);
-          }
-          masking.batches.push({ beforeRequest: index, masked: batch.toolCallIds.length, savedTokens: batch.savedTokens });
+      const state: PlanState = { masks, summary: summaries ? summary : rebuilder ? recordedSummary : summaryInForce(events, request.seq) };
+      // The runner's planner: the masking batch, then the summary, then repeats, as a live session decides them before this request.
+      const decisions = decideContext(state, messages, { fixedChars, limit, model, provider },
+        contextPolicy(masking ? options.masking! : null, summaries ? options.summarising! : null, masking ? rules : []));
+      for (const decision of decisions) {
+        if (decision.rule === "summarise") continue;
+        const lines = decision.rule === "mask" ? decision.batch.lines : decision.lines;
+        for (const [id, line] of lines) {
+          replayLines.set(id, line);
+          replayMasked.set(id, (sentChars.get(id) ?? 0) - line.length);
         }
+        if (decision.rule === "mask") masking!.batches.push({ beforeRequest: index, masked: decision.batch.toolCallIds.length, savedTokens: decision.batch.savedTokens });
       }
       if (summaries) {
-        const batch = limit ? planSummary(plan, summaries) : null;
+        const batch = decisions.find((decision) => decision.rule === "summarise")?.batch;
         if (batch) {
           summary = { messages: batch.messages, text: batch.text };
           summaries.batches.push({ beforeRequest: index, messages: batch.messages, savedTokens: batch.savedTokens });
@@ -326,6 +333,11 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     if (!requestFailures.some((known) => known.index === failure.index)) requestFailures.push(failure);
   }
 
+  // The session's own plan, reproduced by the planner the runner uses.
+  const policy = recordedPlanPolicy(events, recorded);
+  const reproduced = policy ? reproducePlan(events, policy) : undefined;
+  const plan = reproduced && { decisions: reproduced.recorded.length, reproduced: reproduced.reproduced.length, mismatchBefore: planMismatch(reproduced) };
+
   return {
     sessionId: String(start.sessionId),
     recordedRules: recorded,
@@ -336,8 +348,15 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
       tokens: requests.reduce((sum, r) => sum + r.tokens, 0),
     },
     results: { replayed, missing },
-    verification: { requestFailures, notReproduced },
+    verification: { requestFailures, notReproduced, ...(plan ? { plan } : {}) },
     ...(masking ? { masking } : {}),
     ...(summaries ? { summaries } : {}),
   };
+}
+
+/** The policy a recorded session planned with, or undefined when it planned nothing (no masking, no summaries). */
+function recordedPlanPolicy(events: readonly SessionEvent[], rules: readonly string[]) {
+  const start = events.find((event) => event.type === "session_start");
+  const policy = contextPolicy(recordedMasking(start), recordedSummarising(start), rules);
+  return policy.masking || policy.summarising ? policy : undefined;
 }

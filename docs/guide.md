@@ -177,13 +177,13 @@ For measuring only, a session can send its older messages as one summary instead
 
 ### Smaller session records
 
-A long session's record can be written several times smaller by storing each request's messages as a continuation of the request before (ADR-0030). This version reads such records; it writes them only when asked, because older versions cannot verify them:
+A long session's record is written several times smaller by storing each request's messages as a continuation of the request before (ADR-0030). This is on by default from 0.5.15, and qm 0.5.14 or later reads such records. Every request still rebuilds from the record and is checked against the hash of the bytes sent.
+
+Versions before 0.5.14 cannot verify these records. To write records an older version can read, turn it off:
 
 ```json
-{ "record": { "requestDeltas": true } }
+{ "record": { "requestDeltas": false } }
 ```
-
-Every request still rebuilds from the record and is checked against the hash of the bytes sent. A later release turns this on by default.
 
 ### Summarisers
 
