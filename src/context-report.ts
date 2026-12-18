@@ -1,5 +1,6 @@
 import { loadPriceTable, type PriceTable } from "./cost.ts";
 import { contextRequests, LARGE_REQUEST_BYTES, type ContextMode, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
+import { logicalTurns } from "./turns.ts";
 import type { SessionEvent } from "./record.ts";
 import { modelInEffect } from "./model-switch.ts";
 
@@ -111,7 +112,11 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null,
   const tables = new Map<string, PriceTable>();
   const limit = contextLimit(events, table, Infinity, tables);
   const requests = contextRequests(events);
-  const turnCount = Math.max(0, ...events.filter((e) => e.type === "turn_usage").map((e) => Number(e.turn)), ...requests.map((r) => r.turn));
+  // Turns as the Inspector and Restore number them (`logicalTurns`): a model fallback does not start a new one.
+  const completed = logicalTurns();
+  let logical = 0;
+  for (const event of events) logical = completed(event);
+  const turnCount = Math.max(0, logical, ...requests.map((r) => r.turn));
 
   const turns: TurnContext[] = [];
   const successes = new Map(requests.filter(r => r.successful).map(r => [r.turn, r]));

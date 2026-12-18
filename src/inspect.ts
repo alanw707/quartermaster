@@ -8,6 +8,7 @@ import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStateme
 import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type ExplainedMessage, type MessageCheck } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
 import { prefixChangeAt } from "./warnings.ts";
+import { logicalTurns, usageTurn } from "./turns.ts";
 import { validSystemSpans, type SystemSpan } from "./prompt-provenance.ts";
 
 /**
@@ -86,7 +87,8 @@ type Placement = {
 
 /**
  * Read the record in order: a request belongs to the turn after the last
- * `turn_usage` before it; it is answered by the first `assistant_message`
+ * `turn_usage` before it, numbered as the developer counts turns (`logicalTurns`:
+ * a model fallback does not start a new one); it is answered by the first `assistant_message`
  * after it and before the next request; `request_failed` and
  * `request_retry` name the request they are about.
  */
@@ -95,12 +97,14 @@ function placements(events: readonly SessionEvent[]): Placement[] {
   const failed = new Set<number>();
   const retried = new Set<number>();
   const cacheUnreported = new Set<number>();
+  const completed = logicalTurns();
   let turn = 1;
   let current: Placement | undefined;
   for (const event of events) {
+    const done = completed(event);
+    turn = done + 1;
     if (event.type === "turn_usage") {
-      if (event.cacheReported === false) cacheUnreported.add(Number(event.turn));
-      turn = Number(event.turn) + 1;
+      if (event.cacheReported === false) cacheUnreported.add(usageTurn(event, done));
       current = undefined;
     } else if (event.type === "request") {
       current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined, responseTime: undefined, cacheReported: true };
@@ -238,12 +242,11 @@ const HEAD_CHARACTERS = 160;
 export function turnHeads(events: SessionEvent[]): TurnHead[] {
   const heads: TurnHead[] = [];
   const seen = new Set<number>();
+  const completed = logicalTurns();
   let turn = 1;
   for (const event of events) {
-    if (event.type === "turn_usage") {
-      turn = Number(event.turn) + 1;
-      continue;
-    }
+    turn = completed(event) + 1;
+    if (event.type === "turn_usage") continue;
     if (event.type !== "user_message" || seen.has(turn)) continue;
     const workflow = event.workflow as { name?: unknown; stage?: unknown } | undefined;
     const stage = typeof workflow?.name === "string" && typeof workflow.stage === "string" ? "Workflow " + workflow.name + " · " + workflow.stage : undefined;
