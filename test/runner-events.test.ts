@@ -41,21 +41,25 @@ afterEach(async () => {
 
 async function session(answers: (string | undefined)[] = []) {
   const events: RunnerEvent[] = [];
+  // Where the session stands (`phase_changed`) is kept apart: the other events are what a turn says.
+  const phases: Extract<RunnerEvent, { type: "phase_changed" }>["phase"][] = [];
   const s = new Session({
     connection: await connect("anthropic", "claude-sonnet-4-5"),
     cwd: root,
-    onEvent: (event) => events.push(event),
+    onEvent: (event) => (event.type === "phase_changed" ? phases.push(event.phase) : events.push(event)),
     readAnswer: async () => answers.shift(),
     extensions: noExtensions(newSessionId()),
   });
-  return { s, events };
+  return { s, events, phases };
 }
 
 test("a turn's reply arrives as text deltas, then its usage, then the end of the turn", async () => {
   fake.script({ chunks: ["Hello ", "there."], usage: { input: 42, output: 7 } });
-  const { s, events } = await session();
+  const { s, events, phases } = await session();
 
   expect(await s.turn("hi")).toBe(true);
+  expect(phases.map((phase) => phase.kind)).toEqual(["turn", "idle"]);
+  expect(s.phase).toEqual({ kind: "idle" });
 
   expect(events.filter((e) => e.type === "text_delta").map((e) => (e as any).text)).toEqual(["Hello ", "there."]);
   expect(events.map((e) => e.type).filter((t) => t !== "text_delta")).toEqual(["turn_started", "usage_progress", "turn_usage", "turn_ended"]);
