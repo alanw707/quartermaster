@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { qmHome } from "../paths.ts";
+import { appendedSince, type TailMark } from "../record-tail.ts";
 import { sha256 } from "../requests.ts";
 import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, userMemoryDir, type Memory, type MemoryConflict, type MemoryFileRef, type MemoryLayer, type MemoryType } from "./files.ts";
 
@@ -19,7 +20,7 @@ import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, userMemoryDir, 
  */
 
 /** Bumped when the tables change. Older indexes are migrated or rebuilt from the source files. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** How far back a memory's uses count towards its strength. */
 export const STRENGTH_DAYS = 90;
@@ -188,9 +189,13 @@ export class MemoryIndex {
       // Checked again under the write lock: another session may have just made them.
       if (!afresh && version() === SCHEMA_VERSION) return;
       // Keep existing Handoffs and usage counts. A null change time forces
-      // a one-time content check when a memory folder is next opened.
-      if (!afresh && version() === 2 && SCHEMA_VERSION === 3) {
-        db.run("ALTER TABLE docs ADD COLUMN ctime REAL");
+      // a one-time content check when a memory folder is next opened; a record
+      // with no offset yet (version 3) is read once more from its start.
+      const old = version();
+      if (!afresh && (old === 2 || old === 3)) {
+        if (old === 2) db.run("ALTER TABLE docs ADD COLUMN ctime REAL");
+        const has = new Set((db.query("PRAGMA table_info(records)").all() as { name: string }[]).map((column) => column.name));
+        for (const column of RECORD_TAIL_COLUMNS) if (!has.has(column.split(" ")[0]!)) db.run(`ALTER TABLE records ADD COLUMN ${column}`);
         db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
         return;
       }
@@ -228,7 +233,7 @@ export class MemoryIndex {
       db.run("CREATE INDEX docs_dir ON docs(dir)");
       db.run("CREATE INDEX docs_record ON docs(record)");
       db.run("CREATE VIRTUAL TABLE fts USING fts5(description, tags, body, tokenize = 'porter unicode61')");
-      db.run("CREATE TABLE records (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL)");
+      db.run(`CREATE TABLE records (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL, ${RECORD_TAIL_COLUMNS.join(", ")})`);
       db.run("CREATE TABLE hits (record TEXT NOT NULL, id TEXT NOT NULL, time TEXT NOT NULL, how TEXT NOT NULL)");
       db.run("CREATE INDEX hits_record ON hits(record)");
       db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -258,12 +263,14 @@ export class MemoryIndex {
     ];
     // A session in the folder that holds the home reads the user's folder once, as the user's.
     if (pathKey(dirs[0]![0]) === pathKey(dirs[1]![0])) dirs.pop();
+    // An explicit lookup sees direct edits without re-reading active transcripts
+    // or changing session strengths between calls. What the records appended is
+    // read before the write lock is taken, so other sessions do not wait on it.
+    const tails = options.filesOnly ? undefined : this.readRecordTails();
     // IMMEDIATE: a session that reads and then writes waits for another one writing, instead of failing at once.
     this.db.transaction(() => {
       for (const [dir, layer] of dirs) this.refreshDir(dir, layer, options.checkId, options.verifyFiles);
-      // An explicit lookup sees direct edits without re-reading active transcripts
-      // or changing session strengths between calls.
-      if (!options.filesOnly) this.refreshRecords();
+      if (tails) this.applyRecordTails(tails);
     }).immediate();
     const bad: BadMemoryFile[] = [];
     for (const [dir] of dirs) {
@@ -364,11 +371,14 @@ export class MemoryIndex {
   }
 
   /**
-   * Read the session records that changed since the last refresh: their
-   * Handoffs (indexed as kind `handoff`) and their memory hits (recall notes
-   * and `memory_get` calls), from which strength is counted.
+   * What the session records appended since the last refresh, read outside
+   * the write lock: their Handoffs (indexed as kind `handoff`) and their
+   * memory hits (recall notes and `memory_get` calls), from which strength is
+   * counted. Records are append-only, so only the whole lines after each
+   * record's offset are read; a record that is not the one indexed (shorter,
+   * or with another first line) is read again from its start.
    */
-  private refreshRecords(): void {
+  private readRecordTails(): RecordTails {
     const dir = join(this.home, "sessions");
     let names: string[] = [];
     try {
@@ -376,23 +386,50 @@ export class MemoryIndex {
     } catch {
       // No sessions yet.
     }
-    const known = new Map((this.db.query("SELECT * FROM records").all() as { path: string; size: number; mtime: number }[]).map((row) => [row.path, row]));
-    for (const name of names) {
-      const path = join(dir, name);
-      const row = known.get(path);
-      known.delete(path);
+    const known = this.recordRows();
+    const tails: RecordTail[] = [];
+    const paths = names.map((name) => join(dir, name));
+    for (const path of paths) {
       let stats;
       try {
         stats = statSync(path);
       } catch {
         continue;
       }
+      const row = known.get(path);
       if (row && row.size === stats.size && row.mtime === stats.mtimeMs) continue;
-      this.forgetRecord(path);
-      this.readRecord(path);
-      this.db.query("INSERT OR REPLACE INTO records (path, size, mtime) VALUES (?, ?, ?)").run(path, stats.size, stats.mtimeMs);
+      const tail = readTail(path, stats.size, stats.mtimeMs, row);
+      if (tail) tails.push(tail);
+    }
+    return { paths: new Set(paths), tails };
+  }
+
+  private recordRows(): Map<string, RecordRow> {
+    return new Map((this.db.query("SELECT * FROM records").all() as RecordRow[]).map((row) => [row.path, row]));
+  }
+
+  /** Write what `readRecordTails` read, under the write lock. A record another session indexed meanwhile is taken as it now stands. */
+  private applyRecordTails({ paths, tails }: RecordTails): void {
+    const known = this.recordRows();
+    for (let tail of tails) {
+      const row = known.get(tail.path);
+      known.delete(tail.path);
+      if (row && row.size === tail.size && row.mtime === tail.mtime) continue;
+      if (!sameRow(row, tail.base)) {
+        // Another session indexed it since it was read: read on from where that one got to.
+        const again = readTail(tail.path, tail.size, tail.mtime, row);
+        if (!again) continue;
+        tail = again;
+      }
+      if (tail.reset) this.forgetRecord(tail.path);
+      for (const hit of tail.hits) this.addHit(tail.path, hit.id, hit.time, hit.how);
+      if (tail.handoff) this.indexHandoff(tail.path, tail.state, tail.handoff);
+      this.db
+        .query("INSERT OR REPLACE INTO records (path, size, mtime, offset, head, session_id, cwd, gets) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(tail.path, tail.size, tail.mtime, tail.mark.offset, tail.mark.head, tail.state.sessionId, tail.state.cwd ?? null, JSON.stringify([...tail.state.gets]));
     }
     for (const gone of known.keys()) {
+      if (paths.has(gone)) continue;
       this.forgetRecord(gone);
       this.db.query("DELETE FROM records WHERE path = ?").run(gone);
     }
@@ -400,60 +437,25 @@ export class MemoryIndex {
 
   private forgetRecord(path: string): void {
     this.db.query("DELETE FROM hits WHERE record = ?").run(path);
+    this.forgetHandoff(path);
+  }
+
+  private forgetHandoff(path: string): void {
     for (const { rowid } of this.db.query("SELECT rowid FROM docs WHERE record = ?").all(path) as { rowid: number }[]) this.remove(rowid);
   }
 
-  private readRecord(path: string): void {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch {
-      return;
-    }
-    let sessionId = basename(path, ".jsonl");
-    let cwd: string | undefined;
-    const handoffs: { text: string; time: string }[] = [];
-    // A `memory_get` counts once its result says it read the memory: by call id, until then.
-    const gets = new Map<string, { id: string; time: string }>();
-    // Only the lines that can matter are parsed: a record holds every request, and most lines are those.
-    for (const line of text.split("\n")) {
-      const start = line.startsWith('{"seq":') && line.includes('"type":"session_start"');
-      const handoff = line.includes('"type":"handoff"');
-      const recall = line.includes('"type":"user_message"') && line.includes('"by":"memory"');
-      const get = line.includes('"type":"tool_call"') && line.includes('"name":"memory_get"');
-      const got = line.includes('"type":"tool_result"') && line.includes('"toolName":"memory_get"');
-      if (!start && !handoff && !recall && !get && !got) continue;
-      let event: Record<string, any>;
-      try {
-        event = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      const time = typeof event.time === "string" ? event.time : "";
-      if (event.type === "session_start") {
-        if (typeof event.sessionId === "string") sessionId = event.sessionId;
-        if (typeof event.cwd === "string") cwd = event.cwd;
-      } else if (event.type === "handoff" && typeof event.text === "string") {
-        handoffs.push({ text: event.text, time });
-      } else if (event.type === "user_message" && event.by === "memory" && Array.isArray(event.memories)) {
-        for (const memory of event.memories) if (typeof memory?.id === "string") this.addHit(path, memory.id, time, "recall");
-      } else if (event.type === "tool_call" && event.name === "memory_get" && typeof event.arguments?.id === "string") {
-        gets.set(String(event.toolCallId), { id: event.arguments.id, time });
-      } else if (event.type === "tool_result" && event.message?.toolName === "memory_get" && event.message.isError === false) {
-        const call = gets.get(String(event.message.toolCallId));
-        if (call) this.addHit(path, call.id, call.time, "get");
-      }
-    }
-    // A session hands off once; a continued one may again, and its latest Handoff is the one kept.
-    const last = handoffs.at(-1);
-    if (!last || cwd === undefined) return;
+  /** A record's latest Handoff, in place of the one indexed before. */
+  private indexHandoff(path: string, state: RecordState, last: { text: string; time: string }): void {
+    if (state.cwd === undefined) return;
+    this.forgetHandoff(path);
+    const { sessionId } = state;
     const description = `Handoff of session ${sessionId} (${last.time.slice(0, 10)}): ${firstLine(last.text)}`;
     const { lastInsertRowid } = this.db
       .query(
         `INSERT INTO docs (key, kind, scope, record, id, path, hash, size, mtime, description, pinned, tags, body)
          VALUES (?, 'handoff', ?, ?, ?, ?, ?, 0, 0, ?, 0, '[]', ?)`,
       )
-      .run(`handoff:${sessionId}`, pathKey(cwd), path, `handoff-${sessionId}`, path, sha256(last.text), description, last.text);
+      .run(`handoff:${sessionId}`, pathKey(state.cwd), path, `handoff-${sessionId}`, path, sha256(last.text), description, last.text);
     this.db.query("INSERT INTO fts (rowid, description, tags, body) VALUES (?, ?, '', ?)").run(lastInsertRowid, description, last.text);
   }
 
@@ -600,6 +602,97 @@ export class MemoryIndex {
     if (doc.expires && doc.expires < localDay(now)) return { gone: doc, why: "expired" };
     return { doc };
   }
+}
+
+/** The columns that say how far each session record has been read, and what a later line needs from earlier ones. */
+const RECORD_TAIL_COLUMNS = ["offset INTEGER", "head TEXT", "session_id TEXT", "cwd TEXT", "gets TEXT"];
+
+type RecordRow = { path: string; size: number; mtime: number; offset: number | null; head: string | null; session_id: string | null; cwd: string | null; gets: string | null };
+
+/** What a record's later lines need from its earlier ones: its session and folder, and the `memory_get` calls still without a result. */
+type RecordState = { sessionId: string; cwd?: string; gets: Map<string, { id: string; time: string }> };
+
+/** What a record appended since it was last indexed, and the row it was read from (`base`). */
+type RecordTail = {
+  path: string;
+  size: number;
+  mtime: number;
+  base: Pick<RecordRow, "size" | "mtime" | "offset"> | undefined;
+  reset: boolean;
+  mark: TailMark;
+  state: RecordState;
+  hits: { id: string; time: string; how: MemoryUse["how"] }[];
+  handoff?: { text: string; time: string };
+};
+type RecordTails = { paths: Set<string>; tails: RecordTail[] };
+
+const sameRow = (row: RecordRow | undefined, base: RecordTail["base"]) =>
+  row === undefined ? base === undefined : base !== undefined && row.size === base.size && row.mtime === base.mtime && row.offset === base.offset;
+
+/** Read what a record appended since `row` (all of it for a record not indexed, or indexed before offsets were kept). */
+function readTail(path: string, size: number, mtime: number, row: RecordRow | undefined): RecordTail | undefined {
+  const mark = row?.offset != null && row.head != null ? { offset: row.offset, head: row.head } : undefined;
+  let read;
+  try {
+    read = appendedSince(path, mark, size);
+  } catch {
+    return undefined;
+  }
+  let gets: RecordState["gets"] = new Map();
+  if (!read.reset && row?.gets) {
+    try {
+      gets = new Map(JSON.parse(row.gets));
+    } catch { /* a call's result then counts no hit */ }
+  }
+  const state: RecordState = read.reset || !row?.session_id
+    ? { sessionId: basename(path, ".jsonl"), gets }
+    : { sessionId: row.session_id, ...(row.cwd !== null ? { cwd: row.cwd } : {}), gets };
+  const { hits, handoff } = scanRecordLines(read.text, state);
+  return { path, size, mtime, base: row ? { size: row.size, mtime: row.mtime, offset: row.offset } : undefined, reset: read.reset, mark: read.mark, state, hits, ...(handoff ? { handoff } : {}) };
+}
+
+/**
+ * A record's lines: its memory hits, its latest Handoff, and what later lines
+ * need (`state`, updated in place). Only the lines that can matter are parsed:
+ * a record holds every request, and most lines are those.
+ */
+function scanRecordLines(text: string, state: RecordState): { hits: RecordTail["hits"]; handoff?: { text: string; time: string } } {
+  const hits: RecordTail["hits"] = [];
+  let handoff: { text: string; time: string } | undefined;
+  for (const line of text.split("\n")) {
+    const start = line.startsWith('{"seq":') && line.includes('"type":"session_start"');
+    const isHandoff = line.includes('"type":"handoff"');
+    const recall = line.includes('"type":"user_message"') && line.includes('"by":"memory"');
+    const get = line.includes('"type":"tool_call"') && line.includes('"name":"memory_get"');
+    const got = line.includes('"type":"tool_result"') && line.includes('"toolName":"memory_get"');
+    if (!start && !isHandoff && !recall && !get && !got) continue;
+    let event: Record<string, any>;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const time = typeof event.time === "string" ? event.time : "";
+    if (event.type === "session_start") {
+      if (typeof event.sessionId === "string") state.sessionId = event.sessionId;
+      if (typeof event.cwd === "string") state.cwd = event.cwd;
+    } else if (event.type === "handoff" && typeof event.text === "string") {
+      // A session hands off once; a continued one may again, and its latest Handoff is the one kept.
+      handoff = { text: event.text, time };
+    } else if (event.type === "user_message" && event.by === "memory" && Array.isArray(event.memories)) {
+      for (const memory of event.memories) if (typeof memory?.id === "string") hits.push({ id: memory.id, time, how: "recall" });
+    } else if (event.type === "tool_call" && event.name === "memory_get" && typeof event.arguments?.id === "string") {
+      // A `memory_get` counts once its result says it read the memory: by call id, until then.
+      state.gets.set(String(event.toolCallId), { id: event.arguments.id, time });
+    } else if (event.type === "tool_result" && event.message?.toolName === "memory_get" && event.message.isError === false) {
+      const call = state.gets.get(String(event.message.toolCallId));
+      if (call) {
+        hits.push({ id: call.id, time: call.time, how: "get" });
+        state.gets.delete(String(event.message.toolCallId));
+      }
+    }
+  }
+  return { hits, ...(handoff ? { handoff } : {}) };
 }
 
 function firstLine(text: string): string {

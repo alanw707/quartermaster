@@ -106,6 +106,27 @@ export function saveTemplate(plan: Plan, replace: boolean) {
 type Hooks = { update: (progress: Progress) => void; workersEnded: () => void; switched: () => void };
 const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
 
+/** How often a run's counters alone (requests, tokens) are told to the app while they change. */
+export const PROGRESS_MS = 250;
+
+/**
+ * The most of the workers' reports a run keeps, in its `desktop_run` snapshots and on the stream.
+ * The next round's prompt reads 24,000 characters of them; each worker's own record keeps its whole report.
+ */
+export const REPORT_CHARS = 64_000;
+const JOB_HEADING = /^## Job \d+ of \d+ \([^\n]+\)\s*$/gm;
+
+/** A workers' report cut to `REPORT_CHARS`, each job's part cut alike so every job keeps its heading and its start. */
+export function capReport(report: string | undefined): string | undefined {
+  if (report === undefined || report.length <= REPORT_CHARS) return report;
+  const headings = [...report.matchAll(JOB_HEADING)].map((match) => match.index!);
+  const starts = headings.length && headings[0] === 0 ? headings : [0, ...headings];
+  const parts = starts.map((start, i) => report.slice(start, starts[i + 1] ?? report.length));
+  const share = Math.floor(REPORT_CHARS / parts.length);
+  const cut = "\n…(cut; the worker's record has the whole report)\n";
+  return parts.map((part) => (part.length <= share ? part : part.slice(0, Math.max(0, share - cut.length)) + cut)).join("");
+}
+
 /** Charge completed model responses once, including workers and Handoff turns.
  * Concurrent requests already in flight may take the total over the budget. */
 export function goalCharge(session: Session, run: Progress, notify?: () => void) {
@@ -148,6 +169,9 @@ export class DesktopRun {
   private since = 0;
   private stopping = false;
   private reviewInterrupted = false;
+  /** A counters-only change waiting to be told, and when progress was last told. */
+  private countedTimer: ReturnType<typeof setTimeout> | undefined;
+  private toldAt = 0;
   constructor(
     private session: Session,
     private hooks: Hooks,
@@ -189,7 +213,27 @@ export class DesktopRun {
     else delete state.blockReason;
     state.note = note;
     this.session.record.append("desktop_run", { progress: state });
-    this.hooks.update(state);
+    this.tell();
+  }
+
+  /** Tell the run as it stands now, in place of any counters-only change waiting. */
+  private tell() {
+    clearTimeout(this.countedTimer);
+    this.countedTimer = undefined;
+    this.toldAt = Date.now();
+    if (this.state) this.hooks.update(this.state);
+  }
+
+  /**
+   * A request or a charged response changed the run's counters, which its own
+   * events record (`desktop_request`, `desktop_tokens`): told at most every
+   * `PROGRESS_MS`, the last change always told.
+   */
+  private counted() {
+    if (this.countedTimer) return;
+    const wait = this.toldAt + PROGRESS_MS - Date.now();
+    if (wait <= 0) return this.tell();
+    this.countedTimer = setTimeout(() => this.tell(), wait);
   }
   start(plan: Plan) {
     validate(plan);
@@ -329,11 +373,11 @@ export class DesktopRun {
         r.used++;
         idle?.activity();
         session.record.append("desktop_request", { id: r.id, used: r.used, elapsed: r.elapsed + Math.max(0, Date.now() - this.since) });
-        this.hooks.update(r);
+        this.counted();
         return true;
       },
       ...(idle ? {
-        charge: goalCharge(session, r, () => { idle.activity(); this.hooks.update(r); }),
+        charge: goalCharge(session, r, () => { idle.activity(); this.counted(); }),
         activity: (event: { type: string }) => idle.activity(event),
       } : {}),
     });
@@ -386,7 +430,7 @@ export class DesktopRun {
           const jobs = step.jobs.map((job) => ({ ...job, brief: [p.request, p.criteria, job.brief].filter(Boolean).join("\n\n") }));
           const result = await session.assignWorkers(jobs, controller.signal, p.kind === "workers").finally(this.hooks.workersEnded);
           r.call = result.toolCallId;
-          r.report = result.report;
+          r.report = capReport(result.report);
           if (result.ok) r.assigned = r.stage;
           if (!alive()) break;
           if (!result.ok)

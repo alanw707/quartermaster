@@ -5,10 +5,10 @@ import { sha256 } from "../checkpoints/store.ts";
 import { sessionStore } from "../checkpoints/session-store.ts";
 import type { RestoredFile } from "../checkpoints/restore.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
-import { appendAllToIdleRecord, readEvents, RecordBusy, type NewEvent, type SessionEvent } from "../record.ts";
+import { appendAllToIdleRecord, RecordBusy, type NewEvent, type SessionEvent } from "../record.ts";
 import { textOf } from "../message-text.ts";
 import { findRecord } from "../reprint.ts";
-import { costReport, summariseFile } from "../sessions.ts";
+import { costReport } from "../sessions.ts";
 import { GitFailed, isInside, removeWorktree } from "../workspace.ts";
 import {
   acceptedCounts,
@@ -173,9 +173,10 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     let workerEvents: SessionEvent[] = [];
     let cost = "";
     try {
-      const path = findRecord(id);
-      workerEvents = readEvents(path);
-      cost = costReport(summariseFile(path)).total.costText;
+      // Off the event loop for a large record, and without its request bodies: only its report and cost are read.
+      const worker = await openRecord(id, undefined, "history");
+      workerEvents = worker.events;
+      cost = costReport(worker.summary).total.costText;
     } catch {
       cost = "unknown: its record cannot be read";
     }
@@ -277,7 +278,7 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
 
   /** The chief's record, the call's workers, and the one asked for; 404s for a call or worker it does not have. */
   const workerOf = async (id: string, callId: string, workerId: unknown) => {
-    const record = await openRecord(id, live);
+    const record = await openRecord(id, live, "history");
     const listed = delegateWorkers(record.events, callId);
     if (!listed) throw new ApiError(404, `no finished delegate call "${callId}" in session ${record.session.id}`);
     if (typeof workerId !== "string" || !workerId) throw new ApiError(400, "workerId names the worker");
@@ -312,7 +313,7 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
   };
 
   router.get("/api/sessions/:id/combined", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const calls = delegateCalls(record.events);
     const progress = live.get(params.id!)?.workerProgress;
     if (progress?.size) {
@@ -331,23 +332,23 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
   });
 
   router.get("/api/sessions/:id/combined/:callId", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const view = await combinedView(record.events, params.callId!);
     const group = live.get(params.id!)?.workerProgress.get(params.callId!);
     if (view.pending && group) {
       const briefs = assignmentBriefs(record.events).get(params.callId!) ?? [];
-      view.assignments = Array.from({ length: Math.max(briefs.length, ...group.keys()) }, (_, i): PendingAssignment => {
+      view.assignments = await Promise.all(Array.from({ length: Math.max(briefs.length, ...group.keys()) }, async (_, i): Promise<PendingAssignment> => {
         const job = i + 1;
         const row = group.get(job);
         const brief = briefs[i];
         if (!row || row.type === "worker_started") return { job, brief, state: row ? "running" : "waiting" };
         let report: string | undefined;
         try {
-          const event = readEvents(findRecord(row.workerId)).find(e => e.type === "worker_report" && e.toolCallId === row.toolCallId && e.job === job);
+          const event = (await openRecord(row.workerId, undefined, "history")).events.find(e => e.type === "worker_report" && e.toolCallId === row.toolCallId && e.job === job);
           if (typeof event?.text === "string") report = event.text;
         } catch { /* The combined result can still provide a failure reason later. */ }
         return { job, brief, state: row.outcome, report };
-      });
+      }));
     }
     return json(view);
   });
@@ -367,7 +368,7 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
 
   router.post("/api/sessions/:id/combined/:callId/accept", async ({ params, request }) => {
     const body = (await request.json().catch(() => ({}))) as { planToken?: unknown };
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const token = typeof body.planToken === "string" ? body.planToken : "";
     const held = plans.get(token);
     if (!held || held.sessionId !== record.session.id || held.toolCallId !== params.callId || Date.now() - held.made > PLAN_LIFETIME_MS) {

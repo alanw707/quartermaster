@@ -14,7 +14,7 @@ import { ApiError, json, type Router } from "./router.ts";
  *                                                   the files changed since it was proposed.
  */
 export function addProposalRoutes(router: Router): void {
-  router.get("/api/proposals", () => json({ proposals: pendingProposals() }));
+  router.get("/api/proposals", async () => json({ proposals: await pendingProposals() }));
 
   // Read-only preview. A verification decision must match this exact review.
   router.post("/api/proposals/:sessionId/:proposalId/review", async ({ request, params }) => {

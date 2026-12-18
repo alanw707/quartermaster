@@ -1,4 +1,5 @@
 import { checkActivity, type CheckActivity } from "../checks/activity.ts";
+import { LiveExchange } from "./live-exchange.ts";
 import type { EndReason, RunnerEvent, RunnerEventListener, WorkerLabel } from "../events.ts";
 import type { CancelOutcome, RunningWorker } from "../workers/running.ts";
 import type { ChatImage } from "../chat-image.ts";
@@ -135,9 +136,12 @@ function hasGoalBudget(run: Progress) {
 function boundHandoffTurn(session: Session, run: Progress) {
   const finishGoal = session.beginGoalTurn(run.id);
   const started = Date.now(), elapsed = run.elapsed;
-  const account = () => {
+  // Each request and turn records the counters alone (`desktop_request`, which `recoverRun` reads);
+  // the whole run is recorded once, when the bound turn is done.
+  const account = (snapshot = false) => {
     run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
-    session.record.append("desktop_run", { progress: run });
+    if (snapshot) session.record.append("desktop_run", { progress: run });
+    else session.record.append("desktop_request", { id: run.id, used: run.used, elapsed: run.elapsed });
   };
   // No time limit, but a stuck drafting turn or first reply is interrupted.
   const idle = idleWatch(() => session.interrupt());
@@ -163,7 +167,7 @@ function boundHandoffTurn(session: Session, run: Progress) {
     idle.stop();
     ungate();
     unwatch();
-    if (!session.ended) account();
+    if (!session.ended) account(true);
   };
 }
 
@@ -263,6 +267,8 @@ export class LiveSession {
   readonly workerProgress = new Map<string, Map<number, Extract<RunnerEvent, { type: "worker_started" | "worker_ended" }>>>();
   readonly id: string;
   readonly record: string;
+  /** The exchange so far, kept from the record's appends, for a stream's `stream_opened`. */
+  readonly exchange: LiveExchange;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   turnStartedAt?: number;
@@ -432,6 +438,7 @@ export class LiveSession {
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    this.exchange = new LiveExchange(this.record, (listener) => this.session.record.watch(listener));
     this.studio = new DesktopRun(this.session, {
       update: (progress) => this.broadcast({ type: "desktop_progress", progress }),
       workersEnded: () => this.owner.workersReported?.(this.id),

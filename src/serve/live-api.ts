@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { mkdirSync, existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
-import { exchange } from "../exchange.ts";
-import { newSessionId, readEvents } from "../record.ts";
+import type { exchange } from "../exchange.ts";
+import { newSessionId } from "../record.ts";
 import { removeWorktree } from "../workspace.ts";
 import { prepareWorkIn, workInDefault } from "./workspace-api.ts";
 import type { EndReason, RunnerEvent } from "../events.ts";
@@ -49,8 +49,9 @@ import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../
  *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange, replying }`
  *                                        (the exchange so far, from the record),
  *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
- *                                        each runner event also carries `cli: { out, err }`, what `qm run` prints for it
- *                                        (`cliText`), and `turn_usage` carries `text`, the usage lines alone
+ *                                        each runner event the app shows as a line also carries `cli: { out, err }`, what `qm run`
+ *                                        prints for it (`cliText`); the streaming and card events (`QUIET`) do not.
+ *                                        `turn_usage` carries `text`, the usage lines alone
  *   POST /api/sessions/:id/messages      send a message: { text?, image? } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
@@ -216,9 +217,19 @@ export async function reachProvider<T>(reach: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Runner events sent without their `cli` text: the app draws them from their own
+ * fields (a streamed reply, a tool card, a progress figure), never as a line, and
+ * they are most of a turn's events.
+ */
+const QUIET = ["text_delta", "thinking_start", "thinking_delta", "tool_call", "tool_result", "tool_output", "usage_progress", "worker_activity", "background_jobs"] as const;
+type QuietType = (typeof QUIET)[number];
+const quiet = new Set<string>(QUIET);
+
 /** What the API says about a running session. */
 export type LiveWireEvent = Exclude<StreamEvent, RunnerEvent> |
-  (RunnerEvent & { cli: ReturnType<typeof cliText>; text?: string; activeChecks?: LiveSession["activeChecks"] }) | {
+  Extract<RunnerEvent, { type: QuietType }> |
+  (Exclude<RunnerEvent, { type: QuietType }> & { cli: ReturnType<typeof cliText>; text?: string; activeChecks?: LiveSession["activeChecks"] }) | {
   type: "stream_opened";
   session: ReturnType<typeof liveEntry>;
   exchange: ReturnType<typeof exchange>;
@@ -264,6 +275,26 @@ export function runningSession(sessions: LiveSessions, id: string): LiveSession 
   const live = sessions.get(id);
   if (!live) throw new ApiError(404, `no running session "${id}"`);
   return live;
+}
+
+/** Each event as it is sent, made once however many streams hear it. */
+const wired = new WeakMap<StreamEvent, LiveWireEvent>();
+
+/** A stream event as the API sends it: a runner event the app shows as a line with its `cli` text. */
+function wireEvent(event: StreamEvent, live: LiveSession): LiveWireEvent {
+  const known = wired.get(event);
+  if (known) return known;
+  let sent: LiveWireEvent;
+  if (event.type === "commands_changed" || event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) sent = event;
+  else if (quiet.has(event.type)) sent = event as LiveWireEvent;
+  else {
+    const runner = event as Exclude<RunnerEvent, { type: QuietType }>;
+    const cli = cliText(runner);
+    if (runner.type === "checks_started" || runner.type === "check_run") sent = { ...runner, cli, activeChecks: live.activeChecks };
+    else sent = runner.type === "turn_usage" ? { ...runner, cli, text: cli.err } : { ...runner, cli };
+  }
+  wired.set(event, sent);
+  return sent;
 }
 
 /** Whether a stream event is one of a session's Handoff events, sent as it is. */
@@ -372,15 +403,9 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const live = running(params.id!);
     const subscribe = (send: (event: LiveWireEvent) => void) => {
       // Snapshot and listener registration must be synchronous: no delta can fall between them.
-      send({ type: "stream_opened", session: liveEntry(live), exchange: exchange(readEvents(live.record)), replying: live.replyInProgress });
-      return live.subscribe(event => {
-        if (event.type === "commands_changed" || event.type === "desktop_progress" || event.type === "session_ended" || event.type === "verdict_changed" || isHandoffEvent(event)) send(event);
-        else {
-          const cli = cliText(event);
-          if (event.type === "checks_started" || event.type === "check_run") send({ ...event, cli, activeChecks: live.activeChecks });
-          else send(event.type === "turn_usage" ? { ...event, cli, text: cli.err } : { ...event, cli });
-        }
-      });
+      // The exchange is kept in memory from the record's appends (live-exchange.ts), not read from the file.
+      send({ type: "stream_opened", session: liveEntry(live), exchange: live.exchange.snapshot(), replying: live.replyInProgress });
+      return live.subscribe(event => send(wireEvent(event, live)));
     };
     const channel = request.headers.get("X-QM-Channel");
     if (channel !== null) return subscribeTab(channel, request.headers.get("X-QM-Subscription") ?? "", subscribe);

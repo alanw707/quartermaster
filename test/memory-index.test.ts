@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryId, parseMemory } from "../src/memory/files.ts";
@@ -251,4 +251,52 @@ test("upgrading the memory index preserves Handoffs, usage counts and existing d
   expect(index.uses().get(id)).toHaveLength(2);
   index.refresh(work);
   expect(index.uses().get(id)).toHaveLength(3);
+});
+
+test("a record that grew is read only in what it appended; one rewritten is read again from its start", () => {
+  const id = "windows-paths-in-shell-commands-7c9d01";
+  const time = new Date().toISOString();
+  const name = "20261203-000000-dddddd";
+  const path = join(home, "sessions", `${name}.jsonl`);
+  // A memory_get whose result comes in a later append still counts, once.
+  record(name, work, [get("a", id, time, false)[0]!]);
+  index.refresh(work);
+  expect(index.uses().get(id)).toBeUndefined();
+  appendFileSync(path, JSON.stringify({ seq: 2, ...get("a", id, time, false)[1] }) + "\n" + '{"seq":3,"time":"' + time + '","type":"hand');
+  index.refresh(work);
+  expect(index.uses().get(id)).toHaveLength(1);
+  // The Handoff on the unfinished line is read once the line is finished.
+  appendFileSync(path, 'off","text":"Keep the wombat."}\n');
+  index.refresh(work);
+  expect(index.get("handoff-" + name, work)).toMatchObject({ doc: { body: "Keep the wombat." } });
+  expect(index.uses().get(id)).toHaveLength(1);
+  // Rewritten with another start: what was indexed from it is replaced.
+  writeFileSync(path, JSON.stringify({ seq: 0, time, type: "session_start", sessionId: name, cwd: work, note: "rewritten, longer than before" }) + "\n" +
+    get("b", id, time, false).map((e, i) => JSON.stringify({ seq: i + 1, ...e })).join("\n") + "\n" +
+    get("c", id, time, false).map((e, i) => JSON.stringify({ seq: i + 3, ...e })).join("\n") + "\n");
+  index.refresh(work);
+  expect(index.uses().get(id)).toHaveLength(2);
+  expect(index.get("handoff-" + name, work)).toBeUndefined();
+});
+
+test("an index from before record offsets were kept reads each changed record once more from its start", () => {
+  const id = "windows-paths-in-shell-commands-7c9d01";
+  const time = new Date().toISOString();
+  const name = "20261203-000000-eeeeee";
+  record(name, work, get("a", id, time, false));
+  index.refresh(work);
+  expect(index.uses().get(id)).toHaveLength(1);
+  index.close();
+  const old = new Database(join(home, "index.db"));
+  try {
+    for (const column of ["offset", "head", "session_id", "cwd", "gets"]) old.run(`ALTER TABLE records DROP COLUMN ${column}`);
+    old.run("PRAGMA user_version = 3");
+  } finally {
+    old.close();
+  }
+  index = new MemoryIndex(home);
+  expect(index.uses().get(id)).toHaveLength(1);
+  appendFileSync(join(home, "sessions", `${name}.jsonl`), get("b", id, time, false).map((e, i) => JSON.stringify({ seq: i + 3, ...e })).join("\n") + "\n");
+  index.refresh(work);
+  expect(index.uses().get(id)).toHaveLength(2);
 });

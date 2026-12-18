@@ -8,7 +8,7 @@ import { exchange } from "../exchange.ts";
 import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
 import { historyRead, prepareLibrary } from "./history.ts";
-import { recordRevision, costReport, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
+import { recordRevision, costReport, indexedSummary, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
@@ -50,7 +50,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   });
 
   router.get("/api/sessions/:id/cost", async ({ params }) => {
-    const record = await openRecord(params.id!, live, "summary");
+    const record = await openRecord(params.id!, live, "meta");
     const report = costReport(record.summary);
     // A session still running has no session_end yet, and that is no news.
     const notes = record.session.status === "running" ? report.notes.filter((note) => !note.includes("no session_end")) : report.notes;
@@ -59,13 +59,13 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
 
   router.get("/api/sessions/:id/chain", async ({ params }) => {
     // Opened strictly first, so a missing or damaged record answers as the other views do.
-    const record = await openRecord(params.id!, live, "summary");
+    const record = await openRecord(params.id!, live, "meta");
     const chain = chainReport(record.session.id);
     return json({ ...chain, sessions: chain.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
 
   router.get("/api/sessions/:id/tree", async ({ params }) => {
-    const record = await openRecord(params.id!, live, "summary");
+    const record = await openRecord(params.id!, live, "meta");
     const tree = treeReport(record.session.id);
     return json({ ...tree, sessions: tree.sessions.map((s) => ({ ...s, session: withStatus(s.session, live) })) });
   });
@@ -212,9 +212,12 @@ export type OpenedRecord = ReadSession & { session: SessionListEntry };
  * last line is left out with a notice; any other unreadable line is a
  * damaged record, answered with 422 and the line, and nothing from the
  * record is shown. `session` is the one summary every per-session view
- * returns, `running` when `live` is running the session.
+ * returns, `running` when `live` is running the session. `mode` says how much
+ * is read: "meta" the session alone, from the index when it is current (no
+ * events); "summary" its summary; "history" its events without request bodies
+ * and blocks, off the event loop for a large record; "full" every event.
  */
-export async function openRecord(id: string, live?: LiveSessions, mode: "history" | "summary" | "full" = "full"): Promise<OpenedRecord> {
+export async function openRecord(id: string, live?: LiveSessions, mode: "meta" | "history" | "summary" | "full" = "full"): Promise<OpenedRecord> {
   // A session id is letters, digits and dashes; anything else (a path) is no session.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, `no session "${id}"`);
   let path: string;
@@ -226,7 +229,13 @@ export async function openRecord(id: string, live?: LiveSessions, mode: "history
   }
   try {
     const revision = recordRevision(path);
-    const history = mode === "full" ? undefined : await historyRead({ path, revision, mode }) as ReadSession | undefined;
+    // The session alone (its id, folder, status): from the index without reading an event, else as "summary".
+    if (mode === "meta") {
+      const summary = indexedSummary(path, revision);
+      if (summary) return { events: [], summary, session: withStatus(listEntry(summary), live) };
+    }
+    const read = mode === "meta" ? "summary" : mode;
+    const history = read === "full" ? undefined : await historyRead({ path, revision, mode: read }) as ReadSession | undefined;
     const record = history ?? await sharedRead(path, revision);
     return { ...record, session: withStatus(listEntry(record.summary), live) };
   } catch (error) {
