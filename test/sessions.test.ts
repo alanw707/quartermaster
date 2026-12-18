@@ -90,6 +90,43 @@ test("qm sessions lists past sessions newest first with date, folder, provider, 
   expect(unpriced).not.toContain("$");
 });
 
+test("qm sessions --limit shows only the newest sessions and totals their costs", async () => {
+  fake.script(
+    { chunks: ["One."], usage: { input: 500, output: 50 } },
+    { chunks: ["Two."], usage: { input: 1000, output: 200 } },
+    { chunks: ["Three."], usage: { input: 2000, output: 120 } },
+  );
+  const oldest = await session(UNPRICED, "alpha\n");
+  const older = await session(SONNET, "beta\n");
+  const newest = await session(SONNET, "gamma\n");
+
+  const limited = await box.run(["sessions", "--limit", "1"]);
+  expect(limited.code).toBe(0);
+  expect(rowOf(limited.stdout, newest)).toContain("$0.007800 (anthropic, USD)");
+  expect(limited.stdout).not.toContain(older);
+  expect(limited.stdout).not.toContain(oldest);
+  expect(limited.stdout).not.toContain("unknown price");
+  expect(limited.stdout).toEndWith("total: $0.007800 (anthropic, USD) over 1 session\nshowing 1 of 3 sessions\n");
+
+  const full = await box.run(["sessions"]);
+  expect(full.stdout).toContain("total: $0.013800 (anthropic, USD) over 2 sessions");
+  expect(full.stdout).toContain("unknown price");
+  for (const limit of ["3", "4"]) {
+    const untruncated = await box.run(["sessions", "--limit", limit]);
+    expect(untruncated.code).toBe(0);
+    expect(untruncated.stdout).toBe(full.stdout);
+  }
+});
+
+test("qm sessions --limit rejects missing and invalid limits with usage", async () => {
+  for (const args of [[], ["0"], ["-1"], ["1.5"], ["abc"], [""], ["1e2"], ["0x10"], ["9007199254740992"], ["1", "extra"]]) {
+    const result = await box.run(["sessions", "--limit", ...args]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("qm: usage: qm sessions [--limit <n>]");
+  }
+});
+
 test("costs in the list keep their provider and unit, and different providers are never added together", async () => {
   fake.script({ chunks: ["One."], usage: { input: 1000, output: 200 } }, { chunks: ["Two."], usage: { input: 2000, output: 120 } });
   const a = await session(SONNET, "alpha\n");

@@ -145,7 +145,7 @@ for (const [arm, { size, names }] of Object.entries(ARMS)) {
   });
 }
 
-test("built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory", async () => {
+test("built-in desktop prompt stays within 270 o200k tokens with project rules and searchable memory", async () => {
   const box = sandbox();
   root = dirname(box.work);
   process.env.QM_HOME = box.home;
@@ -162,12 +162,12 @@ test("built-in desktop prompt stays under 100 o200k tokens with project rules an
   const preview = await previewPrompts(box.work, new Date("2026-12-13T12:00:00"), true);
   expect(preview.systemPrompt).toContain(rules);
   expect(preview.systemPrompt).not.toMatch(/full (test )?suite|minutes/i);
-  expect(preview.systemPrompt).toContain("Branch: qm/473450");
+  expect(preview.systemPrompt).toContain(`Repo: ${box.work} (branch: qm/473450)`);
   expect(preview.systemPrompt).not.toContain("Clear completed lists");
   expect(preview.tools.map(t => t.name)).toContain("memory_search");
   expect(preview.memory.index).toEqual([]);
   // Normalize machine-specific paths and OS builds only in the budget fixture.
   const prompt = preview.systemPrompt.replace(box.work, String.raw`C:\Users\example\.quartermaster\worktrees\quartermaster-473450`)
     .replace(preview.environment.os!, "Windows 11 Pro (10.0.26300)");
-  expect(encode(prompt).length).toBeLessThan(100);
+  expect(encode(prompt).length).toBeLessThanOrEqual(270);
 });

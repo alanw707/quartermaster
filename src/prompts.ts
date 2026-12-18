@@ -3,7 +3,7 @@ import type { SystemSpan } from "./prompt-provenance.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { release, version } from "node:os";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
-import { qmHome } from "./paths.ts";
+import { agentsHome, copilotHome, qmHome } from "./paths.ts";
 import { PROJECT_FOLDER, projectFileName } from "./settings.ts";
 import { discoverSkills, skillsText, type FoundSkills, type Skill } from "./skills.ts";
 // The built-in texts, embedded in the executable as text (as prices/ is), so `qm.exe` needs no file beside it.
@@ -233,7 +233,7 @@ export type InstructionFile = {
   /** Its absolute path. */
   path: string;
   text: string;
-  /** `user` for the one in `~/.quartermaster/`, `folder` for the session's folder and those above it. */
+  /** Shared and Quartermaster instructions are user-level. */
   layer: "user" | "folder";
 };
 
@@ -246,20 +246,17 @@ function instructionFileIn(folder: string): string | undefined {
   return undefined;
 }
 
-/**
- * The instruction files for a session in `cwd`, in the order they go into
- * the prompt: the user's (`~/.quartermaster/`), then each folder from the
- * filesystem root down to `cwd`. In each folder `AGENTS.md` is used, or
- * `CLAUDE.md` when it has none. Empty files are left out.
- */
+/** One global instruction file, then ancestor folders from root to cwd. */
 export function findInstructionFiles(cwd: string): InstructionFile[] {
   const files: InstructionFile[] = [];
   const add = (path: string | undefined, layer: InstructionFile["layer"]) => {
-    if (!path || files.some((file) => samePath(file.path, path))) return;
+    if (!path || !isFile(path) || files.some((file) => samePath(file.path, path))) return;
     const text = readText(path).trim();
     if (text) files.push({ path, text, layer });
   };
-  add(instructionFileIn(qmHome()), "user");
+  add(join(agentsHome(), "AGENTS.md"), "user");
+  if (!files.length) add(join(dirname(copilotHome()), ".github", "AGENTS.md"), "user");
+  if (!files.length) add(instructionFileIn(qmHome()), "user");
   const full = resolve(cwd);
   const { root } = parse(full);
   const folders = [root];
@@ -482,14 +479,13 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     const memorySource = "Memory index";
     const skillsSource = "Discovered skills";
 
-    // The default has independently composed fragments, joined at the same
-    // boundaries as the former built-in template. Custom files opt in instead.
     if (builtin) {
       const addLine = (text: string, kind: SystemSpan["kind"], source: string, gap = "\n") => {
         if (text) add((builder.systemPrompt ? gap : "") + text, kind, source);
       };
       if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona));
-      addLine(fillPlaceholders(system.text, environment), "base_instructions", spanSource(system));
+      const template = environment.gitBranch ? system.text : system.text.replace(" (branch: {{gitBranch}})", "");
+      addLine(fillPlaceholders(template, environment), "base_instructions", spanSource(system), "\n\n");
       if (skillsHeading) {
         const heading = skillsHeading.text;
         if (heading.trim()) {
