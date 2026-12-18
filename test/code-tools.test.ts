@@ -442,3 +442,39 @@ test("a nested checkout and tagged cache changing do not cancel the outer projec
     await ts.stop();
   }
 }, 30_000);
+
+test("a lookup takes the project's source inventory once, skipping what .gitignore ignores, and still sees an answer's file change", async () => {
+  typescriptFolder();
+  mkdirSync(join(work, "generated"));
+  writeFileSync(join(work, ".gitignore"), "generated/\n");
+  writeFileSync(join(work, "generated", "big.ts"), "export const big = 1;\n");
+  const ts = typescriptAdapter(work)!;
+  const lang = (ts as unknown as { lang: { sourceVersions: () => Promise<Map<string, string>> } }).lang;
+  const inventory = lang.sourceVersions;
+  let taken = 0;
+  let last = new Map<string, string>();
+  lang.sourceVersions = async () => {
+    taken++;
+    return (last = await inventory());
+  };
+  try {
+    await ts.references(join(work, "src", "shapes.ts"), 5, 17);
+    await ts.definition(join(work, "src", "main.ts"), 4, 13);
+    expect(taken).toBe(2);
+    expect([...last.keys()].some((file) => file.includes("generated"))).toBe(false);
+    expect([...last.keys()].some((file) => file.endsWith("shapes.ts"))).toBe(true);
+    // A file of the answer written while the server answers: the answer is refused, as before.
+    const client = await ts.client();
+    const request = client.request.bind(client);
+    const caller = join(work, "src", "totals.ts");
+    client.request = async <T>(method: string, params: unknown, timeout?: number) => {
+      const result = await request<T>(method, params, timeout);
+      if (method === "textDocument/references") writeFileSync(caller, "// Saved while waiting.\n" + readFileSync(caller, "utf8"));
+      return result;
+    };
+    await expect(ts.references(join(work, "src", "shapes.ts"), 5, 17)).rejects.toThrow("Source files changed during lookup");
+    expect(taken).toBe(3);
+  } finally {
+    await ts.stop();
+  }
+}, 30_000);

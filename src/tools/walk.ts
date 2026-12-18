@@ -36,6 +36,11 @@ export type WalkOptions = {
   signal?: AbortSignal;
   /** Go no deeper than the start folder's own entries. */
   shallow?: boolean;
+  /**
+   * Whether to go on into a folder below the start, given the names in it (read already, so asking costs nothing):
+   * false leaves out everything in it. A folder is still visited before it is asked about.
+   */
+  enter?: (folder: string, names: readonly string[]) => boolean;
 };
 
 /**
@@ -71,6 +76,7 @@ export async function walkFolder(
       // A folder that cannot be read is left out, as one that is not there.
       return;
     }
+    if (folder !== begin && options.enter && !options.enter(folder, dirents.map((d) => d.name))) return;
     // A folder sorts as its name with "/", so the walk meets paths in the order of their sorted full paths.
     const key = (d: (typeof dirents)[number]) => (d.isDirectory() ? d.name + "/" : d.name);
     dirents.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));

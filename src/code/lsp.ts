@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -150,6 +150,15 @@ const CLIENT_CAPABILITIES = {
 };
 
 /** A started language server. */
+/**
+ * What a file's stat says of its content: size, modification and change times to the nanosecond, and inode. Throws for
+ * a file that is not there. The same stamp means the same bytes as far as the file system can say.
+ */
+export function fileStamp(file: string): string {
+  const info = statSync(file, { bigint: true });
+  return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/");
+}
+
 export class LspClient {
   /** What the server said it can do, from its `initialize` result. */
   capabilities: Record<string, unknown> = {};
@@ -160,8 +169,11 @@ export class LspClient {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly handlers = new Map<string, Set<(params: unknown) => void>>();
-  /** Each open file's URI, version, the text the server was last given, and when (`sends` at the time). */
-  private readonly open = new Map<string, { version: number; text: string; sentAt: number }>();
+  /**
+   * Each open file's URI, version, the text the server was last given, and when (`sends` at the time), with the
+   * file's stamp (size, times, inode) when that text was read: a file whose stamp is the same is not read again.
+   */
+  private readonly open = new Map<string, { version: number; text: string; sentAt: number; stamp: string }>();
   /** How many file texts have been sent, a clock for `sentAt`. */
   private sends = 0;
   private stderr = "";
@@ -263,14 +275,17 @@ export class LspClient {
    */
   syncFile(file: string): { uri: string; version: number; changed: boolean } {
     const uri = pathToUri(file);
-    const text = readFileSync(file, "utf8");
+    const stamp = fileStamp(file);
     const known = this.open.get(uri);
+    if (known && known.stamp === stamp) return { uri, version: known.version, changed: false };
+    const text = readFileSync(file, "utf8");
     if (!known) {
       const languageId = this.options.languageIds[path.extname(file).toLowerCase()] ?? "plaintext";
-      this.open.set(uri, { version: 1, text, sentAt: ++this.sends });
+      this.open.set(uri, { version: 1, text, sentAt: ++this.sends, stamp });
       this.notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text } });
       return { uri, version: 1, changed: true };
     }
+    known.stamp = stamp;
     if (known.text === text) return { uri, version: known.version, changed: false };
     known.version += 1;
     known.text = text;
@@ -279,7 +294,7 @@ export class LspClient {
     return { uri, version: known.version, changed: true };
   }
 
-  /** Re-reads every open file from disk, sending the ones that changed; a file that is gone is closed. */
+  /** Brings every open file up to date from disk, reading only those whose stamp changed and sending the ones whose text did; a file that is gone is closed. */
   syncOpenFiles(): void {
     for (const uri of [...this.open.keys()]) {
       const file = uriToPath(uri);

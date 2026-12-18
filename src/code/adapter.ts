@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { LspClient, LspError, pathToUri, uriToPath, type LspStartOptions } from "./lsp.ts";
+import { fileStamp, LspClient, LspError, pathToUri, uriToPath, type LspStartOptions } from "./lsp.ts";
 
 /**
  * The language adapter (milestone eleven, ticket 01; ADR-0025): what the code
@@ -356,9 +356,29 @@ export class LspAdapter implements LanguageAdapter {
     return files;
   }
 
+  /**
+   * Whether the source inventory moved on, or one of `files` changed, since the inventory a lookup started from
+   * (`revision`): its answer is only as good as the texts it was read against. Only these files are looked at, not
+   * the whole project again; one outside the inventory (a library's declarations) is not the project's to check.
+   */
+  private changedSince(revision: number, files: Iterable<string>): boolean {
+    if (revision !== this.revision) return true;
+    if (!this.lang.sourceVersions || !this.sources) return false;
+    for (const file of files) {
+      const known = this.spelling.get(pathKey(file));
+      if (known === undefined) continue;
+      try {
+        if (fileStamp(known) !== this.sources.get(known)) return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private async locations(found: LspLocation[], revision: number): Promise<CodeLocation[]> {
     const docs = await this.documents([...new Set(found.map(l => l.uri))]);
-    if (revision !== await this.sourceVersion()) {
+    if (this.changedSince(revision, [...docs.values()].map((doc) => doc.file))) {
       throw new CodeIntelligenceError("Source files changed during lookup. Run the lookup again.", "refused");
     }
     return found.map(({ uri, range }) => {
@@ -480,7 +500,7 @@ export class LspAdapter implements LanguageAdapter {
         byUri.set(change.textDocument.uri, [...(byUri.get(change.textDocument.uri) ?? []), ...change.edits]);
       }
       const docs = await this.documents([...byUri.keys()]);
-      if (revision !== await this.sourceVersion()) {
+      if (this.changedSince(revision, [...docs.values()].map((doc) => doc.file))) {
         throw new CodeIntelligenceError("Source files changed during the rename. Nothing was changed. Call rename again.", "refused");
       }
       return [...byUri].map(([editUri, edits]) => {
