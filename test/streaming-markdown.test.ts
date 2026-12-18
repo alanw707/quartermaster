@@ -59,3 +59,18 @@ test("smooth reveal paces bursts without splitting graphemes or delaying large p
   const burst = "- **Status**: ready for review.\n".repeat(3);
   expect(revealLength(burst)).toBe(burst.length);
 });
+
+test("a partial closing fence never adds a temporary line to streaming code", () => {
+  for (const marker of ["```", "~~~", "````"]) {
+    const code = `${marker}ts\nlet foo = 1;\n`;
+    const rendered = md.render(code + marker);
+    for (let n = 1; n <= marker.length; n++) {
+      expect(md.render(settledMarkdown(code + marker.slice(0, n)))).toBe(rendered);
+    }
+    expect(settledMarkdown(code + "  " + marker[0])).toBe(code);
+    // A different marker or a completed short run belongs to the code.
+    for (const line of ["~~value", "``x", marker.slice(1) + "\n", "    " + marker[0]]) {
+      expect(settledMarkdown(code + line)).toBe(code + line);
+    }
+  }
+});

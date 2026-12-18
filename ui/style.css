@@ -1,7 +1,7 @@
 /*
  * The page's look. One system, in tokens below (UI review, .scratch/ui-polish/review.md):
  * - type: Segoe UI Variable for the interface (native on Windows 11), Cascadia Mono
- *   (bundled, ui/fonts/, inlined by src/serve/bundle-ui.ts) for code, paths, IDs and
+ *   (bundled, ui/fonts/, served from a content-hashed path by src/serve/bundle-ui.ts) for code, paths, IDs and
  *   diffs, as Windows Terminal shows them; five rem sizes, nothing under 14px;
  * - spacing: a 4px scale;
  * - colour: one accent ("Quartermaster ink") for primary actions, selection and focus;
@@ -284,7 +284,8 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 /* Log manages follow mode, so native scroll anchoring stays off. */
 .live-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .exchange-pane { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
-#live { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
+/* Never sideways: wide blocks (fenced code, tables, diffs, outputs) scroll in their own box, and long words wrap (.markdown). */
+#live { position: relative; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
 .exchange-content { display: flex; flex-direction: column; gap: var(--s-3); max-width: var(--column); margin-inline: auto; }
 /* More below than shows: a short fade at the Exchange's foot, so it does not end flat mid-line (live#12). */
 .exchange-pane.more-below::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--s-5); background: var(--bg); pointer-events: none;
@@ -465,6 +466,9 @@ td.warning { color: var(--warn); }
 .markdown h2 { font-size: var(--text-lg); }
 .markdown blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: var(--s-3); color: var(--muted); }
 .markdown code { font-size: var(--text-sm); background: var(--code-bg); padding: 0 0.25em; border-radius: 3px; }
+/* A long path, URL or token in prose breaks where it must instead of running past the Exchange's edge;
+   fenced code keeps its lines whole and scrolls (below), and a table scrolls as a whole. */
+.markdown :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, dd, dt), .markdown :not(pre) > code, .markdown a { overflow-wrap: anywhere; }
 .markdown pre { background: var(--code-bg); padding: var(--s-3) var(--s-4); border-radius: 10px; white-space: pre; overflow-x: auto; }
 .markdown pre code { background: none; padding: 0; font-size: inherit; }
 /* A table in a reply: as wide as the column, not the text measure; wider than that, it scrolls sideways in its own box.
@@ -721,9 +725,8 @@ dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0
 /* A streaming reply changes the bottom of an unbounded column. Earlier
    turns keep their natural height and never need flex shrinking. */
 .exchange-content > .turn { flex: none; contain: layout style; }
-/* A finished turn is laid out and painted only near the view; elsewhere it keeps its last height
-   (views/live.tsx keeps the text in view in place as a turn above it is first drawn). */
-.exchange-content > .turn:not(.running) { content-visibility: auto; contain-intrinsic-size: auto 160px; }
+/* Finished turns are not given `content-visibility`: skipping and redrawing them near the view's top
+   edge made the whole Exchange's text flicker between antialiasing modes on some GPUs (0.5.14). */
 .exchange-content > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-6); }
 details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-xs); width: fit-content; }
 details.worked > summary::-webkit-details-marker { display: none; }

@@ -49,13 +49,18 @@ const html = process.env.QM_APP_PID && process.env.QM_WINDOW_GRAPHICS === "smoot
   ? PAGE.html.replace("<html ", "<html data-smooth ")
   : PAGE.html;
 
-const STATIC: Record<string, { body: string; type: string }> = {
+/** A path of the page: its body, its type, and `immutable` for a content-hashed path, cached for good. */
+type StaticFile = { body: string | Uint8Array; type: string; immutable?: true };
+
+const STATIC: Record<string, StaticFile> = {
   "/": { body: html, type: "text/html; charset=utf-8" },
   "/index.html": { body: html, type: "text/html; charset=utf-8" },
   "/app.js": { body: PAGE.js, type: "text/javascript; charset=utf-8" },
   "/style.css": { body: PAGE.css, type: "text/css; charset=utf-8" },
   // The parts of the page loaded on demand, such as the highlighter's languages (ticket 09).
   ...Object.fromEntries(Object.entries(PAGE.chunks).map(([path, body]) => [`/${path}`, { body, type: "text/javascript; charset=utf-8" }])),
+  // The fonts, by a path named for their content (#36): the stylesheet points at it, and it never changes.
+  ...Object.fromEntries(Object.entries(PAGE.fonts).map(([path, base64]) => [`/${path}`, { body: Uint8Array.from(Buffer.from(base64, "base64")), type: "font/woff2", immutable: true as const }])),
 };
 
 export type ServeOptions = {
@@ -139,7 +144,7 @@ export function startCore(options: ServeOptions = {}): Core {
       if (!url.pathname.startsWith("/api/")) {
         const file = request.method === "GET" ? STATIC[url.pathname] : undefined;
         if (!file) return new Response("Not found", { status: 404 });
-        return new Response(file.body, { headers: { "content-type": file.type, "cache-control": "no-store" } });
+        return new Response(file.body, { headers: { "content-type": file.type, "cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-store" } });
       }
 
       const authorization = request.headers.get("authorization") ?? "";
