@@ -320,6 +320,8 @@ The following example limits the number of workers in one delegation, the models
 }
 ```
 
+A new worktree, a writing worker's or one a session was started to work in, lacks the files git ignores, such as `node_modules`. Set `worktrees.setup` to a command that prepares it, such as `"bun install --frozen-lockfile"`. It runs in the worktree before the baseline and is asked about as a shell command is. The session record holds it as `worktree_setup`. `worktrees.setupTimeoutSeconds` (default 600) limits it. If setup fails, no baseline runs. The model is told, and a worker's report says so above its checks.
+
 Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. Request counts include retries. Ordinary token and money limits pause when measured usage reaches the limit. Requests already in flight can exceed those limits.
 
 To reserve capacity before sending, use a setting such as `"tree": { "amount": 10, "unit": "USD", "hard": true }`. Set `notional` to `true` for a subscription price table. A hard limit uses the largest known input window at the most expensive input or cache rate, plus the output ceiling. For a provider without a reliable output cap, Quartermaster allows at least another full window for output. This can pause even a short request. An unknown limit, missing price or mismatched unit stops the request. The prompt separates recorded usage, outstanding reservations and the next request's maximum. Enter stops at a hard limit. Type a positive amount to raise it.

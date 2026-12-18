@@ -149,6 +149,8 @@ export type RunnerEvent =
   | { type: "checks_started"; names: string[]; baseline: boolean; afterTurn?: true }
   /** One check's result, as recorded in `check_run`. */
   | ({ type: "check_run" } & CheckRun)
+  /** A new worktree's setup (`worktrees.setup`), before the baseline, as recorded in `worktree_setup`. */
+  | ({ type: "worktree_setup" } & import("./worktree-setup.ts").WorktreeSetupRun)
   /**
    * The checks' results are told to the model (ticket 03, `checks.tellModel`), at a turn's start after `turn_started`
    * (and any `head_moved`): `text` is the notice sent before the developer's message, recorded `by: "quartermaster"`,

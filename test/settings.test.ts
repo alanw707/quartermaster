@@ -127,6 +127,16 @@ test("qm run takes the default provider and model from the settings when the fla
   expect(fake.requests[0]!.json.model).toBe("claude-sonnet-4-5");
 });
 
+test("a new worktree's setup command is a project setting, shown by qm config with its source, and checked", async () => {
+  expect(await settingLines()).toMatchObject({ "worktrees.setup": "null (default)", "worktrees.setupTimeoutSeconds": "600 (default)" });
+  writeProject({ worktrees: { setup: "bun install --frozen-lockfile" } });
+  expect(await settingLines()).toMatchObject({ "worktrees.setup": `"bun install --frozen-lockfile" (project)`, "worktrees.setupTimeoutSeconds": "600 (default)" });
+  writeProject({ worktrees: { setup: "  " } });
+  const result = await box.run(["config"]);
+  expect(result.code).not.toBe(0);
+  expect(result.stderr).toContain(`has a "worktrees.setup" that is not a command line`);
+});
+
 test("a project's default model overrides the user's, and a flag overrides both", async () => {
   writeUser({ provider: "anthropic", model: "claude-opus-4-1" });
   writeProject({ model: "claude-sonnet-4-5" });

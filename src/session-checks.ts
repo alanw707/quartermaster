@@ -21,6 +21,8 @@ import type { RunnerEvent } from "./events.ts";
 import type { SessionEvent, SessionRecord } from "./record.ts";
 import type { ShellChoice } from "./tools/index.ts";
 import type { Access } from "./workers/jobs.ts";
+import { runCheck } from "./checks/run.ts";
+import { setupFailureText, type WorktreeSetupRun } from "./worktree-setup.ts";
 
 /** What the checks use of their session. */
 export type ChecksContext = {
@@ -53,6 +55,8 @@ export type ChecksContext = {
   thinking(): { reasoning: boolean; level: ThinkingSetting; levels: readonly string[] };
   /** The verdict after a run, before `checks_ended` is told: a pending workflow gate is judged on it. */
   ran(found: Verdict): void;
+  /** Whether the session works in a worktree Quartermaster made for it (a writing worker's, `workIn`'s): its setup is due. */
+  worktree?: boolean;
 };
 
 /** A run of the checks asked for while a turn or other checks run (ADR-0018's `TurnRunningError` in the runner). */
@@ -69,6 +73,12 @@ export class SessionChecks {
   private checking: AbortController | undefined;
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
+  /** Whether the worktree's setup (`worktrees.setup`) still waits to run, before the baseline: a new session's in a new worktree. */
+  private setupDue: boolean;
+  /** The setup's result, once it has run. */
+  private setupRun: WorktreeSetupRun | undefined;
+  /** A failed setup waits to be told to the model at the next turn. */
+  private setupNoticeDue = false;
 
   /**
    * A new session runs its required checks on the starting state before its first turn (ticket 02); a continued
@@ -78,6 +88,8 @@ export class SessionChecks {
     const checks = ctx.settings.settings.checks;
     // Not a read-only job's worker (ADR-0023): it changes nothing, so it runs no checks and is never asked.
     this.baselineDue = !earlier && access !== "read" && checks.baseline && checks.list.some((check) => check.required);
+    // Only a worktree made for this session, when it starts: a continued session's worktree was set up at its start.
+    this.setupDue = !earlier && ctx.worktree === true && ctx.settings.settings.worktrees.setup !== null;
     // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
     this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
     if (this.reportDue && earlier) {
@@ -102,6 +114,97 @@ export class SessionChecks {
   /** Whether the baseline waits to run before the first turn. */
   get baselinePending(): boolean {
     return this.baselineDue;
+  }
+
+  /** Whether the worktree's setup waits to run before the first turn (and its baseline). */
+  get setupPending(): boolean {
+    return this.setupDue;
+  }
+
+  /** The worktree's setup as it ran; undefined before it has, or when none is configured. */
+  get setupResult(): WorktreeSetupRun | undefined {
+    return this.setupRun;
+  }
+
+  /**
+   * Run the worktree's setup (`worktrees.setup`), once, before the baseline: decided as a shell call of its command
+   * would be, run in the session's shell and folder, and recorded as `worktree_setup`. When it does not succeed, no
+   * baseline runs (its failures would be the setup's, not the code's) and the model is told at its next turn.
+   */
+  async setup(): Promise<WorktreeSetupRun | undefined> {
+    const { ctx } = this;
+    const command = ctx.settings.settings.worktrees.setup;
+    if (!this.setupDue || command === null) return undefined;
+    this.setupDue = false;
+    const timeoutSeconds = ctx.settings.settings.worktrees.setupTimeoutSeconds;
+    const controller = new AbortController();
+    this.checking = controller;
+    let run: WorktreeSetupRun;
+    try {
+      const started = Date.now();
+      const toolCallId = `setup-${ctx.record.sessionId}`;
+      const args = { command, timeout: timeoutSeconds };
+      const proposal = proposePrefix(command);
+      const decision = await ctx.decide(
+        {
+          level: ctx.permissionLevel,
+          ask: (description) =>
+            ctx.emit({ type: "permission_asked", toolCallId, name: "shell", arguments: args, description: `${description}\n(the worktree's setup, worktrees.setup)`, ...(proposal ? { proposal } : {}) }),
+          askPrefix: (proposal, problem) => ctx.emit({ type: "permission_prefix_asked", toolCallId, name: "shell", proposal, ...(problem ? { problem } : {}) }),
+          readAnswer: ctx.readAnswer,
+          question: toolCallId,
+          rules: ctx.rules,
+          signal: controller.signal,
+          readOnly: ctx.readOnlyTools as Set<string>,
+        },
+        "shell",
+        args,
+      );
+      ctx.emit({ type: "permission_decided", toolCallId, name: "shell", ...decision });
+      const permission: WorktreeSetupRun["permission"] = decision;
+      if (decision.decision === "denied" || controller.signal.aborted) {
+        const skipped = decision.by === "interrupt" || controller.signal.aborted ? "interrupted" as const : "denied" as const;
+        run = { command, timeoutSeconds, skipped, durationMs: Date.now() - started, ok: false, permission };
+      } else {
+        const store = ctx.outputStore(outputsDir(ctx.record.sessionId));
+        const result = await runCheck({ command, timeoutSeconds }, ctx.cwd, { shell: ctx.shell, store, signal: controller.signal });
+        run = {
+          command,
+          timeoutSeconds,
+          ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+          ...(result.timedOut ? { timedOut: true as const } : {}),
+          ...(result.interrupted ? { skipped: "interrupted" as const } : {}),
+          ...(result.missing ? { missing: true as const } : {}),
+          durationMs: result.durationMs,
+          outputRef: result.outputRef,
+          tail: result.tail,
+          ok: result.exitCode === 0 && !result.timedOut && !result.interrupted && !result.missing,
+          permission,
+        };
+      }
+    } finally {
+      this.checking = undefined;
+    }
+    this.setupRun = run;
+    ctx.record.append("worktree_setup", run);
+    ctx.emit({ type: "worktree_setup", ...run });
+    if (!run.ok) {
+      // The baseline would record the setup's failure as the code's: none runs, and the verdict says there is none.
+      this.baselineDue = false;
+      this.setupNoticeDue = true;
+    }
+    return run;
+  }
+
+  /**
+   * A failed setup told to the model (once, at the turn after it ran), recorded `by: "quartermaster"`,
+   * `notice: "setup"`; undefined when there is nothing to tell.
+   */
+  setupNotice(): { text: string; fields: Record<string, unknown> } | undefined {
+    if (!this.setupNoticeDue || !this.setupRun) return undefined;
+    this.setupNoticeDue = false;
+    const text = setupFailureText(this.setupRun);
+    return text ? { text, fields: { by: "quartermaster", notice: "setup" } } : undefined;
   }
 
   /** Stop the checks running now (Ctrl+C between turns): each is recorded as interrupted. */
