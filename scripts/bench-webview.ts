@@ -51,6 +51,7 @@ async function nativePort(pid: number, exe: string): Promise<number> {
 export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}) {
   assert.ok(process.platform === "win32" && process.env.QM_CLI, "Point QM_CLI at the extracted qm.exe on Windows");
   const exe = join(dirname(resolve(process.env.QM_CLI)), "quartermaster.exe");
+  const software = process.env.QM_TEST_DISABLE_GPU === "1";
   const hosted = process.env.QM_NATIVE_LOOPBACK === "1";
   const port = debugPort();
   const profile = join(box.home, "test-webview-" + port);
@@ -62,7 +63,7 @@ export async function desktopWindow(box: Sandbox, provider: string, system: bool
     env: {
       ...process.env, ...endpoints, QM_SERVE_TOKEN: token, QM_HOME: box.home, QM_AGENTS_HOME: box.agents, QM_ANTHROPIC_BASE_URL: provider,
       WEBVIEW2_USER_DATA_FOLDER: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: hosted ? "" : "--remote-debugging-port=" + port + " --remote-debugging-address=127.0.0.1",
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: hosted ? "" : "--remote-debugging-port=" + port + " --remote-debugging-address=127.0.0.1" + (software ? " --disable-gpu" : ""),
     },
   });
   let browser: Browser | undefined;
@@ -128,9 +129,9 @@ export async function desktopWindow(box: Sandbox, provider: string, system: bool
     const { gpu } = await cdp.send("SystemInfo.getInfo");
     await cdp.detach();
     const status = gpu.featureStatus as Record<string, string> | undefined;
-    const graphics = { mode: system ? "system" : "smooth", graphite: status?.skia_graphite,
+    const graphics = { mode: software ? "external-software" : system ? "system" : "smooth", graphite: status?.skia_graphite,
       raster: status?.rasterization, compositing: status?.gpu_compositing };
-    return { page, api, edge: browser.version(), graphics, stop };
+    return { page, api, pid: app.pid, edge: browser.version(), graphics, stop };
   } catch (error) {
     await stop().catch(cleanup => console.warn("Desktop cleanup failed", cleanup));
     throw error;
