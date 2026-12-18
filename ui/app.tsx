@@ -7,18 +7,22 @@ import { Sidebar } from "./components/sidebar.tsx";
 import { TabBar } from "./components/tabs.tsx";
 import { drawerOpen } from "./state/drawer.ts";
 import { go, route, type Route } from "./state/route.ts";
-import { UsageView } from "./views/usage.tsx";
-import { InspectorScreen } from "./views/inspector.tsx";
 import { LiveView } from "./views/live.tsx";
 import { NewSessionView } from "./views/new-session.tsx";
-import { RepriceView } from "./views/reprice.tsx";
 import { SessionView } from "./views/session.tsx";
 import { SessionsView } from "./views/sessions.tsx";
-import { ProjectsView, MaintenanceView } from "./views/projects.tsx";
-import { SettingsView } from "./views/settings.tsx";
-import { SuggestionsView } from "./views/suggestions.tsx";
-import { ProvidersView } from "./views/providers.tsx";
 import { ProblemText } from "./components/login-link.tsx";
+import { lazy } from "./lazy.tsx";
+
+// Views most visits never open are loaded on demand, each its own chunk (lazy.tsx).
+const UsageView = lazy(() => import("./views/usage.tsx").then(m => m.UsageView));
+const InspectorScreen = lazy(() => import("./views/inspector.tsx").then(m => m.InspectorScreen));
+const RepriceView = lazy(() => import("./views/reprice.tsx").then(m => m.RepriceView));
+const ProjectsView = lazy(() => import("./views/projects.tsx").then(m => m.ProjectsView));
+const MaintenanceView = lazy(() => import("./views/projects.tsx").then(m => m.MaintenanceView));
+const SettingsView = lazy(() => import("./views/settings.tsx").then(m => m.SettingsView));
+const SuggestionsView = lazy(() => import("./views/suggestions.tsx").then(m => m.SuggestionsView));
+const ProvidersView = lazy(() => import("./views/providers.tsx").then(m => m.ProvidersView));
 
 /** Shared destinations keep existing deep links and provider-specific login flows intact. */
 const settingsPages = {settings: "General", providers: "Providers", suggestions: "Suggestions"} as const;

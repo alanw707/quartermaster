@@ -31,6 +31,46 @@ function inlineFonts(css: string, ui: string): string {
   });
 }
 
+/**
+ * The stylesheet without its comments and the white space it does not need: runs of
+ * white space become one space, and none is kept around `{`, `}`, `;` and `,` or before
+ * a `}`'s last `;`. Strings (a `content`, a font's data URL) are kept as they are. Not
+ * Bun's own CSS minifier: it rewrites `:is()` for older browsers, which makes the sheet larger.
+ */
+export function minifyCss(css: string): string {
+  const tight = "{};,";
+  let out = "";
+  /** White space seen since the last character kept: one space, unless beside a `{`, `}`, `;` or `,`. */
+  let space = false;
+  const keep = (text: string) => {
+    if (space && out && !tight.includes(out.at(-1)!) && !tight.includes(text[0]!)) out += " ";
+    space = false;
+    // A rule's last declaration needs no `;`.
+    if (text === "}" && out.endsWith(";")) out = out.slice(0, -1);
+    out += text;
+  };
+  for (let i = 0; i < css.length; ) {
+    const char = css[i]!;
+    if (char === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      i = end < 0 ? css.length : end + 2;
+      space = true;
+    } else if (char === "\"" || char === "'") {
+      let end = i + 1;
+      while (end < css.length && css[end] !== char) end += css[end] === "\\" ? 2 : 1;
+      keep(css.slice(i, end + 1));
+      i = end + 1;
+    } else if (/\s/.test(char)) {
+      space = true;
+      i++;
+    } else {
+      keep(char);
+      i++;
+    }
+  }
+  return out;
+}
+
 export function bundleUi(): BundledUi {
   const ui = join(import.meta.dir, "..", "..", "ui");
   const out = mkdtempSync(join(tmpdir(), "qm-ui-"));
@@ -60,7 +100,7 @@ export function bundleUi(): BundledUi {
     return {
       html: readFileSync(join(ui, "index.html"), "utf8"),
       js: readFileSync(join(out, "app.js"), "utf8"),
-      css: readFileSync(join(ui, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8") + "\n" + inlineFonts(readFileSync(join(ui, "style.css"), "utf8"), ui),
+      css: minifyCss(readFileSync(join(ui, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8") + "\n" + inlineFonts(readFileSync(join(ui, "style.css"), "utf8"), ui)),
       chunks,
     };
   } finally {
