@@ -5,8 +5,7 @@ import { planMasks, planSummary } from "./context/strategy.ts";
 import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
-import { resolve } from "node:path";
-import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
+import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
 import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
 import { ceilingFor, budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
@@ -30,24 +29,23 @@ import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
 import { ReadAhead } from "./tools/read-ahead.ts";
+import { TurnRecorder, type TurnPhase } from "./turn-recorder.ts";
 import { familiesOn, familySpecs, restoredTools, sentTools, withDefinition, type ToolMake, type ToolSpec } from "./tools/registry.ts";
 import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
-import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog, type ProviderLimitError } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
 import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
 import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
-import { backgroundJobOf } from "./job-display.ts";
 import { textOf } from "./message-text.ts";
 import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
-import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
-import { BUILTIN_COMMANDS, discoverSkills, matchSkillRead, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
+import { MessageQueue } from "./queue.ts";
+import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, compactSearch, createLookup, evidencePlacement, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
@@ -56,8 +54,7 @@ import { logicalTurns } from "./checkpoints/restore.ts";
 import { CheckpointStore } from "./checkpoints/store.ts";
 import { commitsBetween, gitRepo, headOf, workspaceState, type GitRepo } from "./checkpoints/git.ts";
 import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.ts";
-import type { FileChange } from "./checkpoints/change.ts";
-import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
+import { SeenFiles } from "./checkpoints/seen.ts";
 import { shellJournal, reviewInterruptedShell } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { discardSpareShells } from "./shell-invocation.ts";
@@ -222,9 +219,6 @@ export type BriefStart = {
  */
 export type AutoContinue = { do: "start"; count: number; limit: number } | { do: "wait" } | { do: "limit"; limit: number };
 
-/** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
-type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
-
 /** Work that limits a session's model requests from outside it, such as a goal
  * run's token budget. Installed with `addRequestGate`; every part is optional. */
 export type RequestGate = {
@@ -266,8 +260,6 @@ export class Session {
   private readonly compact?: CompactCalls;
   /** The scan around each shell command (ticket 02): in git only, undefined outside it. */
   private readonly shellScan: ShellScan | undefined;
-  /** Each running call's tool and arguments, by call id, for the guard to read its result. */
-  private readonly runningCalls = new Map<string, SeenCall>();
   /** The last HEAD the model was told of (ticket 04): the `workspace` event's at start, then each `head_moved`'s; null outside git. */
   private lastHead: string | null = null;
   private systemPrompt: string;
@@ -336,7 +328,7 @@ export class Session {
   // Don't wait for outstanding workers until the loop would otherwise finish.
   private takeSteering() {
     const notes = this.workerNotes.splice(0).map(text => ({ text, kind: "steer" as const, by: "worker reports", id: "" }));
-    return this.deliver([...notes, ...this.queue.take(["steer"])]);
+    return this.recorder.deliver([...notes, ...this.queue.take(["steer"])]);
   }
 
   private async nextMessages(signal: AbortSignal) {
@@ -346,7 +338,7 @@ export class Session {
     if (signal.aborted) return [];
     const ready = this.takeSteering();
     if (ready.length) return ready;
-    const follow = this.deliver(this.queue.take(["followUp"]));
+    const follow = this.recorder.deliver(this.queue.take(["followUp"]));
     if (!follow.length) this.queue.close();
     return follow;
   }
@@ -409,8 +401,6 @@ export class Session {
   private readonly lookup: Lookup | undefined;
   /** The tools behind the lookup, by name, in catalogue order, as `session_start.lookup` records them. */
   private readonly hiddenNames: readonly string[];
-  /** The tool each running `use_tool` call calls, by call id, for its `tool_result` event. */
-  private readonly innerNames = new Map<string, string>();
   /** The "always allow" rules: the user's and the project's, read afresh at each call. */
   private readonly rules: RuleBook;
   /** The session's memory (ADR-0015): `{{memory}}` at start, recall before developer messages, and the memory tools. */
@@ -427,8 +417,6 @@ export class Session {
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
   private phase: TurnPhase = { during: "reply" };
-  /** What the file of the `write` call being run held before it, for its prompt (see tools/previous.ts). */
-  private previous: { toolCallId: string; content: PreviousContent } | undefined;
   private endReason: EndReason | undefined;
   /** The checks running now (milestone nine), stopped by `interrupt`; undefined when none run. */
   private checking: AbortController | undefined;
@@ -473,8 +461,8 @@ export class Session {
   private readonly workflowNotices: string[] = [];
   /** Whether Ctrl+C stopped the last turn that ran. */
   private interruptedLast = false;
-  /** The reply streamed so far and not yet recorded; see `replyInProgress`. */
-  private streaming = "";
+  /** The running turn's events as record events and runner events (turn-recorder.ts), and what lives between them. */
+  private readonly recorder: TurnRecorder;
   /**
    * Messages queued for the running turn (ticket 05): steers and follow-ups,
    * taken by the loop and recorded only then. Open only while a turn runs.
@@ -483,8 +471,6 @@ export class Session {
     this.emit({ type: "queue_changed", items });
     if (this.options.onWorker) this.jobs.steer(items.some(item => item.kind === "steer"));
   });
-  /** The queued messages the loop has taken and not yet recorded, how each was delivered, and the extension that sent it. */
-  private readonly delivering = new Map<AgentMessage, { kind: QueueKind; by?: string; images?: ChatImage[] }>();
   /**
    * Messages extensions sent for the next turn (`nextTurn`, or a steer or follow-up with no turn
    * to take it; ticket 03), oldest first: sent before the developer's next message, and recorded then.
@@ -494,15 +480,13 @@ export class Session {
   private proposalCount = 0;
   /** Whether an extension's `triggerTurn` has asked the client to start a turn that has not started yet. */
   private turnAsked = false;
-  /** The extensions that changed each tool result (`tool_result` handlers), by call id, for its `tool_result` event. */
-  private readonly changedResults = new Map<string, string[]>();
   /**
    * The text of the reply being streamed that is not in the record yet: empty
    * once its `assistant_message` is recorded. A client that opens mid-reply
    * reads the record and this in one step, and so sees every piece of the reply once.
    */
   get replyInProgress(): string {
-    return this.streaming;
+    return this.recorder.streaming;
   }
   get lastTurnInterrupted(): boolean {
     return this.interruptedLast;
@@ -1162,6 +1146,44 @@ export class Session {
       });
       if (!chat) this.memory.commitStartup(startupMemory);
     }
+    this.recorder = new TurnRecorder({
+      record: this.record,
+      emit: (event) => this.emit(event),
+      cwd: this.cwd,
+      toolOutputCap: this.toolOutputCap,
+      turn: () => this.turns,
+      skills: () => this.discoveredSkills,
+      compact: this.compact,
+      seen: this.seen,
+      shellScan: this.shellScan,
+      code: this.code,
+      setPhase: (phase) => { this.phase = phase; },
+      startStep: () => this.attempts.startStep(),
+      observe: (message) => {
+        const charge = this.meter.observe(message);
+        if (charge) for (const gate of this.gates) gate.charge?.(charge);
+        // The Working Line's figures, after each response (milestone six): sent, never recorded.
+        if (message.role === "assistant") {
+          const progress = this.meter.progress();
+          if (progress) this.emit({ type: "usage_progress", ...progress });
+        }
+      },
+      developerMessage: () => {
+        this.autoContinueCount = 0;
+        this.jobs.developerMessage();
+      },
+      takeReply: () => {
+        const reply = this.replyController;
+        this.replyController = undefined;
+        return reply;
+      },
+      userStopped: () => this.userStopped,
+      replyRecorded: (message) => {
+        if (this.reservation === undefined) return;
+        const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
+        this.finishReservation(!this.attemptSent || measured);
+      },
+    });
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
     // A new session runs its required checks on the starting state before its first turn (ticket 02);
@@ -1451,7 +1473,8 @@ export class Session {
         return { block: true, reason: `The extension "${blocked.by}" blocked this call: ${blocked.reason}` };
       }
     }
-    const previous = this.previous?.toolCallId === toolCallId ? { previous: this.previous.content } : {};
+    const before = this.recorder.previousFor(toolCallId);
+    const previous = before === undefined ? {} : { previous: before };
     // For a shell call, the prefix "always" would save, so the app can offer it to confirm or edit.
     const command = (askedArgs as { command?: unknown } | undefined)?.command;
     const proposal = asked === "shell" && typeof command === "string" ? { proposal: proposePrefix(command) } : {};
@@ -1623,10 +1646,7 @@ export class Session {
       content: [...(text || !images?.length ? [{ type: "text" as const, text }] : []), ...(images ?? [])],
       timestamp: Date.now(),
     }));
-    // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
-    const userMessageFields: (Record<string, unknown> | undefined)[] = prompts.map(({ fields }) => fields);
     const context: AgentContext = { systemPrompt: this.systemPrompt, messages: this.messages, tools: this.tools };
-    let ok = true;
     this.meter.startTurn(this.messages);
     this.warnings.startTurn();
     this.attempts.startStep();
@@ -1640,20 +1660,16 @@ export class Session {
     this.current = controller;
     this.stopAsked = undefined;
     this.phase = { during: "reply" };
+    // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
+    this.recorder.begin(prompts.map(({ fields }) => fields), controller.signal);
     // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
     if (!marker) this.queue.openForTurn();
 
-    // How long the reply being streamed thought: kept beside its `assistant_message`, never sent (ADR-0017).
-    let thinkingSince: number | undefined;
-    let thinkingMs: number | undefined;
-    // Whether the turn recorded a `file_changed`: then the checks run after it (ticket 03).
-    let changedFiles = false;
     // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
     // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
     // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
     this.retryStopped = false;
     let budgetStopped = false;
-    let redirected = false;
     const stream: StreamFn = async (model, streamContext, streamOptions) => {
       this.attemptSent = false;
       if (this.retryStopped || !(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
@@ -1669,149 +1685,7 @@ export class Session {
       const signal = AbortSignal.any([streamOptions?.signal ?? controller.signal, reply.signal]);
       return this.connection.stream(model, streamContext, { ...streamOptions, signal });
     };
-    const emit = (event: AgentEvent) => {
-      if (event.type === "message_update") {
-        const piece = event.assistantMessageEvent;
-        if (piece.type === "text_delta") {
-          this.streaming += piece.delta;
-          this.emit({ type: "text_delta", text: piece.delta });
-        } else if (piece.type === "thinking_start") {
-          thinkingSince = Date.now();
-          this.emit({ type: "thinking_start" });
-        } else if (piece.type === "thinking_delta") {
-          this.emit({ type: "thinking_delta", text: piece.delta });
-        } else if (piece.type === "thinking_end" && thinkingSince !== undefined) {
-          const ms = Date.now() - thinkingSince;
-          thinkingSince = undefined;
-          thinkingMs = (thinkingMs ?? 0) + ms;
-          this.emit({ type: "thinking_end", ms });
-        }
-      }
-      if (event.type === "tool_execution_start") {
-        // Recorded before the tool runs: the loop awaits this before executing.
-        // A write's file as it was, for the app's diff: never part of a message, so never sent (ADR-0003).
-        // A `use_tool` call records the tool it names beside its own, whether or not that tool turns out to exist.
-        const named = event.toolName === USE_TOOL ? (event.args as { name?: unknown; arguments?: unknown } | undefined) : undefined;
-        const via = typeof named?.name === "string" ? { inner: named.name } : {};
-        if (via.inner) this.innerNames.set(event.toolCallId, via.inner);
-        this.runningCalls.set(event.toolCallId, callOf(event.toolName, via.inner, event.args));
-        // A `file` call (milestone 7B) as the tool its op names: a write's file as it was, as for `write`.
-        const acting = via.inner ? asOp(via.inner, named!.arguments) : asOp(event.toolName, event.args);
-        const content = previousContent(this.cwd, acting.name, acting.args, this.toolOutputCap);
-        this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
-        const previous = content === undefined ? {} : { previous: content };
-        // Only a full read of a discovered skill, never a shell command or a file merely called SKILL.md.
-        const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
-        const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
-        const skillName = path && matchSkillRead(this.discoveredSkills, path)?.name;
-        let displayArgs = event.args;
-        if (this.compact) {
-          try { displayArgs = this.compact.expand(event.toolName, event.args); }
-          catch { /* prepareArguments rejects invalid selectors as ordinary tool errors. */ }
-        }
-        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: displayArgs, ...previous, ...(skillName ? { skillName } : {}) };
-        this.record.append("tool_call", call);
-        this.emit({ type: "tool_call", ...call });
-        this.phase = { during: "tool", toolCallId: event.toolCallId };
-      }
-      if (event.type === "tool_execution_update") {
-        // A running tool's output so far (the shell's): shown while it runs, never recorded. The result is (ADR-0003).
-        const text = (event.partialResult as { content?: { type: string; text?: string }[] } | undefined)?.content?.find((part) => part.type === "text")?.text;
-        if (typeof text === "string") this.emit({ type: "tool_output", toolCallId: event.toolCallId, text });
-      }
-      if (event.type === "tool_execution_end") {
-        this.phase = { during: "reply" };
-        // The loop's next request comes after this.
-        this.attempts.startStep();
-      }
-      if (event.type !== "message_end") return;
-      const message = event.message as Message;
-      const charge = this.meter.observe(message);
-      if (charge) for (const gate of this.gates) gate.charge?.(charge);
-      // The Working Line's figures, after each response (milestone six): sent, never recorded.
-      if (message.role === "assistant") {
-        const progress = this.meter.progress();
-        if (progress) this.emit({ type: "usage_progress", ...progress });
-      }
-      const delivery = this.delivering.get(event.message);
-      if (message.role === "user" && delivery) {
-        // A queued message the loop has taken: recorded now, as it goes to the model, never when queued (ticket 05),
-        // with the extension that sent it, if one did (ticket 03).
-        this.delivering.delete(event.message);
-        const by = delivery.by !== undefined ? { by: delivery.by } : {};
-        this.record.append("user_message", { message, delivery: delivery.kind, ...by });
-        // The developer typed it, so automatic Handoffs are counted afresh, as for a typed message; not an extension's.
-        if (delivery.by === undefined) {
-          this.autoContinueCount = 0;
-          this.jobs.developerMessage();
-        }
-        this.emit({
-          type: "message_delivered",
-          text: textOf(message.content),
-          delivery: delivery.kind,
-          ...(delivery.images?.length === 1 ? { image: delivery.images[0] } : {}),
-          ...(delivery.images?.length ? { images: delivery.images } : {}),
-          ...by,
-        });
-      } else if (message.role === "user") {
-        // The turn's prompts in order (extensions' messages, the recall note, the developer's message); later user messages carry nothing.
-        const fields = userMessageFields.shift();
-        this.record.append("user_message", { message, ...fields });
-        // An extension's message is told as it is sent, as a queued one is (ticket 03).
-        if (typeof fields?.by === "string" && fields.delivery === "nextTurn") {
-          this.emit({ type: "message_delivered", text: textOf(message.content), delivery: "nextTurn", by: fields.by });
-        }
-      } else if (message.role === "assistant") {
-        redirected = !!this.replyController?.signal.aborted && !controller.signal.aborted &&
-          (message.stopReason === "aborted" || message.stopReason === "error");
-        this.replyController = undefined;
-        if (redirected && thinkingSince !== undefined) {
-          this.emit({ type: "thinking_end", ms: Date.now() - thinkingSince });
-          thinkingSince = undefined;
-        }
-        const interruption = redirected ? "steered" : this.userStopped && message.stopReason === "aborted" ? "cancelled" : undefined;
-        this.record.append("assistant_message", { message, ...(interruption ? { interruption } : {}), ...(thinkingMs !== undefined ? { thinkingMs } : {}) });
-        if (this.reservation !== undefined) {
-          const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
-          this.finishReservation(!this.attemptSent || measured);
-        }
-        thinkingMs = undefined;
-        this.streaming = "";
-        if (message.stopReason === "error" || message.stopReason === "aborted") ok = false;
-      } else if (message.role === "toolResult") {
-        // Recorded before the loop sends it back to the model in the next request; with the extensions that changed it.
-        const changedBy = this.changedResults.get(message.toolCallId);
-        this.changedResults.delete(message.toolCallId);
-        // The files the call changed, recorded right before its result (milestone eight): `write`'s or `edit`'s
-        // `change`, a shell command's `changes` (ticket 02), or those of a shell command that failed.
-        const { change, changes } = (message.details ?? {}) as { change?: FileChange; changes?: FileChange[] };
-        const failed = this.shellScan?.takeFailed(message.toolCallId) ?? [];
-        const changedNow = [...(change ? [change] : []), ...(Array.isArray(changes) ? changes : []), ...failed];
-        for (const one of changedNow) {
-          this.record.append("file_changed", { toolCallId: message.toolCallId, logicalTurn: this.turns, ...one });
-          changedFiles = true;
-        }
-        // The language server is told of the session's own changes, or its next answer may miss them (ADR-0025).
-        this.code?.filesChanged(changedNow);
-        // A shell change is not `seen`: the model has not read the new content, so the guard refuses an edit until it does.
-        // What the call saw of its file (`read`, `write`, `edit`), for the stale-file guard, as `SeenFiles.fromRecord` reads it.
-        this.seen.noteResult(this.cwd, this.runningCalls.get(message.toolCallId), message.details);
-        this.runningCalls.delete(message.toolCallId);
-        this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
-        const inner = this.innerNames.get(message.toolCallId);
-        this.innerNames.delete(message.toolCallId);
-        const backgroundJob = backgroundJobOf(inner ?? message.toolName, message.details, Boolean(changedBy));
-        this.emit({
-          type: "tool_result",
-          toolCallId: message.toolCallId,
-          name: message.toolName,
-          ...(inner ? { inner } : {}),
-          text: textOf(message.content),
-          isError: message.isError,
-          ...(backgroundJob ? { backgroundJob } : {}),
-        });
-      }
-    };
+    const emit = this.recorder.handle;
 
     // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
@@ -1876,9 +1750,9 @@ export class Session {
     const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
     for (;;) {
       const last = newMessages.at(-1) as Message | undefined;
-      if (redirected && !controller.signal.aborted && !this.retryStopped) {
-        redirected = false;
-        ok = true;
+      if (this.recorder.redirected && !controller.signal.aborted && !this.retryStopped) {
+        this.recorder.redirected = false;
+        this.recorder.ok = true;
         this.attempts.startStep();
         // The partial response stays in the local record. Never execute a
         // partially streamed tool call or send its arguments to the provider.
@@ -1894,7 +1768,7 @@ export class Session {
         || this.queue.items.some(item => (item.images?.length ?? 0) > 0 || item.image)
         || newMessages.some(m => m.role === "user" && Array.isArray(m.content) && m.content.some(part => part.type === "image"));
       if (!(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn, needsImages))) break;
-      ok = true;
+      this.recorder.ok = true;
       this.attempts.startStep();
       // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
       const sent = [...this.messages, ...newMessages];
@@ -1903,6 +1777,7 @@ export class Session {
       const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, stream));
       newMessages = [...newMessages, ...more];
     }
+    const { ok, changedFiles } = this.recorder;
     // A stopped or failed chief cannot leave a worker writing into an ended session.
     if (this.groups.size) {
       for (const worker of this.workers.list()) this.workers.cancel(worker.workerId);
@@ -1912,10 +1787,8 @@ export class Session {
     this.current = undefined;
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     const left = this.queue.close();
-    // A message taken by a turn that stopped before it was sent is not delivered; nothing of it is kept.
-    this.delivering.clear();
-    // A reply cut off before it was recorded is not in progress any more.
-    this.streaming = "";
+    // A message taken by a turn that stopped before it was sent is not delivered, and a reply cut off is not in progress any more.
+    this.recorder.end();
     const interrupted = controller.signal.aborted;
     this.interruptedLast = interrupted;
 
@@ -2038,29 +1911,19 @@ export class Session {
     return false;
   }
 
-  /** Queued messages the loop takes, as the user messages it sends; each is recorded when the loop emits it. */
-  private deliver(taken: QueuedMessage[]): AgentMessage[] {
-    return taken.map(({ text, kind, by, image, images }) => {
-      const list = images ?? (image ? [image] : []);
-      const message: AgentMessage = { role: "user", content: [...(text || !list.length ? [{ type: "text" as const, text }] : []), ...list], timestamp: Date.now() };
-      this.delivering.set(message, { kind, ...(list.length ? { images: list } : {}), ...(by !== undefined ? { by } : {}) });
-      return message;
-    });
-  }
-
   /**
    * A tool's result through the extensions' `tool_result` handlers (ticket 03); undefined when none
    * changed it. A `use_tool` call's handlers see the inner tool, by its name and arguments.
    */
   private async changeResult(toolCallId: string, name: string, args: unknown, result: { content: any[] }, isError: boolean) {
     if (!this.extensions.events.handles("tool_result")) return undefined;
-    const inner = this.innerNames.get(toolCallId);
+    const inner = this.recorder.innerName(toolCallId);
     const call = inner
       ? { toolCallId, name: inner, arguments: (args as { arguments?: unknown } | undefined)?.arguments, via: "use_tool" as const }
       : { toolCallId, name, arguments: args };
     const changed = await this.extensions.events.toolResult(call, { content: result.content, isError });
     if (changed.changedBy.length === 0) return undefined;
-    this.changedResults.set(toolCallId, changed.changedBy);
+    this.recorder.resultChanged(toolCallId, changed.changedBy);
     return changed;
   }
 
