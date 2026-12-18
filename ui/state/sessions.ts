@@ -594,17 +594,14 @@ export class LiveSession {
         this.asking.value = this.waiting.size > 0;
         return;
       }
-      case "tool_result":
-        // A write, an edit or a command may have changed files: a result checked before is stale now.
-        this.loadVerdict();
-        return;
+      // A changed file, a restore, a check's result or a moved HEAD arrives as `verdict_changed`,
+      // pushed by the server: a tool result or a check needs no reload of its own.
       case "turn_ended":
+        // A turn's end settles its claim.
         this.loadVerdict();
         return;
       case "browser_action":
-        this.loadVerdict();
-        return;
-      case "check_run":
+        // Screenshots are visual evidence the server does not push for.
         this.loadVerdict();
         return;
       case "verdict_changed":
