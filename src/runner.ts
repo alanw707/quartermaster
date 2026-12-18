@@ -3,8 +3,6 @@ import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
 import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
-import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
-import { checkAction, executeCheck } from "./checks/execute.ts";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import type { TreeBudget } from "./budget-ledger.ts";
@@ -29,8 +27,9 @@ import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
 import { ReadAhead } from "./tools/read-ahead.ts";
 import { TurnRecorder, type TurnPhase } from "./turn-recorder.ts";
 import { notSentForBudget, RequestAdmission, type RequestGate } from "./request-gate.ts";
+import { SessionChecks } from "./session-checks.ts";
 import { familiesOn, familySpecs, restoredTools, sentTools, withDefinition, type ToolMake, type ToolSpec } from "./tools/registry.ts";
-import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
+import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { TurnWarnings } from "./warnings.ts";
 import { AttemptLog, type ProviderLimitError } from "./retry.ts";
 import type { InterruptOutcome } from "./interrupt.ts";
@@ -59,11 +58,9 @@ import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { discardSpareShells } from "./shell-invocation.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
-import { type CheckRun } from "./checks/events.ts";
 import { type Verdict } from "./checks/verdict.ts";
 import { CheckLedger } from "./checks/ledger.ts";
 import type { VerdictView } from "./checks/view.ts";
-import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 import { DELEGATE, delegateTool, promptGate } from "./workers/delegate.ts";
 import { RunningWorkers } from "./workers/running.ts";
 import { CodeTools, isCodeTool, RENAME } from "./code/tools.ts";
@@ -408,8 +405,6 @@ export class Session {
   private current: AbortController | undefined;
   private phase: TurnPhase = { during: "reply" };
   private endReason: EndReason | undefined;
-  /** The checks running now (milestone nine), stopped by `interrupt`; undefined when none run. */
-  private checking: AbortController | undefined;
 
   private workerModelAllowed(target: string): boolean {
     const allowed = this.settings.settings.workers.allowedModels;
@@ -420,11 +415,8 @@ export class Session {
     if (!this.workerModelAllowed(connection.provider + "/" + connection.model.id))
       throw new SwitchRefused("Model outside workers.allowedModels.");
   }
-  /** Whether the required checks still wait to run on the starting state (ticket 02): a new session's, until its first run. */
-  private baselineDue: boolean;
-  /** Whether check results wait to be told to the model at the next turn (ticket 03, `checks.tellModel`). */
-  private reportDue: boolean;
-  private readonly pendingChecks = new Set<string>();
+  /** The session's checks (session-checks.ts): the baseline, auto-verify, `/verify`, the verdict and the report to the model. */
+  private readonly sessionChecks: SessionChecks;
   /** Why the running (or last) turn was asked to stop at its next boundary (`stopAfterStep`). */
   private stopAsked: string | undefined;
   /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
@@ -432,8 +424,6 @@ export class Session {
   /** Which model requests may go (request-gate.ts): the tree's budgets and the request gates in force, shared with workers. */
   private readonly admission: RequestAdmission;
   readonly previousRun?: import("./studio.ts").Progress;
-  /** Checks run so far, for each permission prompt's id. */
-  private checkCount = 0;
   /** The workflow this session runs (milestone thirteen), as its record says; undefined when none was started or carried. */
   private workflow: WorkflowState | undefined;
   /** A stage has started whose instructions wait to be sent: the client runs `runWorkflowStage` (ticket 03). */
@@ -1174,20 +1164,29 @@ export class Session {
     });
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
-    // A new session runs its required checks on the starting state before its first turn (ticket 02);
-    // a continued one has its own starting state in its record already.
-    const checks = this.settings.settings.checks;
-    // Not a read-only job's worker (ADR-0023): it changes nothing, so it runs no checks and is never asked.
-    this.baselineDue = !earlier && this.access !== "read" && checks.baseline && checks.list.some((check) => check.required);
-    // Results the model was never told (the session ended first) are told at a continued session's first turn (ticket 03).
-    this.reportDue = earlier !== undefined && checks.tellModel && checks.list.length > 0 && reportDueIn(earlier);
-    if (this.reportDue && earlier) {
-      for (let i = earlier.length - 1; i >= 0; i--) {
-        const event = earlier[i]!;
-        if (event.type === "checks_reported") break;
-        if (event.type === "check_run" && !event.baseline) this.pendingChecks.add(String(event.name));
-      }
-    }
+    // The checks (session-checks.ts): a new session's baseline is due before its first turn (ticket 02), a continued
+    // one's results it was never told are told at its first turn (ticket 03).
+    this.sessionChecks = new SessionChecks({
+      record: this.record,
+      ledger: this.ledger,
+      emit: (event) => this.emit(event),
+      settings: this.settings,
+      cwd: this.cwd,
+      repo: this.repo,
+      shell: this.shell,
+      permissionLevel: this.permissionLevel,
+      rules: this.rules,
+      browserOrigins: this.browserOrigins,
+      readOnlyTools: this.readOnlyTools,
+      ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+      decide: (check, toolName, args) => this.decideGated(check, toolName, args),
+      outputStore: (dir) => (this.outputStore ??= new FileOutputStore(dir)),
+      concurrentJob: () => this.backgroundJobs.some(job => job.endedAt === undefined),
+      ended: () => this.ended,
+      turnRunning: () => this.current !== undefined,
+      thinking: () => ({ reasoning: !!this.model.reasoning, level: this.thinking, levels: this.connection.thinkingLevels }),
+      ran: (found) => { this.refreshGate(found); },
+    }, earlier, this.access, (message) => new TurnRunningError(message));
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
     // Extensions' warnings (ticket 08) are recorded and shown, those given while loading first.
@@ -1296,27 +1295,6 @@ export class Session {
     this.record.append("head_moved", moved);
     const text = headMovedText(moved);
     return { moved, text, prompt: { text, fields: { by: "quartermaster", notice: "head_moved" } } };
-  }
-
-  /**
-   * The checks' results the model has not been told (ticket 03): at a turn's start, when checks ran since the
-   * last report and `checks.tellModel` is on, `checks_reported` is recorded with the verdict as it stands, and
-   * the notice to send, `by: "quartermaster"`, `notice: "checks"`, returned.
-   */
-  private checksReport(): { reported: ReportedVerdict; text: string; prompt: { text: string; fields: Record<string, unknown> } } | undefined {
-    if (!this.reportDue) return undefined;
-    this.reportDue = false;
-    const reported = reportedVerdict(this.verdict());
-    if (this.settings.settings.adaptiveThinking && this.model.reasoning && this.thinking !== "off" &&
-        reported.checks.some(check => this.pendingChecks.has(check.name) && check.required && check.outcome === "fail-new" && !check.reused)) {
-      const supported = this.connection.thinkingLevels;
-      const next = supported.includes(this.thinking) && THINKING_LEVELS.slice(THINKING_LEVELS.indexOf(this.thinking) + 1).find(level => supported.includes(level));
-      if (next) reported.boost = { from: this.thinking, to: next };
-    }
-    this.pendingChecks.clear();
-    this.record.append("checks_reported", { verdict: reported });
-    const text = checksNoticeText(reported);
-    return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
   }
 
   private emit(event: RunnerEvent): void {
@@ -1432,10 +1410,7 @@ export class Session {
     const controller = this.current;
     if (!controller) {
       // Checks run between turns: stopped, each recorded as interrupted; no turn to record an `interrupt` in.
-      if (!this.checking) return "idle";
-      if (this.checking.signal.aborted) return "already";
-      this.checking.abort();
-      return "interrupted";
+      return this.sessionChecks.interrupt();
     }
     if (controller.signal.aborted) return "already";
     this.record.append("interrupt", { turn: this.turns, ...this.phase });
@@ -1503,12 +1478,12 @@ export class Session {
   private async run(prompts: { text: string; fields: Record<string, unknown>; images?: ChatImage[] }[], marker?: WrittenByQuartermaster): Promise<boolean> {
     // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
     if (this.options.workerCancelled?.()) return false;
-    if (this.baselineDue) await this.runChecks({ baselineOnly: true });
+    if (this.sessionChecks.baselinePending) await this.runChecks({ baselineOnly: true });
     if (this.options.workerCancelled?.()) return false;
     // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
     const head = marker ? undefined : this.headMoved();
     // Check results not yet told (ticket 03): recorded now, and sent after any HEAD notice, before the rest.
-    const report = marker ? undefined : this.checksReport();
+    const report = marker ? undefined : this.sessionChecks.report();
     if (report) prompts = [report.prompt, ...prompts];
     // What the model is told about its workflow stage (milestone thirteen), before the rest: checks that failed, a gate rejected.
     if (!marker && this.workflowNotices.length > 0) prompts = [...this.workflowNotices.splice(0).map((text) => ({ text, fields: { by: "quartermaster", notice: "workflow" } })), ...prompts];
@@ -1974,7 +1949,7 @@ export class Session {
    */
   startWorkflow(name: string, request = "", typed = `/workflow ${name}${request.trim() ? ` ${request.trim()}` : ""}`, prepared?: import("./workflows/file.ts").Workflow): Promise<boolean> {
     if (this.ended) throw new Error("the session has ended");
-    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; start the workflow once they have ended");
+    if (this.current || this.sessionChecks.running) throw new TurnRunningError("a turn or checks are running; start the workflow once they have ended");
     if (isActive(this.workflow)) {
       const { definition, stage } = this.workflow;
       throw new WorkflowError(`the workflow "${definition.name}" is running (stage "${definition.stages[stage]!.name}"); stop it first with /workflow stop`);
@@ -2070,7 +2045,7 @@ export class Session {
 
   /** Run the turn that sends the started stage's instructions (`workflowStageDue`). */
   runWorkflowStage(): Promise<boolean> {
-    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; the stage starts once they have ended");
+    if (this.current || this.sessionChecks.running) throw new TurnRunningError("a turn or checks are running; the stage starts once they have ended");
     if (!this.workflowStageDue) throw new WorkflowError("no workflow stage waits to start");
     return this.sendStage();
   }
@@ -2086,7 +2061,7 @@ export class Session {
 
   /** `/workflow stop`: the developer ends the running workflow where it stands, recorded as its stage `stopped`. */
   stopWorkflow(): void {
-    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; stop the workflow once they have ended");
+    if (this.current || this.sessionChecks.running) throw new TurnRunningError("a turn or checks are running; stop the workflow once they have ended");
     if (!isActive(this.workflow)) throw new WorkflowError("no workflow is running");
     this.recordStage(stageFields(this.workflow.definition, this.workflow.stage, "stopped"));
   }
@@ -2100,7 +2075,7 @@ export class Session {
    */
   answerGate(stage: string, decision: GateFields["decision"], via: GateFields["via"], revision?: number): void {
     if (this.ended) throw new Error("the session has ended");
-    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; answer the gate once they have ended");
+    if (this.current || this.sessionChecks.running) throw new TurnRunningError("a turn or checks are running; answer the gate once they have ended");
     const gate = pendingGate(this.workflow);
     if (!gate) throw new WorkflowError("no gate waits for an answer");
     if (gate.stage !== stage) throw new WorkflowError(`the gate waiting is stage "${gate.stage}"'s, not "${stage}"'s`);
@@ -2295,18 +2270,17 @@ export class Session {
 
   /** The checks this session runs: the settings' (milestone nine), read at its start. */
   get checks(): readonly CheckConfig[] {
-    return this.settings.settings.checks.list;
+    return this.sessionChecks.list;
   }
 
   /** The verdict on the record as it stands (ticket 02), judged on this session's checks and known failures. */
   verdict(): Verdict {
-    const { list, knownFailures } = this.settings.settings.checks;
-    return this.ledger.verdict({ checks: list, knownFailures, head: this.repo ? headOf(this.cwd) : null });
+    return this.sessionChecks.verdict();
   }
 
   /** The verdict as the app shows it (`verdictView`), from the ledger: the record is not read. */
   verdictView(): VerdictView {
-    return this.ledger.view({}, this.verdict());
+    return this.sessionChecks.verdictView();
   }
 
   /**
@@ -2317,110 +2291,10 @@ export class Session {
    * ran on. Interrupt stops them. Refused while a turn runs (`TurnRunningError`) and once the session has
    * ended. Returns the verdict after them. `baselineOnly`: the baseline alone, as before the first turn.
    * `afterTurn`: auto-verify, at the end of a turn that changed files (ticket 03). Unless `baselineOnly`, the
-   * results are told to the model at the next turn when `checks.tellModel` is on (`checksReport`).
+   * results are told to the model at the next turn when `checks.tellModel` is on (`SessionChecks.report`).
    */
-  async runChecks({ baselineOnly = false, afterTurn = false, names }: { baselineOnly?: boolean; afterTurn?: boolean; names?: readonly string[] } = {}): Promise<Verdict> {
-    if (this.ended) throw new Error("the session has ended");
-    if (this.current || this.checking) throw new TurnRunningError("a turn or checks are running; run the checks once they have ended");
-    // `names`: a workflow stage's checks alone (milestone thirteen).
-    let all = names ? this.checks.filter((check) => names.includes(check.name)) : this.checks;
-    // Explicit verification, baselines and workflow claims always run their checks.
-    if (afterTurn && !names && !baselineOnly && !this.baselineDue && all.some(check => check.autoIgnore?.length)) {
-      const current = this.verdict();
-      const reused = new Set(current.checks.filter(check => check.reused).map(check => check.name));
-      all = all.filter(check => !reused.has(check.name));
-      if (!all.length) return current;
-    }
-    const baseline = this.baselineDue ? all.filter((check) => check.required) : [];
-    this.baselineDue = false;
-    const rest = baselineOnly ? [] : all.filter((check) => !baseline.includes(check));
-    const plan = [...baseline.map((check) => ({ check, baseline: true })), ...rest.map((check) => ({ check, baseline: false }))];
-    const controller = new AbortController();
-    this.checking = controller;
-    this.emit({ type: "checks_started", names: plan.map(({ check }) => check.name), baseline: baseline.length > 0, ...(afterTurn ? { afterTurn: true as const } : {}) });
-    try {
-      // An explicit baseline setting has precedence. Agreement to spend the
-      // time never grants permission for an individual command or browser call.
-      const required = all.filter(check => check.required);
-      const estimate = baseline.length && this.settings.sources["checks.baseline"] === "default"
-        ? slowBaseline(this.cwd, baseline) : undefined;
-      let skip = false;
-      if (estimate && !controller.signal.aborted) {
-        const toolCallId = "baseline-" + this.record.sessionId;
-        const name = "baseline";
-        const description = "Required checks took " + Math.ceil(estimate / 1000) + " seconds last time. Run a starting baseline? Skipping it limits comparison with existing failures.";
-        const decision = await decide({
-          level: "ask", signal: controller.signal, readAnswer: this.options.readAnswer,
-          ask: () => this.emit({ type: "permission_asked", name, toolCallId, description, arguments: {} }),
-        }, name, {});
-        this.emit({ type: "permission_decided", name, toolCallId, ...decision });
-        this.record.append("baseline_decided", { estimate, decision: decision.decision });
-        skip = decision.decision !== "allowed";
-      }
-      let duration = 0;
-      let measured = 0;
-      for (const item of plan) {
-        if (item.baseline && skip && baselineOnly) continue;
-        const time = await this.runOneCheck(item.check, item.baseline && !skip, controller.signal);
-        if (item.check.required && time !== undefined) {
-          duration += time;
-          measured++;
-        }
-      }
-      if (!names && measured === required.length) rememberBaseline(this.cwd, required, duration);
-    } finally {
-      this.checking = undefined;
-    }
-    // Told to the model at the next turn (ticket 03): any run but the baseline alone, when `checks.tellModel` is on.
-    if (!baselineOnly && rest.length + baseline.length > 0 && this.settings.settings.checks.tellModel) this.reportDue = true;
-    const found = this.verdict();
-    this.refreshGate(found);
-    this.emit({ type: "checks_ended", ...(baselineOnly || afterTurn ? { withinTurn: true as const } : {}), verified: found.verified, whyNot: found.whyNot, checks: found.checks.map(({ name, required, outcome, words, tests }) => ({ name, required, outcome, words, ...(tests ? { tests } : {}) })) });
-    return found;
-  }
-
-  /** One check: decided, run unless denied or stopped, and recorded. */
-  private async runOneCheck(check: CheckConfig, baseline: boolean, signal: AbortSignal): Promise<number | undefined> {
-    const started = Date.now();
-    const toolCallId = `check-${++this.checkCount}-${this.record.sessionId}`;
-    const { tool, args } = checkAction(check);
-    let permission: CheckRun["permission"];
-    if (signal.aborted) {
-      permission = { decision: "denied", by: "interrupt", how: "asked" };
-    } else {
-      const proposal = check.visual ? undefined : proposePrefix(check.command);
-      const decision = await this.decideGated(
-        {
-          level: this.permissionLevel,
-          ask: (description) =>
-            this.emit({ type: "permission_asked", toolCallId, name: tool, arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
-          askPrefix: (proposal, problem) => this.emit({ type: "permission_prefix_asked", toolCallId, name: tool, proposal, ...(problem ? { problem } : {}) }),
-          readAnswer: this.options.readAnswer,
-          rules: this.rules,
-          signal,
-          readOnly: this.readOnlyTools,
-        },
-        tool,
-        args,
-      );
-      this.emit({ type: "permission_decided", toolCallId, name: tool, ...decision });
-      permission = decision;
-    }
-    const head = this.repo ? headOf(this.cwd) : null;
-    // The state it runs on, read as it starts: nothing else changes files between turns but the developer.
-    const fileState = this.ledger.fileState(head);
-    const dir = outputsDir(this.record.sessionId);
-    this.outputStore ??= new FileOutputStore(dir);
-    const concurrentJob = this.backgroundJobs.some(job => job.endedAt === undefined);
-    const fields = await executeCheck(check, this.cwd, {
-      started, shell: this.shell, store: this.outputStore, dir, origins: this.browserOrigins,
-      signal, head, fileState, baseline, permission,
-    });
-    if (concurrentJob) fields.concurrentJob = true;
-    this.record.append("check_run", fields);
-    if (!baseline) this.pendingChecks.add(check.name);
-    this.emit({ type: "check_run", ...fields });
-    return fields.skipped || fields.missing ? undefined : fields.durationMs;
+  runChecks(options: { baselineOnly?: boolean; afterTurn?: boolean; names?: readonly string[] } = {}): Promise<Verdict> {
+    return this.sessionChecks.run(options);
   }
 
   /** Write `session_end`. A session ends once: a second call (Ctrl+C after a Handoff ended it) writes nothing. */
