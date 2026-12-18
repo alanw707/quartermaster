@@ -3,6 +3,7 @@ import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
 import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
+import { PhaseTracker, type SessionPhase } from "./session-phase.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
 import { dirname, resolve } from "node:path";
@@ -427,7 +428,7 @@ export class Session {
   private turns = 0;
   /** The running turn's abort controller; undefined between turns. */
   private current: AbortController | undefined;
-  private phase: TurnPhase = { during: "reply" };
+  private interruptPhase: TurnPhase = { during: "reply" };
   /** What the file of the `write` call being run held before it, for its prompt (see tools/previous.ts). */
   private previous: { toolCallId: string; content: PreviousContent } | undefined;
   private endReason: EndReason | undefined;
@@ -454,6 +455,8 @@ export class Session {
   readonly workers = new RunningWorkers();
   /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
   private budget: TreeBudget | undefined;
+  /** Where the session stands, kept from what it emits (`phase`). */
+  private readonly phases = new PhaseTracker();
   /** Request gates in force (an explicit desktop run, an automatic Handoff turn), shared with workers. */
   private readonly gates = new Set<RequestGate>();
   readonly previousRun?: import("./studio.ts").Progress;
@@ -1412,8 +1415,21 @@ export class Session {
   }
 
   private emit(event: RunnerEvent): void {
+    const moves = this.phases.hear(event);
     for (const gate of this.gates) gate.activity?.(event);
     this.options.onEvent(event);
+    if (moves) this.tellPhase();
+  }
+
+  /** Where the session stands (session-phase.ts): what it does, or what it waits for from the developer. */
+  get phase(): SessionPhase {
+    return this.phases.phase(this.extensions?.dialogs.pending[0], this.pendingGate);
+  }
+
+  /** `phase_changed` to the client, after the event that moved it; never to request gates, as it is no activity. */
+  private tellPhase(): void {
+    const phase = this.phase;
+    if (this.phases.changed(phase)) this.options.onEvent({ type: "phase_changed", phase });
   }
 
   /** The loop's `beforeToolCall`: decide (asking if the level and rules say so), record the decision, block a denied call. */
@@ -1445,7 +1461,7 @@ export class Session {
     const proposal = asked === "shell" && typeof command === "string" ? { proposal: proposePrefix(command) } : {};
     const ask = (description: string) =>
       this.emit({ type: "permission_asked", toolCallId, name, ...via, arguments: askedArgs, description, ...previous, ...proposal });
-    this.phase = { during: "permission", toolCallId };
+    this.interruptPhase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
       this.emit({ type: "permission_prefix_asked", toolCallId, name, ...via, proposal, ...(problem ? { problem } : {}) });
     // A read-only job's worker (ADR-0023) is never asked and never writes: `write` and `edit` are refused, and
@@ -1475,14 +1491,14 @@ export class Session {
               askedArgs,
             );
     if (readJob && (!decision || decision.by === "end_of_input")) {
-      this.phase = { during: "tool", toolCallId };
+      this.interruptPhase = { during: "tool", toolCallId };
       const refused: AccessBlock = { decision: "denied", by: "access", how: "access", reason: READ_JOB_REFUSAL };
       this.record.append("permission", { toolCallId, name, ...via, ...refused });
       this.emit({ type: "permission_decided", toolCallId, name, ...via, ...refused });
       return { block: true, reason: READ_JOB_REFUSAL };
     }
     if (!decision) throw new Error("unreachable: a call was neither decided nor refused");
-    this.phase = { during: "tool", toolCallId };
+    this.interruptPhase = { during: "tool", toolCallId };
     // Recorded before the tool runs, or before the denial is sent to the model.
     this.record.append("permission", { toolCallId, name, ...via, ...decision });
     this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
@@ -1529,7 +1545,7 @@ export class Session {
       return "interrupted";
     }
     if (controller.signal.aborted) return "already";
-    this.record.append("interrupt", { turn: this.turns, ...this.phase });
+    this.record.append("interrupt", { turn: this.turns, ...this.interruptPhase });
     this.userStopped = byUser;
     controller.abort();
     return "interrupted";
@@ -1627,7 +1643,7 @@ export class Session {
     this.userStopped = false;
     this.current = controller;
     this.stopAsked = undefined;
-    this.phase = { during: "reply" };
+    this.interruptPhase = { during: "reply" };
     // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
     if (!marker) this.queue.openForTurn();
 
@@ -1700,7 +1716,7 @@ export class Session {
         const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: displayArgs, ...previous, ...(skillName ? { skillName } : {}) };
         this.record.append("tool_call", call);
         this.emit({ type: "tool_call", ...call });
-        this.phase = { during: "tool", toolCallId: event.toolCallId };
+        this.interruptPhase = { during: "tool", toolCallId: event.toolCallId };
       }
       if (event.type === "tool_execution_update") {
         // A running tool's output so far (the shell's): shown while it runs, never recorded. The result is (ADR-0003).
@@ -1708,7 +1724,7 @@ export class Session {
         if (typeof text === "string") this.emit({ type: "tool_output", toolCallId: event.toolCallId, text });
       }
       if (event.type === "tool_execution_end") {
-        this.phase = { during: "reply" };
+        this.interruptPhase = { during: "reply" };
         // The loop's next request comes after this.
         this.attempts.startStep();
       }
@@ -2123,7 +2139,11 @@ export class Session {
 
   /** A Handoff's drafting turn (handoff.ts): `prompts` are sent in order, the last carrying the marker. */
   draft(prompts: { text: string; fields: Record<string, unknown> }[], marker: WrittenByQuartermaster): Promise<boolean> {
-    return this.run(prompts, marker);
+    this.phases.draft(true);
+    return this.run(prompts, marker).finally(() => {
+      this.phases.draft(false);
+      this.tellPhase();
+    });
   }
 
   /** Hand an extension the reply to its turn; what it returns, when text, is what is left (a Handoff's part). One that throws is a warning. */

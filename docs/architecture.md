@@ -48,6 +48,8 @@ For exact dependencies, see [package.json](../package.json) and [Cargo.toml](../
 3. **Run tools and stream progress.** The core applies [permission rules](../src/permissions.ts) to tool calls. Results feed subsequent model requests. The desktop receives live events through SSE, so one user turn can show several model requests and tool calls.
 4. **Inspect the result.** The session record preserves the events used to reconstruct requests and explain usage. The [Inspector API](../src/serve/inspector-api.ts) serves individual views. The [history reader](../src/serve/history.ts) sends expensive reads and reports to background workers.
 
+Where a session stands (a turn, a drafting turn, checks, or waiting for a permission, budget, dialog or gate answer) is the runner's [phase](../src/session-phase.ts), which `qm serve` reads for the session list. Goals and workflow plans run in the core's [Plan Run](../src/plan-run.ts), which the desktop's Progress panel and `qm run --goal` both drive; while a plan is engaged it alone sends the workflow's stages.
+
 ## What persists across sessions
 
 Quartermaster defaults to `%USERPROFILE%\.quartermaster` on Windows. [QM_HOME](../src/paths.ts) overrides that location. Keep this folder private because records and credentials can contain sensitive data.

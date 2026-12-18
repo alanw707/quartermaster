@@ -21,6 +21,8 @@ import type { BrowserActionFields } from "./browser/tool.ts";
  */
 export type RunnerEvent =
   | { type: "background_jobs"; jobs: import("./tools/job.ts").JobStatus[] }
+  /** Where the session stands changed (`Session.phase`): told to the client after the event that moved it, never recorded. */
+  | { type: "phase_changed"; phase: import("./session-phase.ts").SessionPhase }
   | { type: "worker_activity"; workerId: string; activity: import("./workers/running.ts").WorkerActivity }
   /**
    * A workflow stage moved (milestone thirteen), as the record's `workflow_stage` holds it: started, claimed done,

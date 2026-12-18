@@ -12,21 +12,15 @@ import { liveStatus } from "../src/serve/live-sessions.ts";
  * provider. Figures must equal what `qm sessions` and `qm cost` print.
  */
 
-test("a chief remains busy while a delegated worker is still running", () => {
-  const live = {
-    busy: false,
-    workerProgress: new Map([
-      ["delegate-1", new Map([[1, { type: "worker_started", toolCallId: "delegate-1", job: 1 }]])],
-    ]),
-    pendingDialogs: [],
-    pendingPrompt: undefined,
-    pendingBudget: undefined,
-    pendingGate: undefined,
-    writing: false,
-  } as any;
-  expect(liveStatus(live)).toMatchObject({ status: "running", busy: true });
-  live.workerProgress.get("delegate-1")!.set(1, { type: "worker_ended", toolCallId: "delegate-1", job: 1 } as any);
-  expect(liveStatus(live)).toMatchObject({ status: "running", busy: false });
+test("a live session's status reads the runner's phase, and busy from its turn and running workers", () => {
+  // busy is the live session's own: a turn runs, or one of its workers does (`Session.workers`).
+  expect(liveStatus({ busy: true, phase: { kind: "idle" }, writing: false })).toEqual({ status: "running", busy: true });
+  expect(liveStatus({ busy: false, phase: { kind: "turn", turnStartedAt: 1 }, writing: true })).toEqual({ status: "running", busy: false, writing: true });
+  const waiting = (awaiting: any) => liveStatus({ busy: true, phase: { kind: "awaiting", awaiting, during: "turn" }, writing: false });
+  expect(waiting({ kind: "permission", toolCallId: "t1" })).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "permission" } });
+  expect(waiting({ kind: "budget" })).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "budget" } });
+  expect(waiting({ kind: "dialog", dialogId: "d1", by: "ext" })).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "dialog", by: "ext" } });
+  expect(waiting({ kind: "gate", workflow: "w", stage: "s" })).toEqual({ status: "waiting", busy: true, waitingFor: { kind: "gate", workflow: "w", stage: "s" } });
 });
 
 const KEY = "sk-ant-test-0000-not-a-real-key";

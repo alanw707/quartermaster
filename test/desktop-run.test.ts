@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { capReport, REPORT_CHARS } from "../src/serve/studio.ts";
+import { capReport, REPORT_CHARS } from "../src/plan-run.ts";
 import { answerableDecisionKey, blankPlan, recoverRun, sameFailure, templates, type Plan, type Progress } from "../src/studio.ts";
 
 let fake: FakeProvider, box: Sandbox, app: Served, base: string;

@@ -29,6 +29,7 @@ import type { RunnerEvent } from "./events.ts";
 import { CannotContinue, continueSession } from "./continue.ts";
 import { runEndLine } from "./verify-cli.ts";
 import { workflowCommand, workflowSteps } from "./workflows/cli.ts";
+import { goalTokens, runGoal } from "./goal-cli.ts";
 import { fail } from "./cli-fail.ts";
 
 /** `qm run`: a session in the terminal, started new, from a Handoff or continued. Loaded only when it runs (`cli.ts`). */
@@ -52,8 +53,14 @@ export async function run(args: string[]) {
       permissions: { type: "string" },
       from: { type: "string" },
       continue: { type: "string" },
+      goal: { type: "string" },
+      "goal-tokens": { type: "string" },
     },
   });
+  const goalLimit = goalTokens(values["goal-tokens"]);
+  if (goalLimit === "invalid") fail("--goal-tokens takes a whole number of tokens above zero");
+  if (values.goal !== undefined && !values.goal.trim()) fail("--goal takes the objective to pursue");
+  if (goalLimit !== undefined && values.goal === undefined) fail("--goal-tokens sets the budget of a --goal");
   const capText = values["tool-output-cap"];
   const toolOutputCap = capText === undefined ? undefined : Number(capText);
   if (toolOutputCap !== undefined && !(Number.isInteger(toolOutputCap) && toolOutputCap > 0)) {
@@ -320,6 +327,8 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
 
   // A session started from a Handoff with a gate pending asks it before the first prompt (ticket 05).
   await workflowSteps(session, input);
+  // `--goal`: the objective runs as a goal first (a Plan Run, src/plan-run.ts); the prompt follows.
+  if (values.goal !== undefined) await runGoal(session, values.goal, goalLimit);
   if (process.stdin.isTTY) process.stdout.write("> ");
   for (let line = await nextLine(); line !== undefined; line = await nextLine()) {
     interrupts.lineEntered();
