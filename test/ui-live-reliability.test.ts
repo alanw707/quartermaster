@@ -47,7 +47,7 @@ test("a delayed rejected terminal stop retains the shell and retry waits for con
     await button("End terminal").click(); await button("End").click();
     await page.locator(".shell-status", { hasText: "Stopping" }).waitFor();
     expect(await button("End terminal").count()).toBe(0);
-    expect(await page.evaluate(() => (globalThis as any).stops)).toBe(attempt);
+    await page.waitForFunction(n => (globalThis as any).stops === n, attempt);
     await page.evaluate(() => (globalThis as any).confirmExit());
     if (attempt === 1) {
       await page.getByText(/Stop rejected.*Retry End terminal/).waitFor();
@@ -66,7 +66,7 @@ test("a transient subscription failure reports recovery and preserves a draft", 
     ? route.fulfill({ status: 503, json: { error: "Offline" } }) : route.continue());
   await open();
   await page.locator("#composer textarea").fill("keep draft");
-  await page.getByText(/Reconnecting… Attempt/).first().waitFor();
+  await page.getByText(/Reconnecting… .*Attempt/).first().waitFor();
   await page.getByText(/Reconnected. Activity refreshed/).first().waitFor();
   expect(tries).toBe(3);
   expect(await page.locator("#composer textarea").inputValue()).toBe("keep draft");

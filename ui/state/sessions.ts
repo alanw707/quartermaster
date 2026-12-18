@@ -302,7 +302,7 @@ export class LiveSession {
         const delay = 250 * 2 ** Math.min(retries, 5);
         this.awaitingSnapshot.value = true;
         clearTimeout(this.recoveryTimer);
-        this.connectionNotice.value = `Reconnecting… Attempt ${retries + 1}. Activity may be out of date.`;
+        this.connectionNotice.value = `Reconnecting… Activity may be out of date. Attempt ${retries + 1}.`;
         setTimeout(() => {
           if (this.running && !this.stop.signal.aborted) this.follow(retries + 1);
         }, delay);
