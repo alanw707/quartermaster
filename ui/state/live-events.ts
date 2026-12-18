@@ -362,6 +362,10 @@ export function reduceLiveEvent(state: LiveState, event: LiveWireEvent, now: num
     case "browser_action":
       if (event.screenshot || event.console || event.refused) add({ kind: "exchange", item: { ...event, kind: "browser_action", sessionId: state.id } });
       break;
+    case "worktree_setup":
+      // A new worktree's setup (`worktrees.setup`), before its baseline: a quiet line, a warning when it failed.
+      line(event.ok ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, ""));
+      break;
     case "check_run": {
       next.activeChecks = event.activeChecks;
       const { type: _type, cli: _cli, ...run } = event;

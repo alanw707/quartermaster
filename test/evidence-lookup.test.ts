@@ -48,6 +48,9 @@ test("Codex retains useful hints only on short evidence prefixes and respects ex
   try {
     const tools = ["shell", "memory_search", "read", "edit", "write"];
     const options = { cwd, shell: "PowerShell", tools, evidence: true };
+    const prompts = join(cwd, ".quartermaster", "prompts");
+    mkdirSync(prompts, { recursive: true });
+    writeFileSync(join(prompts, "SYSTEM.md"), "Short prompt.");
     const small = { ...options, codexPrefixTools: [readTool({ cwd })] };
     const retained = sessionPrompts(small);
     expect(retained.compactHints).toBe(false);

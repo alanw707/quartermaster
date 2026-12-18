@@ -14,6 +14,7 @@ import type { CheckConfig } from "../checks/config.ts";
 import type { Verdict } from "../checks/verdict.ts";
 import { createWorktree, shortIdOf, type SessionWorktree } from "../workspace.ts";
 import { worktreeDiff } from "./evidence.ts";
+import { setupFailureText, type WorktreeSetupRun } from "../worktree-setup.ts";
 import type { RunningWorkers } from "./running.ts";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { BriefStart, SessionOptions } from "../session-options.ts";
@@ -87,6 +88,8 @@ export type WorkerSession = {
   readonly checks: readonly CheckConfig[];
   verdict(): Verdict;
   runChecks(): Promise<Verdict>;
+  /** Its worktree's setup (`worktrees.setup`), run before its baseline; undefined with none. */
+  readonly worktreeSetup?: WorktreeSetupRun | undefined;
   readonly record: { readonly sessionId: string; append(type: string, fields: Record<string, unknown>): unknown };
 };
 
@@ -346,6 +349,9 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       failure = error instanceof Error ? error.message : String(error);
     }
     const reply = worker.lastReply();
+    // A setup that failed is said beside the checks, so a check failing on the starting state is not read as the worker's.
+    const setupRun = worktree ? worker.worktreeSetup : undefined;
+    const setup = setupRun ? setupFailureText(setupRun) : undefined;
     // A writing job's evidence (ticket 04): its checks, run on its last state unless they already were, then its diff.
     let checks: string | undefined;
     let diff: string | undefined;
@@ -386,6 +392,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...kept,
       ...(diff !== undefined ? { diff } : {}),
       ...(checks !== undefined ? { checks } : {}),
+      ...(setup !== undefined ? { setup } : {}),
       ...(stop && !cancelled && !interrupted ? { stopped: stop } : {}),
       ...(cancelled ? { cancelled: true } : {}),
     };

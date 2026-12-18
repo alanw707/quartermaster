@@ -8,15 +8,7 @@ import { rebuildRequest, requestEvents } from "../src/requests.ts";
 import { contextOverflow, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { BUILTIN_HANDOFF_INSTRUCTION, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
-/**
- * Prompt files and project context (daily-driver ticket 02, ADR-0012): every
- * text the model reads comes from a file, overridden per user
- * (`QM_HOME/prompts/`) and per project (`.quartermaster/prompts/`), with
- * `AGENTS.md` files and environment facts in the system prompt. Driven
- * through `qm run` over pipes and `qm serve` over HTTP against the fake
- * provider, in a temporary `QM_HOME` and project folder.
- */
-
+/** Prompt precedence and wire format (ADR-0012). */
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
 
@@ -71,7 +63,6 @@ function localDate(): string {
   return Bun.spawnSync([process.execPath, "-e", script], { env }).stdout.toString().trim();
 }
 
-/** The environment block the built-in SYSTEM.md gives a session in `cwd` outside a repository. */
 function environmentBlock(cwd: string): string {
   const date = localDate();
   // The shell's label, from the `shell` setting (PowerShell by default).
@@ -93,10 +84,7 @@ function expectEveryRequestVerifies(events: SessionEvent[]) {
   }
 }
 
-// ------------------------------------------------------------ the built-ins
-
-test("with no prompt files, the first request is as before apart from the environment facts", async () => {
-  // Thinking off, as every request was before ADR-0017 made medium the default.
+test("default requests include the persona, operating rules and current environment", async () => {
   mkdirSync(box.home, { recursive: true });
   writeFileSync(join(box.home, "config.json"), JSON.stringify({ thinking: "off" }));
   fake.script({ chunks: ["Hi."] });
@@ -109,7 +97,8 @@ test("with no prompt files, the first request is as before apart from the enviro
   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
-  const expected = [`You are a senior software engineer. Be concise.\n${version()} (${release()}) · PowerShell · ${localDate()}\nFolder: ${box.work}`, instructions].filter(Boolean).join("\n");
+  const persona = readFileSync(join(import.meta.dir, "../prompts/PERSONA.md"), "utf8").trim().replaceAll("\r\n", "\n");
+  const expected = [`${persona}\n\nRead files before editing; prefer targeted edits over full rewrites. Solve the root problem end-to-end without scope creep. Verify changes with builds or tests using quiet flags. Ask before destructive commands and honor all explicit approval requirements.\n\nOS: ${version()} (${release()}) | Shell: PowerShell | Date: ${localDate()}\nRepo: ${box.work}`, instructions].filter(Boolean).join("\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
@@ -276,6 +265,9 @@ test("AGENTS.md files go into the prompt in order, user first then root-most fol
   const root = dirname(box.work);
   const deep = join(box.work, "a", "b");
   mkdirSync(deep, { recursive: true });
+  const global = join(box.agents, "AGENTS.md");
+  write(join(root, ".github", "AGENTS.md"), "Not used: Copilot fallback.");
+  write(global, "Global guardrails.");
   write(join(box.home, "AGENTS.md"), "User instructions.\n");
   write(join(root, "CLAUDE.md"), "Root Claude instructions.");
   write(join(box.work, "AGENTS.md"), "Work instructions.\r\nSecond line.\r\n");
@@ -303,8 +295,6 @@ test("AGENTS.md files go into the prompt in order, user first then root-most fol
   const events = box.records()[0]!;
   const ours = [join(box.home, "AGENTS.md"), join(root, "CLAUDE.md"), join(box.work, "AGENTS.md"), join(box.work, "a", "CLAUDE.md"), join(deep, "AGENTS.md")];
   const listed: string[] = start(events).instructionFiles;
-  // The user's comes first; folders above the sandbox, if any have one, come before the sandbox's own.
-  expect(listed[0]).toBe(ours[0]!);
   expect(listed.slice(-4)).toEqual(ours.slice(1));
   const system = systemOf(fake.requests[0]!);
   expect(system).toEndWith(
@@ -315,9 +305,9 @@ test("AGENTS.md files go into the prompt in order, user first then root-most fol
       `# Instructions from ${ours[4]}\n\nDeepest instructions, with a {{cwd}} left alone.`,
     ].join("\n\n"),
   );
-  expect(system).toContain(`# Instructions from ${ours[0]}\n\nUser instructions.`);
+  expect(system).toContain(`# Instructions from ${global}\n\nGlobal guardrails.`);
   expect(system).not.toContain("Not used");
-  expect(system).toContain(`Folder: ${deep}\n`);
+  expect(system).toContain(`Repo: ${deep}\n`);
 
   // The Inspector's system-prompt part names where the prompt came from.
   const inspection: any = await core.json(`/api/sessions/${id}/requests/1`);

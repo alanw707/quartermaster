@@ -134,7 +134,7 @@ const settingNames: Record<string, string> = {
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
   "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
-  "workers.enabled": "Allow delegation", "memory.integrity": "Memory Integrity", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
+  "workers.enabled": "Allow delegation", "worktrees.setup": "New worktree setup command", "worktrees.setupTimeoutSeconds": "Worktree setup time limit (seconds)","memory.integrity": "Memory Integrity", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
   "history.summarise": "Deep context compression", "record.requestDeltas": "Smaller session records",
   "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
   "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",

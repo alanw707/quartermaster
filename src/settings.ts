@@ -130,6 +130,12 @@ export type Settings = {
   /** Chief and workers (milestone ten, ADR-0023). `enabled`: a new session that is not a worker gets the `delegate` tool. */
   workers: { enabled: boolean; maxPerRun: number | null; allowedModels: string[] | null };
   /**
+   * The worktrees Quartermaster makes (a writing worker's, a session started to work in one). `setup`: a command
+   * run in a new one before its baseline, such as `"bun install --frozen-lockfile"`, decided as a shell call is and
+   * recorded as `worktree_setup`; null for none. `setupTimeoutSeconds`: how long it may run.
+   */
+  worktrees: { setup: string | null; setupTimeoutSeconds: number };
+  /**
    * The code tools (milestone eleven, ADR-0025). `enabled`: a new session in a folder that holds TypeScript gets
    * `definition`, `references`, `diagnostics` and `rename`; off, it has text search alone (the evaluation's "without").
    */
@@ -190,6 +196,7 @@ export const DEFAULT_SETTINGS: Settings = {
   checks: DEFAULT_CHECK_SETTINGS,
   acceptance: [],
   workers: { enabled: true, maxPerRun: null, allowedModels: null },
+  worktrees: { setup: null, setupTimeoutSeconds: 600 },
   code: { enabled: true },
   models: DEFAULT_MODELS,
   budgets: { session: null, tree: null, day: null, month: null },
@@ -300,6 +307,10 @@ const SCHEMA = {
     enabled: boolean,
     maxPerRun: v => v === null ? undefined : positiveInteger(v),
     allowedModels: v => v === null ? undefined : names("worker models", '["codex/gpt-6-luna"]')(v),
+  },
+  worktrees: {
+    setup: (v) => v === null || (typeof v === "string" && v.trim().length > 0) ? undefined : 'is not a command line, such as "bun install --frozen-lockfile", or null for none',
+    setupTimeoutSeconds: positiveInteger,
   },
   code: {
     enabled: boolean,
