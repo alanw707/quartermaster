@@ -5,30 +5,29 @@ import { planMasks, planSummary } from "./context/strategy.ts";
 import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
 import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
 import { ceilingFor, budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
 import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
-import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, readOnlyCall, undescribedTools, type ReadOnly, type UndescribedTool } from "./tools/index.ts";
+import { Jobs, describeTools, toolDefinitions, readOnlyCall, undescribedTools, type ReadOnly, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { preview } from "./context/preview.ts";
-import { sessionPreviewRules } from "./context/session-policy.ts";
-import { applyMasks, estimateRequest, repeatedResults, masksInForce, recordedMasking, resolveMasking, type Masking } from "./context/masking.ts";
-import { applySummary, recordedSummarising, resolveSummarising, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
+import { applyMasks, estimateRequest, repeatedResults, masksInForce, type Masking } from "./context/masking.ts";
+import { applySummary, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
 import { routeModel } from "./auto-model.ts";
 import { type Objective, fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
+import { recordedBrief, recordedSettings, resolveSessionFacts, sessionSettings, UnusableRecord } from "./session-facts.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
-import type { TurnUsage } from "./cost.ts";
-import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type ReadOnlyCheck, type RuleBook } from "./permissions.ts";
+import { decide, decideWithoutAsking, deniedReason, type PermissionLevel, type ReadOnlyCheck, type RuleBook } from "./permissions.ts";
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
-import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
+import { type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
 import { ReadAhead } from "./tools/read-ahead.ts";
 import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
@@ -44,8 +43,7 @@ import { textOf } from "./message-text.ts";
 import type { ChatImage } from "./chat-image.ts";
 import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
-import { ConfigError, loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
-import { recordedSkillRenderer } from "./skill-refresh.ts";
+import { loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, matchSkillRead, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
@@ -775,45 +773,35 @@ export class Session {
     const loaded = chat ? loadSettings() : options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
     if (chat) loaded.settings.checks = { ...loaded.settings.checks, list: [] };
     // Keep session-scoped opt-ins fixed, including the interface inherited by workers.
-    this.settings = recorded ? { ...loaded, settings: { ...loaded.settings, adaptiveThinking: recorded.adaptiveThinking,
-      tools: { ...loaded.settings.tools, interface: recorded.toolInterface } } } : loaded;
+    this.settings = sessionSettings(loaded, recorded);
     this.projectFiles = [...this.settings.projectFiles];
     // A rule file that cannot be used stops the session too; the project's, when there is one, is listed.
     // A worker uses its chief's rules, wherever it works (ticket 03).
     const rulesFolder = options.rulesFolder ?? recorded?.cwd ?? options.cwd;
     if (!chat) this.projectFiles.push(...loadRules(rulesFolder).projectFiles);
     this.rules = ruleBook(rulesFolder);
+    // Then what it runs on (session-facts.ts): a continued session's as recorded, a new one's from its options and
+    // settings; a shell that cannot be found stops the session here.
+    const facts = resolveSessionFacts(
+      { cwd: options.cwd, provider: connection.provider, model: connection.model.id, brief: options.startedFrom?.kind === "brief",
+        ...(options.permissionLevel !== undefined ? { permissionLevel: options.permissionLevel } : {}),
+        ...(options.thinking !== undefined ? { thinking: options.thinking } : {}),
+        ...(options.toolOutputCap !== undefined ? { toolOutputCap: options.toolOutputCap } : {}) },
+      recorded, this.settings, chat,
+    );
     this.connection = connection;
     this.model = connection.model;
     this.contextLimit = connection.contextLimit;
-    this.thinking = recorded ? recorded.thinking : (options.thinking ?? this.settings.settings.thinking);
+    this.thinking = facts.thinking;
     this.role = earlier ? modelInEffect(earlier).role : options.role;
-    this.cwd = recorded?.cwd ?? options.cwd;
-    this.permissionLevel = recorded?.permissionLevel ?? options.permissionLevel ?? DEFAULT_PERMISSION_LEVEL;
+    this.cwd = facts.cwd;
+    this.permissionLevel = facts.permissionLevel;
     const { settings } = this.settings;
-    // Then the shell: a continued session keeps the shell it recorded; a new one takes it from the
-    // settings, and a `bash` setting without Git Bash stops the session here, naming the file that set it.
-    // Not when the shell tool is off, as nothing would run in it.
-    const shellName = chat ? "powershell" : recorded ? (recorded.shell === "bash" ? "bash" : "powershell") : settings.shell;
-    const shellOn = recorded ? recorded.tools.some((t) => t.name === "shell") || recorded.lookup.includes("shell") : settings.tools.shell;
-    let shell = chooseShell(shellName);
-    if (!shell && !shellOn) shell = { name: shellName, program: "bash", recorded: "bash", label: "Git Bash" };
-    if (!shell) {
-      if (recorded) throw new UnusableRecord(`the session ran its shell tool in Git Bash, and ${GIT_BASH_NOT_FOUND}`);
-      const source = this.settings.sources.shell;
-      throw new ConfigError((source === "project" && this.settings.files.project) || this.settings.files.user, `has a "shell" that ${GIT_BASH_NOT_FOUND}`);
-    }
-    this.shell = shell;
-    this.toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
-    // Continuations always keep the recorded choices. Explicit knobs override
-    // Maximum defaults. Full is the literal capped baseline, including on replay.
-    const full = settings.contextPolicy === "full";
-    const maximum = settings.contextPolicy === "maximum";
-    const masking = maximum && this.settings.sources["masking.on"] === "default" ? { ...settings.masking, on: true } : settings.masking;
-    this.previewRules = recorded?.previewRules ?? sessionPreviewRules(this.settings, connection.provider, this.model.id,
-      !chat && options.startedFrom?.kind !== "brief");
-    this.masking = recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare);
-    this.summarising = recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare);
+    const shell = this.shell = facts.shell;
+    this.toolOutputCap = facts.toolOutputCap;
+    this.previewRules = facts.previewRules;
+    this.masking = facts.masking;
+    this.summarising = facts.summarising;
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     let memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined;
@@ -862,13 +850,11 @@ export class Session {
       const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs(), previousOutputSession } : {};
       // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
       // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
-      const toolInterface = recorded ? (recorded.tools.some((definition) => definition.name === FILE) ? "file" : "default") : settings.tools.interface;
+      const toolInterface = facts.toolInterface;
       // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
       this.repo = gitRepo(this.cwd);
       this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
-      const explainReads = this.previewRules.includes("evidence") && toolInterface !== "file" &&
-        (recorded ? recorded.tools.some(t => t.name === "read") : settings.tools.read && !settings.tools.lookup.includes("read"));
-      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd, explainReads) : new SeenFiles(explainReads);
+      this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd, facts.explainReads) : new SeenFiles(facts.explainReads);
       // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
       this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
         shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
@@ -2714,104 +2700,6 @@ export class Session {
   }
 }
 
-/** What a continued session runs on, as its record holds it (ticket 06). */
-type Recorded = {
-  adaptiveThinking: boolean;
-  toolInterface: import("./settings.ts").ToolInterface;
-  /** The masking it was started with; null for off, and for a record from before masking. */
-  masking: Masking | null;
-  /** The history summarising it was started with (ADR-0028); null for off, and for a record from before it. */
-  summarising: Summarising | null;
-  sessionId: string;
-  cwd: string;
-  systemPrompt: string;
-  renderSystem: SessionPrompts["renderSystem"];
-  tools: { name: string; description: string; parameters: any }[];
-  toolOutputCap?: number;
-  /** The preview rules it was started with; `["cap"]` for a record from before there were any, which is what it ran. */
-  previewRules: string[];
-  permissionLevel: PermissionLevel;
-  /** Its thinking level: `settings.thinking` at start; `off` for a record made before there was one, whose requests sent none. */
-  thinking: ThinkingSetting;
-  /** The shell its `shell` tool ran in, as `session_start` recorded it (`bash`, `pwsh` or `powershell`). */
-  shell?: string;
-  /** The tools behind its lookup, by name, as `session_start.lookup` recorded them; empty without a lookup. */
-  lookup: string[];
-  /** The conversation so far: every message of every turn, in record order, as the provider was sent them. */
-  messages: AgentMessage[];
-  turns: TurnUsage[];
-  /** The auto-continue count the session started with (its `started_from`), carried until the developer types. */
-  autoContinueCount: number;
-  /** The folders of the skills `session_start` recorded, which `read` may read inside. */
-  skillFolders: string[];
-};
-
-/**
- * A record's settings and conversation, for a session that continues it.
- * Throws when the record lacks what a request needs, rather than run on
- * settings it did not have.
- */
-function recordedSettings(events: readonly SessionEvent[]): Recorded {
-  const start = events.find((event) => event.type === "session_start");
-  if (!start) throw new UnusableRecord("the record has no session_start");
-  const damaged = (what: string) => new UnusableRecord(`the record of session ${String(start.sessionId)} has ${what}`);
-  if (typeof start.sessionId !== "string") throw damaged("no session id");
-  if (typeof start.cwd !== "string") throw damaged("no project folder");
-  if (typeof start.systemPrompt !== "string") throw damaged("no system prompt");
-  if (!Array.isArray(start.tools)) throw damaged("no tool definitions");
-  const permissionLevel = String(start.permissionLevel);
-  if (!isPermissionLevel(permissionLevel)) throw damaged(`an unknown permission level "${permissionLevel}"`);
-  const refreshed = events.findLast(e => e.type === "skills_refreshed");
-  const skills = refreshed?.skills ?? start.skills;
-  const saved = start.settings as Partial<import("./settings.ts").Settings> | undefined;
-  const startedFrom = events.find((event) => event.type === "started_from");
-  // The tools behind the lookup: those at start, then those a late source's search added (ticket 08).
-  const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : []);
-  const lookup = [...names(start.lookup), ...events.filter((event) => event.type === "lookup_added").flatMap((event) => names(event.tools))];
-  return {
-    lookup,
-    adaptiveThinking: saved?.adaptiveThinking === true,
-    toolInterface: saved?.tools?.interface ?? "default",
-    masking: recordedMasking(start),
-    summarising: recordedSummarising(start),
-    sessionId: start.sessionId,
-    cwd: start.cwd,
-    systemPrompt: typeof refreshed?.systemPrompt === "string" ? refreshed.systemPrompt : start.systemPrompt,
-    renderSystem: recordedSkillRenderer(start),
-    tools: start.tools as Recorded["tools"],
-    ...(typeof start.toolOutputCap === "number" ? { toolOutputCap: start.toolOutputCap } : {}),
-    previewRules: Array.isArray(start.previewRules) ? start.previewRules.filter((name: unknown): name is string => typeof name === "string") : ["cap"],
-    permissionLevel,
-    // The level in effect at the end: `session_start`'s, or the last `model_changed`'s (ADR-0018).
-    thinking: modelInEffect(events).thinking ?? "off",
-    ...(typeof start.shell === "string" ? { shell: start.shell } : {}),
-    skillFolders: (Array.isArray(skills) ? skills : [])
-      .map((skill: { path?: unknown }) => skill?.path)
-      .filter((path): path is string => typeof path === "string")
-      .map((path) => dirname(path)),
-    messages: events
-      .filter((event) => event.type === "user_message" || event.type === "assistant_message" || event.type === "tool_result")
-      .map((event) => event.message as AgentMessage),
-    turns: events
-      .filter((event) => event.type === "turn_usage")
-      .map(({ seq: _seq, time: _time, type: _type, ...usage }) => usage as unknown as TurnUsage),
-    // A message the developer typed counted automatic Handoffs afresh, as `turn` does; a started session's first message is its Handoff.
-    // Messages someone else put there (`by`: an extension's, or a recall note) are not the developer's, and may come before the Handoff (ticket 03).
-    autoContinueCount:
-      typeof startedFrom?.autoContinueCount === "number" &&
-      !events.filter((event) => event.type === "user_message" && event.by === undefined).some((event, i) => i > 0 && event.writtenBy === undefined)
-        ? startedFrom.autoContinueCount
-        : 0,
-  };
-}
-
-/** A worker's start as its record holds it (ADR-0023); undefined for a session not started from a brief. */
-function recordedBrief(events: readonly SessionEvent[]): { access: Access } | undefined {
-  const from = events.find((event) => event.type === "started_from");
-  if (from?.kind !== "brief") return undefined;
-  return { access: from.access === "write" ? "write" : "read" };
-}
-
 /** The last request a record holds, rebuilt and verified from it; undefined when there is none or it does not verify. */
 function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
   const request = events.findLast((event) => event.type === "request");
@@ -2821,7 +2709,6 @@ function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
   return { method: String(request.method), url: String(request.url), headers: (request.headers ?? {}) as Record<string, string>, bytes: rebuilt.bytes };
 }
 
-/** A record to continue that lacks what its requests need, or names a tool this version does not have. Nothing has been written. */
 /** A reached budget as `budget_reached` and the question record and tell it (milestone twelve, ticket 03). */
 function reachedFields(state: ScopeState, session: string): BudgetReached {
   return {
@@ -2860,7 +2747,7 @@ function notSentForBudget(model: Model<Api>) {
   return stream;
 }
 
-export class UnusableRecord extends Error {}
+export { UnusableRecord };
 
 /** A model switch asked for while a turn runs (ADR-0018): it waits for the turn to end. */
 export class TurnRunningError extends Error {}
