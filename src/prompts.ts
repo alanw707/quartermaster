@@ -483,9 +483,10 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
       const addLine = (text: string, kind: SystemSpan["kind"], source: string, gap = "\n") => {
         if (text) add((builder.systemPrompt ? gap : "") + text, kind, source);
       };
-      if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona));
+      // The role, rules and environment lead; the persona after them only sets tone and style.
       const template = environment.gitBranch ? system.text : system.text.replace(" (branch: {{gitBranch}})", "");
-      addLine(fillPlaceholders(template, environment), "base_instructions", spanSource(system), "\n\n");
+      addLine(fillPlaceholders(template, environment), "base_instructions", spanSource(system));
+      if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona), "\n\n");
       if (skillsHeading) {
         const heading = skillsHeading.text;
         if (heading.trim()) {

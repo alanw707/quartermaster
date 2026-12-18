@@ -224,7 +224,7 @@ for (const variant of VARIANTS) {
       const body = JSON.stringify(first);
       expect(body).not.toContain("find the widget");
       expect(body).not.toContain("Found it.");
-      expect(body).toContain("You are a pragmatic, senior software engineer");
+      expect(body).toContain("Work as a pragmatic, senior software engineer");
       expect(first.tools.length).toBeGreaterThan(0);
 
       // Both sessions' requests rebuild from their records and verify.
