@@ -81,3 +81,47 @@ export function revealLength(text: string): number {
   const last = graphemes.segment(text).containing(target - 1)!;
   return last.index + last.segment.length;
 }
+
+/** A line that starts a list item: `-`, `*`, `+`, `1.` or `1)`, then a space or nothing. */
+const LIST_ITEM = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+
+/**
+ * Where the settled part of a reply still streaming ends: the offset of the
+ * start of its last top-level block whose earlier blocks can no longer change
+ * as more text arrives, `from` (itself such an offset) when there is none yet.
+ * Only the text after `from` is read, so a growing reply is read once in all.
+ *
+ * A block starts after a blank line or a closed fence, outside any fence, on
+ * a finished line that starts in its first column and is no list item: what
+ * comes before it is then a block of its own (an indented line or a list item
+ * could still belong to the list or quote before it). Rendered by itself, the
+ * text before the offset draws as it does within the whole reply.
+ */
+export function settledBlockEnd(text: string, from = 0): number {
+  let fence: Fence | undefined;
+  let end = from;
+  /** The previous line ended a block: blank, or a fence's close. */
+  let after = false;
+  let start = from;
+  while (true) {
+    const newline = text.indexOf("\n", start);
+    // The last line is unfinished: nothing is decided from it.
+    if (newline < 0) return end;
+    const line = text.slice(start, newline);
+    if (fence) {
+      if (closes(line, fence)) {
+        fence = undefined;
+        after = true;
+      }
+    } else {
+      const first = line[0];
+      if (after && first !== undefined && first !== " " && first !== "\t" && !LIST_ITEM.test(line)) end = start;
+      const open = FENCE.exec(line);
+      if (open) {
+        fence = { char: open[1]![0]!, length: open[1]!.length };
+        after = false;
+      } else after = line.trim() === "";
+    }
+    start = newline + 1;
+  }
+}
