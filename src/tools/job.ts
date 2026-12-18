@@ -38,7 +38,7 @@ type Job = {
   stopFailed?: boolean;
   advice?: string;
   ended: Promise<void>;
-  kill(): void;
+  kill(): void | Promise<void>;
 };
 
 /** What the shell tool hands over when a command passes its timeout. */
@@ -50,8 +50,8 @@ export type Adopted = {
   /** Resolves with the shell's exit code. */
   exited: Promise<number>;
   onExit?: (code: number) => string | undefined;
-  /** Stops the shell and everything it started. */
-  kill(): void;
+  /** Stops the shell and everything it started; rejects (or throws) when the stop request failed. */
+  kill(): void | Promise<void>;
 };
 
 export type JobStatus = { passed?: number; failed?: number; output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
@@ -246,7 +246,7 @@ export class Jobs {
     const jobs = this.running().filter(job => job.goalId === id);
     const confirmed = () => !this.lostExits.has(id) && ![...this.foreground.values()].includes(id);
     if (!jobs.length) return confirmed();
-    for (const job of jobs) requestStop(job, true);
+    await Promise.all(jobs.map((job) => requestStop(job, true)));
     let timer: ReturnType<typeof setTimeout>;
     const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, graceMs); });
     await Promise.race([Promise.all(jobs.map(job => job.ended)), deadline]).finally(() => clearTimeout(timer));
@@ -256,16 +256,16 @@ export class Jobs {
   /** Stop every running job: the session is ending. */
   stopAll(): void {
     for (const job of this.running()) {
-      requestStop(job);
+      void requestStop(job);
     }
   }
 }
 
-function requestStop(job: Job, retry = false) {
+async function requestStop(job: Job, retry = false) {
   if (!retry && job.stopRequested && !job.stopFailed) return;
   job.stopRequested = true;
   try {
-    job.kill();
+    await job.kill();
     job.stopFailed = false;
   } catch {
     // One failed request must not prevent cleanup of the other jobs.
@@ -304,7 +304,7 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
       if (!job) throw new Error(`There is no job ${id}. ${jobs.list()}`);
       if (signal?.aborted) throw new Error("Job poll interrupted.");
       if (stop && job.endedAt === undefined) {
-        requestStop(job);
+        await requestStop(job);
         // Its processes are being stopped; the pipes close a moment later.
         await Promise.race([job.ended, Bun.sleep(timing.stopGraceMs ?? 5000)]);
       } else if (wait !== undefined && job.endedAt === undefined) {

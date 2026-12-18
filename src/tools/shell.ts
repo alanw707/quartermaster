@@ -47,13 +47,22 @@ export function chooseShell(name: ShellName, env: Record<string, string | undefi
   return { name, program, recorded: program, label: "PowerShell" };
 }
 
-/** Kill a process and everything it started. On Windows, killing the shell alone leaves its children running. */
-export function killProcessTree(pid: number): boolean {
+/**
+ * Kill a process and everything it started; true when that was done. On Windows, killing the shell alone leaves
+ * its children running, so `taskkill /T` is run, and waited for without blocking: it takes a few hundred ms even
+ * for a process already gone. Never rejects.
+ */
+export async function killProcessTree(pid: number): Promise<boolean> {
   if (process.platform === "win32") {
     // PowerShell startup can spend several seconds under endpoint scanning; a 2 s
     // taskkill window produced false “stop failed” reports while the process tree
     // was still terminating. Keep it bounded, but allow Windows to finish the tree kill.
-    return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 8000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
+    try {
+      const taskkill = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 8000, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      return (await taskkill.exited) === 0;
+    } catch {
+      return false;
+    }
   }
   try {
     return process.kill(pid, "SIGKILL");
@@ -95,7 +104,7 @@ function parametersFor(shell: ShellChoice) {
 /** What the tool waits on, replaceable in tests so none of them sleeps for minutes. */
 export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number; stopGraceMs?: number;
   spawn?: () => { pid: number; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; exited: Promise<number> };
-  stop?: (pid: number) => boolean | void;
+  stop?: (pid: number) => boolean | void | Promise<boolean | void>;
 };
 
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
@@ -177,8 +186,8 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       jobs?.watchForeground(child.exited);
       const pid = child.pid;
       const startedAt = Date.now();
-      const stop = () => {
-        if ((timing.stop ?? killProcessTree)(pid) === false) throw new Error("Stop request failed.");
+      const stop = async () => {
+        if ((await (timing.stop ?? killProcessTree)(pid)) === false) throw new Error("Stop request failed.");
       };
       let onAbort!: () => void;
       const aborted = new Promise<"abort">(resolve => { onAbort = () => resolve("abort"); });
@@ -245,7 +254,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if (typeof reason === "string") {
           timedOut = reason === "timeout" && !signal?.aborted;
           noRoom = jobs !== undefined;
-          try { stop(); } catch { /* Only an observed exit confirms the shell ended. */ }
+          await stop().catch(() => { /* Only an observed exit confirms the shell ended. */ });
           reason = await Promise.race([exit, Bun.sleep(timing.stopGraceMs ?? 3000).then(() => "abort" as const)]);
         }
         if (typeof reason !== "number") {
