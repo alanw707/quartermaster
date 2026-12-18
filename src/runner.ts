@@ -6,10 +6,8 @@ import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
 import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
 import { checkAction, executeCheck } from "./checks/execute.ts";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
-import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
-import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
-import { ceilingFor, budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
-import type { BudgetReached } from "./events.ts";
+import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
+import type { TreeBudget } from "./budget-ledger.ts";
 import { UsageMeter } from "./cost.ts";
 import { Jobs, describeTools, toolDefinitions, readOnlyCall, undescribedTools, type ReadOnly, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
@@ -30,6 +28,7 @@ import { type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
 import { ReadAhead } from "./tools/read-ahead.ts";
 import { TurnRecorder, type TurnPhase } from "./turn-recorder.ts";
+import { notSentForBudget, RequestAdmission, type RequestGate } from "./request-gate.ts";
 import { familiesOn, familySpecs, restoredTools, sentTools, withDefinition, type ToolMake, type ToolSpec } from "./tools/registry.ts";
 import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { TurnWarnings } from "./warnings.ts";
@@ -219,16 +218,7 @@ export type BriefStart = {
  */
 export type AutoContinue = { do: "start"; count: number; limit: number } | { do: "wait" } | { do: "limit"; limit: number };
 
-/** Work that limits a session's model requests from outside it, such as a goal
- * run's token budget. Installed with `addRequestGate`; every part is optional. */
-export type RequestGate = {
-  /** Asked before each model attempt, HTTP retries included. False refuses it. */
-  permit?: () => boolean;
-  /** Told the tokens of each completed response, cache reads and writes included. */
-  charge?: (tokens: number) => void;
-  /** Told every event the session emits, before its listeners. */
-  activity?: (event: RunnerEvent) => void;
-};
+export type { RequestGate };
 
 /** The session runner: drives one session's turns and records every event before acting on it. */
 export class Session {
@@ -439,16 +429,9 @@ export class Session {
   private stopAsked: string | undefined;
   /** A chief's workers running now (milestone ten, ticket 05), to list and cancel. */
   readonly workers = new RunningWorkers();
-  /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
-  private budget: TreeBudget | undefined;
-  /** Request gates in force (an explicit desktop run, an automatic Handoff turn), shared with workers. */
-  private readonly gates = new Set<RequestGate>();
+  /** Which model requests may go (request-gate.ts): the tree's budgets and the request gates in force, shared with workers. */
+  private readonly admission: RequestAdmission;
   readonly previousRun?: import("./studio.ts").Progress;
-  private reservation: number | undefined;
-  private attemptSent = false;
-  private retryStopped = false;
-  /** Whether this session started the tree's budgets, and so asks the developer when one is reached. */
-  private ownsBudget = false;
   /** Checks run so far, for each permission prompt's id. */
   private checkCount = 0;
   /** The workflow this session runs (milestone thirteen), as its record says; undefined when none was started or carried. */
@@ -880,7 +863,7 @@ export class Session {
                 const worker = new Session(workerOptions);
                 // A worker spends its chief's allowance: it holds the gates in force when it starts,
                 // and keeps reporting to them until it ends, so its last responses are still charged.
-                for (const gate of this.gates) worker.gates.add(gate);
+                for (const gate of this.admission.gates) worker.admission.gates.add(gate);
                 // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
                 options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
                 return worker;
@@ -889,7 +872,7 @@ export class Session {
               ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
               workers: this.workers,
               gate: this.sharedGate,
-              ...(this.budget ? { budget: this.budget } : {}),
+              ...(this.admission.budget ? { budget: this.admission.budget } : {}),
             }), settings.models.roles),
           ]
         : [];
@@ -1146,6 +1129,15 @@ export class Session {
       });
       if (!chat) this.memory.commitStartup(startupMemory);
     }
+    this.admission = new RequestAdmission({
+      record: this.record,
+      emit: (event) => this.emit(event),
+      meter: this.meter,
+      connection: () => this.connection,
+      turnSignal: () => this.current?.signal,
+      ...(options.workerCancelled ? { workerCancelled: options.workerCancelled } : {}),
+      ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+    });
     this.recorder = new TurnRecorder({
       record: this.record,
       emit: (event) => this.emit(event),
@@ -1161,7 +1153,7 @@ export class Session {
       startStep: () => this.attempts.startStep(),
       observe: (message) => {
         const charge = this.meter.observe(message);
-        if (charge) for (const gate of this.gates) gate.charge?.(charge);
+        if (charge) this.admission.charge(charge);
         // The Working Line's figures, after each response (milestone six): sent, never recorded.
         if (message.role === "assistant") {
           const progress = this.meter.progress();
@@ -1178,11 +1170,7 @@ export class Session {
         return reply;
       },
       userStopped: () => this.userStopped,
-      replyRecorded: (message) => {
-        if (this.reservation === undefined) return;
-        const measured = message.usage?.totalTokens > 0 && !this.meter.provisional()?.countedLocally;
-        this.finishReservation(!this.attemptSent || measured);
-      },
+      replyRecorded: (message) => this.admission.replyRecorded(message),
     });
     // The tool set and commands are fixed from here on (ADR-0006).
     options.extensions.close();
@@ -1261,92 +1249,12 @@ export class Session {
         },
         this.attempts,
         (scan) => this.meter.noteResponse(scan),
-        () => this.beforeAttempt(),
+        () => this.admission.beforeAttempt(),
       );
     this.responses = this.watchConnection(connection);
-    this.joinBudget(earlier);
+    this.admission.join(earlier, this.options.budget, this.settings.settings.budgets);
     // Told once everything is in place; a handler may send a message, or start a turn, from here.
     void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
-  }
-
-  /**
-   * Join the tree's budgets (milestone twelve, ticket 03): a worker its chief's, any other session its own when
-   * a budget is set. The budgets read the session's turns (a continued session's earlier ones too) and the
-   * running turn's figures so far, so a long turn is counted before it ends.
-   */
-  private joinBudget(earlier: readonly SessionEvent[] | undefined): void {
-    this.budget = this.options.budget ?? TreeBudget.for(this.record.sessionId, this.settings.settings.budgets);
-    if (!this.budget) return;
-    const own = (earlier ?? []).filter(budgetEvent);
-    this.record.watch((event) => {
-      if (event.type === "request") {
-        this.attemptSent = true;
-        this.budget?.dispatched(this.record.sessionId);
-      }
-      if (budgetEvent(event)) own.push(event);
-      if (event.type === "request_failed" && (event.sent === false || [400, 401, 403, 404, 413, 429].includes(Number(event.status)))) {
-        this.finishReservation(true);
-      }
-    });
-    this.budget.join(this.record.sessionId, () => {
-      const running = this.meter.provisional();
-      return running ? [...own, { seq: -1, time: new Date().toISOString(), type: "turn_usage", ...running } as SessionEvent] : own;
-    });
-    if (!this.options.budget) {
-      this.ownsBudget = true;
-      this.budget.asker = (state, sessionId, signal) => this.askBudget(state, sessionId, signal);
-    }
-  }
-
-  /**
-   * Before every request (milestone twelve, ticket 03): true to send it. A reached budget is recorded as
-   * `budget_reached` and waits on the developer's answer, which the tree's chief asks for.
-   */
-  private async budgetAllows(signal?: AbortSignal): Promise<boolean> {
-    if (!this.budget) return true;
-    // A smaller display window does not constrain the provider. Ignore
-    // guessed fallback limits. Where no output cap is guaranteed, reserve
-    // the entire window for output independently of the input allowance.
-    const window = Math.max(0, ...this.connection.contextWindows.map(option => option.tokens));
-    const output = this.connection.provider === "anthropic" ? this.model.maxTokens : Math.max(window, this.model.maxTokens);
-    const maximum = ceilingFor(window, output, this.meter.appliedPrice);
-    return this.budget.check(
-      this.record.sessionId,
-      (state) => {
-        const reached = reachedFields(state, this.record.sessionId);
-        this.record.append("budget_reached", reached);
-        this.emit({ type: "budget_reached", text: budgetWords(state), ...reached });
-      },
-      signal, maximum, () => {
-        this.reservation = this.record.append("budget_reserved", { provider: this.connection.provider, model: this.model.id, maximum }).seq;
-      },
-    );
-  }
-
-  /** Retain the ceiling on ambiguous failures and local estimates. A confirmed
-   * rejection releases it. A metered reply replaces it with cumulative usage
-   * so other processes see the turn even while its tools are running. */
-  private finishReservation(release: boolean): void {
-    const reservation = this.reservation;
-    if (reservation === undefined) return;
-    this.reservation = undefined;
-    const usage = this.meter.provisional();
-    this.record.append("budget_settled", { reservation, release, ...(usage ? { usage } : {}) });
-  }
-
-  /** The stream already reserved its first attempt. HTTP retries, including
-   * those after credential renewal, must independently pass the same gate. */
-  private async beforeAttempt(): Promise<boolean> {
-    if (this.options.workerCancelled?.()) return false;
-    if (!this.budget) return this.gatesPermit();
-    if (this.retryStopped || this.current?.signal.aborted) return false;
-    if (!this.attemptSent) return this.gatesPermit();
-    this.finishReservation(false);
-    if (!await this.budgetAllows(this.current?.signal)) {
-      this.retryStopped = true;
-      return false;
-    }
-    return this.gatesPermit();
   }
 
   /**
@@ -1356,43 +1264,9 @@ export class Session {
    * while it is in force share it.
    */
   addRequestGate(gate: RequestGate): () => void {
-    this.gates.add(gate);
-    return () => void this.gates.delete(gate);
+    return this.admission.addGate(gate);
   }
 
-  private gatesPermit(): boolean {
-    for (const gate of this.gates) if (gate.permit && !gate.permit()) return false;
-    return true;
-  }
-
-  /**
-   * The chief's question about a reached budget (any session of its tree may have reached it): asked as a
-   * permission prompt is, through `readAnswer`; no answer (no client, input ended, an interrupt) stops.
-   * The decision is recorded in this record as `budget_decided`, where the tree's raises are read from.
-   */
-  private async askBudget(state: ScopeState, sessionId: string, signal?: AbortSignal): Promise<BudgetDecision> {
-    const reached = reachedFields(state, sessionId);
-    this.emit({ type: "budget_asked", text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
-    const read = this.options.readAnswer;
-    const answer = read ? await read(signal) : undefined;
-    // A hard ceiling can be raised only by entering an explicit amount.
-    const parsed = parseBudgetAnswer(answer === "" && !state.budget.hard ? String(suggestedRaise(state)) : answer);
-    const decision: BudgetDecision = parsed.decision === "raise" && (!Number.isFinite(state.limit + parsed.by) ||
-      ((state.budget.unit === "requests" || state.budget.unit === "tokens") && !Number.isSafeInteger(parsed.by)))
-      ? { decision: "stop" } : parsed;
-    const decided = {
-      scope: state.scope,
-      session: sessionId,
-      unit: state.budget.unit,
-      notional: state.budget.notional ?? false,
-      decision: decision.decision,
-      ...(decision.decision === "raise" ? { by: decision.by } : {}),
-      limit: state.limit + (decision.decision === "raise" ? decision.by : 0),
-    };
-    this.record.append("budget_decided", decided);
-    this.emit({ type: "budget_decided", ...decided });
-    return decision;
-  }
 
   /**
    * The folder as the session finds it (milestone eight), right after `session_start` or `session_resumed`:
@@ -1446,7 +1320,7 @@ export class Session {
   }
 
   private emit(event: RunnerEvent): void {
-    for (const gate of this.gates) gate.activity?.(event);
+    this.admission.activity(event);
     this.options.onEvent(event);
   }
 
@@ -1599,7 +1473,7 @@ export class Session {
     }
     if (typedByDeveloper) this.autoContinueCount = 0;
     // A budget's stop lasts until the developer's next message to the tree's chief (milestone twelve, ticket 03).
-    if (typedByDeveloper && this.ownsBudget) this.budget?.reset();
+    if (typedByDeveloper && this.admission.ownsBudget) this.admission.budget?.reset();
     // Memory Recall: only before a message the developer typed, appended before it as its own recorded message.
     const recall = typedByDeveloper ? this.recall(note?.typed ?? text) : undefined;
     // In order: messages extensions sent for this turn (not for a drafting turn, which is Quartermaster's),
@@ -1668,17 +1542,16 @@ export class Session {
     // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
     // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
     // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
-    this.retryStopped = false;
+    this.admission.startTurn();
     let budgetStopped = false;
     const stream: StreamFn = async (model, streamContext, streamOptions) => {
-      this.attemptSent = false;
-      if (this.retryStopped || !(await this.budgetAllows(streamOptions?.signal ?? controller.signal))) {
+      if (!(await this.admission.admitRequest(streamOptions?.signal ?? controller.signal))) {
         budgetStopped = true;
         return notSentForBudget(model);
       }
       this.assertWorkerModel(this.connection);
       if (controller.signal.aborted || this.options.workerCancelled?.()) {
-        this.finishReservation(true);
+        this.admission.finishReservation(true);
         return notSentForBudget(model);
       }
       const reply = this.replyController = new AbortController();
@@ -1750,7 +1623,7 @@ export class Session {
     const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
     for (;;) {
       const last = newMessages.at(-1) as Message | undefined;
-      if (this.recorder.redirected && !controller.signal.aborted && !this.retryStopped) {
+      if (this.recorder.redirected && !controller.signal.aborted && !this.admission.retryStopped) {
         this.recorder.redirected = false;
         this.recorder.ok = true;
         this.attempts.startStep();
@@ -1761,7 +1634,7 @@ export class Session {
         newMessages = [...newMessages, ...more];
         continue;
       }
-      if (this.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
+      if (this.admission.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
       const limit = this.attempts.limit();
       if (!limit) break;
       const needsImages = prompts.some(prompt => (prompt.images?.length ?? 0) > 0)
@@ -1814,7 +1687,7 @@ export class Session {
     }
     if (interrupted) {
       this.emit({ type: "interrupted", turn: this.turns, queue: left });
-    } else if (this.retryStopped) {
+    } else if (this.admission.retryStopped) {
       this.emit({ type: "budget_stopped", text: "the turn stopped at the budget before retrying." });
     } else if (budgetStopped) {
       // Not a failure: the developer chose to stop at a budget; nothing was sent.
@@ -2567,7 +2440,7 @@ export class Session {
     // Extensions are told (ticket 03); a handler that fails at once is warned about before `session_end`.
     void this.extensions.events.notify("session_end", { reason });
     this.record.append("session_end", { reason });
-    this.budget?.leave(this.record.sessionId);
+    this.admission.budget?.leave(this.record.sessionId);
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
@@ -2596,44 +2469,6 @@ function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
   const rebuilt = rebuildRequest(events as SessionEvent[], request.index);
   if (!rebuilt.ok) return undefined;
   return { method: String(request.method), url: String(request.url), headers: (request.headers ?? {}) as Record<string, string>, bytes: rebuilt.bytes };
-}
-
-/** A reached budget as `budget_reached` and the question record and tell it (milestone twelve, ticket 03). */
-function reachedFields(state: ScopeState, session: string): BudgetReached {
-  return {
-    scope: state.scope,
-    session,
-    unit: state.budget.unit,
-    ...(state.budget.notional ? { notional: true as const } : {}),
-    limit: state.limit,
-    spent: state.spent,
-    unknown: state.unknown,
-    apart: state.apart,
-    ...(state.budget.hard ? { hard: true as const } : {}),
-    ...(state.blocked ? { blocked: state.blocked } : {}),
-    ...(state.next !== undefined ? { next: state.next } : {}),
-    ...(state.reserved !== undefined ? { reserved: state.reserved } : {}),
-  };
-}
-
-/** The reply to a request a budget's stop kept from being sent: no content, aborted, so the loop ends the turn and nothing is counted. */
-function notSentForBudget(model: Model<Api>) {
-  const stream = createAssistantMessageEventStream();
-  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  const message: AssistantMessage = {
-    role: "assistant",
-    content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    usage: { ...zero, totalTokens: 0, cost: { ...zero, total: 0 } },
-    stopReason: "aborted",
-    errorMessage: "stopped at the budget",
-    timestamp: Date.now(),
-  };
-  stream.push({ type: "error", reason: "aborted", error: message });
-  stream.end(message);
-  return stream;
 }
 
 export { UnusableRecord };
