@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { qmHome, sessionsTrashDir } from "./paths.ts";
 import { withFileLock } from "./file-update.ts";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { budgetState, type BudgetDecision, type BudgetSettings, type BudgetState, type ScopeState, type RequestCeiling } from "./budgets.ts";
-import { readRecord } from "./record.ts";
+import { DamagedRecordError, firstLines } from "./record.ts";
 import { recordPaths } from "./sessions.ts";
 import { flatten, treeOf } from "./workers/tree.ts";
 
@@ -30,65 +30,188 @@ const compact = (event: Events[number]) => event.type === "request" ? { type: ev
 /** Ask the developer about a reached budget; `sessionId` is the session that reached it. */
 export type BudgetAsk = (state: ScopeState, sessionId: string, signal?: AbortSignal) => Promise<BudgetDecision>;
 
-/** Cache compact accounting data, never a frozen tree membership. A worker
- * can be continued or created by another process between any two requests. */
-type LedgerRow = { id: string; size: number; mtimeMs: number; events: Events; brief?: { chief: string }; incomplete: boolean };
+/**
+ * What the budgets know of one record, kept process-wide and shared by every `TreeBudget`: its
+ * compact budget events, read once. A record is append-only (ADR-0003), so when it grows only the
+ * bytes after `offset` are read; one that shrank, or whose first bytes changed, is read again from
+ * the start. Accounting data only: a tree's membership is worked out afresh for every request,
+ * since a worker can be continued or created by another process between any two.
+ */
+type Ledger = {
+  size: number;
+  mtimeMs: number;
+  /** The record's first bytes when it was first read: a record replaced since is read again whole. */
+  head: Buffer;
+  /** Bytes read so far: up to the end of the last whole line. */
+  offset: number;
+  /** Lines read so far, for a damaged line's number. */
+  lines: number;
+  /** The budget events of the whole lines read. */
+  whole: Events[number][];
+  /** A whole line that could not be read: the record is damaged if any line follows it. */
+  damaged?: { line: number; message: string };
+  /** The budget events, with an unterminated last line's when it reads. */
+  events: Events;
+  /** The last line cannot be read (a writer stopped part-way through it). */
+  incomplete: boolean;
+};
+
+const ledgers = new Map<string, Ledger>();
+const HEAD_BYTES = 4096;
+
+function readAt(fd: number, position: number, length: number): Buffer {
+  const data = Buffer.allocUnsafe(length);
+  let got = 0;
+  while (got < length) {
+    const n = readSync(fd, data, got, length - got, position + got);
+    if (!n) break;
+    got += n;
+  }
+  return data.subarray(0, got);
+}
+
+/** The ledger of the record at `path`, `size` bytes long and modified at `mtimeMs`, read as far as it has grown. */
+function ledgerOf(path: string, size: number, mtimeMs: number): Ledger {
+  const known = ledgers.get(path);
+  if (known && known.size === size && known.mtimeMs === mtimeMs) return known;
+  const fd = openSync(path, "r");
+  try {
+    const head = readAt(fd, 0, Math.min(HEAD_BYTES, size));
+    // Grown in place: the same first bytes, and at least as long as what was read.
+    const grows = known && size > known.size && head.subarray(0, known.head.length).equals(known.head) && known.head.length <= head.length;
+    const ledger: Ledger = grows ? { ...known, whole: known.whole.slice() }
+      : { size: 0, mtimeMs: 0, head, offset: 0, lines: 0, whole: [], events: [], incomplete: false };
+    if (!grows) ledgers.delete(path);
+    const take = (line: Buffer) => {
+      ledger.lines++;
+      if (!line.length) return;
+      if (ledger.damaged) throw new DamagedRecordError(path, ledger.damaged.line, ledger.damaged.message);
+      try {
+        const event = JSON.parse(line.toString("utf8")) as Events[number];
+        if (budgetEvent(event)) ledger.whole.push(compact(event));
+      } catch (error) {
+        ledger.damaged = { line: ledger.lines, message: (error as Error).message };
+      }
+    };
+    let rest: Buffer[] = [];
+    let position = ledger.offset;
+    for (let at = ledger.offset; at < size;) {
+      const chunk = readAt(fd, at, Math.min(1024 * 1024, size - at));
+      if (!chunk.length) break;
+      let start = 0;
+      for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+        const piece = chunk.subarray(start, end);
+        take(rest.length ? Buffer.concat([...rest, piece]) : piece);
+        rest = [];
+        start = end + 1;
+        position = at + start;
+      }
+      if (start < chunk.length) rest.push(Buffer.from(chunk.subarray(start)));
+      at += chunk.length;
+    }
+    ledger.offset = position;
+    ledger.size = size;
+    ledger.mtimeMs = mtimeMs;
+    ledger.events = ledger.whole;
+    ledger.incomplete = !!ledger.damaged;
+    // An unterminated last line: counted when it reads (as `readRecord` would), never consumed.
+    const tail = rest.length ? Buffer.concat(rest) : undefined;
+    if (tail?.length) {
+      if (ledger.damaged) throw new DamagedRecordError(path, ledger.damaged.line, ledger.damaged.message);
+      try {
+        const event = JSON.parse(tail.toString("utf8")) as Events[number];
+        if (budgetEvent(event)) ledger.events = [...ledger.whole, compact(event)];
+      } catch {
+        ledger.incomplete = true;
+      }
+    }
+    ledgers.set(path, ledger);
+    return ledger;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * A record's link to its chief, from its `started_from` (a brief): written as the record's second
+ * line, so only the first two lines are read, once; until both are whole it is read again.
+ */
+const links = new Map<string, { brief?: { chief: string } }>();
+function linkOf(path: string): { brief?: { chief: string } } {
+  const known = links.get(path);
+  if (known) return known;
+  const [first, second] = firstLines(path, 2);
+  const parse = (line: string | undefined) => {
+    try {
+      return line ? JSON.parse(line) as Events[number] : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const start = parse(first);
+  const from = parse(second);
+  const brief = from?.type === "started_from" && from.kind === "brief" && typeof from.chief === "string" ? { chief: from.chief } : undefined;
+  const link = brief ? { brief } : {};
+  // A record with its first two lines whole says all it ever will about its chief.
+  if (start && from) links.set(path, link);
+  return link;
+}
 
 class BudgetRecords {
-  private readonly cache = new Map<string, LedgerRow>();
-
   read(live: ReadonlySet<string>, rootId: string, now: Date, settings: BudgetSettings, strict: boolean) {
     const start = new Date(now);
     if (settings.month) start.setDate(1);
     start.setHours(0, 0, 0, 0);
     const period: Events[] = [];
-    const rows: LedgerRow[] = [];
     const trash = sessionsTrashDir();
     const paths = recordPaths();
     if (strict && existsSync(trash)) {
       for (const file of readdirSync(trash)) if (file.endsWith(".jsonl")) paths.push(join(trash, file));
     }
-    for (const path of paths) {
-      const id = path.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
-      // For a live member only its immutable parent link matters.
-      const local = live.has(id);
-      const known = this.cache.get(path);
-      if (local && !settings.tree) continue;
-      if (local && known) {
-        rows.push(known);
-        continue;
+    const idOf = (path: string) => path.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
+    if (settings.month || settings.day) {
+      for (const path of paths) {
+        if (live.has(idOf(path))) continue;
+        try {
+          const { size, mtimeMs } = statSync(path);
+          if (mtimeMs < start.getTime()) continue;
+          const ledger = ledgerOf(path, size, mtimeMs);
+          if (strict && ledger.incomplete) throw new Error("Incomplete budget record");
+          period.push(ledger.events);
+        } catch (error) {
+          if (strict) throw error;
+        }
       }
+    }
+    const members = new Map<string, Events>();
+    if (!settings.tree) return { members, period };
+    // The tree from every record's link to its chief; only its members' events are read.
+    const rows: { id: string; path: string; brief?: { chief: string } }[] = [];
+    for (const path of paths) {
       try {
-        const { size, mtimeMs } = statSync(path);
-        const inPeriod = !local && (settings.month || settings.day) && mtimeMs >= start.getTime();
-        if (!settings.tree && !inPeriod) continue;
-        let row = known;
-        if (!row || row.size !== size || row.mtimeMs !== mtimeMs) {
-          let incomplete = false;
-          const record = readRecord(path, () => { incomplete = true; });
-          const from = record.find(e => e.type === "started_from" && e.kind === "brief");
-          const brief = typeof from?.chief === "string" ? { chief: from.chief } : undefined;
-          row = { id, size, mtimeMs, incomplete, ...(brief ? { brief } : {}), events: record.filter(budgetEvent).map(compact) };
-          this.cache.set(path, row);
-        }
-        if (settings.tree) rows.push(row);
-        if (inPeriod) {
-          if (strict && row.incomplete) throw new Error("Incomplete budget record");
-          period.push(row.events);
-        }
+        rows.push({ id: idOf(path), path, ...linkOf(path) });
       } catch (error) {
         if (strict) throw error;
       }
     }
-    const members = new Map<string, Events>();
-    const tree = settings.tree && treeOf(rows, rootId);
+    const tree = treeOf(rows, rootId);
     for (const { node: { session } } of tree ? flatten(tree) : []) {
-      if (strict && session.incomplete) throw new Error("Incomplete tree budget record");
-      if (!live.has(session.id)) members.set(session.id, session.events);
+      if (live.has(session.id)) continue;
+      try {
+        const { size, mtimeMs } = statSync(session.path);
+        const ledger = ledgerOf(session.path, size, mtimeMs);
+        if (strict && ledger.incomplete) throw new Error("Incomplete tree budget record");
+        members.set(session.id, ledger.events);
+      } catch (error) {
+        if (strict) throw error;
+      }
     }
     return { members, period };
   }
 }
+
+/** The budgets read records through one `BudgetRecords`, whatever the number of trees in the process. */
+const records = new BudgetRecords();
 
 export class TreeBudget {
   private readonly live = new Map<string, () => Events>();
@@ -109,7 +232,7 @@ export class TreeBudget {
     const reserve = (budget: BudgetSettings["day"] | undefined) => !!(budget?.hard || budget?.unit === "requests");
     this.shared = reserve(settings.day) || reserve(settings.month) || reserve(settings.tree);
     this.reserves = this.shared || reserve(settings.session);
-    this.records = settings.tree || settings.day || settings.month ? new BudgetRecords() : undefined;
+    this.records = settings.tree || settings.day || settings.month ? records : undefined;
   }
 
   /** The tree's budgets for the session `rootId` that starts it; undefined when no budget is set. */
