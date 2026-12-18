@@ -30,6 +30,7 @@ import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
 import { ReadAhead } from "./tools/read-ahead.ts";
+import { familiesOn, familySpecs, restoredTools, sentTools, withDefinition, type ToolMake, type ToolSpec } from "./tools/registry.ts";
 import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
@@ -92,7 +93,7 @@ import {
   type WorkflowState,
 } from "./workflows/state.ts";
 import { SessionBrowser } from "./browser/session-browser.ts";
-import { BROWSER, browserTool, browserWanted, type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
+import { browserTool, browserWanted, type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
 import { DEFAULT_ORIGINS } from "./browser/origins.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
@@ -836,26 +837,41 @@ export class Session {
       this.commandSkillList = commands.skills;
       // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
       this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
+      // Which tool families the session has (tools/registry.ts): a continued session's exactly as its record
+      // has them, a new one's by its settings and folder (ADR-0006). A worker (ADR-0023) is started from a brief,
+      // or continued from a record that was; a read-only job's calls are decided at the read-only level (`checkPermission`).
+      const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
+      const on = familiesOn({
+        recorded,
+        settings,
+        worker: brief !== undefined,
+        chief: !!options.onWorker,
+        carriesWorkflow: options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined,
+        memoryExists: () => this.memory.exists(),
+        hasTypeScript: () => hasTypeScript(this.cwd),
+        hasWorkflows: () => discoverWorkflows(this.cwd).workflows.length > 0,
+        browserWanted: () => browserWanted(settings),
+        isCodeTool,
+      });
       // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
       // one may have recorded them, and only its recorded definitions are sent.
-      const memoryTools = recorded || this.memory.exists() ? { memory: this.memory } : {};
+      const memoryTools = on.memory ? { memory: this.memory } : {};
       // Jobs (milestone seven): a new session has the `job` tool; a continued one only if it recorded it,
       // and without it a timed-out command is stopped, as when that session started (ADR-0006).
-      const jobs = !recorded || recorded.tools.some((definition) => definition.name === "job") ? { jobs: this.jobs } : {};
+      const jobs = on.jobs ? { jobs: this.jobs } : {};
       // `result_search` (milestone 7B): a new session has it when `tools.result_search` is on; a continued one
       // is offered it and keeps it only if its record has it, as for the memory tools.
       const link = earlier ? earlier.find(e => e.type === "started_from") : options.startedFrom;
       const previousOutputSession = this.previewRules.includes("evidence") && link?.kind === undefined &&
         typeof link?.sessionId === "string" ? link.sessionId : undefined;
-      const resultSearch = recorded || settings.tools.result_search ? { outputs: () => this.outputs(), previousOutputSession } : {};
-      // The tool interface (milestone 7B, ticket 05): a new session's `tools.interface`; a continued one has the `file` tool
-      // exactly when its record does, and its recorded descriptions whatever they were (ADR-0006).
+      const resultSearch = on.resultSearch ? { outputs: () => this.outputs(), previousOutputSession } : {};
       const toolInterface = facts.toolInterface;
       // The checkpoint store (milestone eight): one per project, a repository's worktrees sharing it.
       this.repo = gitRepo(this.cwd);
       this.checkpoints = CheckpointStore.forFolder(this.cwd, this.repo?.main);
       this.seen = earlier ? SeenFiles.fromRecord(earlier, this.cwd, facts.explainReads) : new SeenFiles(facts.explainReads);
-      // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object.
+      // In git, the shell and job tools scanned around each call (ticket 02; jobs: ADR-0021); `use_tool` calls the same object,
+      // so the scan wraps them where they are made, behind the lookup too.
       this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
         shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
       const available = scanShellTools(
@@ -865,15 +881,10 @@ export class Session {
         ),
         this.shellScan,
       );
-      // A worker (ADR-0023): started from a brief, or continued from a record that was. A read-only job's
-      // calls are decided at the read-only level (`checkPermission`).
-      const brief = options.startedFrom?.kind === "brief" ? options.startedFrom : earlier ? recordedBrief(earlier) : undefined;
       this.access = brief?.access;
       this.assertWorkerModel(connection);
-      // `delegate` (milestone ten): a chief's resident tool, last in the tool set, after the lookup's two. Never
-      // a worker's: one level. A continued session has it only when its recorded tool set does (ADR-0006).
-      const delegateOn = !brief && (recorded ? recorded.tools.some((definition) => definition.name === DELEGATE) : settings.workers.enabled);
-      const delegate = delegateOn
+      // `delegate` (milestone ten): a chief's resident tool, last in the tool set but for `stage_done`. Never a worker's: one level.
+      const delegate = on.delegate
         ? [
             delegateTool(() => ({
               sessionId: this.record.sessionId,
@@ -898,37 +909,31 @@ export class Session {
             }), settings.models.roles),
           ]
         : [];
-      if (options.onWorker && delegate[0]) {
-        const run = delegate[0].execute;
-        delegate[0].execute = async (id, args, signal, update) => {
-          const work = run(id, args, signal, update);
-          if (!this.current) return work; // Studio owns manually assigned groups.
-          const result = await this.waitOrSteer(work);
-          if (result !== "yield") return result;
-          this.trackGroup(id, work);
-          return { content: [{ type: "text", text: "Workers continue in the background. Their reports will arrive automatically. Address the new direction now." }], details: { pending: true } };
-        };
-      }
-      // The code tools (milestone eleven; ADR-0025): resident, right before `delegate`, when the folder holds TypeScript at
-      // start, unless `code.enabled` is off (ticket 05: the evaluation's "without"). A continued session has exactly what
-      // it recorded (ADR-0006), its folder's TypeScript or the setting changed or not.
-      const codeOn = recorded ? recorded.tools.some((definition) => isCodeTool(definition.name)) : settings.code.enabled && hasTypeScript(this.cwd);
-      this.code = codeOn
+      // A desktop chief's `delegate` lets a steer through while its workers run: they go on in the background.
+      const steerableDelegate = options.onWorker
+        ? (tool: AgentTool<any>): AgentTool<any> => ({
+            ...tool,
+            execute: async (id, args, signal, update) => {
+              const work = tool.execute(id, args, signal, update);
+              if (!this.current) return work; // Studio owns manually assigned groups.
+              const result = await this.waitOrSteer(work);
+              if (result !== "yield") return result;
+              this.trackGroup(id, work);
+              return { content: [{ type: "text", text: "Workers continue in the background. Their reports will arrive automatically. Address the new direction now." }], details: { pending: true } };
+            },
+          })
+        : undefined;
+      // The code tools (milestone eleven; ADR-0025): resident, after the lookup's two, when the folder holds TypeScript at
+      // start, unless `code.enabled` is off (ticket 05: the evaluation's "without").
+      this.code = on.code
         ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
         : undefined;
       const code = this.code?.tools() ?? [];
-      // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one;
-      // a continued one's when its recorded tool set has it (ADR-0006). Never a worker's.
-      const stageOn =
-        !brief &&
-        (recorded
-          ? recorded.tools.some((definition) => definition.name === STAGE_DONE)
-          : !!options.onWorker || discoverWorkflows(this.cwd).workflows.length > 0 || (options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined));
-      const stageTools = stageOn ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
+      // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one.
+      const stageTools = on.stageDone ? [stageDoneTool(() => (summary) => this.claimStage(summary))] : [];
       // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
-      // has a visual check. A continued session has it only when its recorded tool set does (ADR-0006).
-      const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
-      const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
+      // has a visual check.
+      const browser = on.browser ? [browserTool(() => this.browserHost())] : [];
       // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
       memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
       // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -955,6 +960,18 @@ export class Session {
         },
       };
       const lateNames = late.sources.map((source) => source.name);
+      // The resident families, each made as a new session describes it or with a continued one's recorded definition.
+      let describe = (name: string): string => name;
+      const residentMake = (tool: UndescribedTool<any>, { definition }: ToolMake) =>
+        definition ? withDefinition(tool as AgentTool<any>, definition) : describeTools([tool], describe)[0]!;
+      const residents = (): ToolSpec[] => [
+        ...familySpecs("code", code, residentMake),
+        ...familySpecs("browser", browser, residentMake),
+        ...familySpecs("delegate", delegate, residentMake, steerableDelegate ? { wrap: steerableDelegate } : {}),
+        ...familySpecs("stage_done", stageTools, residentMake),
+      ];
+      const extensionReadOnly = (tool: { name: string }) => this.readOnlyTools.has(tool.name);
+      let specs: ToolSpec[];
       if (recorded) {
         // A continued session never reads its prompt files again for what it sends: the system
         // prompt and tool definitions are the recorded ones. Only the Handoff texts, which are
@@ -980,19 +997,16 @@ export class Session {
           : undefined;
         this.lookup = lookup;
         this.hiddenNames = recorded.lookup;
-        this.tools = recorded.tools.map((definition) => {
-          const tool =
-            available.find((t) => t.name === definition.name) ??
-            extensionTools.find((t) => t.name === definition.name) ??
-            lookup?.tools.find((t) => t.name === definition.name) ??
-            browser.find((t) => t.name === definition.name) ??
-            code.find((t) => t.name === definition.name) ??
-            delegate.find((t) => t.name === definition.name) ??
-            stageTools.find((t) => t.name === definition.name);
-          if (!tool) throw new UnusableRecord(`the record names a tool this version does not have: ${definition.name}`);
-          const restored = definition.name === "result_search" && definition.parameters.properties?.query
-            ? compactSearch(describedBuiltin(tool)) : tool;
-          return { ...restored, description: definition.description, parameters: definition.parameters };
+        specs = [
+          // A recorded `result_search` sent compact is made compact again, from the description a new session's would have.
+          ...familySpecs("builtin", available, (tool, { definition }) =>
+            withDefinition(definition?.name === "result_search" && definition.parameters.properties?.query ? compactSearch(describedBuiltin(tool)) : tool as AgentTool<any>, definition!)),
+          ...familySpecs("extension", extensionTools, (tool, { definition }) => withDefinition(tool, definition!), { readOnly: extensionReadOnly }),
+          ...familySpecs("lookup", lookup?.tools ?? [], (tool, { definition }) => withDefinition(tool, definition!)),
+          ...residents(),
+        ];
+        this.tools = restoredTools(recorded.tools, specs, (name) => {
+          throw new UnusableRecord(`the record names a tool this version does not have: ${name}`);
         });
       } else {
         // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
@@ -1018,17 +1032,29 @@ export class Session {
         this.systemPrompt = this.prompts.systemPrompt;
         this.renderSystem = this.prompts.renderSystem;
         const descriptions = this.prompts.toolDescriptions;
-        const { sent, hidden } = splitTools(describeTools(available, (name) => descriptions[name]!, this.prompts.compactHints), extensionTools, placement.lists);
+        describe = (name) => descriptions[name]!;
+        const { compactHints } = this.prompts;
+        const { hidden } = splitTools(describeTools(available, describe, compactHints), extensionTools, placement.lists);
         this.lookup =
           lookupNames.length > 0 ? createLookup(sourced(hidden), { toolSearch: descriptions[TOOL_SEARCH]!, useTool: descriptions[USE_TOOL]! }, late) : undefined;
-        // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools, then `delegate`.
-        const describe = (name: string) => descriptions[name]!;
-        this.tools = [...(placement.compact ? sent.map(compactSearch) : sent), ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+        // A lone `result_search` is sent compact when nothing else would be behind a lookup (`evidencePlacement`).
+        const sentAs = (tool: AgentTool<any>) => (placement.compact ? compactSearch(tool) : tool);
+        // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools,
+        // `browser`, `delegate`, then `stage_done` (FAMILY_ORDER).
+        specs = [
+          ...familySpecs("builtin", available, (tool) => sentAs(describeTools([tool], describe, compactHints)[0]!),
+            { enabled: (tool) => !placement.lists.lookup.includes(tool.name) }),
+          ...familySpecs("extension", extensionTools, sentAs, { enabled: (tool) => placement.lists.core.includes(tool.name), readOnly: extensionReadOnly }),
+          ...familySpecs("lookup", this.lookup?.tools ?? [], (tool) => tool),
+          ...residents(),
+        ];
+        this.tools = sentTools(specs);
       }
       // Each tool says whether its calls change nothing (finding: `readOnly` on the tool); a hidden built-in too.
-      for (const tool of [...available, ...(this.lookup?.tools ?? []), ...code, ...browser, ...delegate, ...stageTools] as { name: string; readOnly?: ReadOnly }[])
-        this.declaredReadOnly.set(tool.name, tool.readOnly);
-      if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
+      for (const spec of specs) if (spec.family !== "extension") this.declaredReadOnly.set(spec.name, spec.readOnly as ReadOnly | undefined);
+      // The session's own wraps, over the whole tool set: the compact interface's arguments (tools/compact.ts),
+      // then the read-ahead of pure lookups (tools/read-ahead.ts).
+      if (on.compact) {
         const compact = this.compact = new CompactCalls(this.cwd, this.seen);
         this.tools = this.tools.map(tool => {
           const definition = recorded ? tool : compactDefinition(tool);
