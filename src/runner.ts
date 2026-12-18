@@ -43,7 +43,7 @@ import type { WrittenByQuartermaster } from "./handoff.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
-import { MessageQueue } from "./queue.ts";
+import { MessageQueue, type QueuedMessage } from "./queue.ts";
 import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, compactSearch, createLookup, evidencePlacement, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
@@ -1441,6 +1441,27 @@ export class Session {
     );
   }
 
+  /** A turn starts: it is the running turn (`current`) until `closeTurn`, which `run` calls however the turn ends. */
+  private openTurn(): AbortController {
+    const controller = new AbortController();
+    this.userStopped = false;
+    this.current = controller;
+    this.stopAsked = undefined;
+    this.phase = { during: "reply" };
+    return controller;
+  }
+
+  /**
+   * The running turn is over: no turn runs, the queue is closed and what was still queued is returned, and a
+   * message taken by a turn that stopped before it was sent is not delivered, nor a reply cut off in progress.
+   */
+  private closeTurn(): QueuedMessage[] {
+    this.current = undefined;
+    const left = this.queue.close();
+    this.recorder.end();
+    return left;
+  }
+
   /** The messages extensions sent for the next turn, taken: each recorded `by` its extension, delivered `nextTurn`. */
   private takeWaiting(): { text: string; fields: Record<string, unknown> }[] {
     return this.waiting
@@ -1483,139 +1504,139 @@ export class Session {
     this.emit({ type: "turn_started", turn: this.turns });
     if (head) this.emit({ type: "head_moved", ...head.moved, text: head.text });
     if (report) this.emit({ type: "checks_reported", verdict: report.reported, text: report.text });
-    const controller = new AbortController();
-    this.userStopped = false;
-    this.current = controller;
-    this.stopAsked = undefined;
-    this.phase = { during: "reply" };
-    // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
-    this.recorder.begin(prompts.map(({ fields }) => fields), controller.signal);
-    // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
-    if (!marker) this.queue.openForTurn();
-
-    // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
-    // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
-    // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
-    this.admission.startTurn();
+    const controller = this.openTurn();
+    let newMessages: AgentMessage[] = [];
     let budgetStopped = false;
-    const stream: StreamFn = async (model, streamContext, streamOptions) => {
-      if (!(await this.admission.admitRequest(streamOptions?.signal ?? controller.signal))) {
-        budgetStopped = true;
-        return notSentForBudget(model);
-      }
-      this.assertWorkerModel(this.connection);
-      if (controller.signal.aborted || this.options.workerCancelled?.()) {
-        this.admission.finishReservation(true);
-        return notSentForBudget(model);
-      }
-      const reply = this.replyController = new AbortController();
-      const signal = AbortSignal.any([streamOptions?.signal ?? controller.signal, reply.signal]);
-      return this.connection.stream(model, streamContext, { ...streamOptions, signal });
-    };
-    const emit = this.recorder.handle;
+    let left: QueuedMessage[] = [];
+    // The turn's own state is closed in one place however the turn ends, a throw included: a turn that failed
+    // never leaves `current` set, which would refuse every later model switch, check run and workflow command.
+    try {
+      // What each of the turn's user messages carries in its `user_message`, in order. Any later one carries nothing.
+      this.recorder.begin(prompts.map(({ fields }) => fields), controller.signal);
+      // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
+      if (!marker) this.queue.openForTurn();
 
-    // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
-    if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
-    this.fallbackNotes = [];
-    // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
-    // A fallback may use different levels. Never carry a boost to another connection.
-    const initialConnection = this.connection;
-    const effort = () => this.connection === initialConnection ? report?.reported.boost?.to ?? this.thinking : this.thinking;
-    const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
-      model: this.model,
-      // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
-      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: effort() as Exclude<ThinkingSetting, "off"> } : {}),
-      convertToLlm: (messages) => messages as Message[],
-      // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
-      transformContext: async (sent) => this.maskOld(sent),
-      // Hidden retries would send requests the record never sees (ADR-0003).
-      maxRetries: 0,
-      // For a provider that keys its prompt cache on it; the gateway decides whether to send it.
-      sessionId: this.record.sessionId,
-      // One tool at a time, so each call's record events sit together and in order. Pure lookups the
-      // same reply asks for run ahead once the first is allowed; the loop still takes each in turn.
-      toolExecution: "sequential",
-      beforeToolCall: async ({ assistantMessage, toolCall, args }, signal) => {
-        const blocked = await this.checkPermission(toolCall.id, toolCall.name, args, signal);
-        if (!blocked) this.readAhead?.allowed(assistantMessage, toolCall.id, signal);
-        return blocked;
-      },
-      // Extensions' `tool_result` handlers may change the result (ticket 03); then the full text is stored and
-      // the preview rules choose what the model sees (milestone seven), before it is recorded.
-      afterToolCall: async ({ toolCall, args, result, isError }) => {
-        const changed = await this.changeResult(toolCall.id, toolCall.name, args, result, isError);
-        const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
-        const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
-        const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
-        if (this.compact && !changed && !full.isError) {
-          const details = result.details as { fileSha256?: string; items?: { content: string }[] } | undefined;
-          if (toolCall.name === "tasks" && details?.items) this.compact.rememberTasks(details.items);
-          const read = args as { path: string; offset?: number; limit?: number };
-          if (toolCall.name === "read" && details?.fileSha256 && (read.offset || read.limit)) {
-            const text = textOf(shown.content);
-            if (text === textOf(full.content) && text.length + 30 <= this.toolOutputCap) {
-              const tagged = this.compact.rememberRead(read.path, details.fileSha256, text);
-              return { ...shown, content: [{ type: "text", text: tagged }], isError: false };
+      // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
+      // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each
+      // call, so the requests a fallback continues the turn with (ADR-0026) are checked too.
+      this.admission.startTurn();
+      const stream: StreamFn = async (model, streamContext, streamOptions) => {
+        if (!(await this.admission.admitRequest(streamOptions?.signal ?? controller.signal))) {
+          budgetStopped = true;
+          return notSentForBudget(model);
+        }
+        this.assertWorkerModel(this.connection);
+        if (controller.signal.aborted || this.options.workerCancelled?.()) {
+          this.admission.finishReservation(true);
+          return notSentForBudget(model);
+        }
+        const reply = this.replyController = new AbortController();
+        const signal = AbortSignal.any([streamOptions?.signal ?? controller.signal, reply.signal]);
+        return this.connection.stream(model, streamContext, { ...streamOptions, signal });
+      };
+      const emit = this.recorder.handle;
+
+      // Inside `within`, every request the turn sends is recorded in this session's record, and no other's.
+      if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
+      this.fallbackNotes = [];
+      // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
+      // A fallback may use different levels. Never carry a boost to another connection.
+      const initialConnection = this.connection;
+      const effort = () => this.connection === initialConnection ? report?.reported.boost?.to ?? this.thinking : this.thinking;
+      const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
+        model: this.model,
+        // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
+        ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: effort() as Exclude<ThinkingSetting, "off"> } : {}),
+        convertToLlm: (messages) => messages as Message[],
+        // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
+        transformContext: async (sent) => this.maskOld(sent),
+        // Hidden retries would send requests the record never sees (ADR-0003).
+        maxRetries: 0,
+        // For a provider that keys its prompt cache on it; the gateway decides whether to send it.
+        sessionId: this.record.sessionId,
+        // One tool at a time, so each call's record events sit together and in order. Pure lookups the
+        // same reply asks for run ahead once the first is allowed; the loop still takes each in turn.
+        toolExecution: "sequential",
+        beforeToolCall: async ({ assistantMessage, toolCall, args }, signal) => {
+          const blocked = await this.checkPermission(toolCall.id, toolCall.name, args, signal);
+          if (!blocked) this.readAhead?.allowed(assistantMessage, toolCall.id, signal);
+          return blocked;
+        },
+        // Extensions' `tool_result` handlers may change the result (ticket 03); then the full text is stored and
+        // the preview rules choose what the model sees (milestone seven), before it is recorded.
+        afterToolCall: async ({ toolCall, args, result, isError }) => {
+          const changed = await this.changeResult(toolCall.id, toolCall.name, args, result, isError);
+          const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
+          const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
+          const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
+          if (this.compact && !changed && !full.isError) {
+            const details = result.details as { fileSha256?: string; items?: { content: string }[] } | undefined;
+            if (toolCall.name === "tasks" && details?.items) this.compact.rememberTasks(details.items);
+            const read = args as { path: string; offset?: number; limit?: number };
+            if (toolCall.name === "read" && details?.fileSha256 && (read.offset || read.limit)) {
+              const text = textOf(shown.content);
+              if (text === textOf(full.content) && text.length + 30 <= this.toolOutputCap) {
+                const tagged = this.compact.rememberRead(read.path, details.fileSha256, text);
+                return { ...shown, content: [{ type: "text", text: tagged }], isError: false };
+              }
             }
           }
+          return { ...shown, isError: full.isError };
+        },
+        // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
+        // And a worker's limit, at the boundary it was reached by (ticket 04).
+        shouldStopAfterTurn: () => controller.signal.aborted || this.stopAsked !== undefined,
+        // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
+        // tool calls, none skipped; follow-ups once the loop would stop, with any steer that came too late.
+        getSteeringMessages: async () => (controller.signal.aborted ? [] : this.takeSteering()),
+        getFollowUpMessages: () => this.nextMessages(controller.signal),
+      });
+      newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
+      // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
+      // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
+      // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
+      const autoTurn = this.objective !== undefined;
+      const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
+      for (;;) {
+        const last = newMessages.at(-1) as Message | undefined;
+        if (this.recorder.redirected && !controller.signal.aborted && !this.admission.retryStopped) {
+          this.recorder.redirected = false;
+          this.recorder.ok = true;
+          this.attempts.startStep();
+          // The partial response stays in the local record. Never execute a
+          // partially streamed tool call or send its arguments to the provider.
+          const resumed = { ...context, messages: [...this.messages, ...newMessages.slice(0, -1)] };
+          const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, stream));
+          newMessages = [...newMessages, ...more];
+          continue;
         }
-        return { ...shown, isError: full.isError };
-      },
-      // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
-      // And a worker's limit, at the boundary it was reached by (ticket 04).
-      shouldStopAfterTurn: () => controller.signal.aborted || this.stopAsked !== undefined,
-      // Queued messages (ticket 05), each kind taken whole (Pi's mode `all`). Steers after a batch of
-      // tool calls, none skipped; follow-ups once the loop would stop, with any steer that came too late.
-      getSteeringMessages: async () => (controller.signal.aborted ? [] : this.takeSteering()),
-      getFollowUpMessages: () => this.nextMessages(controller.signal),
-    });
-    let newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
-    // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
-    // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
-    // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
-    const autoTurn = this.objective !== undefined;
-    const tried = [specText({ provider: this.connection.provider, model: this.model.id })];
-    for (;;) {
-      const last = newMessages.at(-1) as Message | undefined;
-      if (this.recorder.redirected && !controller.signal.aborted && !this.admission.retryStopped) {
-        this.recorder.redirected = false;
+        if (this.admission.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
+        const limit = this.attempts.limit();
+        if (!limit) break;
+        const needsImages = prompts.some(prompt => (prompt.images?.length ?? 0) > 0)
+          || this.queue.items.some(item => (item.images?.length ?? 0) > 0 || item.image)
+          || newMessages.some(m => m.role === "user" && Array.isArray(m.content) && m.content.some(part => part.type === "image"));
+        if (!(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn, needsImages))) break;
         this.recorder.ok = true;
         this.attempts.startStep();
-        // The partial response stays in the local record. Never execute a
-        // partially streamed tool call or send its arguments to the provider.
-        const resumed = { ...context, messages: [...this.messages, ...newMessages.slice(0, -1)] };
+        // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
+        const sent = [...this.messages, ...newMessages];
+        while ((sent.at(-1) as Message | undefined)?.role === "assistant") sent.pop();
+        const resumed: AgentContext = { systemPrompt: this.systemPrompt, messages: sent, tools: this.tools };
         const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, stream));
         newMessages = [...newMessages, ...more];
-        continue;
       }
-      if (this.admission.retryStopped || controller.signal.aborted || last?.role !== "assistant" || last.stopReason !== "error") break;
-      const limit = this.attempts.limit();
-      if (!limit) break;
-      const needsImages = prompts.some(prompt => (prompt.images?.length ?? 0) > 0)
-        || this.queue.items.some(item => (item.images?.length ?? 0) > 0 || item.image)
-        || newMessages.some(m => m.role === "user" && Array.isArray(m.content) && m.content.some(part => part.type === "image"));
-      if (!(await this.fallBack(limit, tried, [...this.messages, ...newMessages], autoTurn, needsImages))) break;
-      this.recorder.ok = true;
-      this.attempts.startStep();
-      // Without the failed replies at its end (a chain of fallbacks leaves one each): the loop goes on from the message before them.
-      const sent = [...this.messages, ...newMessages];
-      while ((sent.at(-1) as Message | undefined)?.role === "assistant") sent.pop();
-      const resumed: AgentContext = { systemPrompt: this.systemPrompt, messages: sent, tools: this.tools };
-      const more = await this.responses.within(() => runAgentLoopContinue(resumed, loopConfig(), emit, controller.signal, stream));
-      newMessages = [...newMessages, ...more];
+      // A stopped or failed chief cannot leave a worker writing into an ended session.
+      if (this.groups.size) {
+        for (const worker of this.workers.list()) this.workers.cancel(worker.workerId);
+        await Promise.all(this.groups);
+      }
+      this.workerNotes.length = 0;
+    } finally {
+      // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
+      left = this.closeTurn();
     }
     const { ok, changedFiles } = this.recorder;
-    // A stopped or failed chief cannot leave a worker writing into an ended session.
-    if (this.groups.size) {
-      for (const worker of this.workers.list()) this.workers.cancel(worker.workerId);
-      await Promise.all(this.groups);
-    }
-    this.workerNotes.length = 0;
-    this.current = undefined;
-    // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
-    const left = this.queue.close();
-    // A message taken by a turn that stopped before it was sent is not delivered, and a reply cut off is not in progress any more.
-    this.recorder.end();
     const interrupted = controller.signal.aborted;
     this.interruptedLast = interrupted;
 
