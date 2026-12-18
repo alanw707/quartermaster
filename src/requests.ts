@@ -25,7 +25,21 @@ import { BudgetRefused, type Fetch } from "./request-routing.ts";
  *                           from message to message. With encoding "raw", `body`
  *                           is the body text itself (used when the refs form
  *                           would not reproduce the bytes exactly).
+ *
+ * A refs body's `messages` (or `input`) may instead continue an earlier
+ * request (ADR-0030): `{ "$prev": n, "keep": k, "add": [refs…] }` stands for
+ * the first `k` references of request `n`'s list (itself resolved the same
+ * way), followed by `add`. A chain of continuations reaches a full list within
+ * `REQUEST_CHAIN_LIMIT` requests. Every reader understands the form; the writer
+ * uses it only when asked (`record.requestDeltas`, or `QM_RECORD_DELTA=1`).
  */
+
+/**
+ * The most requests one chain of continuations may span, the full list it
+ * starts from included. The writer starts a new full list at least this often;
+ * a reader takes a longer chain for a damaged record.
+ */
+export const REQUEST_CHAIN_LIMIT = 50;
 
 /** One HTTP request to the provider, as it was handed to `fetch`. */
 export type SentRequest = {
@@ -150,6 +164,86 @@ function expand(body: Json, lookup: (id: string) => Json): Json {
   return out;
 }
 
+// ---------------------------------------------------------- continuations
+
+/** The keys whose list of references may continue an earlier request's (ADR-0030). */
+const LIST_KEYS = ["messages", "input"] as const;
+
+type Continuation = { $prev: number; keep: number; add: Json[] };
+
+const isContinuation = (value: Json): value is Record<string, Json> => isObject(value) && "$prev" in value;
+
+/** Whether a stored request body continues an earlier request's list rather than holding its own whole. */
+export function continuesEarlier(body: Json): boolean {
+  return isObject(body) && LIST_KEYS.some((key) => isContinuation(body[key]));
+}
+
+/** A resolved list with how many requests its chain spans (1 for a full list). */
+type Resolved = { list: Json[]; span: number };
+
+/**
+ * `request`'s stored body with each continuation replaced by the whole list of
+ * references it stands for. `find` gives the request a continuation names, as
+ * recorded before `before` (a seq). `memo`, when given, holds lists already
+ * resolved by request index and key, and gets this request's. Throws, with the
+ * reason the record is damaged, when a chain cannot be followed.
+ */
+function resolveContinuations(
+  request: SessionEvent,
+  find: (index: number, before: number) => SessionEvent | undefined,
+  memo?: Map<string, Resolved>,
+): Json {
+  const body = request.body;
+  if (!continuesEarlier(body)) return body;
+  const out: Record<string, Json> = {};
+  for (const [key, value] of Object.entries(body as Record<string, Json>)) {
+    out[key] = (LIST_KEYS as readonly string[]).includes(key) && isContinuation(value) ? resolveList(request, key, find, memo).list : value;
+  }
+  return out;
+}
+
+function resolveList(request: SessionEvent, key: string, find: (index: number, before: number) => SessionEvent | undefined, memo?: Map<string, Resolved>): Resolved {
+  const steps: Continuation[] = [];
+  let current = request;
+  let base: Resolved;
+  for (;;) {
+    const value = (current.body as Record<string, Json>)[key];
+    const known = current !== request ? memo?.get(`${current.index}/${key}`) : undefined;
+    if (known) {
+      base = known;
+      break;
+    }
+    if (Array.isArray(value)) {
+      base = { list: value, span: 1 };
+      break;
+    }
+    if (!isContinuation(value)) throw new Error(`request ${current.index} holds no ${key} for request ${request.index} to continue from`);
+    const { $prev, keep, add } = value;
+    if (!Number.isInteger($prev) || !Number.isInteger(keep) || (keep as number) < 0 || !Array.isArray(add) || Object.keys(value).length !== 3) {
+      throw new Error(`request ${current.index} continues an earlier request in a form this version cannot read`);
+    }
+    if (($prev as number) >= Number(current.index)) throw new Error(`request ${current.index} continues request ${$prev}, which is not an earlier request`);
+    steps.push({ $prev: $prev as number, keep: keep as number, add });
+    const previous = find($prev as number, current.seq);
+    if (!previous) throw new Error(`request ${current.index} continues request ${$prev}, which is missing from the record before it`);
+    if (previous.encoding !== "refs" || !isObject(previous.body)) throw new Error(`request ${current.index} continues request ${$prev}, which is not stored as references`);
+    current = previous;
+  }
+  const span = base.span + steps.length;
+  if (span > REQUEST_CHAIN_LIMIT) {
+    throw new Error(`request ${request.index}'s ${key} continue a chain of ${span} requests, more than the ${REQUEST_CHAIN_LIMIT} a record may hold`);
+  }
+  let list = base.list;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i]!;
+    if (step.keep > list.length) throw new Error(`request ${step.$prev} has fewer ${key} than a later request keeps from it`);
+    list = list.slice(0, step.keep).concat(step.add);
+  }
+  const resolved = { list, span };
+  memo?.set(`${request.index}/${key}`, resolved);
+  return resolved;
+}
+
 /**
  * A block-backed piece of an encoded request body: a message (an item of
  * `messages` or `input`) or the `system`, `instructions` or `tools` value, with
@@ -195,13 +289,26 @@ export class RequestLog {
    * only the rest is parsed, hashed and checked again.
    */
   private previous: Encoded | undefined;
+  /** Whether requests may continue the one before (ADR-0030). */
+  private readonly delta: boolean;
+  /**
+   * The last request written as refs: its number, its lists of references by
+   * key, and how many requests the chain it ends spans (1 for full lists).
+   * Undefined after one that was not, so the next starts its lists over.
+   */
+  private lastRefs: { index: number; lists: Map<string, Json[]>; span: number } | undefined;
 
   /**
    * `earlier`: the events already in a reopened record (a continued session).
    * Its blocks are known, so they are not written again, and its requests are
    * counted, so the next request's number follows on from them.
+   * `options.delta`: write a request's messages as a continuation of the
+   * request before (ADR-0030). Off unless set; `QM_RECORD_DELTA=1` turns it on
+   * and `QM_RECORD_DELTA=0` off, whatever the setting.
    */
-  constructor(private readonly record: SessionRecord, earlier: readonly SessionEvent[] = []) {
+  constructor(private readonly record: SessionRecord, earlier: readonly SessionEvent[] = [], options: { delta?: boolean } = {}) {
+    const env = process.env.QM_RECORD_DELTA;
+    this.delta = env === "1" ? true : env === "0" ? false : options.delta === true;
     for (const event of earlier) {
       if (event.type === "block" && typeof event.id === "string") this.blocks.set(event.id, sha256(JSON.stringify(event.value)));
       if (event.type === "request" && typeof event.index === "number") this.count = Math.max(this.count, event.index);
@@ -230,6 +337,7 @@ export class RequestLog {
     const sent = { hash: sha256(bytes), byteLength: bytes.length };
     const encoded = this.encode(text);
     if (!encoded.body) {
+      this.lastRefs = undefined;
       this.record.append("request", { ...base, ...sent, encoding: "raw", body: text });
       return encoded.parsed;
     }
@@ -237,8 +345,34 @@ export class RequestLog {
       this.blocks.set(id, encoded.digests.get(id)!);
       this.record.append("block", { id, value });
     }
-    this.record.append("request", { ...base, ...sent, encoding: "refs", body: encoded.body });
+    const body = this.continued(base.index, encoded.body as Record<string, Json>);
+    this.record.append("request", { ...base, ...sent, encoding: "refs", body });
     return encoded.parsed;
+  }
+
+  /**
+   * `body` (a refs body) with each list of references that starts with the
+   * previous request's written as a continuation of it, when continuations are
+   * on and the chain has room; `body` itself otherwise.
+   */
+  private continued(index: number, body: Record<string, Json>): Json {
+    const last = this.lastRefs;
+    const lists = new Map<string, Json[]>();
+    for (const key of LIST_KEYS) if (Array.isArray(body[key])) lists.set(key, body[key]);
+    let out: Record<string, Json> | undefined;
+    if (this.delta && last && last.span < REQUEST_CHAIN_LIMIT) {
+      for (const [key, list] of lists) {
+        const before = last.lists.get(key);
+        if (!before) continue;
+        let keep = 0;
+        while (keep < list.length && keep < before.length && (list[keep] === before[keep] || JSON.stringify(list[keep]) === JSON.stringify(before[keep]))) keep++;
+        if (keep === 0) continue;
+        out ??= { ...body };
+        out[key] = { $prev: last.index, keep, add: list.slice(keep) };
+      }
+    }
+    this.lastRefs = { index, lists, span: out ? last!.span + 1 : 1 };
+    return out ?? body;
   }
 
   /** The refs form of a body, with no `body` when it would not rebuild to exactly `text`. */
@@ -355,6 +489,8 @@ export class RequestLog {
       } else if (key === "system" || key === "instructions" || key === "tools") {
         body[key] = piece(key, undefined, value, (same) => ((parsed as Record<string, Json>)[key] = same));
       } else {
+        // Sent as it is, it would read back as a continuation (ADR-0030): kept raw instead.
+        if ((key === "messages" || key === "input") && isContinuation(value)) failed = true;
         body[key] = value;
         expect(JSON.stringify(value));
       }
@@ -410,8 +546,11 @@ export function rebuildRequest(events: SessionEvent[], index: number): Rebuilt {
       if (event.type === "block" && typeof event.id === "string") blocks.set(event.id, event.value);
     }
     try {
+      // A continuation names a request written before it (ADR-0030); the newest of that number, as a continued record may repeat one.
+      const requests = continuesEarlier(request.body) ? requestEvents(events) : [];
+      const stored = resolveContinuations(request, (n, before) => requests.findLast((event) => event.index === n && event.seq < before));
       text = JSON.stringify(
-        expand(request.body, (id) => {
+        expand(stored, (id) => {
           if (!blocks.has(id)) throw new Error(`block ${id} is missing from the record`);
           return blocks.get(id);
         }),
@@ -449,10 +588,15 @@ export class RequestRebuilder {
    * conversation, one message longer) resumes from the state after them: only the rest is hashed.
    */
   private chain: { part: string; state: Bun.CryptoHasher }[] = [];
+  /** The requests added so far by number, the newest of each, for continuations to name (ADR-0030). */
+  private readonly requests = new Map<number, SessionEvent>();
+  /** The lists of references resolved since the last full list, by request number and key. */
+  private readonly lists = new Map<string, Resolved>();
 
   /** The next event of the record, in record order. */
   add(event: SessionEvent): void {
     if (event.type === "block" && typeof event.id === "string") this.blocks.set(event.id, event.value);
+    if (event.type === "request" && typeof event.index === "number") this.requests.set(event.index, event);
   }
 
   /**
@@ -462,8 +606,19 @@ export class RequestRebuilder {
    * learns why from `rebuildRequest`.
    */
   rebuild(request: SessionEvent): { hash: string; body: Record<string, Json> } | undefined {
-    const stored = request.body;
-    if (request.encoding !== "refs" || typeof request.hash !== "string" || !isObject(stored)) return undefined;
+    if (request.encoding !== "refs" || typeof request.hash !== "string" || !isObject(request.body)) return undefined;
+    let stored: Json;
+    try {
+      // Full lists start chains over, so only the lists of the chain being followed are kept.
+      if (!continuesEarlier(request.body)) this.lists.clear();
+      stored = resolveContinuations(request, (n, before) => {
+        const found = this.requests.get(n);
+        return found && found.seq < before ? found : undefined;
+      }, this.lists);
+    } catch {
+      return undefined;
+    }
+    if (!isObject(stored)) return undefined;
     // The rebuilt text, as JSON.stringify(expand(stored)) writes it, in parts.
     const parts: string[] = [];
     const out: Record<string, Json> = {};

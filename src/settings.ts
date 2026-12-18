@@ -104,6 +104,12 @@ export type Settings = {
   extensions: { off: string[] };
   /** Self-update of an npm install. `check`: ask the npm registry for a newer version at launch and every few hours (QM_UPDATE_CHECK=0 turns it off too). */
   updates: { check: boolean };
+  /**
+   * The session record's format (ADR-0003). `requestDeltas`: write a request's messages as a continuation of the
+   * request before (ADR-0030), so a long session's record grows with its messages, not their square. Off by default
+   * in this release, so records stay readable by older versions; every version from it on reads both forms.
+   */
+  record: { requestDeltas: boolean };
   /** Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`. */
   skills: { off: string[] };
   /** MCP servers (ticket 08). `off`: names of `mcp.json` servers to leave out (ticket 11). Replaced whole. */
@@ -177,6 +183,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
   updates: { check: true },
+  record: { requestDeltas: false },
   skills: { off: [] },
   mcp: { off: [] },
   retro: { auto: "end", minTurns: 5, autoApply: false },
@@ -267,6 +274,9 @@ const SCHEMA = {
   },
   updates: {
     check: boolean,
+  },
+  record: {
+    requestDeltas: boolean,
   },
   skills: {
     off: names("skill names", '["review"]'),

@@ -1215,7 +1215,7 @@ export class Session {
     if (last) this.warnings.observeRequest(last);
     if (earlier && (modelInEffect(earlier).changedAt ?? -1) > (earlier.findLast((event) => event.type === "request")?.seq ?? -1)) this.warnings.modelChanged();
     // Every request is written to the record, with its hash, before it is sent.
-    const requests = new RequestLog(this.record, earlier);
+    const requests = new RequestLog(this.record, earlier, { delta: this.settings.settings.record.requestDeltas });
     // Failed attempts and retries are recorded too, each retry as a request of its own.
     this.attempts = new AttemptLog(this.record, () => requests.lastIndex, (text) => this.emit({ type: "retry", text }));
     this.watchConnection = (watched) =>
