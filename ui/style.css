@@ -1431,6 +1431,9 @@ button.run-label {min-width:0; flex:1; justify-content:flex-start}
 .goal-review {overflow-wrap:anywhere}
 .goal-review summary {font-size:var(--text-sm);color:var(--muted);cursor:pointer}
 .goal-review ul {margin:var(--s-2) 0;padding-left:1.35rem}
+/* A review report written as the whole reply, folded behind its total (reply-text.tsx). */
+.review-report > summary {cursor:pointer;width:fit-content}
+.review-report[open] > summary {margin-bottom:var(--s-2)}
 .studio-report,.run-objective {white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:0}
 .studio-report {font:var(--text-sm)/1.5 var(--font-mono); background:var(--bg-side);padding:var(--s-3);border-radius:var(--radius)}
 @container (max-width: 38rem) {

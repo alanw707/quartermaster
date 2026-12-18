@@ -5,6 +5,7 @@ import { BrowserEvidence } from "./evidence.tsx";
 import { count, describeCommand, shownCall } from "../format.ts";
 import { chatLink } from "../state/preview.ts";
 import { Markdown } from "./markdown.tsx";
+import { ReplyText } from "./reply-text.tsx";
 import { DialogLine } from "./dialog.tsx";
 import { callSubject, FullOutput, jobId, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
@@ -181,7 +182,7 @@ export function ExchangeItem({ item, results, result = results?.get(item.toolCal
       return (
         <div class="item reply">
           <Who text={`model${item.stopReason === "error" || item.stopReason === "aborted" ? ` (${item.stopReason})` : ""}`} />
-          <Markdown text={item.text} />
+          <ReplyText text={item.text} />
           {item.errorMessage && <p class="error">{item.errorMessage}</p>}
         </div>
       );
