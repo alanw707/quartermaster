@@ -5,5 +5,8 @@
       "command": "bun run typecheck",
       "autoIgnore": ["ui/**/*.css", "README.md", "GLOSSARY.md", "docs/**/*.md"]
     }
-  ]
+  ],
+  "worktrees": {
+    "setup": "bun install --frozen-lockfile"
+  }
 }

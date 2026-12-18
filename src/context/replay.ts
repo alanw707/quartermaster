@@ -7,6 +7,7 @@ import type { SessionEvent } from "../record.ts";
 import { checkMessages, checkMessagesInBody, checkRecord } from "../rebuild-check.ts";
 import { rebuildRequest, RequestRebuilder, requestEvents } from "../requests.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
+import { compactRecorded, snapshotRead } from "../tools/compact.ts";
 import type { OutputStore } from "./output-store.ts";
 import { choose, textOf, type PreviewInput } from "./preview.ts";
 import { applyMasks, maskItems, maskLines, masksInForce, recordedMasking, type Masking } from "./masking.ts";
@@ -88,7 +89,7 @@ export type Replay = {
 
 
 /** What `rules` would show the model of one recorded result, from its stored full text; undefined when it cannot be known. */
-export function shownWith(event: SessionEvent, args: unknown, cap: number, store: OutputStore, rules: readonly string[]): Content | undefined {
+export function shownWith(event: SessionEvent, args: unknown, cap: number, store: OutputStore, rules: readonly string[], compact = false): Content | undefined {
   const message = event.message as { content: Content; isError?: boolean; toolName?: string; details?: any };
   const shown = message.details?.shown;
   if (!shown || typeof shown.sha256 !== "string") return undefined;
@@ -105,7 +106,17 @@ export function shownWith(event: SessionEvent, args: unknown, cap: number, store
     // The path the model was given, when the record has it: the store may have moved since.
     stored: { sha256: shown.sha256, chars: full.length, path: typeof shown.path === "string" ? shown.path : store.pathOf(shown.sha256) },
   };
-  return choose(input, rules).content;
+  const content = choose(input, rules).content;
+  // A compact session's ranged read went with a snapshot footer added after the rules (tools/compact.ts).
+  const snapshot = compact && snapshotRead({ toolName: input.toolName, args, details: message.details, isError: input.isError,
+    changed: Array.isArray(event.changedBy) && event.changedBy.length > 0, shown: textOf(content), full, cap });
+  return snapshot ? [{ type: "text", text: snapshot.text }] : content;
+}
+
+/** Whether the record's session sent the compact interface's tools, whose ranged reads carry a snapshot footer. */
+export function recordedCompact(events: readonly SessionEvent[]): boolean {
+  const start = events.find((event) => event.type === "session_start");
+  return Array.isArray(start?.tools) && compactRecorded(start.tools);
 }
 
 /**
@@ -151,6 +162,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
   const recorded = recordedRules(events);
   const rules = [...(options.preview ?? recorded)];
   const sameRules = rules.length === recorded.length && rules.every((rule, i) => rule === recorded[i]);
+  const compact = recordedCompact(events);
 
   const argsOf = new Map<string, unknown>();
   for (const event of events) if (event.type === "tool_call") argsOf.set(String(event.toolCallId), event.arguments);
@@ -167,7 +179,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     if (event.type !== "tool_result") continue;
     const message = event.message as { toolCallId?: string; content: Content };
     const args = argsOf.get(String(message.toolCallId));
-    const again = shownWith(event, args, cap, store, recorded);
+    const again = shownWith(event, args, cap, store, recorded, compact);
     sentChars.set(String(message.toolCallId), textOf(message.content).length);
     if (!again) {
       missing++;
@@ -177,7 +189,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     const recordedText = textOf(message.content);
     if (textOf(again) !== recordedText) notReproduced.push(String(message.toolCallId));
     // The same rules show the same: worked out once.
-    const content = sameRules ? again : shownWith(event, args, cap, store, rules)!;
+    const content = sameRules ? again : shownWith(event, args, cap, store, rules, compact)!;
     const replayedText = textOf(content);
     if ((options.summarising || options.masking) && replayedText !== recordedText) replacements.set(event, content);
     if (replayedText.length !== recordedText.length) changes.push({ seq: event.seq, id: String(message.toolCallId), chars: replayedText.length - recordedText.length });

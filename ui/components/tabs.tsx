@@ -114,7 +114,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
   const title = sessionName(session.id, s);
   const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.
-  const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : session.busy.value ? "busy" : "idle";
+  const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : entry?.live?.busy || entry?.live?.background || session.busy.value ? "busy" : "idle";
   return (
     <span class={`tab${selected ? " current" : ""}`} data-session={session.id} data-state={dot}>
       <button

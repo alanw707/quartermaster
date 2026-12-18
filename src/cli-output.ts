@@ -4,6 +4,7 @@ import type { RunnerEvent } from "./events.ts";
 import type { RuleUse } from "./permissions.ts";
 import { switchedText } from "./model-switch.ts";
 import { checkRunWords } from "./checks/events.ts";
+import { setupWords } from "./worktree-setup.ts";
 import { checksReportedWords } from "./checks/notice.ts";
 import { gateWords, stageWords } from "./workflows/state.ts";
 
@@ -117,6 +118,8 @@ export function cliText(event: RunnerEvent): CliText {
       return err(`qm: running ${event.baseline ? "the baseline and " : ""}${event.names.length === 1 ? "1 check" : `${event.names.length} checks`} (Ctrl+C stops them).\n`);
     case "check_run":
       return err(`qm: ${checkRunWords(event)}\n`);
+    case "worktree_setup":
+      return err(`qm: ${setupWords(event)}\n`);
     case "checks_reported":
       // Ticket 03: the verdict told to the model before the developer's message, said in one line.
       return err(`qm: ${checksReportedWords(event.verdict)}.\n`);

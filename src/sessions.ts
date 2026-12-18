@@ -532,19 +532,27 @@ export async function readSessionAsync(path: string): Promise<ReadSession> {
   return { events, summary: summarise(path, events, notice ? 1 : 0), ...(notice ? { notice } : {}) };
 }
 
-/** Every past session, newest first, with totals per provider and unit. */
-export function sessionList(): SessionList {
+function sessionSummaries(): SessionSummary[] {
   const paths = recordPaths();
   const current = new Set(paths);
   for (const path of summaries.keys()) if (!current.has(path)) forgetHistory(path);
-  const sessions = paths.map(summariseFile);
-  // A Handoff is started when some record's `started_from` names its session.
+  return paths.map(summariseFile);
+}
+
+function buildSessionList(sessions: readonly SessionSummary[], limit?: number): SessionList {
+  // A Handoff is started when any record's `started_from` names its session, even outside the limit.
   const started = new Set(sessions.flatMap((s) => (s.from ? [s.from] : [])));
+  const shown = limit === undefined ? sessions : sessions.slice(0, limit);
   return {
     dir: sessionsDir(),
-    sessions: sessions.map((s) => withHandoffState(listEntry(s), s.handoff && !started.has(s.id))),
-    ...costTotals(sessions),
+    sessions: shown.map((s) => withHandoffState(listEntry(s), s.handoff && !started.has(s.id))),
+    ...costTotals(shown),
   };
+}
+
+/** Every past session, newest first, with totals per provider and unit. */
+export function sessionList(): SessionList {
+  return buildSessionList(sessionSummaries());
 }
 
 /**
@@ -670,9 +678,10 @@ const startedCell = (iso: string | undefined) => (iso ? iso.replace("T", " ").sl
 // qm sessions
 // ---------------------------------------------------------------------------
 
-/** `qm sessions`: every past session, newest first, with per-provider-and-unit totals. */
-export function listSessions(): string {
-  const list = sessionList();
+/** `qm sessions`: past sessions, newest first, with per-provider-and-unit totals for the displayed rows. */
+export function listSessions(limit?: number): string {
+  const sessions = sessionSummaries();
+  const list = buildSessionList(sessions, limit);
   if (list.sessions.length === 0) return `No sessions yet in ${list.dir}.\n`;
 
   const rows = list.sessions.map((s) => [
@@ -698,7 +707,8 @@ export function listSessions(): string {
     { title: "folder", align: "left" },
   ];
   const totals = [...list.totals.map((t) => t.text), ...list.unpriced.map((u) => u.text)];
-  return table(columns, rows) + (totals.length > 0 ? "\n" + totals.join("\n") + "\n" : "");
+  const showing = rows.length < sessions.length ? `showing ${rows.length} of ${sessions.length} sessions\n` : "";
+  return table(columns, rows) + (totals.length > 0 ? "\n" + totals.join("\n") + "\n" : "") + showing;
 }
 
 // ---------------------------------------------------------------------------

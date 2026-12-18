@@ -320,6 +320,8 @@ The following example limits the number of workers in one delegation, the models
 }
 ```
 
+A new worktree, a writing worker's or one a session was started to work in, lacks the files git ignores, such as `node_modules`. Set `worktrees.setup` to a command that prepares it, such as `"bun install --frozen-lockfile"`. It runs in the worktree before the baseline and is asked about as a shell command is. The session record holds it as `worktree_setup`. `worktrees.setupTimeoutSeconds` (default 600) limits it. If setup fails, no baseline runs. The model is told, and a worker's report says so above its checks.
+
 Budget scopes are `session`, `tree` (chief and workers), `day` and `month`. Request counts include retries. Ordinary token and money limits pause when measured usage reaches the limit. Requests already in flight can exceed those limits.
 
 To reserve capacity before sending, use a setting such as `"tree": { "amount": 10, "unit": "USD", "hard": true }`. Set `notional` to `true` for a subscription price table. A hard limit uses the largest known input window at the most expensive input or cache rate, plus the output ceiling. For a provider without a reliable output cap, Quartermaster allows at least another full window for output. This can pause even a short request. An unknown limit, missing price or mismatched unit stops the request. The prompt separates recorded usage, outstanding reservations and the next request's maximum. Enter stops at a hard limit. Type a positive amount to raise it.
@@ -361,9 +363,9 @@ The installer installs for the current user (no administrator rights), under `%L
 
 ## System prompt and memory
 
-A new session assembles one system prompt: `PERSONA.md`, `SYSTEM.md` (environment), the generated skill catalogue, matching `AGENTS.md` or `CLAUDE.md` sections, and startup memory. User and project `APPEND_SYSTEM.md` files follow, in that order. A single local instruction file uses its filename in the built-in prompt; its full path stays in the record. Continuing a session reuses its recorded prompt.
+New chats combine persona, environment, skills, instructions, memory, then user and project `APPEND_SYSTEM.md`. The first nonempty global file wins: `~/.agents/AGENTS.md`, `~/.github/AGENTS.md`, then `~/.quartermaster/AGENTS.md` (or `CLAUDE.md`). Folder instructions follow from root to project. A lone local file shows its name; the record keeps its path. Continued chats reuse the recorded prompt.
 
-To change only the role statement, edit a copy of `PERSONA.md` in `~/.quartermaster/prompts/` or the project's `.quartermaster/prompts/`. To change only the heading above the built-in skill catalogue, edit a copy of `SKILLS-HEADING.md` in either folder. A custom `SYSTEM.md` replaces the complete built-in composition, so include `{{skills}}`, `{{instructions}}`, or `{{memory}}` where you want those fragments. Appends can use the same placeholders. `PERSONA.md` is only used by the built-in composition; `{{persona}}` stays literal in custom files. Settings → Prompts shows the assembled text for a new session.
+Override `PERSONA.md` or `SKILLS-HEADING.md` in user or project `.quartermaster/prompts/`. A custom `SYSTEM.md` replaces the complete built-in composition, so include `{{skills}}`, `{{instructions}}`, or `{{memory}}` where you want those fragments. Appends can use the same placeholders. `PERSONA.md` is only used by the built-in composition; `{{persona}}` stays literal in custom files. Settings → Prompts shows the assembled text for a new session.
 
 With automatic recall enabled, the built-in composition lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom `SYSTEM.md` with `{{memory}}`, an explicit `{{memory}}` in `APPEND_SYSTEM.md`, or disabling recall retains the full bounded index where memory is included. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector and Context Usage report estimated shares for sent fragments, distinguishing startup memory from recall messages. Compare content hashes to check whether the system prompt or tool definitions changed.
 

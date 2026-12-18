@@ -36,7 +36,7 @@ const USAGE = `qm, the Quartermaster command line
             [--on <summariser>]            from its record and stored outputs alone (no tools, no provider), verified
             [--only <rule>]
             [--mask <share> | --summarise <share>] [--keep <n>]
-  qm sessions                              list past sessions, newest first, with their cost
+  qm sessions [--limit <n>]                list past sessions, newest first, with their cost
   qm sessions delete <session>             move a session's record to QM_HOME's trash/sessions (not a running
                                            session); empty that folder to remove records for good
   qm cost <session>                        print a past session's tokens and cost, turn by turn
@@ -52,8 +52,8 @@ const USAGE = `qm, the Quartermaster command line
   qm verify <session> [--status]           run an ended session's checks in its folder, record each result in the
                                            session and print the verdict, beside each check's baseline (--status: print
                                            the verdict as recorded, running nothing). Exits 2 when not verified
-  qm worktrees                             list the worktrees sessions were started in (QM_HOME's worktrees folder):
-                                           branch, repository, session, and the commits and files left in each
+  qm worktrees [--json]                    list the worktrees sessions were started in (QM_HOME's worktrees folder):
+                                           branch, repository, session, and the commits and files left in each; --json prints an array
   qm eval run <suite> [--model <[provider/]id>] run an evaluation suite (a folder of task folders, each with task.json):
       [--provider <name>] [--trials N]     each task's trials in clean worktrees at its revision, a headless session
       [--label <text>] [--keep] [--yes]    (yolo) sent its prompt, then its checks; each trial completed, failed,
@@ -129,11 +129,18 @@ const COMMANDS = new Map<string, Command>([
   [
     "sessions",
     async (args) => {
-      if (args.length === 0) {
-        process.stdout.write((await import("./sessions.ts")).listSessions());
+      if (args[0] !== "delete") {
+        let limit: number | undefined;
+        if (args.length > 0) {
+          const raw = args[1] ?? "";
+          limit = Number(raw);
+          if (args.length !== 2 || args[0] !== "--limit" || !/^\d+$/.test(raw) || !Number.isSafeInteger(limit) || limit < 1)
+            fail("usage: qm sessions [--limit <n>] (n must be a positive integer)");
+        }
+        process.stdout.write((await import("./sessions.ts")).listSessions(limit));
         return;
       }
-      if (args[0] !== "delete" || args.length !== 2 || args[1]!.startsWith("-")) fail("usage: qm sessions delete <session>");
+      if (args.length !== 2 || args[1]!.startsWith("-")) fail("usage: qm sessions delete <session>");
       const { CannotDelete, deleteSession } = await import("./delete.ts");
       try {
         const { id, trashedTo } = deleteSession(args[1]!);
@@ -233,8 +240,8 @@ const COMMANDS = new Map<string, Command>([
   [
     "worktrees",
     async (args) => {
-      if (args.length > 0) fail("usage: qm worktrees");
-      process.stdout.write(await (await import("./worktrees-cli.ts")).worktreesListing());
+      if (args.some((arg) => arg !== "--json") || args.filter((arg) => arg === "--json").length > 1) fail("usage: qm worktrees [--json]");
+      process.stdout.write(await (await import("./worktrees-cli.ts")).worktreesListing(args.includes("--json")));
     },
   ],
   [
