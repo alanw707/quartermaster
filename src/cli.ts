@@ -22,6 +22,8 @@ const USAGE = `qm, the Quartermaster command line
                                            yolo: everything goes ahead, nothing is asked
                                            At a prompt, [a]lways saves a rule in .quartermaster/permissions.json;
                                            rules in QM_HOME's permissions.json apply everywhere
+      --goal <objective>                   pursue the objective as a goal first: rounds of work, the project checks
+                                           and a model review, then the prompt; --goal-tokens <n> sets its token budget
   qm run --from <session>                  start a new session from a past session's Handoff, if not yet started
   qm run --continue <session>              continue an ended session (not one ended by a Handoff) in the same record,
                                            on its recorded provider, model, folder and permission level
