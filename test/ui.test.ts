@@ -195,6 +195,7 @@ test("the inspector's system-prompt part names its prompt file and each instruct
   expect(await sections.filter({ hasText: "AGENTS.md" }).textContent()).toContain(join(box.work, "AGENTS.md"));
   await parts.filter({ hasText: "system prompt" }).getByRole("link").click();
   await page.locator("#part").getByText("Use tabs.").waitFor();
+  expect(await page.locator("#part pre").textContent()).toContain("You are an autonomous coding agent. Read files before editing;");
   expect(await page.locator("#part").textContent()).toContain("JSON characters");
   const sources = await page.locator("#sources").textContent();
   expect(sources).toContain("SYSTEM.md: builtin");

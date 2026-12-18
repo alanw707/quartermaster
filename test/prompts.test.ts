@@ -98,7 +98,7 @@ test("default requests include the persona, operating rules and current environm
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
   const persona = readFileSync(join(import.meta.dir, "../prompts/PERSONA.md"), "utf8").trim().replaceAll("\r\n", "\n");
-  const expected = [`${persona}\n\nRead files before editing; prefer targeted edits over full rewrites. Solve the root problem end-to-end without scope creep. Verify changes with builds or tests using quiet flags. Ask before destructive commands and honor all explicit approval requirements.\n\nOS: ${version()} (${release()}) | Shell: PowerShell | Date: ${localDate()}\nRepo: ${box.work}`, instructions].filter(Boolean).join("\n");
+  const expected = [`${persona}\n\nYou are an autonomous coding agent. Read files before editing; prefer targeted edits over full rewrites. Solve the root problem end-to-end without scope creep. Verify changes with builds or tests using quiet flags. Ask before destructive commands. Honor all explicit approval requirements.\n\nOS: ${version()} (${release()}) | Shell: PowerShell | Date: ${localDate()}\nRepo: ${box.work}`, instructions].filter(Boolean).join("\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
