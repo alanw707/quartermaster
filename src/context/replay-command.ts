@@ -105,7 +105,10 @@ export async function replayCommand(args: string[]): Promise<number> {
   }
   if (missing && replayed === 0) console.log("  This record has no stored outputs (it is from before they were kept), so only rules that need none can be measured.");
 
-  const { requestFailures, notReproduced } = result.verification;
+  const { requestFailures, notReproduced, plan } = result.verification;
+  // The session's own context plan, planned again with the runner's planner. A record from an older qm may have planned otherwise.
+  if (plan && plan.mismatchBefore === null) console.log(`  context plan: the planner reproduces the ${plan.decisions} recorded masking and summary decision${plan.decisions === 1 ? "" : "s"}`);
+  else if (plan) console.log(`  context plan: the planner decides differently from the record before request ${plan.mismatchBefore} (${plan.decisions} recorded, ${plan.reproduced} planned); a record from an older qm may have planned by older rules`);
   if (requestFailures.length || notReproduced.length) {
     for (const failure of requestFailures) console.error(`qm: request ${failure.index} does not verify: ${failure.reason}.`);
     if (notReproduced.length) console.error(`qm: the recorded rules do not reproduce ${notReproduced.length} tool result(s): ${notReproduced.join(", ")}.`);

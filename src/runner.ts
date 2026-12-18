@@ -1,8 +1,8 @@
 import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
-import { planMasks, planSummary } from "./context/strategy.ts";
-import { PhaseTracker, type ReadAnswer, type SessionPhase } from "./session-phase.ts";
+import { ContextPlanner, contextPolicy } from "./context/planner.ts";
+import { PhaseTracker, type SessionPhase } from "./session-phase.ts";
 import { HANDOFF_PAUSE } from "./studio.ts";
 import { recordRun, recoverRecordedRun } from "./run-record.ts";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
@@ -12,8 +12,8 @@ import { UsageMeter } from "./cost.ts";
 import { Jobs, describeTools, toolDefinitions, readOnlyCall, undescribedTools, type ReadOnly, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { preview } from "./context/preview.ts";
-import { applyMasks, estimateRequest, repeatedResults, masksInForce, type Masking } from "./context/masking.ts";
-import { applySummary, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
+import { estimateRequest, type Masking } from "./context/masking.ts";
+import { summaryRange, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
 import { routeModel } from "./auto-model.ts";
 import { type Objective, fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
@@ -41,7 +41,8 @@ import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions 
 import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { textOf } from "./message-text.ts";
 import type { ChatImage } from "./chat-image.ts";
-import type { WrittenByQuartermaster } from "./handoff.ts";
+import type { BriefStart, HandoffStart, SessionOptions, StartedFrom, WrittenByQuartermaster } from "./session-options.ts";
+export type { BriefStart, HandoffStart, SessionOptions, StartedFrom } from "./session-options.ts";
 import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger } from "./handoff-settings.ts";
 import { loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
@@ -82,118 +83,7 @@ export const CUT_OFF_REASON =
   "qm stopped before this call returned (a crash or a kill), so its result is unknown. It may not have run, may have run in part, or may have finished. Check the state it would have changed before relying on it or running it again.";
 const INTERRUPTED_REASON = "The user interrupted the turn (Ctrl+C) before this call ran. It did not run and nothing was changed.";
 
-export type SessionOptions = {
-  chatOnly?: boolean;
-  /** Latched by the parent across worker setup, baseline and generation. */
-  workerCancelled?: () => boolean;
-  /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */
-  connection: Connection;
-  cwd: string;
-  /** Hears everything the runner has to say; the runner prints nothing itself. See events.ts. */
-  onEvent: RunnerEventListener;
-  /** Characters of one tool result let through to the model. */
-  toolOutputCap?: number;
-  /** Fixed for the session. Defaults to asking before every write, edit and command. */
-  permissionLevel?: PermissionLevel;
-  /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
-  readAnswer?: ReadAnswer;
-  /**
-   * The Handoff this session starts from, recorded as `started_from` right
-   * after `session_start` (ADR-0002). `autoContinueCount`, when the session
-   * was started by auto-continue: the automatic Handoffs in a row so far,
-   * this one included.
-   */
-  startedFrom?: StartedFrom;
-  /** A chief's: each worker its `delegate` starts, once its record holds its start (milestone ten, ticket 07). */
-  onWorker?: (worker: { sessionId: string; record: string }) => void;
-  /**
-   * The settings for this session's folder, when the client has loaded them
-   * already (`qm run` does, for the default provider and model). Otherwise
-   * they are loaded here, from `cwd`. Either way they are read once, at start.
-   */
-  settings?: LoadedSettings;
-  /**
-   * The record of an ended session to continue (ticket 06): its events, read
-   * strictly. The session reopens that record and runs on with what it
-   * recorded (system prompt, tool definitions, tool output cap, folder,
-   * permission level and the conversation so far); `cwd`, `toolOutputCap`
-   * and `permissionLevel` are not used. Its first act is `session_resumed`.
-   * Made only by `continueSession` (continue.ts), which checks the record may
-   * be continued first.
-   */
-  continuing?: readonly SessionEvent[];
-  /**
-   * With `continuing`: the record has no `session_end` because qm stopped without ending the session
-   * (continue.ts). Tool calls it left without a result get one saying so, recorded before `session_resumed`.
-   */
-  recovering?: boolean;
-  /**
-   * The session's extensions, loaded (`loadExtensions`, which is asynchronous)
-   * before the session is made, with the session's id. Their tools join the
-   * fixed tool set after the built-ins; the constructor closes registration
-   * once `session_start` is written. `noExtensions(id)` for none.
-   */
-  extensions: SessionExtensions;
-  /**
-   * Runs a turn an extension's `sendMessage(..., { triggerTurn: true })` starts while the session is
-   * idle (ticket 03), so the client can treat it as a turn of its own: `qm serve` marks the session
-   * busy, `qm run` holds the next line until it is over. Without it the turn simply runs.
-   */
-  startTurn?: (run: () => Promise<boolean>) => void;
-  /** A new session's thinking level, chosen at start in place of the settings' (ADR-0018); recorded as its `settings.thinking`. */
-  thinking?: ThinkingSetting;
-  /** The worktree made for a new session to work in (milestone eight, ticket 07): `cwd` is in it. Recorded in `session_start`. */
-  worktree?: SessionWorktree;
-  /**
-   * A Worker's (milestone ten, ticket 03): the folder whose "always allow" rules it uses, its chief's, so a
-   * writing worker in its own worktree keeps the chief's rules, and an "always" answer saves to the chief's file.
-   */
-  rulesFolder?: string;
-  /**
-   * A Worker's (ticket 03): every decision that asks the developer runs inside it, so a chief's workers put
-   * one prompt at a time to the chief's client, which has one place to answer.
-   */
-  promptGate?: <T>(ask: () => Promise<T>) => Promise<T>;
-  /**
-   * The role a new session's model was chosen for (milestone twelve), recorded as `session_start.role`:
-   * a fallback listed for the role applies to it.
-   */
-  role?: string;
-  /** How a fallback reaches its model (ADR-0026); the gateway's `connect` unless a test gives another. */
-  connect?: (provider: ProviderName, model: string) => Promise<Connection>;
-  /**
-   * A Worker's (milestone twelve, ticket 03): its chief's budgets, shared, so the tree is judged and paused as one.
-   * Without it a session with any budget set starts its own, and asks the developer itself.
-   */
-  budget?: TreeBudget;
-};
 
-/** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
-export type StartedFrom = HandoffStart | BriefStart;
-
-/** The Handoff a session starts from, and the auto-continue count it carries (ticket 06). */
-/** `workflow`: the workflow state the Handoff carries (milestone thirteen, ticket 05), recorded in `started_from`. */
-export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number; workflow?: CarriedWorkflow; desktopRun?: import('./studio.ts').Progress };
-
-/**
- * A Worker's start (milestone ten; ADR-0023): the chief's session, its `delegate` call and the job's
- * place in it (1-based), the job's access, the first message (the brief framed by `WORKER.md`) and that
- * prompt file's source and hash (ADR-0012). No `sessionId`: a worker is not in its chief's Handoff chain.
- */
-export type BriefStart = {
-  kind: "brief";
-  chief: string;
-  toolCallId: string;
-  job: number;
-  access: Access;
-  text: string;
-  prompt: { name: string; source: string; hash: string };
-  /** The files the job names in scope, listed after the brief (ticket 04). */
-  files?: string[];
-  /** The job's limits (ticket 04): it stops at the next turn boundary past either. */
-  timeLimitMinutes?: number;
-  tokenLimit?: number;
-};
 
 /**
  * What auto-continue does with an automatic Handoff: `start` the new session
@@ -261,12 +151,14 @@ export class Session {
   private readonly previewRules: readonly string[];
   /** Masking old tool outputs (ADR-0020), fixed for the session; null when off. */
   private readonly masking: Masking | null;
-  /** The masks in force: tool call id to the line sent in its result's place. Each is in a recorded `context_masked`. */
-  private readonly masks = new Map<string, string>();
   /** History summaries (milestone 7B, ADR-0028), fixed for the session; null when off. */
   private readonly summarising: Summarising | null;
-  /** The summary in force: the first messages sent as one, by a recorded `history_summarised`; null when none. */
-  private summary: Summary | null = null;
+  /**
+   * The context planner (ADR-0020, ADR-0028): the masks in force (tool call id to the line sent in its result's
+   * place, each in a recorded `context_masked`) and the summary in force (by a recorded `history_summarised`).
+   * `qm replay` plans with the same planner, so it reproduces these decisions from the record.
+   */
+  private readonly context: ContextPlanner;
   /** Background commands. */
   private readonly jobs = new Jobs();
   private readonly sharedGate = promptGate();
@@ -472,34 +364,22 @@ export class Session {
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
     // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
     const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
-    if ((this.masking || this.summarising) && limit) this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
-    const plan = { messages, masks: this.masks, summary: this.summary, fixedChars: this.fixedChars ?? 0,
-      limit: limit ?? 0, provider: this.connection.provider, model: this.model.id };
-    if (this.masking && limit) {
-      const batch = planMasks(plan, this.masking);
-      if (batch) {
-        const { lines, ...decision } = batch;
-        this.record.append("context_masked", { rule: "mask", ...decision });
-        for (const [id, line] of lines) this.masks.set(id, line);
-      }
-    }
-    if (this.summarising && limit) {
-      const batch = planSummary(plan, this.summarising);
-      if (batch) {
+    if (this.context.sized && limit) this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
+    const sizing = { fixedChars: this.fixedChars ?? 0, limit, provider: this.connection.provider, model: this.model.id };
+    for (const decision of this.context.plan(messages, sizing)) {
+      if (decision.rule === "mask") {
+        const { lines, ...batch } = decision.batch;
+        this.record.append("context_masked", { rule: "mask", ...batch });
+      } else if (decision.rule === "summarise") {
+        const { batch } = decision;
         const range = summaryRange(readRecord(this.record.path, () => {}), batch.messages);
         this.record.append("history_summarised", { range, text: batch.text, rule: "summarise", reason: batch.reason, tokens: batch.tokens, savedTokens: batch.savedTokens });
-        this.summary = { messages: batch.messages, text: batch.text };
+      } else {
+        this.record.append("context_masked", { toolCallIds: [...decision.lines.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
       }
     }
-    if (this.masking && this.previewRules.includes("adaptive")) {
-      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks, this.previewRules.includes("evidence"));
-      if (repeats.size) {
-        this.record.append("context_masked", { toolCallIds: [...repeats.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
-        for (const [id, line] of repeats) this.masks.set(id, line);
-      }
-    }
-    const sent = applySummary(applyMasks(messages, this.masks), this.summary);
-    if (this.masks.size || this.summary) this.meter.sentHistory(sent);
+    const sent = this.context.sent(messages);
+    if (this.context.masks.size || this.context.summary) this.meter.sentHistory(sent);
     return sent;
   }
   /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
@@ -529,7 +409,7 @@ export class Session {
     const last = this.meter.turns.at(-1);
     const warm = !this.promptChangedAfterTurn && last?.model === this.model.id && last.provider === this.connection.provider;
     this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
-    const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
+    const context = estimateRequest(this.context.sent(this.messages), this.fixedChars);
     let pick;
     try {
       pick = routeModel(settings.models.auto, objective, {
@@ -642,7 +522,7 @@ export class Session {
 
   /**
    * The session's own browser (milestone fourteen, ticket 01; ADR-0029): made on first use, and
-   * Edge itself starts only when something browses. Closed, its profile folder deleted, in `end`.
+   * Edge itself starts (or is joined, one per process) only when something browses. Its context is closed in `end`.
    */
   get browser(): SessionBrowser {
     this.sessionBrowser ??= new SessionBrowser({
@@ -743,6 +623,7 @@ export class Session {
     this.previewRules = facts.previewRules;
     this.masking = facts.masking;
     this.summarising = facts.summarising;
+    this.context = new ContextPlanner(contextPolicy(this.masking, this.summarising, this.previewRules));
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     let memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined;
@@ -1028,8 +909,7 @@ export class Session {
       this.ledger = new CheckLedger(earlier);
       this.ledger.follow(this.record);
       this.messages.push(...recorded.messages);
-      for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
-      this.summary = summaryInForce(earlier);
+      this.context.resume(earlier);
       this.meter.carryOn(recorded.turns);
       this.promptChangedAfterTurn = earlier.findLastIndex(e => e.type === "skills_refreshed") > earlier.findLastIndex(e => e.type === "turn_usage");
       const completed = logicalTurns();
@@ -1741,7 +1621,7 @@ export class Session {
       const limitTokens = connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
       if (limitTokens !== undefined || autoTurn) {
         this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
-        const needed = estimateRequest(applySummary(applyMasks(history, this.masks), this.summary), this.fixedChars);
+        const needed = estimateRequest(this.context.sent(history), this.fixedChars);
         if (!limitTokens || needed >= cappedLimit(limitTokens, this.settings.settings.contextCap)) {
           this.fallbackNotes.push("The fallback " + target + " has insufficient or unknown context capacity");
           continue;
@@ -2205,7 +2085,7 @@ export class Session {
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
-    // The session's browser, if it was used, closes and its profile folder goes. Not waited for, as above.
+    // The session's browser, if it was used, closes its context and lets go of the shared Edge. Not waited for, as above.
     void this.sessionBrowser?.close();
   }
 

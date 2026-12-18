@@ -17,32 +17,15 @@
  * session ended answers undefined at once and is not recorded.
  */
 import type { RunnerEvent } from "./events.ts";
+import type { AnsweredDialog, AskedDialog, DialogAnswer, DialogKind, DialogOutcome, NotifyLevel } from "./dialog-types.ts";
+export type { AnsweredDialog, AskedDialog, DialogAnswer, DialogKind, DialogOutcome, NotifyLevel } from "./dialog-types.ts";
 
-/** What a dialog asks for: yes or no, one of a list, or a line of text. */
-export type DialogKind = "confirm" | "select" | "input";
-
-/** How a notification is shown. */
-export type NotifyLevel = "info" | "warning" | "error";
 const LEVELS: readonly NotifyLevel[] = ["info", "warning", "error"];
 
-/** A dialog asked, as `dialog_asked` carries it and the record's `dialog` event begins. */
-export type AskedDialog = { dialogId: string; by: string; title: string } & (
-  | { kind: "confirm"; message?: string }
-  | { kind: "select"; options: string[] }
-  | { kind: "input"; placeholder?: string }
-);
 
 /** A dialog as an extension asks it, before it has an id. */
 type Question = AskedDialog extends infer D ? (D extends AskedDialog ? Omit<D, "dialogId" | "by"> : never) : never;
 
-/** An answer: confirm's boolean, the option selected, the text typed; undefined for none. */
-export type DialogAnswer = boolean | string | undefined;
-
-/** How a dialog closed: its answer, absent when none was given; `ended` when the session's end closed it. */
-export type DialogOutcome = { answer?: boolean | string; ended?: true };
-
-/** A dialog answered or ended, as `dialog_answered` carries it and the record's `dialog` event holds it. */
-export type AnsweredDialog = AskedDialog & DialogOutcome;
 
 /** What an extension calls: `qm.ui`. */
 export type ExtensionUi = {

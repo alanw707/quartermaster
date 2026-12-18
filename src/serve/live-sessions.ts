@@ -73,7 +73,7 @@ export type HandoffEvent =
   | { type: "auto_continue_stopped"; limit: number; text: string };
 
 /** What a live session's stream carries: the runner's events, its Handoff, and the end of the session. */
-export type StreamEvent = { type: "commands_changed"; commands: import("./composer-api.ts").SlashCommand[] } | { type: "desktop_progress"; progress: Progress; busy?: boolean } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
+export type StreamEvent = { type: "commands_changed"; commands: import("./slash-command.ts").SlashCommand[] } | { type: "desktop_progress"; progress: Progress; busy?: boolean } | RunnerEvent | HandoffEvent | { type: "verdict_changed" } | { type: "session_ended"; reason: EndReason };
 
 export type StreamListener = (event: StreamEvent) => void;
 
@@ -537,7 +537,7 @@ export class LiveSession {
     return this.session.skills;
   }
 
-  commandsChanged(commands: import("./composer-api.ts").SlashCommand[]) {
+  commandsChanged(commands: import("./slash-command.ts").SlashCommand[]) {
     this.broadcast({ type: "commands_changed", commands });
   }
 

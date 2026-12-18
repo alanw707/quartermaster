@@ -5,6 +5,8 @@ import type { EndReason } from "../events.ts";
 import { body, runningSession } from "./live-api.ts";
 import { SessionEnded, TurnRunning, type LiveSession, type LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
+import type { SlashCommand } from "./slash-command.ts";
+export type { SlashCommand } from "./slash-command.ts";
 import { WorkflowError } from "../runner.ts";
 
 /**
@@ -26,21 +28,6 @@ import { WorkflowError } from "../runner.ts";
  * whatever it holds, so milestone five's commands appear without changing the page.
  */
 
-/** A slash command as the page sees it. */
-export type SlashCommand = {
-  /** Typed as `/name`. */
-  name: string;
-  /** One line for the completion menu. */
-  description: string;
-  /** What follows the name, if anything (shown in the menu); absent for a command that takes nothing. */
-  argument?: string;
-  /** Running it starts a turn (as drafting a Handoff does): the composer shows a turn running at once. */
-  startsTurn: boolean;
-  /** It may run while a turn runs (as ending does); otherwise it waits, as Send does. */
-  whileBusy: boolean;
-  /** Running it sends the developer's message, as a skill does (ticket 06): the page shows what was typed, as Send does. */
-  sendsMessage?: boolean;
-};
 
 type Command = SlashCommand & { run(live: LiveSession, argument: string | undefined): Promise<Response> | Response };
 

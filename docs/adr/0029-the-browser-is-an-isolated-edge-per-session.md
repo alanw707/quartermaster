@@ -18,3 +18,12 @@ The model cannot see the app it builds (milestone fourteen). To let it, a sessio
 - **Playwright's bundled Chromium.** Rejected: a large download on every machine, when Edge is on every Windows machine already.
 - **One browser shared by every session, a context each.** Rejected for now: one crash would take every session's page with it, and a separate process per session is the simpler isolation to reason about; startup is under a second.
 - **`chromium.launch()` with Playwright's own temporary profile.** Rejected: the profile folder is then Playwright's to place and clean; ours, under QM_HOME and named for its session, is deleted by us and can be found if a hard exit leaves it.
+
+## Amended in 0.5.15: one Edge per process, a context per session
+
+A chief and each of its in-process workers each launched an Edge of their own (arch review #27), and so did every session of `qm serve`. From 0.5.15 the Edge process is shared, and the session is isolated by its browser context instead of by its process:
+
+- **One Edge per process and `headless` setting.** `SessionBrowser` leases the process's Edge (`chromium.launch`, `channel: "msedge"`): the first session to browse launches it, each holder is counted, and the last to close shuts it. A session with a visible window and one without use two.
+- **A context per session.** Each session browses in a browser context of its own (`browser.newContext`, with no downloads, service workers blocked and its own viewport and origin checks), never one another session made. A context keeps its cookies, `localStorage` and cache in memory, apart from every other context and never on disk, so the isolation the per-session profile gave holds: nothing carries between sessions, and nothing reaches the developer's Edge profile.
+- **No profile folder of ours.** The process's own profile is Playwright's temporary one, which holds no session's data (contexts are off the record). `<QM_HOME>/browser-profiles` is no longer written; the sweep still removes folders an older qm left there.
+- **A crash takes every session on that Edge.** When Edge exits, each session using it is told (`BrowserCrashed`, `onCrash`) and the next use launches a fresh Edge with a fresh context. A page that crashes takes only its own session's context. This was the reason the shared option was rejected above; it is accepted now because a restart is under a second and is reported to every session it touches, while one Edge per worker cost a process each.

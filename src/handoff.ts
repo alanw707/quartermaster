@@ -7,7 +7,9 @@ import { firstLines, isHandoffRequest, readEvents, type SessionEvent } from "./r
 import { findRecord } from "./reprint.ts";
 import { handoffSuccessor, noteSuccessor, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
-import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
+import { Session } from "./runner.ts";
+import type { HandoffStart, SessionOptions, WrittenByQuartermaster } from "./session-options.ts";
+export type { WrittenByQuartermaster } from "./session-options.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
 import { loadSettings, type ThinkingSetting } from "./settings.ts";
@@ -43,21 +45,6 @@ export function promptRef(prompt: Pick<PromptText, "source" | "text">): { source
   return { source: prompt.source, hash: sha256(prompt.text) };
 }
 
-/**
- * Added to the `user_message` event of a message Quartermaster wrote in the
- * developer's place: the Handoff drafting instruction, with its source and
- * hash. Recorded only; never sent to the provider.
- */
-export type WrittenByQuartermaster = {
-  writtenBy: "quartermaster";
-  purpose: "handoff";
-  instruction: { source: string; hash: string };
-  /**
-   * What extensions added to the instruction (ticket 10: the retrospective's `RETRO.md`), in order,
-   * each after a blank line: the extension, and the prompt file its text came from.
-   */
-  added?: { by: string; prompt?: { name: string; source: string; hash: string } }[];
-};
 
 /** The instruction a recorded event (`user_message` or `handoff`) names, old records' version included; undefined when none. */
 export function instructionOf(event: SessionEvent): InstructionRef | undefined {

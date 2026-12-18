@@ -3,7 +3,7 @@ import {mkdirSync, copyFileSync, existsSync, readdirSync} from "node:fs";
 import {sandbox, type Sandbox} from "./harness.ts";
 import {join} from "node:path";
 import {runVisual} from "../src/browser/visual.ts";
-import {SessionBrowser,fillPlainText} from "../src/browser/session-browser.ts";
+import {SessionBrowser,fillPlainText,sharedEdges} from "../src/browser/session-browser.ts";
 import {FileOutputStore} from "../src/context/output-store.ts";
 import {checkListProblem,filledCheck} from "../src/checks/config.ts";
 import {turnHeads} from "../src/inspect.ts";
@@ -47,7 +47,9 @@ test("visual check catches a broken button and a shifted layout, saves evidence,
     const spec={name:"Save",kind:"visual",url:app.url.href,steps:[{action:"click",selector:"button"}],expectText:"Saved",viewport:{width:480,height:320}};
     const seed=await runVisual(filledCheck(spec),root,{dir,store});
     expect(seed.output).toBe("Visual check passed.");
-    expect(existsSync(join(box.home, "browser-profiles"))).toBe(true);
+    // The check's Edge is shut with it, and no profile folder is written (a context per session, in memory).
+    expect(sharedEdges()).toEqual({});
+    expect(existsSync(join(box.home, "browser-profiles"))).toBe(false);
     copyFileSync(seed.visual!.actual!.path,join(base,"saved.png"));
     const check=filledCheck({...spec,baseline:"saved.png",threshold:0.0001});
     broken=true;
@@ -67,7 +69,7 @@ test("visual check catches a broken button and a shifted layout, saves evidence,
   }finally{app.stop(true);store.close();}
 },60000);
 
-test("stopping a visual check waits for Edge to release its temporary profile", async () => {
+test("stopping a visual check waits for its Edge to shut", async () => {
   const dir = join(box.work, "out");
   const store = new FileOutputStore(dir);
   const stop = new AbortController();
@@ -84,7 +86,8 @@ test("stopping a visual check waits for Edge to release its temporary profile", 
     expect(result.interrupted).toBe(true);
     expect(result.exitCode).toBeUndefined();
     expect(result.visual?.cleanupMs).toBeGreaterThanOrEqual(0);
-    expect(readdirSync(join(box.home, "browser-profiles"))).toEqual([]);
+    expect(sharedEdges()).toEqual({});
+    expect(existsSync(join(box.home, "browser-profiles"))).toBe(false);
   } finally {
     app.stop(true);
     store.close();
@@ -99,7 +102,6 @@ test("refuses credential entry and unapproved links and redirects before reachin
   const session=new SessionBrowser({sessionId:"origins",origins:[app.url.origin],onRefused:url=>refused.push(url)});
   try{
     await session.open(app.url.href);
-    expect(session.profileDir?.startsWith(join(box.home, "browser-profiles", "origins-"))).toBe(true);
     const page=await session.page();
     await expect(fillPlainText(page.locator("input"),"fake")).rejects.toThrow("Credentials");
     await page.locator("a").click({timeout:3000}).catch(()=>{});

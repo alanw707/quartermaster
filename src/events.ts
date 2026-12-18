@@ -5,7 +5,11 @@ import type { PermissionDecision } from "./permissions.ts";
 import type { Warning } from "./warnings.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import type { QueuedMessage, QueueKind } from "./queue.ts";
-import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialogs.ts";
+import type { AnsweredDialog, AskedDialog, NotifyLevel } from "./dialog-types.ts";
+import type { SessionPhase, WorkerLabel } from "./phase-types.ts";
+import type { WorkerStop } from "./workers/jobs.ts";
+export type { WorkerLabel } from "./phase-types.ts";
+export type { WorkerStop } from "./workers/jobs.ts";
 import type { CheckRun } from "./checks/events.ts";
 import type { CheckOutcome, FailingTests } from "./checks/verdict.ts";
 import type { ReportedVerdict } from "./checks/notice.ts";
@@ -22,7 +26,7 @@ import type { BrowserActionFields } from "./browser/tool.ts";
 export type RunnerEvent =
   | { type: "background_jobs"; jobs: import("./tools/job.ts").JobStatus[] }
   /** Where the session stands changed (`Session.phase`): told to the client after the event that moved it, never recorded. */
-  | { type: "phase_changed"; phase: import("./session-phase.ts").SessionPhase }
+  | { type: "phase_changed"; phase: SessionPhase }
   | { type: "worker_activity"; workerId: string; activity: import("./workers/running.ts").WorkerActivity }
   /**
    * A workflow stage moved (milestone thirteen), as the record's `workflow_stage` holds it: started, claimed done,
@@ -180,11 +184,7 @@ export type ExtensionBlock = { decision: "denied"; by: string; how: "extension";
 /** A call a read-only job's worker may not make (ADR-0023): refused without asking. */
 export type AccessBlock = { decision: "denied"; by: "access"; how: "access"; reason: string };
 
-/** Which worker a routed prompt is from (milestone ten, ticket 03): its session id and its job's number in the call. */
-export type WorkerLabel = { id: string; job: number };
 
-/** Why a worker was stopped at a turn boundary (ticket 04): its time or token limit, or its context at the Handoff threshold; or a budget's stop (milestone twelve). */
-export type WorkerStop = "time" | "tokens" | "context" | "budget";
 
 /** A reached budget, as `budget_reached` records it: `session` is the session whose request found it. */
 export type BudgetReached = {

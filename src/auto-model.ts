@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { costOf, loadPriceTable, priceFor } from "./cost.ts";
-import type { RunFile } from "./eval/run.ts";
+import type { RunFile } from "./eval/types.ts";
 import { loggedIn, parseModelSpec, specText, type AutoCandidate, type ModelSpec, type Objective } from "./model-roles.ts";
 import { qmHome } from "./paths.ts";
 
