@@ -1,4 +1,5 @@
 import { revealLength } from "./streaming-markdown.ts";
+import { cancelFrame, nextFrame, StreamBuffer } from "./stream-buffer.ts";
 import { endStatus } from "./session-words.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 /**
@@ -69,6 +70,9 @@ export type LiveEntry =
   | { kind: "budget"; question: BudgetQuestion; waiting: Signal<boolean> }
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
+
+/** Whether an entry is a tool card (live or recorded): what Ctrl+O opens. */
+export const isCard = (entry: LiveEntry): boolean => entry.kind === "tool" || (entry.kind === "exchange" && entry.item?.kind === "tool_call");
 
 /** When each entry was added to the log, for the time a turn took (ui/components/turns.tsx); the record's items carry their own. */
 export const addedAt = new WeakMap<LiveEntry, number>();
@@ -166,6 +170,8 @@ export class LiveSession {
   /** The header facts from the record's start: permission level and project files (undefined from an older core). */
   readonly start: StartFactsBody | undefined;
   readonly entries: Signal<LiveEntry[]>;
+  /** The Exchange holds a tool card (`isCard`): kept as entries come, so the footer's hint does not read them all. */
+  readonly hasCards: Signal<boolean>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
   readonly refreshing = signal(false);
@@ -237,11 +243,12 @@ export class LiveSession {
   followLatest = true;
 
   private readonly stop = new AbortController();
-  /** The reply being streamed, if any. */
-  private reply: Signal<string> | undefined;
+  /** The reply being streamed, if any, and what of it waits for the next frame. */
+  private reply: StreamBuffer | undefined;
   private replyStreaming: Signal<boolean> | undefined;
   /** The thinking streaming now, until its end. */
   private thinking: Extract<LiveEntry, { kind: "thinking" }> | undefined;
+  private thinkingText: StreamBuffer | undefined;
   /** The prompts still waiting, by tool call id. */
   private readonly waiting = new Map<string, Signal<boolean>>();
 
@@ -253,7 +260,9 @@ export class LiveSession {
     this.start = body.start;
     this.refreshing.value = body.pendingHandoff?.state === "drafting" && !!body.pendingHandoff.automatic;
     const visible = visibleExchange(body.exchange, !!body.session.autoFrom, this.refreshing.peek());
-    this.entries = signal(visible.map((item): LiveEntry => ({ kind: "exchange", item })));
+    const entries = visible.map((item): LiveEntry => ({ kind: "exchange", item }));
+    this.entries = signal(entries);
+    this.hasCards = signal(entries.some(isCard));
     // The developer's own messages so far; not those Quartermaster wrote in their place.
     this.history = signal(
       visible
@@ -330,6 +339,7 @@ export class LiveSession {
 
   close(): void {
     this.stop.abort();
+    if (this.progressFrame !== undefined) cancelFrame(this.progressFrame);
     clearTimeout(this.recoveryTimer);
     clearTimeout(this.verdictTimer);
   }
@@ -357,50 +367,44 @@ export class LiveSession {
   private add(entry: LiveEntry): void {
     addedAt.set(entry, Date.now());
     this.entries.value = [...this.entries.value, entry];
+    if (isCard(entry)) this.hasCards.value = true;
+  }
+
+  /** The whole log replaced (or cut): what it holds is read again. */
+  private setEntries(entries: LiveEntry[]): void {
+    this.entries.value = entries;
+    this.hasCards.value = entries.some(isCard);
   }
 
   private remove(match: (entry: LiveEntry) => boolean): void {
-    this.entries.value = this.entries.value.filter((entry) => !match(entry));
+    this.setEntries(this.entries.value.filter((entry) => !match(entry)));
   }
 
   private line(cls: string, text: string): void {
     this.add({ kind: "line", cls, text });
   }
 
-  private pendingReply = "";
-  private replyFrame?: number;
-
-  private drawReply = (): void => {
-    this.replyFrame = undefined;
-    if (!this.reply || !this.pendingReply) return;
-    if (!this.smooth()) return this.flushReply();
-    const n = revealLength(this.pendingReply);
-    this.reply.value += this.pendingReply.slice(0, n);
-    this.pendingReply = this.pendingReply.slice(n);
-    if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
-  };
-
   private smooth(): boolean {
     return typeof document !== "undefined" && document.documentElement.hasAttribute("data-smooth")
       && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  private flushReply(): void {
-    if (this.replyFrame !== undefined) cancelAnimationFrame(this.replyFrame);
-    this.replyFrame = undefined;
-    if (this.reply && this.pendingReply) this.reply.value += this.pendingReply;
-    this.pendingReply = "";
+  /** A reply begins with `text` drawn at once; `rest` follows a frame at a time. */
+  private streamReply(text: string, rest = ""): void {
+    this.reply = new StreamBuffer(signal(text), () => this.smooth());
+    this.replyStreaming = signal(true);
+    this.add({ kind: "reply", text: this.reply.target, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
+    this.reply.push(rest);
   }
 
-  private streamReply(text: string): void {
-    this.reply = signal(text);
-    this.replyStreaming = signal(true);
-    this.add({ kind: "reply", text: this.reply, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
+  /** The thinking streaming now, if any, drawn whole. */
+  private flushThinking(): void {
+    this.thinkingText?.flush();
   }
 
   /** The reply streaming now, if any, has ended: it is drawn whole. */
   private endReply(): void {
-    this.flushReply();
+    this.reply?.flush();
     if (this.replyStreaming) this.replyStreaming.value = false;
     this.reply = undefined;
     this.replyStreaming = undefined;
@@ -439,10 +443,32 @@ export class LiveSession {
     batch(() => this.applyNow(event));
   }
 
-  /** Characters streamed for the response arriving now: the Working Line counts them until the core's figures come. */
+  private streamedPending = 0;
+  private progressFrame: number | undefined;
+
+  /**
+   * Characters streamed for the response arriving now: the Working Line counts them until the core's figures come.
+   * Counted as they come, published at most once a frame.
+   */
   private streamed(characters: number): void {
-    const progress = this.progress.value;
-    if (progress && this.busy.value) this.progress.value = { ...progress, streamed: progress.streamed + characters };
+    this.streamedPending += characters;
+    this.progressFrame ??= nextFrame(this.publishStreamed);
+  }
+
+  private publishStreamed = (): void => {
+    this.progressFrame = undefined;
+    const characters = this.streamedPending;
+    this.streamedPending = 0;
+    const progress = this.progress.peek();
+    if (characters && progress && this.busy.peek()) this.progress.value = { ...progress, streamed: progress.streamed + characters };
+  };
+
+  /** The core's own figures replace what was counted: nothing counted before them is added after. */
+  private setProgress(progress: TurnProgress | undefined): void {
+    if (this.progressFrame !== undefined) cancelFrame(this.progressFrame);
+    this.progressFrame = undefined;
+    this.streamedPending = 0;
+    this.progress.value = progress;
   }
 
   private applyNow(event: LiveWireEvent): void {
@@ -452,7 +478,10 @@ export class LiveSession {
       return;
     }
     if (this.refreshing.peek() && (event.type === "text_delta" || event.type.startsWith("thinking_"))) return;
-    if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) this.endReply();
+    if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) {
+      this.endReply();
+      this.flushThinking();
+    }
     if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
     if (event.type === "tool_call") this.streamed(JSON.stringify(event.arguments ?? {}).length);
     if (event.type === "permission_decided") {
@@ -484,7 +513,9 @@ export class LiveSession {
         const items = visibleExchange(event.exchange, !!this.session.autoFrom, this.refreshing.peek());
         const held = event.session.budget?.session === this.id
           ? items.findLastIndex(item => item.kind === "warning" && item.warning === "budget_reached") : -1;
-        this.entries.value = reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held));
+        this.thinking = undefined;
+        this.thinkingText = undefined;
+        this.setEntries(reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held)));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying && !this.refreshing.peek()) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
@@ -528,24 +559,25 @@ export class LiveSession {
         return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit, ...(event.reason ? { reason: event.reason } : {}) } });
       }
       case "thinking_start":
+        this.flushThinking();
         this.thinking = { kind: "thinking", text: signal(""), ms: signal(undefined), since: Date.now() };
+        this.thinkingText = new StreamBuffer(this.thinking.text);
         return this.add(this.thinking);
       case "thinking_delta":
-        if (this.thinking) this.thinking.text.value += event.text;
+        this.thinkingText?.push(event.text);
         return;
       case "thinking_end":
+        this.flushThinking();
         if (this.thinking) this.thinking.ms.value = event.ms;
         this.thinking = undefined;
+        this.thinkingText = undefined;
         return;
       case "text_delta":
         if (!this.reply) {
           const n = this.smooth() ? revealLength(event.text) : event.text.length;
-          this.streamReply(event.text.slice(0, n));
-          this.pendingReply = event.text.slice(n);
-          if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
+          this.streamReply(event.text.slice(0, n), event.text.slice(n));
         } else {
-          this.pendingReply += event.text;
-          this.replyFrame ??= requestAnimationFrame(this.drawReply);
+          this.reply.push(event.text);
         }
         return;
       case "tool_call": {
@@ -609,11 +641,11 @@ export class LiveSession {
       case "retry":
         return this.line("meta", cliLine(event));
       case "usage_progress":
-        this.progress.value = { turn: event.turn, context: event.context, streamed: 0 };
+        this.setProgress({ turn: event.turn, context: event.context, streamed: 0 });
         return;
       case "turn_usage":
         // The turn's own account wins over what was counted as it ran.
-        this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
+        this.setProgress({ turn: event.usage.tokens, context: event.usage.context, streamed: 0 });
         return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : event.usage.requests > 0 ? { cost: "unknown" as const } : {}) } });
       case "warning":
         return this.line("warning", cliLine(event));
@@ -648,7 +680,7 @@ export class LiveSession {
         // A turn started from another page, the command line or an extension is shown as running here too.
         this.busy.value = true;
         this.turnStartedAt = Date.now();
-        this.progress.value = { turn: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: this.progress.value?.context, streamed: 0 };
+        this.setProgress({ turn: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: this.progress.value?.context, streamed: 0 });
         return;
       case "turn_ended":
         this.stopping.value = false;

@@ -14,6 +14,7 @@ import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
 import { autoCollapseOutput } from "../state/details.ts";
 import { useOpen } from "./tool-card.tsx";
+import { memo } from "../memo.ts";
 
 /**
  * What an entry is to its turn:
@@ -125,7 +126,17 @@ type WorkPosition = (anchor: HTMLElement) => (() => void) | undefined;
 
 /** The log: finished turns folded, the last one open while `running`. */
 export function Turns({ rows, running, mark, workPosition }: { rows: readonly Row[]; running: boolean; mark?: TurnMark; workPosition?: WorkPosition }) {
+  // A turn whose rows are the same rows as before keeps its array, so its view is not drawn again.
+  const kept = useRef(new Map<string | number, Row[]>());
   const turns = groupTurns(rows);
+  const next = new Map<string | number, Row[]>();
+  for (const turn of turns) {
+    const key = turn.rows[0]!.key;
+    const before = kept.current.get(key);
+    if (before && before.length === turn.rows.length && before.every((row, n) => row === turn.rows[n])) turn.rows = before;
+    next.set(key, turn.rows);
+  }
+  kept.current = next;
   // Keep the two latest turns ready for immediate inspection. Older summaries
   // and replies still participate in layout, so scrolling needs no height estimates.
   let recent = turns.length;
@@ -146,7 +157,7 @@ export function Turns({ rows, running, mark, workPosition }: { rows: readonly Ro
   );
 }
 
-function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean; workPosition?: WorkPosition }) {
+const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean; workPosition?: WorkPosition }) {
   const [mounted, setMounted] = useState(recent);
   const [expanded, setExpanded] = useState(false);
   const work = useRef<HTMLDivElement>(null);
@@ -213,7 +224,7 @@ function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[];
       {finished && mark?.(rows)}
     </section>
   );
-}
+});
 
 /** "Working 12s", counting up each second; with `doing`, "Working 3m 0s · running shell for 42s". */
 function Ticker({ since, label, doing, doingSince }: { since: number; label: string; doing?: string; doingSince?: number }) {

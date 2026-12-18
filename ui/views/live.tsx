@@ -5,16 +5,17 @@
  */
 import { EarlierMessages } from "../components/history.tsx";
 import { endStatus } from "../state/session-words.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
 import { ActivityCard } from "../components/team.tsx";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
+import { memo } from "../memo.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
-import { callRow, ExchangeItem, indexChatCalls, itemRow, jobRow, UsageRow, Who } from "../components/exchange.tsx";
+import { callRow, ChatCallIndex, ExchangeItem, itemRole, itemRow, jobRow, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -73,7 +74,7 @@ export function Live({ session }: { session: LiveSession }) {
           <LiveVerification session={session} />
           <JumpLatest jump={jump} />
           {/* Only once there is a card to open. */}
-          {hasCards(session.entries.value) && (
+          {session.hasCards.value && (
             <span class="foot-hint">
               <kbd>Ctrl</kbd>+<kbd>O</kbd> details
             </span>
@@ -113,9 +114,6 @@ function JumpLatest({ jump }: { jump: Signal<(() => void) | undefined> }) {
     </button>
   );
 }
-
-/** Whether the Exchange holds a tool card (live or recorded): what Ctrl+O opens. */
-const hasCards = (entries: readonly LiveEntry[]) => entries.some((entry) => entry.kind === "tool" || (entry.kind === "exchange" && entry.item?.kind === "tool_call"));
 
 /** A folder cut from the left when long, so its last parts, the ones that tell it apart, stay. */
 export function shortFolder(path: string, max = 40): string {
@@ -354,17 +352,32 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
   }, [sent]);
 
   const { calls, runs, pending } = useCalls(session);
+  // Each entry's row is made once and kept while what it shows is the same, so
+  // a turn whose rows are all unchanged is not drawn again (`Turns`).
   const rows = entries.map((entry, n) => {
     const item = entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? entry : undefined;
-    const row = jobRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={calls.results}
-      running={runs(entry, n)} jobSubject={calls.jobOrigins.get(item?.toolCallId)?.subject} />), calls);
-    const waits = pending(entry, n);
-    return waits ? { ...row, pending: waits } : row;
+    const callId: string | undefined = item?.toolCallId;
+    const facts: RowFacts = {
+      result: callId === undefined ? undefined : calls.results.get(callId),
+      origin: callId === undefined ? undefined : calls.jobOrigins.get(callId),
+      approved: callId !== undefined && calls.approvals.has(callId),
+      running: runs(entry, n),
+      pending: pending(entry, n),
+      waiting: entry.kind === "prompt" || entry.kind === "budget" ? entry.waiting.value : undefined,
+    };
+    const kept = rowsMade.get(entry);
+    if (kept && sameFacts(kept.facts, facts)) return kept.row;
+    const made = jobRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} result={facts.result}
+      running={facts.running} jobSubject={facts.origin?.subject} />), calls);
+    const row = facts.pending ? { ...made, pending: facts.pending } : made;
+    rowsMade.set(entry, { facts, row });
+    return row;
   });
+  const mark = useMemo(() => (turn: readonly Row[]) => turn.some(row => row.callId !== undefined) && <LiveMark marks={marks} rows={turn} />, [marks]);
 
   // Keep inspected work at the same point in the Exchange when the Worked
   // line appears. Record this as a layout adjustment, not a scroll gesture.
-  const workPosition = (anchor: HTMLElement) => {
+  const workPosition = useCallback((anchor: HTMLElement) => {
     const element = scroller.current;
     if (!element) return;
     const viewport = element.getBoundingClientRect();
@@ -376,7 +389,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
       position(element, element.scrollTop + anchor.getBoundingClientRect().top - bounds.top);
       session.followLatest = element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
     };
-  };
+  }, [session]);
 
   return (
     <div class="exchange-pane" ref={pane}>
@@ -384,7 +397,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
         <div class="exchange-content" ref={content}>
           {session.running && !busy && !entries.length && !session.start?.chatOnly && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
           <EarlierMessages from={session.session.autoFrom}/>
-          <Turns rows={rows} running={busy} mark={turn => turn.some(row => row.callId !== undefined) && <LiveMark marks={marks} rows={turn} />} workPosition={workPosition} />
+          <Turns rows={rows} running={busy} mark={mark} workPosition={workPosition} />
         </div>
       </div>
     </div>
@@ -396,16 +409,34 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
  * what the turn waits on at an entry. A call with no result yet is running, unless its permission
  * prompt is still unanswered. Only the last turn counts: an older call left without a result never ran.
  */
-function indexCalls(entries: readonly LiveEntry[]) {
-  // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
-  const calls = indexChatCalls(entries.map(entry => {
-    if (entry.kind === "exchange") return entry.item;
-    if (entry.kind === "tool") return { ...entry, kind: "tool_call" };
-    if (entry.kind === "prompt") return { kind: "permission", toolCallId: entry.prompt.toolCallId };
-  }));
-  const turnStart = entries.findLastIndex((entry) => rowOf(entry, null).role === "developer");
-  const prompts = entries.filter(entry => entry.kind === "prompt");
-  return { calls, turnStart, prompts };
+type CallsIndex = { entries: readonly LiveEntry[]; calls: ChatCallIndex; turnStart: number; prompts: Extract<LiveEntry, { kind: "prompt" }>[] };
+
+/** Each open session's index, shared by the Exchange and the Working Line. */
+const indexes = new WeakMap<LiveSession, CallsIndex>();
+
+/**
+ * The index brought up to date with `entries`. Entries are added at the end, so only the new ones
+ * are read; when any before them changed (a removal, a reconnect's snapshot) it is made again.
+ */
+function indexCalls(session: LiveSession, entries: readonly LiveEntry[]): CallsIndex {
+  const known = indexes.get(session);
+  if (known?.entries === entries) return known;
+  const seen = known?.entries.length ?? 0;
+  const extends_ = known !== undefined && seen <= entries.length && (seen === 0 || entries[seen - 1] === known.entries[seen - 1]);
+  const index: CallsIndex = extends_ ? { ...known, entries } : { entries, calls: new ChatCallIndex(), turnStart: -1, prompts: [] };
+  for (let n = extends_ ? seen : 0; n < entries.length; n++) {
+    const entry = entries[n]!;
+    // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
+    if (entry.kind === "exchange") index.calls.add(entry.item);
+    else if (entry.kind === "tool") index.calls.add({ ...entry, kind: "tool_call" });
+    else if (entry.kind === "prompt") {
+      index.calls.add({ kind: "permission", toolCallId: entry.prompt.toolCallId });
+      index.prompts = [...index.prompts, entry];
+    }
+    if (entry.kind === "exchange" && itemRole(entry.item) === "developer") index.turnStart = n;
+  }
+  indexes.set(session, index);
+  return index;
 }
 
 // A streamed delta only changes signals inside the same entries. Do not scan
@@ -413,7 +444,7 @@ function indexCalls(entries: readonly LiveEntry[]) {
 function useCalls(session: LiveSession) {
   const entries = session.entries.value;
   const busy = session.busy.value;
-  const { calls, turnStart, prompts } = useMemo(() => indexCalls(entries), [entries]);
+  const { calls, turnStart, prompts } = indexCalls(session, entries);
   const asking = new Set(prompts.flatMap(entry => entry.waiting.value ? [entry.prompt.toolCallId] : []));
   const callOf = (entry: LiveEntry) =>
     entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item?.kind === "tool_call" ? (entry.item as { toolCallId: string; name: string }) : undefined;
@@ -542,11 +573,18 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   }
 }
 
-function Entry({ session, entry, results, running, jobSubject }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean; jobSubject?: string }) {
+/** What an entry's row shows besides the entry itself: while they stay the same, its row is the one made before. */
+type RowFacts = { result?: ToolResult; origin?: { subject: string }; approved: boolean; running: boolean; pending?: string; waiting?: boolean };
+const rowsMade = new WeakMap<LiveEntry, { facts: RowFacts; row: Row }>();
+const sameFacts = (a: RowFacts, b: RowFacts) =>
+  a.result === b.result && a.origin === b.origin && a.approved === b.approved && a.running === b.running && a.pending === b.pending && a.waiting === b.waiting;
+
+/** One entry, drawn again only when it or what it shows changed. A call's output is read only while it has no result. */
+const Entry = memo(function Entry({ session, entry, result, running, jobSubject }: { session: LiveSession; entry: LiveEntry; result?: ToolResult; running: boolean; jobSubject?: string }) {
   switch (entry.kind) {
     case "exchange":
       // A `delegate` card lists its workers itself (components/workers.tsx), each cancellable while it runs.
-      return <ExchangeItem item={entry.item} results={results} running={running} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
+      return <ExchangeItem item={entry.item} result={result} running={running} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" && !result ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
     case "reply":
       return (
         <div class="item reply">
@@ -557,7 +595,7 @@ function Entry({ session, entry, results, running, jobSubject }: { session: Live
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
+      return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={result} running={running} live={result ? undefined : session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
     case "line":
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
@@ -572,4 +610,4 @@ function Entry({ session, entry, results, running, jobSubject }: { session: Live
     case "choices":
       return <DraftingChoices session={session} reason={entry.reason} error={entry.error} />;
   }
-}
+});
