@@ -28,7 +28,14 @@ function connect() {
     watch();
     if ("channel" in frame) ready.resolve(frame.channel);
     else tabs.get(frame.subscription)?.receive(frame.event);
-  }, stop.signal, raw => raw as Frame).then(() => end(new Error("Live session stream disconnected")), end);
+  }, stop.signal, raw => {
+    if (raw && typeof raw === "object") {
+      if ("channel" in raw && typeof raw.channel === "string" && raw.channel) return { channel: raw.channel };
+      if ("subscription" in raw && typeof raw.subscription === "string" && "event" in raw)
+        return { subscription: raw.subscription, event: raw.event };
+    }
+    throw new SyntaxError("Invalid live channel frame");
+  }).then(() => end(new Error("Live session stream disconnected")), end);
   return channel;
 }
 

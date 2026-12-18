@@ -185,9 +185,17 @@ export function recoverRun(events: readonly import("./record.ts").SessionEvent[]
   if (state.status !== "running") return recovered;
   if (state.plan.kind === "goal") {
     // The snapshot already includes all earlier results. Only recover the crash window.
+    let foundTasks = false;
     for (let i = events.length - 1; i >= 0 && events[i] !== snapshot; i--) {
-      const count = goalTaskCount(events[i]!);
-      if (count !== undefined) { recovered.openTasks = count; break; }
+      const event = events[i]!;
+      // A delivered side request invalidates the interrupted audit even if a later task update exists.
+      if (recovered.review && event.type === "user_message" && !event.by &&
+          (event.delivery === "steer" || event.delivery === "followUp")) recovered.review = false;
+      if (!foundTasks) {
+        const count = goalTaskCount(event);
+        if (count !== undefined) { recovered.openTasks = count; foundTasks = true; }
+      }
+      if (foundTasks && !recovered.review) break;
     }
   }
   return recovered;

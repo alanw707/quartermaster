@@ -344,6 +344,11 @@ test("a goal recovers successful open task updates after the last run snapshot, 
   const snapshot = { seq: 2, type: "desktop_run", time, progress: { id: "goal", plan: goal(), status: "running", used: 0, elapsed: 0 } };
   const taskResult = { seq: 1, time, type: "tool_result", message: { toolName: "tasks", isError: false, details: { items: [{status: "pending"}] } } };
   expect(recoverRun([taskResult, snapshot])?.openTasks).toBeUndefined();
+  const audit = { ...snapshot, progress: { ...snapshot.progress, review: true, tokensUsed: 91 } };
+  const side = { time, type: "user_message", seq: 3, delivery: "steer" };
+  expect(recoverRun([audit, side, { ...side, seq: 4, delivery: "followUp" }, { ...taskResult, seq: 5 }]))
+    .toMatchObject({ review: false, openTasks: 1, tokensUsed: 91, plan: audit.progress.plan });
+  expect(recoverRun([audit, { ...side, by: "extension" }])?.review).toBe(true);
   expect(recoverRun([snapshot, { ...taskResult, seq: 3 }])?.openTasks).toBe(1);
   const external = (status: string) => ({ ...taskResult, seq: 3, message: { ...taskResult.message,
     details: { items: [{ content: "[external] Owner approval", status }] } } });

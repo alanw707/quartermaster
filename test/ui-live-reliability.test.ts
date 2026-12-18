@@ -44,7 +44,7 @@ test("a delayed rejected terminal stop retains the shell and retry waits for con
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Tools panel").click(); await button("Terminal").click(); await button("Start terminal").click();
   for (const attempt of [1, 2]) {
-    await button("End terminal").click(); await button("End").click();
+    await button("End terminal").click(); await page.getByText(/does not stop the model turn/).waitFor(); await button("End").click();
     await page.locator(".shell-status", { hasText: "Stopping" }).waitFor();
     expect(await button("End terminal").count()).toBe(0);
     await page.waitForFunction(n => (globalThis as any).stops === n, attempt);
@@ -71,6 +71,45 @@ test("a transient subscription failure reports recovery and preserves a draft", 
   expect(tries).toBe(3);
   expect(await page.locator("#composer textarea").inputValue()).toBe("keep draft");
 }), 30000);
+
+test("a malformed shared stream stops retries without sending the draft", () => fixture(async (page, open) => {
+  let tries = 0;
+  await page.route("**/api/live/events", route => {
+    tries++;
+    return route.fulfill({ body: '{"unexpected":true}\n' });
+  });
+  await open();
+  await page.getByText(/Live updates stopped/).first().waitFor();
+  await page.waitForTimeout(800);
+  expect(tries).toBe(1);
+}), 30000);
+
+test("three tabs recover isolated drafts after a sustained outage", () => fixture(async (page, open) => {
+  let offline = true;
+  const recovered = new Set<string>();
+  await page.route("**/api/sessions/*/events", route => {
+    if (offline) return route.fulfill({ status: 503, json: { error: "Offline" } });
+    recovered.add(route.request().url());
+    return route.continue();
+  });
+  const field = page.locator("#composer textarea");
+  for (const text of ["alpha", "beta", "gamma"]) {
+    await open();
+    await field.fill(text);
+  }
+  await page.waitForTimeout(12000);
+  const start = Date.now();
+  offline = false;
+  for (let i = 0; i < 120 && recovered.size < 3; i++) await page.waitForTimeout(100);
+  expect(recovered.size).toBe(3);
+  const tabs = page.locator('#tabs [data-session] button[aria-pressed]');
+  for (const [i, text] of ["alpha", "beta", "gamma"].entries()) {
+    await tabs.nth(i).click();
+    await page.getByText(/Reconnecting… Activity/).first().waitFor({ state: "hidden" });
+    expect(await field.inputValue()).toBe(text);
+  }
+  console.info(`Three tabs recovered in ${Date.now() - start} ms`);
+}), 45000);
 
 test("permanent subscription refusal is visible and is not retried", () => fixture(async (page, open) => {
   let tries = 0;
