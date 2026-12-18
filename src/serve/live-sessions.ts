@@ -15,6 +15,7 @@ import {
 } from "../handoff.ts";
 import type { PermissionLevel } from "../permissions.ts";
 import type { Verdict } from "../checks/verdict.ts";
+import type { VerdictView } from "../checks/view.ts";
 import type { PreviousContent } from "../tools/previous.ts";
 import { proposePrefix } from "../permission-rules.ts";
 import { WorkflowError, SwitchRefused, Session, type AutoContinue as AutoContinueDecision, type ModelChoice } from "../runner.ts";
@@ -437,6 +438,8 @@ export class LiveSession {
       workersEnded: () => this.owner.workersReported?.(this.id),
       switched: () => this.owner.modelChanged(this),
     });
+    // A recorded change or check result changes the verdict: the app is told rather than asking after every result.
+    this.session.ledger.watch(() => this.verdictChanged());
     // A file the session changed this turn marks it in the session list (ticket 08), told as the change is recorded.
     this.session.record.watch((event) => {
       if (event.type !== "file_changed" || this.wrote) return;
@@ -692,7 +695,19 @@ export class LiveSession {
   // starts a real verification immediately after the files are recorded.
   private filesChanged(): void {
     this.session.revalidatePendingGate();
-    this.broadcast({ type: "verdict_changed" });
+    this.verdictChanged();
+  }
+
+  private verdictPending = false;
+
+  /** Tell the app the verdict changed, once for the events recorded together (a result's changes, a restore). */
+  private verdictChanged(): void {
+    if (this.verdictPending) return;
+    this.verdictPending = true;
+    setTimeout(() => {
+      this.verdictPending = false;
+      this.broadcast({ type: "verdict_changed" });
+    }, 0);
   }
 
   /** Whether the session has checks to run (milestone nine): the settings' list, read at its start. */
@@ -772,6 +787,11 @@ export class LiveSession {
   /** The verdict now (milestone nine, ticket 05), judged on the session's own checks and its folder's HEAD. */
   verdict(): Verdict {
     return this.session.verdict();
+  }
+
+  /** The verdict as the app shows it, from the session's ledger, without reading its record. */
+  verdictView(): VerdictView {
+    return this.session.verdictView();
   }
 
   /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */
