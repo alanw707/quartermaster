@@ -48,13 +48,13 @@ async function nativePort(pid: number, exe: string): Promise<number> {
   return port;
 }
 
-export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}) {
+export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}, reuseProfile = false) {
   assert.ok(process.platform === "win32" && process.env.QM_CLI, "Point QM_CLI at the extracted qm.exe on Windows");
   const exe = join(dirname(resolve(process.env.QM_CLI)), "quartermaster.exe");
   const software = process.env.QM_TEST_DISABLE_GPU === "1";
   const hosted = process.env.QM_NATIVE_LOOPBACK === "1";
   const port = debugPort();
-  const profile = join(box.home, "test-webview-" + port);
+  const profile = join(box.home, reuseProfile ? "test-webview-warm" : "test-webview-" + port);
   mkdirSync(profile, { recursive: true });
   writeFileSync(join(box.home, "config.json"), JSON.stringify({ updates: { check: false } }));
   const token = crypto.randomUUID();

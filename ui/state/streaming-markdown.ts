@@ -74,7 +74,9 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Pace small deltas and catch up quickly on bursts. Never split a visible character. */
 export function revealLength(text: string): number {
-  if (text.length <= 2 || text.length > 2048) return text.length;
+  // Re-parsing a streaming Markdown block on every animation frame can cost
+  // more than the frame budget. Publish a queued line-sized burst in one go.
+  if (text.length <= 2 || text.length >= 64) return text.length;
   const target = Math.max(2, Math.ceil(text.length / 6));
   const last = graphemes.segment(text).containing(target - 1)!;
   return last.index + last.segment.length;

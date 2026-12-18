@@ -15,13 +15,20 @@ assert(Number.isFinite(soak) && soak >= 0 && soak <= 60 && (!soak || native));
 const hz = Number(process.env.QM_TEST_HZ || 60);
 assert(Number.isFinite(hz) && hz > 0);
 await box.run(["login", "anthropic"], "sk-ant-local-test-key\n");
-const core = native ? await desktopWindow(box, fake.url, process.argv.includes("--system")) : await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+const warm = process.argv.includes("--warm");
+const system = process.argv.includes("--system");
+if (warm) {
+  assert(native, "Warm profiles require WebView2");
+  const prime = await desktopWindow(box, fake.url, system, {}, true);
+  await prime.stop();
+}
+const core = native ? await desktopWindow(box, fake.url, system, {}, warm) : await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
 const browser = native ? undefined : await chromium.launch({ channel: "msedge" });
 try {
   const page = "page" in core ? core.page : await browser!.newPage({ viewport: { width: 1280, height: 900 } });
   if ("open" in core) await page.goto(core.open);
   const resources = async (phase: string) => {
-    if (!soak || !("pid" in core)) return;
+    if ((!soak && !warm) || !("pid" in core)) return;
     const sample = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-File", join(import.meta.dir, "sample-desktop.ps1"), String(core.pid)],
       { windowsHide: true, stdout: "pipe", stderr: "inherit" });
     const text = await new Response(sample.stdout).text();
@@ -60,6 +67,10 @@ try {
   else await page.locator(".working-line.last").waitFor();
   await page.locator(".activity-task").nth(1).waitFor();
   await field.focus();
+  const cdp = process.argv.includes("--profile") ? await page.context().newCDPSession(page) : undefined;
+  await cdp?.send("Performance.enable");
+  const readMetrics = async () => Object.fromEntries((await cdp?.send("Performance.getMetrics"))?.metrics.map(m => [m.name, m.value]) ?? []);
+  const initial = await readMetrics();
   await page.evaluate(`{
     const field = document.querySelector('#composer textarea');
     const log = document.querySelector('#live');
@@ -83,8 +94,13 @@ try {
   const draft = "Check the current status while I keep reading the first reply.";
   await page.keyboard.type(draft, { delay: 30 });
   await page.evaluate("window.scrollProbe");
+  const final = await readMetrics();
+  await cdp?.detach();
+  const timingMs = cdp && Object.fromEntries(["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"]
+    .map(key => [key, key in final && key in initial ? Math.round((final[key]! - initial[key]!) * 1000) : null]));
   const measure = () => page.evaluate(`['#live','#composer'].map(s=>document.querySelector(s).getBoundingClientRect().top).concat(document.querySelector('#live').scrollTop)`) as Promise<number[]>;
   if (heavy) await page.locator(".working-line.last").waitFor();
+  if (warm && !soak) await resources("active");
   if (soak) {
     const until = Date.now() + soak * 60000;
     while (Date.now() < until) {
@@ -97,7 +113,7 @@ try {
   await page.locator(".activity-card").waitFor({ state: "detached" });
   await page.waitForTimeout(300);
   const after = await measure();
-  if (soak) {
+  if (soak || warm) {
     await resources("settled");
     await page.waitForTimeout(30000);
     await resources("idle");
@@ -114,10 +130,48 @@ try {
   assert.equal(fake.requests.length, heavy ? 4 : 3);
   const input = summary(samples.input!), scroll = summary(samples.scroll!);
   const missed = samples.scroll!.reduce((n, ms) => n + Math.max(0, Math.round(ms * hz / 1000) - 1), 0);
-  console.log(JSON.stringify({ native, historyTokens, hz, input, scroll, missed, before, after,
+  console.log(JSON.stringify({ native, warm, historyTokens, hz, input, scroll, missed, timingMs, before, after,
     scale: await page.evaluate("devicePixelRatio"),
     ...("graphics" in core ? { graphics: core.graphics, edge: core.edge } : {}),
     ...(process.argv.includes("--samples") ? { samples } : {}) }));
+  if (process.argv.includes("--accessibility")) {
+    assert(heavy, "Use --heavy for the searchable history fixture");
+    const colors = new Set<string>();
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.waitForFunction(`matchMedia('(prefers-color-scheme: ${colorScheme})').matches && matchMedia('(prefers-reduced-motion: reduce)').matches`);
+      colors.add(await page.evaluate("getComputedStyle(document.querySelector('#live')).color"));
+      const composer = page.getByRole("textbox", { name: "Message", exact: true });
+      assert(await composer.isEditable());
+      await composer.focus();
+      await page.keyboard.press("Tab");
+      assert(!await composer.evaluate(el => el === el.ownerDocument.activeElement));
+      await page.keyboard.press("Shift+Tab");
+      assert(await composer.evaluate(el => el === el.ownerDocument.activeElement));
+      // Keep the user's clipboard untouched. Inspect the selected plain text
+      // in the copy event and prevent the browser's system clipboard write.
+      const selected = await page.evaluate(`(() => {
+        getSelection().removeAllRanges();
+        if (!window.find('alpha beta gamma delta', false, false, true)) return null;
+        let text = null;
+        const capture = e => { e.preventDefault(); text = getSelection().toString(); };
+        document.addEventListener('copy', capture, true);
+        try { document.execCommand('copy'); } finally { document.removeEventListener('copy', capture, true); }
+        return text;
+      })()`);
+      assert.equal(selected, "alpha beta gamma delta");
+      assert.equal(await composer.inputValue(), draft);
+      assert((await page.locator("#live").ariaSnapshot()).includes("notes.txt"));
+    }
+    assert.equal(colors.size, 2);
+    await field.focus();
+    await page.evaluate("window.dispatchEvent(new Event('qm-refresh'))");
+    await page.waitForTimeout(1000);
+    assert.equal(await field.inputValue(), draft);
+    assert(await field.evaluate(el => el === el.ownerDocument.activeElement));
+    assert.equal(fake.requests.length, 4);
+    console.log("Light/dark, reduced motion, keyboard, accessible text, find/selection/copy and refresh passed");
+  }
   if (!process.argv.includes("--baseline")) {
     assert.deepEqual(after, before, "Activity dismissal shifted the transcript, composer or reading position");
     assert(input.p95 < 50 && scroll.p95 < 50, "p95 frame budget exceeded");
