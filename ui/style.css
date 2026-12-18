@@ -721,6 +721,9 @@ dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0
 /* A streaming reply changes the bottom of an unbounded column. Earlier
    turns keep their natural height and never need flex shrinking. */
 .exchange-content > .turn { flex: none; contain: layout style; }
+/* A finished turn is laid out and painted only near the view; elsewhere it keeps its last height
+   (views/live.tsx keeps the text in view in place as a turn above it is first drawn). */
+.exchange-content > .turn:not(.running) { content-visibility: auto; contain-intrinsic-size: auto 160px; }
 .exchange-content > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-6); }
 details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-xs); width: fit-content; }
 details.worked > summary::-webkit-details-marker { display: none; }

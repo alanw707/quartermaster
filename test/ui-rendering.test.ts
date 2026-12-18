@@ -22,7 +22,10 @@ let page: Page;
 let fake: FakeProvider;
 let box: Sandbox;
 let core: Served | undefined;
-/** The page's on-demand chunks it fetched, by path. */
+/**
+ * The page's on-demand chunks it fetched, by path. The code app.js shares with its
+ * on-demand views is a chunk the page imports as it loads (`main-*`, src/serve/bundle-ui.ts): not counted.
+ */
 let chunks: string[];
 
 beforeAll(async () => {
@@ -41,7 +44,7 @@ beforeEach(async () => {
   chunks = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith("/chunks/")) chunks.push(path);
+    if (path.startsWith("/chunks/") && !path.startsWith("/chunks/main-")) chunks.push(path);
   });
 });
 

@@ -7,12 +7,7 @@ import { signal, type Signal } from "@preact/signals";
 import { post } from "../api.ts";
 import { startForm, type Problem, type StartForm } from "./start-settings.ts";
 
-/** What `qm run` says when no Handoff was drafted, by reason. */
-export const NO_HANDOFF: Record<string, string> = {
-  failed: "the drafting request failed",
-  interrupted: "the drafting turn was interrupted",
-  no_text: "the reply had no text",
-};
+export { NO_HANDOFF } from "./session-words.ts";
 
 export const handoffPath = (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/handoff`;
 

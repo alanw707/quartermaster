@@ -21,7 +21,8 @@ import { ExchangeList } from "../components/exchange.tsx";
 import { notVerifiedMark } from "../components/checks.tsx";
 import type { VerdictView } from "../state/verification.ts";
 import { HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
-import { RequestsSection, requestsPath, type RequestList } from "./inspector.tsx";
+import { requestsPath, type RequestList } from "../state/requests.ts";
+import { lazy } from "../lazy.tsx";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { useDetailsKey } from "../components/tool-card.tsx";
@@ -60,6 +61,9 @@ async function load(id: string, show?: (data: Loaded) => void): Promise<Loaded> 
  * Handoff, Cost, Session Chain and Requests below it. The Requests are left out while the
  * drawer shows the same table on its Inspector tab.
  */
+/** The request list, loaded with the Inspector's code when first shown (lazy.tsx). */
+const RequestsSection = lazy(() => import("./inspector.tsx").then(m => m.RequestsSection));
+
 export function SessionView({ id }: { id: string }) {
   useDetailsKey();
   const [inspect, setInspect] = useState(false);

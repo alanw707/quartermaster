@@ -1,0 +1,25 @@
+/** A session's requests as the core lists them (`GET /api/sessions/:id/requests`), and the words for a request's parts: shared by the Inspector, Usage and the session views, apart from their views so those can load on demand. */
+export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
+
+/** What `GET .../requests` gives: the requests, each turn's opening message, and the context limit. */
+export type RequestList = { requests: any[]; turns: { turn: number; message: string | null }[]; limit: { tokens: number | null } };
+
+const PART_LABELS: Record<string, string> = {
+  system_prompt: "system prompt",
+  base_instructions: "Base instructions",
+  persona: "Persona",
+  startup_memory: "Startup memory",
+  recalled_memory: "Recalled memory",
+  instruction_file: "Instruction files",
+  skills_heading: "Skills heading",
+  skills_catalogue: "Skills catalogue",
+  invoked_skill: "Invoked skill (sent expansion)",
+  mcp_definitions: "MCP tool definitions",
+  mcp_call: "MCP calls",
+  mcp_result: "MCP results",
+  tool_definitions: "tool definitions",
+  user_message: "user message",
+  model_reply: "model reply",
+  tool_result: "tool result",
+};
+export const partLabel = (category: string) => PART_LABELS[category] ?? category;

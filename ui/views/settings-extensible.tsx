@@ -14,7 +14,7 @@
 import { useState } from "preact/hooks";
 import { post } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { ErrorLine, FilePath, Source, useFresh } from "./settings.tsx";
+import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
 import { RefreshSkills } from "./refresh-skills.tsx";
 import { SessionLink } from "../components/common.tsx";
 

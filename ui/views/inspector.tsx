@@ -13,30 +13,8 @@ import { Link, useLoad } from "../components/common.tsx";
 import { callLine } from "../components/tool-card.tsx";
 import { fillPercent } from "../state/bars.ts";
 
-export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeURIComponent(id)}/requests${n === undefined ? "" : `/${n}`}`;
-
-/** What `GET .../requests` gives: the requests, each turn's opening message, and the context limit. */
-export type RequestList = { requests: any[]; turns: { turn: number; message: string | null }[]; limit: { tokens: number | null } };
-
-const PART_LABELS: Record<string, string> = {
-  system_prompt: "system prompt",
-  base_instructions: "Base instructions",
-  persona: "Persona",
-  startup_memory: "Startup memory",
-  recalled_memory: "Recalled memory",
-  instruction_file: "Instruction files",
-  skills_heading: "Skills heading",
-  skills_catalogue: "Skills catalogue",
-  invoked_skill: "Invoked skill (sent expansion)",
-  mcp_definitions: "MCP tool definitions",
-  mcp_call: "MCP calls",
-  mcp_result: "MCP results",
-  tool_definitions: "tool definitions",
-  user_message: "user message",
-  model_reply: "model reply",
-  tool_result: "tool result",
-};
-export const partLabel = (category: string) => PART_LABELS[category] ?? category;
+import { partLabel, requestsPath, type RequestList } from "../state/requests.ts";
+export { partLabel, requestsPath, type RequestList };
 
 /** A call as the record has it, in a few words; a call through the lookup named by the tool it used. */
 function callText(call: { name: string; arguments: any }): string {

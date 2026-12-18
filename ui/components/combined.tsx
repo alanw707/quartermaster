@@ -6,7 +6,8 @@
  * left as it is, or skipped), and once confirmed the chief's checks run on the combined state, their verdict
  * shown here. Discard asks first, then removes the worker's worktree and branch.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { LoadVersion } from "./common.tsx";
 import { listed } from "../state/session-list.ts";
 import { TeamMap } from "./team.tsx";
 import { api, post } from "../api.ts";
@@ -43,6 +44,7 @@ function Changes({ id }: { id: string }) {
   const lifecycle = [...session?.workers.value.values() ?? []].map(w => w.workerId + w.state).join(",");
   const [calls, setCalls] = useState<DelegateCall[]>();
   const [problem, setProblem] = useState<string>();
+  const version = useContext(LoadVersion);
   useEffect(() => {
     let current = true;
     (api(path(id, "combined")) as Promise<{ calls: DelegateCall[] }>).then(
@@ -52,7 +54,7 @@ function Changes({ id }: { id: string }) {
     return () => {
       current = false;
     };
-  }, [id, reports, lifecycle]);
+  }, [id, reports, lifecycle, version]);
   if (problem)
     return (
       <p class="error" role="alert">

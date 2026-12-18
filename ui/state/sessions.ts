@@ -1,5 +1,7 @@
 import { revealLength } from "./streaming-markdown.ts";
-import { endStatus } from "./session-words.ts";
+import { cancelFrame, nextFrame, StreamBuffer } from "./stream-buffer.ts";
+import { reduceLiveEvent, type LiveEffect, type LiveState, type ModelChoice, type WorkerView } from "./live-events.ts";
+export type { ContextWindow, ModelChoice, WorkerView } from "./live-events.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
 /**
  * The open sessions and their event streams: the page's one place for a
@@ -14,16 +16,16 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
  * it streams, tool calls and their results, permission prompts and decisions,
  * the usage lines, warnings and failure lines in the command line's words.
  */
-import { answerableDecisionKey, goalRequest, quickGoal, teamUpdate } from "../../src/studio.ts";
+import { answerableDecisionKey, goalRequest, quickGoal } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, ApiProblem, post } from "../api.ts";
 import { followTab } from "./live-channel.ts";
-import { messageOf, shownCall, type Money } from "../format.ts";
+import { messageOf, type Money } from "../format.ts";
 import { asOp } from "../../src/tools/file-op.ts";
 import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
 import { commandIn, type SlashCommand } from "./composer.ts";
-import { handoffPath, NO_HANDOFF, readyHandoff, type ReadyHandoff } from "./handoff.ts";
+import { handoffPath, readyHandoff, type ReadyHandoff } from "./handoff.ts";
 import { go, route } from "./route.ts";
 import type { Prompt } from "../components/permission-prompt.tsx";
 import type { BudgetQuestion } from "../components/budget-prompt.tsx";
@@ -35,21 +37,6 @@ import type { VerdictView } from "./verification.ts";
 import type { CheckActivity } from "../../src/checks/activity.ts";
 import type { GateView } from "../components/workflow-gate.tsx";
 
-/**
- * A worker a `delegate` call started (milestone ten, tickets 03 and 05), as its card lists it: running, cancelling,
- * or how it ended. Cancel is offered while it runs.
- */
-export type WorkerView = {
-  activity?: import("../../src/workers/running.ts").WorkerActivity;
-  workerId: string;
-  toolCallId: string;
-  job: number;
-  provider: string;
-  model: string;
-  access: "read" | "write";
-  worktree?: { path: string; branch: string; startHead: string };
-  state: "running" | "cancelling" | "reported" | "stopped" | "cancelled" | "failed";
-};
 
 /** One line of a live session's log. */
 export type LiveEntry =
@@ -70,6 +57,9 @@ export type LiveEntry =
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
 
+/** Whether an entry is a tool card (live or recorded): what Ctrl+O opens. */
+export const isCard = (entry: LiveEntry): boolean => entry.kind === "tool" || (entry.kind === "exchange" && entry.item?.kind === "tool_call");
+
 /** When each entry was added to the log, for the time a turn took (ui/components/turns.tsx); the record's items carry their own. */
 export const addedAt = new WeakMap<LiveEntry, number>();
 
@@ -82,34 +72,7 @@ const BUDGET_KEY = "budget:";
 const TOAST_MS = 6_000;
 let nextToast = 1;
 
-/** The line `qm run` prints for a streamed event (its `cli` text), without the blank lines around it. */
-const cliLine = (event: { cli: { out: string; err: string } }) => (event.cli.out + event.cli.err).trim();
 
-/** A streamed `model_changed` as the exchange words it: the command line's line without its `qm: ` and full stop (ADR-0018). */
-const switchedLine = (event: { cli: { out: string; err: string } }) => {
-  const line = cliLine(event);
-  return (line.startsWith("qm: ") ? line.slice(4) : line).replace(/\.$/, "");
-};
-
-/** A context window a model offers (ADR-0018). */
-export type ContextWindow = { tokens: number; source: string };
-
-/** What a session's next request is sent with, and what its model offers (`modelChoice` in src/runner.ts; ADR-0018). */
-export type ModelChoice = {
-  provider: string;
-  model: string;
-  wire: string;
-  thinking: string;
-  contextLimit: ContextWindow | null;
-  thinkingLevels: string[];
-  contextWindows: ContextWindow[];
-  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
-  role?: string;
-  /** Every role the session's settings map, through the pin when there is one (absent from an older core). */
-  roles?: { role: string; provider: string; model: string }[];
-  pin?: string | null;
-  auto?: "economy" | "balanced" | "quality" | null;
-};
 
 /** A model switch as the app asks for it (`POST /api/sessions/:id/model`): a model, or a role (milestone twelve). */
 export type ModelSwitch =
@@ -166,6 +129,8 @@ export class LiveSession {
   /** The header facts from the record's start: permission level and project files (undefined from an older core). */
   readonly start: StartFactsBody | undefined;
   readonly entries: Signal<LiveEntry[]>;
+  /** The Exchange holds a tool card (`isCard`): kept as entries come, so the footer's hint does not read them all. */
+  readonly hasCards: Signal<boolean>;
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
   readonly refreshing = signal(false);
@@ -234,14 +199,17 @@ export class LiveSession {
   readonly lastTurnMs = signal<number | undefined>(undefined);
   /** Where the Exchange was scrolled when its tab was last shown; undefined until it has been shown. */
   scrollTop: number | undefined;
+  /** Each finished turn's height when last drawn, by its key, so an Exchange shown again lays out as it was (views/live.tsx). */
+  readonly turnHeights = new Map<string, number>();
   followLatest = true;
 
   private readonly stop = new AbortController();
-  /** The reply being streamed, if any. */
-  private reply: Signal<string> | undefined;
+  /** The reply being streamed, if any, and what of it waits for the next frame. */
+  private reply: StreamBuffer | undefined;
   private replyStreaming: Signal<boolean> | undefined;
   /** The thinking streaming now, until its end. */
   private thinking: Extract<LiveEntry, { kind: "thinking" }> | undefined;
+  private thinkingText: StreamBuffer | undefined;
   /** The prompts still waiting, by tool call id. */
   private readonly waiting = new Map<string, Signal<boolean>>();
 
@@ -253,7 +221,9 @@ export class LiveSession {
     this.start = body.start;
     this.refreshing.value = body.pendingHandoff?.state === "drafting" && !!body.pendingHandoff.automatic;
     const visible = visibleExchange(body.exchange, !!body.session.autoFrom, this.refreshing.peek());
-    this.entries = signal(visible.map((item): LiveEntry => ({ kind: "exchange", item })));
+    const entries = visible.map((item): LiveEntry => ({ kind: "exchange", item }));
+    this.entries = signal(entries);
+    this.hasCards = signal(entries.some(isCard));
     // The developer's own messages so far; not those Quartermaster wrote in their place.
     this.history = signal(
       visible
@@ -330,6 +300,7 @@ export class LiveSession {
 
   close(): void {
     this.stop.abort();
+    if (this.progressFrame !== undefined) cancelFrame(this.progressFrame);
     clearTimeout(this.recoveryTimer);
     clearTimeout(this.verdictTimer);
   }
@@ -357,50 +328,44 @@ export class LiveSession {
   private add(entry: LiveEntry): void {
     addedAt.set(entry, Date.now());
     this.entries.value = [...this.entries.value, entry];
+    if (isCard(entry)) this.hasCards.value = true;
+  }
+
+  /** The whole log replaced (or cut): what it holds is read again. */
+  private setEntries(entries: LiveEntry[]): void {
+    this.entries.value = entries;
+    this.hasCards.value = entries.some(isCard);
   }
 
   private remove(match: (entry: LiveEntry) => boolean): void {
-    this.entries.value = this.entries.value.filter((entry) => !match(entry));
+    this.setEntries(this.entries.value.filter((entry) => !match(entry)));
   }
 
   private line(cls: string, text: string): void {
     this.add({ kind: "line", cls, text });
   }
 
-  private pendingReply = "";
-  private replyFrame?: number;
-
-  private drawReply = (): void => {
-    this.replyFrame = undefined;
-    if (!this.reply || !this.pendingReply) return;
-    if (!this.smooth()) return this.flushReply();
-    const n = revealLength(this.pendingReply);
-    this.reply.value += this.pendingReply.slice(0, n);
-    this.pendingReply = this.pendingReply.slice(n);
-    if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
-  };
-
   private smooth(): boolean {
     return typeof document !== "undefined" && document.documentElement.hasAttribute("data-smooth")
       && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  private flushReply(): void {
-    if (this.replyFrame !== undefined) cancelAnimationFrame(this.replyFrame);
-    this.replyFrame = undefined;
-    if (this.reply && this.pendingReply) this.reply.value += this.pendingReply;
-    this.pendingReply = "";
+  /** A reply begins with `text` drawn at once; `rest` follows a frame at a time. */
+  private streamReply(text: string, rest = ""): void {
+    this.reply = new StreamBuffer(signal(text), () => this.smooth());
+    this.replyStreaming = signal(true);
+    this.add({ kind: "reply", text: this.reply.target, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
+    this.reply.push(rest);
   }
 
-  private streamReply(text: string): void {
-    this.reply = signal(text);
-    this.replyStreaming = signal(true);
-    this.add({ kind: "reply", text: this.reply, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
+  /** The thinking streaming now, if any, drawn whole. */
+  private flushThinking(): void {
+    this.thinkingText?.flush();
   }
 
   /** The reply streaming now, if any, has ended: it is drawn whole. */
   private endReply(): void {
-    this.flushReply();
+    this.reply?.flush();
     if (this.replyStreaming) this.replyStreaming.value = false;
     this.reply = undefined;
     this.replyStreaming = undefined;
@@ -439,10 +404,108 @@ export class LiveSession {
     batch(() => this.applyNow(event));
   }
 
-  /** Characters streamed for the response arriving now: the Working Line counts them until the core's figures come. */
+  private streamedPending = 0;
+  private progressFrame: number | undefined;
+
+  /**
+   * Characters streamed for the response arriving now: the Working Line counts them until the core's figures come.
+   * Counted as they come, published at most once a frame.
+   */
   private streamed(characters: number): void {
-    const progress = this.progress.value;
-    if (progress && this.busy.value) this.progress.value = { ...progress, streamed: progress.streamed + characters };
+    this.streamedPending += characters;
+    this.progressFrame ??= nextFrame(this.publishStreamed);
+  }
+
+  private publishStreamed = (): void => {
+    this.progressFrame = undefined;
+    const characters = this.streamedPending;
+    this.streamedPending = 0;
+    const progress = this.progress.peek();
+    if (characters && progress && this.busy.peek()) this.progress.value = { ...progress, streamed: progress.streamed + characters };
+  };
+
+  /** The core's own figures replace what was counted: nothing counted before them is added after. */
+  private setProgress(progress: TurnProgress | undefined): void {
+    if (this.progressFrame !== undefined) cancelFrame(this.progressFrame);
+    this.progressFrame = undefined;
+    this.streamedPending = 0;
+    this.progress.value = progress;
+  }
+
+  /** The state `reduceLiveEvent` reads, as the signals hold it now. */
+  private liveState(): LiveState {
+    return {
+      id: this.id,
+      facts: this.facts.peek(),
+      modelChoice: this.modelChoice.peek(),
+      busy: this.busy.peek(),
+      refreshing: this.refreshing.peek(),
+      stopping: this.stopping.peek(),
+      run: this.run.peek(),
+      queue: this.queue.peek(),
+      gate: this.gate.peek(),
+      dialogs: this.dialogs.peek(),
+      activeChecks: this.activeChecks.peek(),
+      backgroundJobs: this.backgroundJobs.peek(),
+      workers: this.workers.peek(),
+      outputs: this.outputs.peek(),
+      progress: this.progress.peek(),
+      turnStartedAt: this.turnStartedAt,
+      lastTurnMs: this.lastTurnMs.peek(),
+      ended: this.ended.peek(),
+      continuedIn: this.continuedIn.peek(),
+      sent: this.sent.peek(),
+      reports: this.reports.peek(),
+    };
+  }
+
+  /** What changed in `next`, written back to the signals that hold it. */
+  private commit(before: LiveState, next: LiveState): void {
+    if (next.facts !== before.facts) this.facts.value = next.facts;
+    if (next.modelChoice !== before.modelChoice) this.modelChoice.value = next.modelChoice;
+    if (next.busy !== before.busy) this.busy.value = next.busy;
+    if (next.refreshing !== before.refreshing) this.refreshing.value = next.refreshing;
+    if (next.stopping !== before.stopping) this.stopping.value = next.stopping;
+    if (next.run !== before.run) this.run.value = next.run;
+    if (next.queue !== before.queue) this.queue.value = next.queue;
+    if (next.gate !== before.gate) this.gate.value = next.gate;
+    if (next.dialogs !== before.dialogs) this.dialogs.value = next.dialogs;
+    if (next.activeChecks !== before.activeChecks) this.activeChecks.value = next.activeChecks;
+    if (next.backgroundJobs !== before.backgroundJobs) this.backgroundJobs.value = next.backgroundJobs;
+    if (next.workers !== before.workers) this.workers.value = next.workers;
+    if (next.outputs !== before.outputs) this.outputs.value = next.outputs;
+    if (next.progress !== before.progress) this.setProgress(next.progress);
+    this.turnStartedAt = next.turnStartedAt;
+    if (next.lastTurnMs !== before.lastTurnMs) this.lastTurnMs.value = next.lastTurnMs;
+    if (next.ended !== before.ended) this.ended.value = next.ended;
+    if (next.continuedIn !== before.continuedIn) this.continuedIn.value = next.continuedIn;
+    if (next.sent !== before.sent) this.sent.value = next.sent;
+    if (next.reports !== before.reports) this.reports.value = next.reports;
+  }
+
+  /** An effect an event asked for (`reduceLiveEvent`). */
+  private effect(effect: LiveEffect): void {
+    switch (effect.type) {
+      case "add":
+        return this.add(effect.entry);
+      case "give_back":
+        return this.giveBack(effect.items);
+      case "toast":
+        return this.toast(effect.toast);
+      case "offer_choices":
+        return this.offerChoices(effect.failure);
+      case "remove_choices":
+        return this.remove((entry) => entry.kind === "choices");
+      case "handoff_ready":
+        readyHandoff(effect.handoff).then(
+          (ready) => (this.handoff.value = ready),
+          (error) => this.say(error),
+        );
+        return;
+      case "advance":
+        void advanceConversation(this, effect.id).catch(error => this.say(error));
+        return;
+    }
   }
 
   private applyNow(event: LiveWireEvent): void {
@@ -452,7 +515,10 @@ export class LiveSession {
       return;
     }
     if (this.refreshing.peek() && (event.type === "text_delta" || event.type.startsWith("thinking_"))) return;
-    if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) this.endReply();
+    if (!["text_delta", "queue_changed", "worker_activity", "worker_ended", "background_jobs"].includes(event.type) && !event.type.startsWith("thinking_")) {
+      this.endReply();
+      this.flushThinking();
+    }
     if (event.type === "text_delta" || event.type === "thinking_delta") this.streamed(event.text.length);
     if (event.type === "tool_call") this.streamed(JSON.stringify(event.arguments ?? {}).length);
     if (event.type === "permission_decided") {
@@ -461,101 +527,63 @@ export class LiveSession {
       this.waiting.delete(event.toolCallId);
       this.asking.value = this.waiting.size > 0;
     }
+    // The event's rules (state/live-events.ts): the state it leaves, then what it asks for, after
+    // what only this page can do with it (below).
+    const before = this.liveState();
+    const { state, effects } = reduceLiveEvent(before, event, Date.now());
+    this.commit(before, state);
+    this.applyHere(event);
+    for (const effect of effects) this.effect(effect);
+  }
+
+  /** What an event does here beside its rules: the streamed text, the prompts, the opening snapshot, the verdict's loads. */
+  private applyHere(event: LiveWireEvent): void {
     switch (event.type) {
-      case "desktop_progress": {
-        const item = teamUpdate(event.progress);
-        if (item && event.progress.call !== this.run.peek()?.call) {
-          this.add({ kind: "exchange", item });
-          this.reports.value++;
-        }
-        this.run.value = event.progress;
-        this.busy.value = event.busy ?? (event.progress.status === "running");
-        if (!this.busy.peek()) this.stopping.value = false;
-        break;
-      }
-      case "stream_opened":
-        this.run.value = event.session.desktopRun;
+      case "stream_opened": {
         this.awaitingSnapshot.value = false;
         // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
         this.waiting.clear();
         this.asking.value = false;
         this.budgetWaiting.value = false;
-        this.refreshing.value = event.session.pendingHandoff?.state === "drafting" && !!event.session.pendingHandoff.automatic;
         const items = visibleExchange(event.exchange, !!this.session.autoFrom, this.refreshing.peek());
         const held = event.session.budget?.session === this.id
           ? items.findLastIndex(item => item.kind === "warning" && item.warning === "budget_reached") : -1;
-        this.entries.value = reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held));
+        this.thinking = undefined;
+        this.thinkingText = undefined;
+        this.setEntries(reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held)));
         // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
         if (event.replying && !this.refreshing.peek()) this.streamReply(event.replying);
         // A prompt asked before this page opened is still waiting for its answer.
         if (event.session.permission) this.ask(event.session.permission);
         // So is a budget's question (milestone twelve, ticket 03).
         if (event.session.budget) this.askBudget(event.session.budget);
-        // A drafting failure still waiting for the developer's choice.
-        if (event.session.pendingHandoff?.state === "failed") this.offerChoices(event.session.pendingHandoff);
-        // A workflow gate pending as the page opened (milestone thirteen), a Handoff's carried one included.
-        this.gate.value = event.session.gate;
-        // Dialogs asked before this page opened still wait for their answers.
-        this.dialogs.value = event.session.dialogs ?? [];
-        this.turnStartedAt = event.session.turnStartedAt;
-        this.busy.value = event.session.busy;
-        if (!event.session.busy) this.stopping.value = false;
-        this.queue.value = event.session.queue ?? [];
-        if (event.session.modelChoice) this.modelChoice.value = event.session.modelChoice;
-        // Workers running as the page opened (milestone ten), each still cancellable.
-        this.activeChecks.value = event.session.activeChecks;
-        this.backgroundJobs.value = event.session.backgroundJobs ?? [];
-        this.workers.value = new Map([...this.workers.peek()].filter(([, w]) => w.state !== "running" && w.state !== "cancelling"));
-        for (const worker of event.session.workers ?? []) this.setWorker({ ...worker, state: worker.cancelling ? "cancelling" : "running" });
         this.loadVerdict(0);
         return;
-      case "model_changed": {
-        // ADR-0018: the header, the tab and the menu follow; the exchange says so, as the record does.
-        const { provider, model, wire, thinking, thinkingLevels, contextWindows } = event;
-        const contextLimit = event.contextLimit ?? null;
-        this.facts.value = { ...this.facts.value, provider, model };
-        // The roles and pin are the session's settings, fixed at its start: kept. The role follows the reason.
-        const kept = this.modelChoice.value;
-        const reason = event.reason as { kind?: string; role?: string; objective?: ModelChoice["auto"] } | undefined;
-        const role = reason?.kind === "role" || reason?.kind === "fallback" ? reason.role : undefined;
-        this.modelChoice.value = {
-          provider, model, wire, thinking, contextLimit, thinkingLevels, contextWindows,
-          ...(role !== undefined ? { role } : {}),
-          ...(kept?.roles ? { roles: kept.roles } : {}),
-          ...(kept?.auto !== undefined ? { auto: reason?.kind === "auto" ? reason.objective ?? null : null } : {}),
-          ...(kept?.pin !== undefined ? { pin: kept.pin } : {}),
-        };
-        return this.add({ kind: "exchange", item: { kind: "model_changed", text: switchedLine(event), provider, model, thinking, contextLimit, ...(event.reason ? { reason: event.reason } : {}) } });
       }
       case "thinking_start":
+        this.flushThinking();
         this.thinking = { kind: "thinking", text: signal(""), ms: signal(undefined), since: Date.now() };
+        this.thinkingText = new StreamBuffer(this.thinking.text);
         return this.add(this.thinking);
       case "thinking_delta":
-        if (this.thinking) this.thinking.text.value += event.text;
+        this.thinkingText?.push(event.text);
         return;
       case "thinking_end":
+        this.flushThinking();
         if (this.thinking) this.thinking.ms.value = event.ms;
         this.thinking = undefined;
+        this.thinkingText = undefined;
         return;
       case "text_delta":
         if (!this.reply) {
           const n = this.smooth() ? revealLength(event.text) : event.text.length;
-          this.streamReply(event.text.slice(0, n));
-          this.pendingReply = event.text.slice(n);
-          if (this.pendingReply) this.replyFrame = requestAnimationFrame(this.drawReply);
+          this.streamReply(event.text.slice(0, n), event.text.slice(n));
         } else {
-          this.pendingReply += event.text;
-          this.replyFrame ??= requestAnimationFrame(this.drawReply);
+          this.reply.push(event.text);
         }
         return;
-      case "tool_call": {
-        // A `use_tool` call's card shows the tool it calls (ticket 02).
-        const { name, args } = shownCall(event);
-        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, skillName: event.skillName, previous: event.previous });
-      }
       case "permission_asked":
         return this.ask(event);
-      // Milestone twelve, ticket 03: a budget reached, its question, the answer, and a turn stopped by it.
       case "budget_asked":
         return this.askBudget(event);
       case "budget_decided": {
@@ -564,209 +592,27 @@ export class LiveSession {
         this.waiting.delete(BUDGET_KEY);
         this.budgetWaiting.value = false;
         this.asking.value = this.waiting.size > 0;
-        return this.line("meta budget", cliLine(event));
-      }
-      case "budget_reached":
-        if (event.session === this.id && !event.blocked && !this.facts.peek().brief) return;
-        return this.line("meta budget", cliLine(event));
-      case "budget_stopped":
-        return this.line("meta budget", cliLine(event));
-      case "background_jobs":
-        this.backgroundJobs.value = event.jobs;
-        return;
-      case "worker_activity": {
-        const known = this.workers.peek().get(event.workerId);
-        if (known) this.setWorker({ ...known, activity: event.activity });
         return;
       }
-      case "worker_started": {
-        const { toolCallId, job, workerId, provider, model, access, worktree } = event;
-        return this.setWorker({ toolCallId, job, workerId, provider, model, access, ...(worktree ? { worktree } : {}), state: "running" });
-      }
-      case "worker_ended": {
-        const known = this.workers.value.get(event.workerId);
-        if (known) this.setWorker({ ...known, state: event.outcome });
-        return;
-      }
-      case "tool_output":
-        this.outputs.value = new Map(this.outputs.value).set(event.toolCallId, event.text);
-        return;
       case "tool_result":
-        if (event.name === "delegate") this.reports.value++;
         // A write, an edit or a command may have changed files: a result checked before is stale now.
         this.loadVerdict();
-        if (this.outputs.value.has(event.toolCallId)) {
-          const left = new Map(this.outputs.value);
-          left.delete(event.toolCallId);
-          this.outputs.value = left;
-        }
-        return this.add({ kind: "exchange", item: { ...event, kind: "tool_result", ...(event.inner ? { name: event.inner } : {}) } });
-      case "permission_decided":
-        // A read-only tool's decision (ticket 04) says nothing the card does not; yolo's, nothing the head does not (live#10).
-        if (event.how === "read_only" || event.how === "yolo") return;
-        // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-        return this.line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.by})`);
-      case "retry":
-        return this.line("meta", cliLine(event));
-      case "usage_progress":
-        this.progress.value = { turn: event.turn, context: event.context, streamed: 0 };
-        return;
-      case "turn_usage":
-        // The turn's own account wins over what was counted as it ran.
-        this.progress.value = { turn: event.usage.tokens, context: event.usage.context, streamed: 0 };
-        return this.add({ kind: "line", cls: "meta usage", text: cliLine(event), usage: { tokens: event.usage.tokens, ...(event.usage.cost ? { cost: event.usage.cost } : event.usage.requests > 0 ? { cost: "unknown" as const } : {}) } });
-      case "warning":
-        return this.line("warning", cliLine(event));
-      case "interrupted":
-        // Stop hands the queue back: its messages return to the composer, so nothing typed is lost.
-        this.giveBack(event.queue ?? []);
-        return this.line("warning", "qm: the turn was interrupted.");
-      case "queue_changed":
-        this.queue.value = event.items;
-        return;
-      case "message_delivered":
-        if (event.by === "worker reports") {
-          this.reports.value++;
-          return this.line("meta", "Worker reports received");
-        }
-        // The developer's follow-up starts a turn of its own and moves the view to it, as Send does; a steer joins the running turn.
-        if (!event.by && event.delivery !== "steer") this.sent.value++;
-        // An extension's message (ticket 03) is labelled with its name, as the record's exchange labels it.
-        return this.add({
-          kind: "exchange",
-          item: { kind: "user", text: event.text, image: event.image, images: event.images, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
-        });
-      case "message_waiting":
-      case "input_handled":
-        return this.line("meta", cliLine(event));
-      case "failure":
-        return this.line("failure", cliLine(event));
-      case "head_moved":
-        // Ticket 04: told at the turn's start, as the record's quiet line.
-        return this.add({ kind: "exchange", item: { kind: "head_moved", text: event.text, from: event.from, to: event.to, commits: event.commits } });
-      case "turn_started":
-        // A turn started from another page, the command line or an extension is shown as running here too.
-        this.busy.value = true;
-        this.turnStartedAt = Date.now();
-        this.progress.value = { turn: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: this.progress.value?.context, streamed: 0 };
         return;
       case "turn_ended":
-        this.stopping.value = false;
-        this.busy.value = this.refreshing.peek() || this.run.value?.status === "running";
         this.loadVerdict();
-        if (this.turnStartedAt !== undefined) this.lastTurnMs.value = Date.now() - this.turnStartedAt;
-        this.turnStartedAt = undefined;
-        // Messages a failed turn never took come back too.
-        if (event.returned) this.giveBack(event.returned);
         return;
-      case "handoff_returned":
-        this.giveBack(event.queue);
-        return;
-      case "handoff_drafting":
-        this.busy.value = true;
-        if (event.automatic) {
-          this.refreshing.value = true;
-          return;
-        }
-        if (event.trigger) this.line("meta", `${event.trigger}: drafting a Handoff.`);
-        // The drafting message, Quartermaster's and not the developer's.
-        return this.add({ kind: "exchange", item: { kind: "user", text: event.text, requestedBy: "quartermaster", label: event.label } });
-      case "handoff_not_drafted":
-        this.refreshing.value = false;
-        this.busy.value = false;
-        if (event.reason === "interrupted") return this.line("warning", `no Handoff was drafted (${NO_HANDOFF.interrupted}); the session carries on.`);
-        return this.offerChoices(event);
-      case "handoff_ready":
-        this.remove((entry) => entry.kind === "choices");
-        if (!this.refreshing.peek()) this.line(
-          "meta",
-          event.handoff.drafted === "rules"
-            ? `Handoff built by fixed rules from the record${event.contextLimit ? " (the drafting request failed at the context limit)" : ""}.`
-            : "Handoff drafted.",
-        );
-        readyHandoff(event.handoff).then(
-          (ready) => (this.handoff.value = ready),
-          (error) => this.say(error),
-        );
-        return;
-      case "handoff_started": {
-        this.continuedIn.value = { id: event.startedSessionId, auto: true };
-        void advanceConversation(this, event.startedSessionId).catch(error => this.say(error));
-        return;
-      }
-      case "auto_continue_stopped":
-        // Beside the Handoff's panel, which waits for the developer.
-        return this.line("warning", event.text);
-      case "dialog_asked": {
-        const { type: _type, cli: _cli, ...dialog } = event;
-        this.dialogs.value = [...this.dialogs.value.filter((d) => d.dialogId !== dialog.dialogId), dialog];
-        return;
-      }
-      case "dialog_answered": {
-        this.dialogs.value = this.dialogs.value.filter((d) => d.dialogId !== event.dialogId);
-        const { type: _type, cli: _cli, dialogId: _id, kind, ...rest } = event;
-        return this.add({ kind: "exchange", item: { kind: "dialog", dialog: kind, ...rest } });
-      }
-      case "notified":
-        this.toast(event);
-        return this.add({ kind: "exchange", item: { kind: "dialog", dialog: "notify", by: event.by, title: event.message, level: event.level } });
-      case "checks_started":
-        this.activeChecks.value = event.activeChecks;
-        // Milestone nine: the checks run between turns; the session is busy meanwhile, as in a turn.
-        this.busy.value = true;
-        return this.line("meta checks", cliLine(event));
       case "browser_action":
         this.loadVerdict();
-        if (event.screenshot || event.console || event.refused) return this.add({kind:"exchange", item:{...event,kind:"browser_action",sessionId:this.id}});
         return;
-      case "check_run": {
-        this.activeChecks.value = event.activeChecks;
+      case "check_run":
         this.loadVerdict();
-        const { type: _type, cli: _cli, ...run } = event;
-        return this.add({
-          kind: "exchange",
-          item: {
-            kind: "check_run",
-            text: cliLine(event).replace(/^qm: /, ""),
-            name: run.name,
-            command: run.command,
-            passed: run.exitCode === 0 && !run.timedOut && !run.missing && run.skipped === undefined,
-            ...(run.baseline ? { baseline: true } : {}),
-            ...(run.tail ? { tail: run.tail } : {}),
-            ...(run.outputRef ? { outputRef: run.outputRef } : {}),
-          },
-        });
-      }
+        return;
       case "verdict_changed":
         this.loadVerdict(0);
         return;
       case "checks_ended":
-        this.activeChecks.value = undefined;
-        // Only standalone Verify finishes here. Baseline and automatic checks belong to the turn.
-        if (!event.withinTurn) {
-          this.stopping.value = false;
-          this.busy.value = this.run.value?.status === "running";
-        }
         this.loadVerdict(0);
-        return event.checks.length > 0 ? this.line(event.verified ? "meta checks" : "warning checks", cliLine(event).replace(/^qm: /, "")) : undefined;
-      case "workflow_stage": {
-        // Milestone thirteen: a stage waiting at its gate asks the developer; any other move answers or passes it.
-        const { name, stage, index, status, checks, approval } = event;
-        if (approval === "pending") this.gate.value = { name, stage, index, ...(event.revision ? { revision: event.revision } : {}), ...(checks ? { checks } : {}) };
-        else if (status !== "claimed" && this.gate.peek()?.name === name) this.gate.value = undefined;
-        return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name, stage, status, ...(approval === "pending" ? { gate: "pending" } : {}) } });
-      }
-      case "workflow_gate":
-        this.gate.value = undefined;
-        return this.add({ kind: "exchange", item: { kind: "workflow", text: cliLine(event).replace(/^qm: /, "").replace(/\.$/, ""), name: event.name, stage: event.stage, decision: event.decision } });
-      case "session_ended":
-        this.activeChecks.value = undefined;
-        this.stopping.value = false;
-        this.refreshing.value = false;
-        this.dialogs.value = [];
-        this.gate.value = undefined;
-        this.ended.value = event.reason;
-        return this.line("meta ended", `Session ${endStatus(event.reason)}`);
+        return;
     }
   }
 
