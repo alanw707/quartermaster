@@ -81,7 +81,8 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
   const invocation = shellInvocation(options.shell, check.command);
   let child;
   try {
-    child = Bun.spawn(invocation.argv, { cwd, stdin: invocation.stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
+    // The environment as it is now: Bun on Windows otherwise starts children with the one the process started with.
+    child = Bun.spawn(invocation.argv, { cwd, env: { ...process.env }, stdin: invocation.stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
     if (invocation.stdin !== undefined) {
       const stdin = child.stdin;
       if (!stdin) throw new Error("PowerShell stdin is unavailable");
