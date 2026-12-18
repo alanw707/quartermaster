@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
-import { SessionBrowser } from "../src/browser/session-browser.ts";
+import { SessionBrowser, sharedEdges } from "../src/browser/session-browser.ts";
 import { storeScreenshot } from "../src/browser/tool.ts";
 import { pixelDifference } from "../src/browser/visual.ts";
 import type { VerdictView } from "../src/checks/view.ts";
@@ -72,7 +72,6 @@ async function stages() {
   const session = new SessionBrowser({ sessionId: "measure", profileRoot: join(box.home, "profiles"), origins: [app.url.origin], viewport });
   try {
     const page = await time("start", () => session.page());
-    const profile = session.profileDir!;
     const browser = page.context().browser();
     assert(browser);
     await time("open", () => session.open(app.url.href));
@@ -102,7 +101,7 @@ async function stages() {
     mkdirSync(join(root, "visual"), { recursive: true });
     writeFileSync(join(root, "visual", "saved.png"), baseline);
     const edge = await resources(browser);
-    return { edge, captures, profile, baseline };
+    return { edge, captures, baseline };
   } finally { await time("close", () => session.close()); }
 }
 
@@ -182,8 +181,8 @@ async function checks(baseline: Buffer) {
 }
 
 try {
-  const { edge, captures, baseline, profile } = await stages();
-  assert(!existsSync(profile), "Browser profile was retained");
+  const { edge, captures, baseline } = await stages();
+  assert.deepEqual(sharedEdges(), {}, "Edge was left running after the session closed");
   const results = await checks(baseline);
   assert.equal(provider.requests.length, 0);
   const medianMs = Object.fromEntries(Object.entries(ms).map(([k, series]) =>

@@ -521,7 +521,7 @@ export class Session {
 
   /**
    * The session's own browser (milestone fourteen, ticket 01; ADR-0029): made on first use, and
-   * Edge itself starts only when something browses. Closed, its profile folder deleted, in `end`.
+   * Edge itself starts (or is joined, one per process) only when something browses. Its context is closed in `end`.
    */
   get browser(): SessionBrowser {
     this.sessionBrowser ??= new SessionBrowser({
@@ -2084,7 +2084,7 @@ export class Session {
     unmarkRunning(this.record.sessionId);
     // What the extensions started stops now (ticket 08: MCP servers). Not waited for: each stop begins at once.
     void this.extensions.cleanup();
-    // The session's browser, if it was used, closes and its profile folder goes. Not waited for, as above.
+    // The session's browser, if it was used, closes its context and lets go of the shared Edge. Not waited for, as above.
     void this.sessionBrowser?.close();
   }
 

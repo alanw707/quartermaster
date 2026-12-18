@@ -12,7 +12,7 @@
  *     refreshes it in Settings. Model discovery never activates a server.
  *
  * A tool's `execute` starts its server on the first call (`McpServers`, one
- * start per server per session). A call whose schema changed since the
+ * start per server, shared by the sessions of this process in the same folder). A call whose schema changed since the
  * catalogue still runs, with a warning; the start has refreshed the catalogue.
  * A server that cannot start answers a tool error naming it and its stderr's
  * last lines, and the session goes on. Every server started is stopped when
@@ -36,7 +36,8 @@ export default function mcp(qm: ExtensionApi): void {
   const on = config.servers.filter((server) => !off.includes(server.name));
   if (on.length === 0) return;
 
-  const servers = new McpServers(on);
+  // Shared with the other sessions in this folder that use the same servers (a chief and its workers).
+  const servers = new McpServers(on, { cwd: qm.session.folder });
   qm.registerCleanup(() => servers.stopAll());
   // Each tool's schema change is warned about once a session.
   const warned = new Set<string>();

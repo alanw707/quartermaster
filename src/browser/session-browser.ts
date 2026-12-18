@@ -1,36 +1,42 @@
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import { qmHome } from "../paths.ts";
 import { processIsAlive, runningIn } from "../running-mark.ts";
 import { originAllowed } from "./origins.ts";
 
 /**
  * A session's own browser (milestone fourteen, ticket 01; ADR-0029): the installed Edge, driven
- * by Playwright, in a profile folder made for this session alone, so it never sees the
- * developer's own Edge profile, cookies or extensions.
+ * by Playwright, never the developer's own Edge profile, cookies or extensions.
+ *
+ * - **One Edge per process, a context per session** (arch review #27). The Edge process is shared
+ *   by every session in this process that browses with the same `headless` (a chief and its
+ *   workers, the sessions of `qm serve`, a visual check), counted by holder: the first start
+ *   launches it, the last close shuts it. Each session browses in its own browser context, which
+ *   holds its cookies, storage and cache in memory, apart from every other session's and never
+ *   on disk, so nothing carries between sessions or leaks from one to another.
  *
  * - **Lazy.** Nothing starts until the first `page()` or `open()`; a session that never browses
  *   never launches Edge, nor even loads Playwright.
  * - **One page.** The session has one tab; every navigation happens in it, and a page the browser
  *   opens on its own (a popup, `target=_blank`) is closed.
  * - **Headless** by default; `headless: false` shows the window.
- * - **A crash is reported, then restartable.** If Edge exits or the page crashes, the call in
- *   flight (or the next one) fails with a `BrowserCrashed` error saying so, `onCrash` is told, and
- *   the call after starts a fresh Edge in a fresh profile.
- * - **Closed with the session.** `close()` shuts Edge and deletes the profile folder; the runner
- *   calls it from `Session.end`.
+ * - **A crash is reported, then restartable.** If Edge exits (every session using it is told) or
+ *   the page crashes (only its session), the call in flight (or the next one) fails with a
+ *   `BrowserCrashed` error saying so, `onCrash` is told, and the call after starts a fresh context,
+ *   in a fresh Edge when the old one is gone.
+ * - **Closed with the session.** `close()` closes the session's context and lets go of Edge, which
+ *   shuts once no other session holds it; the runner calls it from `Session.end`.
  */
 export type SessionBrowserOptions = {
-  /** Names the profile folder, so a leftover one says whose it was. */
+  /** The session the browser is for. */
   sessionId: string;
   /** Default true. */
   headless?: boolean;
   /** How long a navigation may take before it fails, in milliseconds. Default 30 000. */
   navigationTimeoutMs?: number;
-  /** Where profile folders are made. Default `<QM_HOME>/browser-profiles`. */
+  /** Where an older qm made profile folders, swept of any it left once per process. Default `<QM_HOME>/browser-profiles`. */
   profileRoot?: string;
   /** Told once per crash, with the message the failing call throws. */
   onCrash?: (message: string) => void;
@@ -70,12 +76,80 @@ export class BrowserClosed extends Error {
 
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
 
-/** Where sessions' profile folders are made: `<QM_HOME>/browser-profiles/<session id>-<random>.pid<owner>`. */
+/** Where qm before 0.5.15 made sessions' profile folders (`<QM_HOME>/browser-profiles/<session id>-<random>.pid<owner>`), swept of leftovers. */
 export function browserProfilesDir(): string {
   return join(qmHome(), "browser-profiles");
 }
 
-type Running = { context: BrowserContext; page: Page; profileDir: string };
+/** A hold on the shared Edge (`leaseEdge`): the browser, and the way to let go of it. */
+type EdgeLease = { browser: Browser; release(): Promise<void> };
+
+/** The Edge processes this process runs, by `headless`, with how many session browsers hold each. */
+const edges = new Map<string, { browser: Promise<Browser>; holders: number }>();
+
+/**
+ * The Edge shared by every session browser in this process with the same `headless`: the first lease
+ * launches it, the last release shuts it. One that crashed or was closed is launched afresh for whoever
+ * asks next, while the leases on it let go as their sessions notice.
+ */
+async function leaseEdge(headless: boolean): Promise<EdgeLease> {
+  const key = headless ? "headless" : "headed";
+  for (let attempt = 0; ; attempt++) {
+    let entry = edges.get(key);
+    if (!entry) {
+      const fresh = {
+        holders: 0,
+        browser: (async () => {
+          // Imported here, so a session that never browses never loads Playwright.
+          const { chromium } = await import("playwright-core");
+          return chromium.launch({ channel: "msedge", headless });
+        })(),
+      };
+      fresh.browser.then(
+        (browser) => browser.on("disconnected", () => {
+          if (edges.get(key) === fresh) edges.delete(key);
+        }),
+        () => {
+          if (edges.get(key) === fresh) edges.delete(key);
+        },
+      );
+      edges.set(key, (entry = fresh));
+    }
+    const held = entry;
+    held.holders++;
+    let browser: Browser;
+    try {
+      browser = await held.browser;
+    } catch (error) {
+      held.holders--;
+      throw error;
+    }
+    if (!browser.isConnected() && attempt === 0) {
+      // Gone since: the next attempt launches another.
+      if (edges.get(key) === held) edges.delete(key);
+      held.holders--;
+      continue;
+    }
+    let released = false;
+    return {
+      browser,
+      release: async () => {
+        if (released) return;
+        released = true;
+        if (--held.holders > 0) return;
+        if (edges.get(key) === held) edges.delete(key);
+        await browser.close().catch(() => {});
+      },
+    };
+  }
+}
+
+/** How many session browsers hold each running Edge, by `headless` ("headless" or "headed"); for tests and diagnostics. */
+export function sharedEdges(): Record<string, number> {
+  return Object.fromEntries([...edges].map(([key, entry]) => [key, entry.holders]));
+}
+
+type Running = { context: BrowserContext; page: Page; lease: EdgeLease };
 
 export class SessionBrowser {
   private running: Running | undefined;
@@ -83,9 +157,7 @@ export class SessionBrowser {
   /** A crash not yet reported to a caller. */
   private crash: string | undefined;
   private closing: Promise<void> | undefined;
-  /** Profile folders being deleted (a crashed Edge's helpers may hold their files a few seconds). */
-  private removing = new Set<Promise<void>>();
-  /** How long the last start took, in milliseconds (launching Edge and its first page). */
+  /** How long the last start took, in milliseconds (launching Edge, or joining a running one, and opening its first page). */
   lastStartMs: number | undefined;
   /** The console since it was last taken. */
   private consoleEntries: ConsoleEntry[] = [];
@@ -93,14 +165,9 @@ export class SessionBrowser {
 
   constructor(private readonly options: SessionBrowserOptions) {}
 
-  /** True while an Edge is running for this session. */
+  /** True while this session's browser context is open. */
   get started(): boolean {
     return this.running !== undefined;
-  }
-
-  /** The running browser's profile folder, if it is running. */
-  get profileDir(): string | undefined {
-    return this.running?.profileDir;
   }
 
   /**
@@ -150,7 +217,7 @@ export class SessionBrowser {
     }
   }
 
-  /** Shut the browser and delete its profile folder. Safe to call more than once, and before any use. */
+  /** Close the session's context and let go of Edge. Safe to call more than once, and before any use. */
   close(): Promise<void> {
     // Abort and the check's finally block can race while Edge is still exiting.
     // Both must wait for the profile cleanup, even after running is cleared.
@@ -165,10 +232,8 @@ export class SessionBrowser {
     this.crash = undefined;
     if (running) {
       await running.context.close().catch(() => {});
-      this.remove(running.profileDir);
+      await running.lease.release();
     }
-    // Finish bounded cleanup for every profile, including crashed ones.
-    await Promise.all(this.removing);
   }
 
   private start(): Promise<Running> {
@@ -185,25 +250,19 @@ export class SessionBrowser {
       swept.add(root);
       void sweepStaleProfiles(root);
     }
-    // The owner is visible as soon as the directory exists. A separate owner
-    // file would leave a gap between mkdir and the first write.
-    const profileDir = join(root, `${safeName(this.options.sessionId)}-${randomBytes(4).toString("hex")}.pid${process.pid}`);
-    mkdirSync(profileDir, { recursive: true });
-    live.add(profileDir);
     const startedMs = performance.now();
+    let lease: EdgeLease | undefined;
     let context: BrowserContext;
     try {
-      // Imported here, so a session that never browses never loads Playwright.
-      const { chromium } = await import("playwright-core");
-      context = await chromium.launchPersistentContext(profileDir, {
-        channel: "msedge",
-        headless: this.options.headless ?? true,
+      lease = await leaseEdge(this.options.headless ?? true);
+      // The session's own context: its cookies, storage and cache, in memory, apart from every other session's.
+      context = await lease.browser.newContext({
         acceptDownloads: false,
         serviceWorkers: "block",
         viewport: this.options.viewport ?? { width: 1280, height: 800 },
       });
     } catch (error) {
-      await removeProfile(profileDir);
+      await lease?.release();
       const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
       throw new BrowserUnavailable(`The browser could not be started (Microsoft Edge, through Playwright): ${message}`);
     }
@@ -220,7 +279,7 @@ export class SessionBrowser {
       });
     }
     context.setDefaultNavigationTimeout(this.options.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS);
-    const page = context.pages()[0] ?? (await context.newPage());
+    const page = await context.newPage();
     // Playwright route handlers see only the first URL of a redirect chain.
     // Edge's document interception checks each hop before the request leaves.
     if (origins) {
@@ -238,10 +297,10 @@ export class SessionBrowser {
     if (this.closing) {
       // The session ended while Edge was starting.
       await context.close().catch(() => {});
-      await removeProfile(profileDir);
+      await lease.release();
       throw new BrowserClosed();
     }
-    const running: Running = { context, page, profileDir };
+    const running: Running = { context, page, lease };
     this.running = running;
     context.on("close", () => {
       if (this.running === running) this.crashed(running, "The browser closed unexpectedly (it crashed or was ended from outside)");
@@ -264,19 +323,14 @@ export class SessionBrowser {
 
   private crashed(running: Running, what: string): void {
     this.running = undefined;
-    this.remove(running.profileDir);
-    const message = `${what}; it starts again on the next use, in a new profile.`;
+    void running.lease.release();
+    const message = `${what}; it starts again on the next use, with nothing kept from before.`;
     this.crash = message;
     try {
       this.options.onCrash?.(message);
     } catch {
       // A listener's failure is not the browser's.
     }
-  }
-
-  private remove(dir: string): void {
-    const removing = removeProfile(dir).finally(() => this.removing.delete(removing));
-    this.removing.add(removing);
   }
 
   private reportCrash(): void {
@@ -288,8 +342,6 @@ export class SessionBrowser {
 }
 
 const swept = new Set<string>();
-/** The profile folders this process made and has not deleted: never swept, whatever their session's mark says. */
-const live = new Set<string>();
 
 /**
  * Remove profiles left by a stopped process. The owner covers standalone visual checks
@@ -308,15 +360,12 @@ export async function sweepStaleProfiles(root: string = browserProfilesDir(), ru
     const match = /^(.+)-[0-9a-f]{8}(?:\.pid([1-9]\d{0,9}))?$/.exec(name);
     if (!match) continue;
     const dir = join(root, name);
-    if (live.has(dir)) continue;
     if (match[2] ? processIsAlive(Number(match[2])) : running(match[1]!)) continue;
     await removeProfile(dir);
     if (!existsSync(dir)) deleted.push(dir);
   }
   return deleted;
 }
-
-const safeName = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "session";
 
 /** Delete a profile folder. Edge's helper processes may hold its files a few seconds after it exits, so retry. */
 async function removeProfile(dir: string): Promise<void> {
@@ -333,8 +382,8 @@ async function removeProfile(dir: string): Promise<void> {
       if (!existsSync(dir) || performance.now() + delay > deadline) return;
       await Bun.sleep(delay);
     }
-  } finally {
-    live.delete(dir);
+  } catch {
+    // Left for the next sweep.
   }
 }
 
