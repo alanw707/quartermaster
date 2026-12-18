@@ -5,11 +5,11 @@
  * Edit opens its new text to change before accepting; Reject writes nothing.
  * Each decision is recorded in the proposing session's record by the core.
  */
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { LineDiff, diffCounts } from "./diff.tsx";
-import { SessionLink } from "./common.tsx";
+import { LoadVersion, SessionLink } from "./common.tsx";
 
 type Proposal = {
   id: string;
@@ -53,7 +53,9 @@ export function ProposalsPanel() {
       (read) => setPending(read.proposals as Pending[]),
       (error) => setProblem(messageOf(error)),
     );
-  useEffect(() => void load(), []);
+  // Read again as the session shown changes (the drawer's `LoadVersion`).
+  const version = useContext(LoadVersion);
+  useEffect(() => void load(), [version]);
   if (problem && !pending)
     return (
       <p class="error" role="alert">

@@ -6,7 +6,8 @@
  * now), or why it is skipped. Only the files that apply are written, after
  * the confirm; a conflicting file is left as it is.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { LoadVersion } from "./common.tsx";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import {
@@ -31,6 +32,8 @@ export function ChangesPanel({ id }: { id: string }) {
   const [loads, setLoads] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [preview, setPreview] = useState<PlanView>();
+  // Read again as the session changes, the list shown meanwhile.
+  const version = useContext(LoadVersion);
   const list = useRef<HTMLDivElement>(null);
   const returnTo = useRef<PlanView | undefined>(undefined);
 
@@ -56,7 +59,7 @@ export function ChangesPanel({ id }: { id: string }) {
     return () => {
       current = false;
     };
-  }, [id, loads]);
+  }, [id, loads, version]);
 
   const planning = useRef(false);
   const plan = async (scope: { turn: number; file?: string }) => {

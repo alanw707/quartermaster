@@ -1,6 +1,7 @@
 /** Small pieces every view uses. Text is always rendered as text, never as HTML. */
 import { cloneElement, createContext, type ComponentChildren, type JSX } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { forget, resource, type Resource } from "../state/resource.ts";
 import type { Problem } from "../state/start-settings.ts";
 import { entryOf, sessionName } from "../state/session-list.ts";
 import { fail, openSessionView } from "../state/route.ts";
@@ -166,22 +167,31 @@ export function Notes({ notes }: { notes: string[] }) {
 export const LoadFailure = createContext<((error: unknown) => void) | undefined>(undefined);
 
 /**
- * A view's data, loaded once as it mounts: undefined until it arrives, so the
- * view shows complete or not at all. A failure replaces the view with the
- * page's error, as it always has (or goes where `LoadFailure` says).
+ * Which version of a session's figures the views under it show (the drawer's
+ * panels: state/session-list.ts `changesOf`). A view's loads are read again when
+ * it changes, the figures read before staying shown until the new ones arrive.
+ */
+export const LoadVersion = createContext(0);
+
+let loads = 0;
+
+/**
+ * A view's data, loaded as it mounts (and again for each `LoadVersion`): undefined
+ * until it first arrives, so the view shows complete or not at all. A failure
+ * replaces the view with the page's error, as it always has (or goes where `LoadFailure` says).
  */
 export function useLoad<T>(load: () => Promise<T>): T | undefined {
-  const [data, setData] = useState<{ value: T }>();
   const failed = useContext(LoadFailure) ?? fail;
+  const version = useContext(LoadVersion);
+  const [key] = useState(() => `load:${++loads}`);
+  const latest = useRef(load);
+  latest.current = load;
+  const [read, setRead] = useState<Resource<T>>();
+  useEffect(() => setRead(resource(key, version, () => latest.current())), [key, version]);
+  useEffect(() => () => forget(key), [key]);
+  const error = read?.error.value;
   useEffect(() => {
-    let current = true;
-    load().then(
-      (value) => current && setData({ value }),
-      (error) => current && failed(error),
-    );
-    return () => {
-      current = false;
-    };
-  }, []);
-  return data?.value;
+    if (error !== undefined) failed(error);
+  }, [error]);
+  return read?.data.value;
 }

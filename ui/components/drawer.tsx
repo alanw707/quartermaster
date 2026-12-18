@@ -21,7 +21,7 @@ import { previewRevision } from "../state/preview.ts";
 import { BrowserPanel } from "./browser.tsx";
 import { TerminalPanel, activeShells } from "./terminal.tsx";
 import { expanded } from "./panes.tsx";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { DRAWER_TABS, drawerOpen, drawerTab, shownTab, type DrawerTab } from "../state/drawer.ts";
@@ -34,7 +34,7 @@ import { lazy } from "../lazy.tsx";
 import { ChangesPanel } from "./changes.tsx";
 import { ChecksPanel } from "./checks.tsx";
 import { CombinedPanel } from "./combined.tsx";
-import { Link, LoadFailure, useLoad } from "./common.tsx";
+import { Link, LoadFailure, LoadVersion, useLoad } from "./common.tsx";
 import { HandoffPanel, HandoffStarted } from "./handoff.tsx";
 import { ProposalsPanel } from "./proposals.tsx";
 
@@ -117,7 +117,10 @@ export function Drawer() {
       <div role="region" tabIndex={0} id="drawer-panel" class={tools ? "drawer-panel tools" : "drawer-panel"} aria-label={tab}>
         {tab === "browser" ? <BrowserPanel key={(id ?? "web")+":"+previewRevision.value} id={id}/> :
           tab === "terminal" && id ? <TerminalPanel key={id} id={id}/> :
-          tab === "proposals" || id === undefined ? <ProposalsPanel key={`proposals ${version}`} /> : <Panel key={`${id} ${tab} ${version}`} id={id} tab={tab} />}
+          // Kept mounted as the session changes: its figures are read again (`LoadVersion`) and replaced as they arrive.
+          <LoadVersion.Provider value={version}>
+            {tab === "proposals" || id === undefined ? <ProposalsPanel key="proposals" /> : <Panel key={`${id} ${tab}`} id={id} tab={tab} />}
+          </LoadVersion.Provider>}
       </div>
     </aside>
   );
@@ -126,6 +129,11 @@ export function Drawer() {
 /** One tab's view of session `id`. A failure to load is told here, not in the middle pane. */
 function Panel({ id, tab }: { id: string; tab: DrawerTab }) {
   const problem = useSignal<string | undefined>(undefined);
+  // A failure is told until the session next changes, when the tab is read again.
+  const version = useContext(LoadVersion);
+  useEffect(() => {
+    problem.value = undefined;
+  }, [version]);
   if (problem.value)
     return (
       <p class="error" role="alert">
