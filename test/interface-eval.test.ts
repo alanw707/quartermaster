@@ -10,7 +10,7 @@ import { loadSuite } from "../src/eval/task.ts";
 import { readRecord, type SessionEvent } from "../src/record.ts";
 import { makeRepo, REVISION, SUITE } from "../evals/token-efficiency/interfaces/make-repo.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { checkRecords } from "./harness.ts";
+import { checkRecords, nextSecond } from "./harness.ts";
 
 /**
  * The tool-interface evaluation (milestone 7B, ticket 05) over the fake provider: the suite in
@@ -55,8 +55,7 @@ afterAll(async () => {
     const sessions = join(home, "sessions");
     checkRecords(existsSync(sessions) ? readdirSync(sessions).filter((f) => f.endsWith(".jsonl")).map((f) => join(sessions, f)) : []);
   } finally {
-    await Bun.sleep(200);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -142,7 +141,7 @@ test("both tasks in each arm, verified; each run says its arm; the comparisons' 
     scriptRun(arm, tasks);
     const sent = fake.requests.length;
     const said: string[] = [];
-    if (Object.keys(runs).length > 0) await Bun.sleep(1100); // run ids carry the start second
+    if (Object.keys(runs).length > 0) await nextSecond(); // run ids carry the start second
     const args = ["run", suite, "--model", `anthropic/${MODEL}`, "--label", arm, ...(arm === "default" ? [] : ["--set", `tools.interface=${arm}`])];
     expect(await evalCommand(args, { say: (line) => said.push(line), ask })).toBe(0);
     const path = said.find((l) => l.startsWith("qm: written "))!.slice("qm: written ".length);

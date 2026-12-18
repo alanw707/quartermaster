@@ -60,6 +60,15 @@ export function eventuallyShows(read: () => string, wanted: string, timeout = 15
 }
 
 /**
+ * Wait until the clock is in a later second than now: for ids and times kept
+ * to the second (an eval run's id), so the next one sorts after the last.
+ */
+export async function nextSecond(): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  await eventually("the next second", () => Math.floor(Date.now() / 1000) > now, { timeout: 2_000, interval: 10 });
+}
+
+/**
  * Kill a process the way a crash does: it first, alone, so it cannot record
  * anything its children do as they die, then everything it started, so no
  * child (a shell, a warm spare PowerShell) outlives the test and holds its
