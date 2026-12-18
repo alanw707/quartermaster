@@ -8,11 +8,14 @@
 import type { Signal } from "@preact/signals";
 import { revealLength } from "./streaming-markdown.ts";
 
-/** The next frame, or a timer where there are no frames (a test outside a page). */
+/** The page's frames, absent outside a page (a test). */
+const frames = globalThis as { requestAnimationFrame?: (draw: () => void) => number; cancelAnimationFrame?: (frame: number) => void };
+
+/** The next frame, or a timer where there are no frames. */
 export const nextFrame = (draw: () => void): number =>
-  typeof requestAnimationFrame === "function" ? requestAnimationFrame(draw) : (setTimeout(draw, 16) as unknown as number);
+  frames.requestAnimationFrame ? frames.requestAnimationFrame(draw) : (setTimeout(draw, 16) as unknown as number);
 export const cancelFrame = (frame: number): void =>
-  typeof cancelAnimationFrame === "function" ? cancelAnimationFrame(frame) : clearTimeout(frame);
+  frames.cancelAnimationFrame ? frames.cancelAnimationFrame(frame) : clearTimeout(frame);
 
 export class StreamBuffer {
   private pending = "";
