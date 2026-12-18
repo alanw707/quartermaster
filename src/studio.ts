@@ -123,6 +123,8 @@ export function runStatus(r: Progress): string {
   return r.status[0]!.toUpperCase() + r.status.slice(1);
 }
 
+export const EXTERNAL_TASK_PREFIX = "[external] ";
+
 /** A failed or interrupted update cannot replace the last known list. */
 export function goalTaskCount(event: import("./record.ts").SessionEvent): number | undefined {
   if (event.type !== "tool_result") return;
@@ -130,7 +132,11 @@ export function goalTaskCount(event: import("./record.ts").SessionEvent): number
   if (result?.toolName !== "tasks" || result.isError !== false) return;
   const items = result.details?.items;
   if (!Array.isArray(items) || !items.every(item => item && ["pending", "done", "in_progress"].includes(item.status))) return;
-  return items.filter(item => item.status !== "done").length;
+  // A content marker survives compact status updates and Handoffs without a new task schema.
+  return items.filter(item => {
+    if (item.status === "done") return false;
+    return item.status !== "pending" || typeof item.content !== "string" || !item.content.startsWith(EXTERNAL_TASK_PREFIX) || !item.content.slice(EXTERNAL_TASK_PREFIX.length).trim();
+  }).length;
 }
 
 export const HANDOFF_PAUSE = "Context limit approaching. Hand off before continuing.";

@@ -102,6 +102,8 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
 
 ## Workflows, goals and workers in the desktop app
 
+Keep unrelated Handoff tasks on the list as pending with the prefix `[external] ` (for example, `[external] Publish the previous release`). They stay visible but don't count toward this goal. Remove the prefix for required work, even if someone else must act. In-progress tasks always count.
+
 In an idle project session, send **goal: Fix the failing tests and show the results** or **/goal** followed by your objective. The composer previews the model and limits before you start. An explicit goal uses the configured `models.roles.goal` role (respecting the model pin) or the current session model. The default goal budget is 20,000,000 tokens. Existing spending limits, permissions and checks still apply. Use **Run → Set a goal** for custom limits and criteria. Chat-only sessions and screenshot captions never start a goal.
 
 During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
