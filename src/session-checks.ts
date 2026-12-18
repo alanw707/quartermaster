@@ -39,7 +39,7 @@ export type ChecksContext = {
   browserOrigins: readonly string[];
   /** The extension tools that run without asking. */
   readOnlyTools: ReadonlySet<string>;
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** `decide`, with a worker's prompt gate around a decision that asks (`Session.decideGated`). */
   decide(check: Parameters<typeof decide>[0], toolName: string, args: unknown): ReturnType<typeof decide>;
   /** The session's Output Store, opened in `dir` when it is not open yet. */
@@ -177,7 +177,7 @@ export class SessionChecks {
         const name = "baseline";
         const description = "Required checks took " + Math.ceil(estimate / 1000) + " seconds last time. Run a starting baseline? Skipping it limits comparison with existing failures.";
         const decision = await decide({
-          level: "ask", signal: controller.signal, readAnswer: ctx.readAnswer,
+          level: "ask", signal: controller.signal, readAnswer: ctx.readAnswer, question: toolCallId,
           ask: () => ctx.emit({ type: "permission_asked", name, toolCallId, description, arguments: {} }),
         }, name, {});
         ctx.emit({ type: "permission_decided", name, toolCallId, ...decision });
@@ -224,6 +224,7 @@ export class SessionChecks {
             ctx.emit({ type: "permission_asked", toolCallId, name: tool, arguments: args, description: `${description}\n(the check "${check.name}")`, ...(proposal ? { proposal } : {}) }),
           askPrefix: (proposal, problem) => ctx.emit({ type: "permission_prefix_asked", toolCallId, name: tool, proposal, ...(problem ? { problem } : {}) }),
           readAnswer: ctx.readAnswer,
+          question: toolCallId,
           rules: ctx.rules,
           signal,
           readOnly: ctx.readOnlyTools as Set<string>,

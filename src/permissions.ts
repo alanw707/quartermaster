@@ -1,5 +1,6 @@
 import { relative, resolve, sep } from "node:path";
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import type { ReadAnswer } from "./session-phase.ts";
 import { realOrNearest } from "./tools/context.ts";
 import { asOp } from "./tools/file-op.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell-limits.ts";
@@ -83,7 +84,9 @@ export type PermissionCheck = {
   /** Puts the question to the developer: the whole of what will be written or run. */
   ask: (description: string) => void;
   /** Reads the developer's answer; undefined when input has ended or `signal` aborted. Without it every asked call is denied. */
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: ReadAnswer;
+  /** The id of the question asked (the call's tool call id), given to `readAnswer` so its answer is routed by id. */
+  question?: string;
   /** After "always" on a shell call with no prefix given: asks for the prefix, proposing one. The answer comes through `readAnswer`; empty takes the proposal. */
   askPrefix?: (proposal: string, problem?: string) => void;
   /** The "always allow" rules. Without them, nothing is allowed by rule and "always" is a plain yes. */
@@ -134,7 +137,7 @@ export async function decide(check: PermissionCheck, calledName: string, calledA
 
   check.ask(check.description ?? describeCall(toolName, args));
   const read = async () => {
-    const answer = await check.readAnswer?.(check.signal);
+    const answer = await check.readAnswer?.(check.signal, check.question);
     if (check.signal?.aborted) return { denied: { decision: "denied", by: "interrupt", how: "asked" } as PermissionDecision };
     if (answer === undefined) return { denied: { decision: "denied", by: "end_of_input", how: "asked" } as PermissionDecision };
     return { answer };

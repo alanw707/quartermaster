@@ -2,8 +2,9 @@ import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
-import { PhaseTracker, type SessionPhase } from "./session-phase.ts";
-import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
+import { PhaseTracker, type ReadAnswer, type SessionPhase } from "./session-phase.ts";
+import { HANDOFF_PAUSE } from "./studio.ts";
+import { recordRun, recoverRecordedRun } from "./run-record.ts";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
 import type { TreeBudget } from "./budget-ledger.ts";
@@ -95,7 +96,7 @@ export type SessionOptions = {
   /** Fixed for the session. Defaults to asking before every write, edit and command. */
   permissionLevel?: PermissionLevel;
   /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: ReadAnswer;
   /**
    * The Handoff this session starts from, recorded as `started_from` right
    * after `session_start` (ADR-0002). `autoContinueCount`, when the session
@@ -702,7 +703,7 @@ export class Session {
     const { connection } = options;
     const earlier = options.continuing;
     const inherited = options.startedFrom?.kind === undefined ? options.startedFrom?.desktopRun : undefined;
-    this.previousRun = earlier ? recoverRun(earlier)
+    this.previousRun = earlier ? recoverRecordedRun(earlier)
       : inherited?.status === "paused" && inherited.note === HANDOFF_PAUSE
         ? { ...inherited, note: "Handoff complete. Review progress and resume when ready." }
         : inherited;
@@ -1192,7 +1193,7 @@ export class Session {
         this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}), ...(workflow ? { workflow } : {}) });
       }
     }
-    if (!earlier && this.previousRun) this.record.append("desktop_run", { progress: this.previousRun });
+    if (!earlier && this.previousRun) recordRun(this.record, this.previousRun);
     // The workflow its record says (milestone thirteen): a continued session's, or the one `started_from` carries.
     this.flow = new SessionWorkflow({
       record: this.record,
@@ -1351,7 +1352,7 @@ export class Session {
         : readJob
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyCall }, asked, askedArgs)
           : await this.decideGated(
-              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
+              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, question: toolCallId, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
               asked,
               askedArgs,
             );

@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** The bundled page: its HTML and CSS, the entry script (`app.js`), and the chunks it loads on demand by path, e.g. `chunks/typescript-ab12.js`. */
-export type BundledUi = { html: string; js: string; css: string; chunks: Record<string, string> };
+/**
+ * The bundled page: its HTML and CSS, the entry script (`app.js`), the chunks it loads on demand by path, e.g.
+ * `chunks/typescript-ab12.js`, and its fonts by content-hashed path, e.g. `fonts/CascadiaMono-0123abcd.woff2`,
+ * each as base64 (a macro's value is text; `qm serve` decodes them once as it loads).
+ */
+export type BundledUi = { html: string; js: string; css: string; chunks: Record<string, string>; fonts: Record<string, string> };
 
 /**
  * Bundles the page in `ui/` with Bun's bundler. Imported as a macro
@@ -20,15 +25,20 @@ export type BundledUi = { html: string; js: string; css: string; chunks: Record<
  * itself), so the bundler is run as `bun build` in a child process.
  */
 /**
- * The stylesheet with each `url("fonts/<name>.woff2")` replaced by the font
- * itself as a data URL, so the page's fonts (ui/fonts/) travel inside the
- * one stylesheet: nothing more to serve, and nothing beside the executable.
+ * The stylesheet with each `url("fonts/<name>.woff2")` pointing at the font's own path, named by its content
+ * (`/fonts/<name>-<hash>.woff2`), and the fonts by that path (base64), so `qm serve` serves each once with a
+ * long-lived immutable cache rather than inside every load of the stylesheet. They are built into the
+ * executable as the page is: nothing beside it is needed.
  */
-function inlineFonts(css: string, ui: string): string {
-  return css.replace(/url\("fonts\/([\w.-]+\.woff2)"\)/g, (_, name: string) => {
-    const font = readFileSync(join(ui, "fonts", name)).toString("base64");
-    return `url("data:font/woff2;base64,${font}")`;
+export function hashFonts(css: string, ui: string): { css: string; fonts: Record<string, string> } {
+  const fonts: Record<string, string> = {};
+  const hashed = css.replace(/url\("fonts\/([\w.-]+)\.woff2"\)/g, (_, name: string) => {
+    const font = readFileSync(join(ui, "fonts", `${name}.woff2`));
+    const path = `fonts/${name}-${createHash("sha256").update(font).digest("hex").slice(0, 12)}.woff2`;
+    fonts[path] = font.toString("base64");
+    return `url("/${path}")`;
   });
+  return { css: hashed, fonts };
 }
 
 /**
@@ -97,11 +107,13 @@ export function bundleUi(): BundledUi {
     for (const name of (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []).filter((e) => e.isFile()).map((e) => e.name)) {
       chunks[`chunks/${name}`] = readFileSync(join(dir, name), "utf8");
     }
+    const { css, fonts } = hashFonts(readFileSync(join(ui, "style.css"), "utf8"), ui);
     return {
       html: readFileSync(join(ui, "index.html"), "utf8"),
       js: readFileSync(join(out, "app.js"), "utf8"),
-      css: minifyCss(readFileSync(join(ui, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8") + "\n" + inlineFonts(readFileSync(join(ui, "style.css"), "utf8"), ui)),
+      css: minifyCss(readFileSync(join(ui, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8") + "\n" + css),
       chunks,
+      fonts,
     };
   } finally {
     rmSync(out, { recursive: true, force: true });

@@ -10,9 +10,37 @@ export type SessionActivity = "idle" | "turn" | "drafting" | "checks";
  */
 export type AwaitedAnswer =
   | { kind: "permission"; toolCallId: string; worker?: WorkerLabel }
-  | { kind: "budget" }
+  | { kind: "budget"; questionId: string }
   | { kind: "dialog"; dialogId: string; by: string }
   | { kind: "gate"; workflow: string; stage: string };
+
+/**
+ * The id a question waiting for the developer is answered by: a permission prompt's tool call id, a budget
+ * question's `questionId` (told on `budget_asked`), a dialog's id, a gate's `workflow/stage`.
+ */
+export function questionId(awaiting: AwaitedAnswer): string {
+  switch (awaiting.kind) {
+    case "permission":
+      return awaiting.toolCallId;
+    case "budget":
+      return awaiting.questionId;
+    case "dialog":
+      return awaiting.dialogId;
+    case "gate":
+      return `${awaiting.workflow}/${awaiting.stage}`;
+  }
+}
+
+/** A question waiting for the developer, as an object with the id its answer names (`questionId`). */
+export type PendingQuestion = AwaitedAnswer & { id: string };
+
+/**
+ * Reads the developer's answer to a question the session asked; undefined when input has ended or `signal`
+ * aborted. `question` names the question read for (a permission prompt's tool call id, a budget question's
+ * `questionId`), so a client with several pending routes the answer by id rather than by when it was read; a
+ * client with one place to answer (the command line) may ignore it.
+ */
+export type ReadAnswer = (signal?: AbortSignal, question?: string) => Promise<string | undefined>;
 
 /**
  * Where a session stands, owned by the runner (`Session.phase`, told as `phase_changed`): what it is doing, or
@@ -35,7 +63,7 @@ export class PhaseTracker {
   private drafting = false;
   private checks = 0;
   private prompt: { toolCallId: string; worker?: WorkerLabel } | undefined;
-  private budget = false;
+  private budget: string | undefined;
   private told = JSON.stringify({ kind: "idle" });
 
   /** Hear an event the session emits; true when it can move the phase (`phase` is then worth asking again). */
@@ -61,10 +89,10 @@ export class PhaseTracker {
         if (this.prompt?.toolCallId === event.toolCallId) this.prompt = undefined;
         break;
       case "budget_asked":
-        this.budget = true;
+        this.budget = event.questionId;
         break;
       case "budget_decided":
-        this.budget = false;
+        this.budget = undefined;
         break;
     }
     return true;
@@ -81,8 +109,8 @@ export class PhaseTracker {
     const started = this.turnStartedAt !== undefined ? { turnStartedAt: this.turnStartedAt } : {};
     const awaiting: AwaitedAnswer | undefined = this.prompt
       ? { kind: "permission", ...this.prompt }
-      : this.budget
-        ? { kind: "budget" }
+      : this.budget !== undefined
+        ? { kind: "budget", questionId: this.budget }
         : dialog
           ? { kind: "dialog", dialogId: dialog.dialogId, by: dialog.by }
           : gate

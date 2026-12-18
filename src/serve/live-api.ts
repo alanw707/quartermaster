@@ -78,6 +78,8 @@ import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../
  *   POST /api/sessions/:id/budget                    answer a reached budget's question (milestone twelve, ticket 03, `budget_asked` on the
  *                                                    stream, `stream_opened.session.budget` while it waits): { answer: "raise", by } raises it
  *                                                    by `by` in its unit, { answer: "stop" } stops the tree's turns → 200; 409 when none waits.
+ *                                                    `questionId` (optional, `budget_asked.questionId`) names the question
+ *                                                    answered: 409 when it is not the one waiting.
  *                                                    The decision follows on the stream as `budget_decided`.
  *   POST /api/sessions/:id/interrupt                 stop the running turn, or the checks running, as Ctrl+C does → 200 { outcome: "interrupted" | "already" | "idle" }
  *   POST /api/sessions/:id/workers/:workerId/cancel  cancel a worker the session's `delegate` call runs (milestone ten, ticket 05) → 200 { workerId, outcome: "cancelled" | "already" };
@@ -263,6 +265,8 @@ export function liveEntry(live: LiveSession) {
     ...(live.pendingGate ? { gate: live.pendingGate } : {}),
     // The extensions' dialogs waiting for an answer (ticket 04), if any.
     ...(live.pendingDialogs.length > 0 ? { dialogs: live.pendingDialogs } : {}),
+    // Every question waiting, each with the id its answer names (#11), if any.
+    ...(live.pendingQuestions.length > 0 ? { questions: live.pendingQuestions } : {}),
     // The model, thinking level and context limit in effect, with what the model offers (ADR-0018).
     modelChoice: live.modelChoice,
     // The workers its `delegate` call runs now (milestone ten, ticket 05), if any.
@@ -529,7 +533,8 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
 
   router.post("/api/sessions/:id/budget", async ({ request, params }) => {
     const live = running(params.id!);
-    const { answer, by } = await body(request);
+    const { answer, by, questionId } = await body(request);
+    if (questionId !== undefined && typeof questionId !== "string") throw new ApiError(400, '"questionId" is not a question id');
     if (answer !== "raise" && answer !== "stop") throw new ApiError(400, 'answer "raise" (with "by") or "stop"');
     if (answer === "raise" && !(typeof by === "number" && by > 0 && Number.isFinite(by))) throw new ApiError(400, '"by" is not an amount above zero');
     try {
@@ -540,7 +545,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       if (answer === "raise" && pending?.next !== undefined && pending.limit + Number(by) < pending.spent + (pending.reserved ?? 0) + pending.next) {
         throw new ApiError(400, "The proposed limit does not cover the next request.");
       }
-      live.answerBudget(answer === "stop" ? "stop" : { raise: by as number });
+      live.answerBudget(answer === "stop" ? "stop" : { raise: by as number }, questionId);
     } catch (error) {
       if (error instanceof NoBudgetQuestion) throw new ApiError(409, error.message);
       throw error;

@@ -15,7 +15,8 @@ import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 import { asOp } from "./tools/file-op.ts";
-import { recoverRun, type Progress } from "./studio.ts";
+import type { Progress } from "./studio.ts";
+import { recoverRecordedRun } from "./run-record.ts";
 import { carried, workflowHandoffSection, type CarriedWorkflow } from "./workflows/state.ts";
 
 /**
@@ -273,7 +274,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   const handoff = events.findLast((event) => event.type === "handoff");
   if (!start || !handoff) return undefined;
   // A Handoff carries on with the model the session ended on (ADR-0018).
-  const run = recoverRun(events);
+  const run = recoverRecordedRun(events);
   const inEffect = modelInEffect(events);
   const provider = String(inEffect.provider);
   const permissionLevel = String(start.permissionLevel);
@@ -371,7 +372,7 @@ export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   onWorker?: SessionOptions["onWorker"];
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
   /** The text to start from, when the developer edited the Handoff (ticket 04). */

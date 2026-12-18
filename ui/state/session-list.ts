@@ -1,3 +1,4 @@
+import { newestFirst } from "./session-order.ts";
 import { autoCollapseOutput } from "./details.ts";
 import type { SidebarPreferences } from "../../src/serve/sidebar.ts";
 /**
@@ -100,7 +101,6 @@ export const listKnown = signal(false);
  */
 export const changesOf = signal<ReadonlyMap<string, number>>(new Map());
 
-const newestFirst = (a: ListEntry, b: ListEntry) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
 function bump(id: string): void {
   changesOf.value = new Map(changesOf.value).set(id, (changesOf.value.get(id) ?? 0) + 1);
@@ -109,7 +109,7 @@ function bump(id: string): void {
 /** Every listed conversation (`conversations`), worked out again only when the list changes. */
 export const conversationList = computed(() => conversations(listed.value));
 
-/** A session listed or changed: replaced where it is, or put in its place by id (newest first); the rest are not sorted again. */
+/** A session listed or changed: replaced where it is, or put in its place (`newestFirst`); the rest are not sorted again. */
 function put(entry: ListEntry): void {
   const list = listed.peek();
   const at = list.findIndex((e) => e.id === entry.id);

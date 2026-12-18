@@ -161,7 +161,8 @@ export type RunnerEvent =
    * The tree's chief asks the developer to raise a reached budget or stop (on the chief's stream, for every session of
    * the tree): answered as a permission prompt is, a positive amount raising it (`suggested`, once more), anything else stopping.
    */
-  | ({ type: "budget_asked"; text: string; suggested: number } & BudgetReached)
+  /** `questionId` names this question: an answer that names it (`readAnswer`'s `question`, the app's route) is this question's. */
+  | ({ type: "budget_asked"; questionId: string; text: string; suggested: number } & BudgetReached)
   /** The developer's answer, as the chief's record's `budget_decided` holds it: a raise (`by`, the new `limit`) or a stop. */
   | ({ type: "budget_decided" } & BudgetDecided)
   /** This session's turn ended at a request boundary because the developer chose to stop at a budget. */
