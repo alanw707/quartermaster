@@ -185,25 +185,44 @@ function summaryFromIndex(path: string, index: SessionIndex) {
   return summary;
 }
 
-export function indexedSession(path: string, revision = recordRevision(path)): Cached {
+/** Every library pass (list, chain, tree, Handoff lookup) visits all records in
+ * the same order, and a cyclic scan larger than the cache misses on every entry
+ * under any eviction order. So the cap sits far above real libraries, and only
+ * bounds memory for pathological ones. Entries hold summary facts, not events. */
+export const SUMMARY_CACHE_LIMIT = 16_384;
+
+/** Least recently used first: a hit moves the entry to the back. */
+function recent(path: string): Cached | undefined {
   const saved = summaries.get(path);
+  if (saved) {
+    summaries.delete(path);
+    summaries.set(path, saved);
+  }
+  return saved;
+}
+
+function remember(path: string, entry: Cached) {
+  summaries.delete(path);
+  while (summaries.size >= SUMMARY_CACHE_LIMIT) forgetHistory(summaries.keys().next().value!);
+  summaries.set(path, entry);
+  return entry;
+}
+
+export function indexedSession(path: string, revision = recordRevision(path)): Cached {
+  const saved = recent(path);
   if (saved?.index.revision === revision) return saved;
   const old = loadIndex(path) ?? saved?.index;
   const index = old?.revision === revision ? old : buildIndex(path, revision, summaryFact, old).index;
   const summary = summaryFromIndex(path, index);
   forgetHistory(path);
-  if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
-  const entry = { index, summary };
-  summaries.set(path, entry);
-  return entry;
+  return remember(path, { index, summary });
 }
 
 export function hasIndex(path: string, revision: string) {
-  if (summaries.get(path)?.index.revision === revision) return true;
+  if (recent(path)?.index.revision === revision) return true;
   const index = loadIndex(path);
   if (index?.revision !== revision) return false;
-  if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
-  summaries.set(path, { index, summary: summaryFromIndex(path, index) });
+  remember(path, { index, summary: summaryFromIndex(path, index) });
   return true;
 }
 
