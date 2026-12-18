@@ -30,7 +30,7 @@ export function addCheckRoutes(router: Router, live: LiveSessions): void {
   router.get("/api/sessions/:id/screenshot/:ref", async ({ params }) => {
     const ref = params.ref!;
     if (!/^[0-9a-f]{64}$/.test(ref)) throw new ApiError(404, "No such image");
-    const {session} = await openRecord(params.id!, live);
+    const {session} = await openRecord(params.id!, live, "meta");
     const file = Bun.file(join(outputsDir(session.id), ref + ".png"));
     if (!(await file.exists())) throw new ApiError(404, "Screenshot unavailable");
     const bytes = await file.bytes();
@@ -39,7 +39,7 @@ export function addCheckRoutes(router: Router, live: LiveSessions): void {
   });
 
   router.get("/api/sessions/:id/check-output/:ref", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "meta");
     const ref = params.ref!;
     if (!/^[0-9a-f]{64}$/.test(ref)) throw new ApiError(404, "no such output");
     const output = new FileOutputStore(outputsDir(record.session.id)).get(ref);

@@ -86,13 +86,13 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
   const plans = new Map<string, HeldPlan>();
 
   router.get("/api/sessions/:id/changes", async ({ params }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const cwd = cwdOf(record.events);
     return json(changesView(record.events, sessionStore(record.events, cwd)) satisfies ChangesView);
   });
 
   router.post("/api/sessions/:id/restore/plan", async ({ params, request }) => {
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const body = (await request.json().catch(() => ({}))) as { turn?: unknown; file?: unknown };
     const filter = filterOf(body);
     const changes = changesOf(record.events, filter);
@@ -123,7 +123,7 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
   router.post("/api/sessions/:id/restore/editor", async ({ params, request }) => {
     const body = await request.json().catch(() => null) as { planToken?: unknown; file?: unknown } | null;
     const held = typeof body?.planToken === "string" ? plans.get(body.planToken) : undefined;
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     if (!held || held.sessionId !== record.session.id || Date.now() - held.made > PLAN_LIFETIME_MS) {
       throw new ApiError(409, "This preview is out of date. Preview the restore again.");
     }
@@ -153,7 +153,7 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
 
   router.post("/api/sessions/:id/restore", async ({ params, request }) => {
     const body = (await request.json().catch(() => ({}))) as { planToken?: unknown; partialFiles?: unknown };
-    const record = await openRecord(params.id!, live);
+    const record = await openRecord(params.id!, live, "history");
     const token = typeof body.planToken === "string" ? body.planToken : "";
     const held = plans.get(token);
     if (!held || held.sessionId !== record.session.id || Date.now() - held.made > PLAN_LIFETIME_MS) {

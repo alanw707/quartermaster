@@ -226,6 +226,17 @@ export function hasIndex(path: string, revision: string) {
   return true;
 }
 
+/**
+ * A record's summary from its index, in memory or saved, when the index is of
+ * this revision and the record read strictly: no event is read. Undefined
+ * otherwise, for the caller to read the record.
+ */
+export function indexedSummary(path: string, revision: string): SessionSummary | undefined {
+  if (!hasIndex(path, revision)) return undefined;
+  const saved = summaries.get(path);
+  return saved?.index.strict ? saved.summary : undefined;
+}
+
 /** Session-chain previews only need the start and parent, never the transcript. */
 export function cachedStart(path: string, revision: string) {
   const index = summaries.get(path)?.index;
