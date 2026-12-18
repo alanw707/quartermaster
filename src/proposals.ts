@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { filesField, localDay, MEMORY_TYPES, memoryId, parseMemory, projectMemoryDir, readMemoryFile, userMemoryDir, withFrontmatter, type MemoryFileRef, type MemoryLayer, type MemoryType } from "./memory/files.ts";
 import { canVerify, reviewMemory } from "./proposal-review.ts";
+import { PROPOSAL_KINDS, type Proposal, type ProposalDraft, type ProposalKind } from "./proposal-types.ts";
+export { PROPOSAL_KINDS, type Proposal, type ProposalDraft, type ProposalKind } from "./proposal-types.ts";
 import { recordVerification } from "./memory/integrity.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { qmHome, sessionsDir } from "./paths.ts";
@@ -42,22 +44,6 @@ import { skillRoots, SKILL_FILE } from "./skills.ts";
  * is not, and is recalled marked "unapproved".
  */
 
-export const PROPOSAL_KINDS = ["memory_add", "memory_update", "memory_supersede", "memory_remove", "memory_conflict", "file_edit"] as const;
-export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
-
-/** A proposal before it is recorded: what an extension hands the session to record. */
-export type ProposalDraft = {
-  kind: ProposalKind;
-  target: string;
-  before?: string;
-  after: string;
-  memoryId?: string;
-  supersedes?: { id: string; path: string };
-  why?: string;
-};
-
-/** A recorded proposal. */
-export type Proposal = ProposalDraft & { id: string; by: string };
 
 export type Decision = "accepted" | "rejected";
 export type DecidedBy = "developer" | "autoApply";

@@ -1,4 +1,5 @@
-import type { WorkerStop } from "../events.ts";
+/** Why a worker was stopped at a turn boundary (ticket 04): its time or token limit, or its context at the Handoff threshold; or a budget's stop (milestone twelve). */
+export type WorkerStop = "time" | "tokens" | "context" | "budget";
 
 /**
  * The pure part of delegating (milestone ten; ADR-0023): a `delegate` call's

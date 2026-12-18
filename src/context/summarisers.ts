@@ -1,6 +1,6 @@
 import { hasDiagnostic } from "./evidence.ts";
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
-import type { PreviewInput, PreviewRule, Shown } from "./preview.ts";
+import type { PreviewInput, PreviewRule, Shown } from "./preview-types.ts";
 
 /**
  * Summarisers (milestone 7B, ticket 03): preview rules that show the model the

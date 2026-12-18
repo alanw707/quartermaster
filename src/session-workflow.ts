@@ -26,7 +26,7 @@ import { discoverSkills } from "./skills.ts";
 import type { Verdict } from "./checks/verdict.ts";
 import type { RunnerEvent } from "./events.ts";
 import type { SessionEvent, SessionRecord } from "./record.ts";
-import type { HandoffStart, BriefStart } from "./runner.ts";
+import type { HandoffStart, BriefStart } from "./session-options.ts";
 
 /** A workflow command that cannot be done (milestone thirteen): no such workflow, one already running, no gate waiting. Nothing was recorded. */
 export class WorkflowError extends Error {}

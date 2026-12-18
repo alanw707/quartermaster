@@ -56,3 +56,6 @@ export type RequestTokens = { sent: number; input: number; cached: number; writt
 
 /** A tool call a reply made, as the record has it, text arguments longer than `CALL_TEXT` cut. */
 export type RequestCall = { name: string; arguments: unknown };
+
+/** What writes to a session record: `SessionRecord` in record.ts, for a module the record itself imports. */
+export type RecordAppender = { append(type: string, fields?: Record<string, unknown>): SessionEvent };

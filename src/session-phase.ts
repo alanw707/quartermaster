@@ -1,26 +1,8 @@
-import type { RunnerEvent, WorkerLabel } from "./events.ts";
+import type { RunnerEvent } from "./events.ts";
+import type { AwaitedAnswer, SessionActivity, SessionPhase, WorkerLabel } from "./phase-types.ts";
+export type { AwaitedAnswer, SessionActivity, SessionPhase } from "./phase-types.ts";
 import type { PendingGate } from "./workflows/state.ts";
 
-/** What a session is doing when nothing waits for the developer. */
-export type SessionActivity = "idle" | "turn" | "drafting" | "checks";
-
-/**
- * What a session waits for from the developer: a permission prompt (a worker's, routed to its chief, included),
- * a reached budget's question, an extension's dialog, or a workflow gate.
- */
-export type AwaitedAnswer =
-  | { kind: "permission"; toolCallId: string; worker?: WorkerLabel }
-  | { kind: "budget" }
-  | { kind: "dialog"; dialogId: string; by: string }
-  | { kind: "gate"; workflow: string; stage: string };
-
-/**
- * Where a session stands, owned by the runner (`Session.phase`, told as `phase_changed`): what it is doing, or
- * what it waits for and what it was doing meanwhile. `turnStartedAt` while a turn (a drafting turn included) runs.
- */
-export type SessionPhase =
-  | { kind: SessionActivity; turnStartedAt?: number }
-  | { kind: "awaiting"; awaiting: AwaitedAnswer; during: SessionActivity; turnStartedAt?: number };
 
 /** The events that can move a phase; a dialog's and a gate's are read from the session's own state when they come. */
 const MOVES = new Set<string>(["turn_started", "turn_ended", "checks_started", "checks_ended", "permission_asked", "permission_decided", "budget_asked", "budget_decided", "dialog_asked", "dialog_answered", "workflow_stage", "workflow_gate"]);

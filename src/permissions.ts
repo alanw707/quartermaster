@@ -1,5 +1,6 @@
 import { relative, resolve, sep } from "node:path";
-import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
+import type { PermissionRule, RuleBook, SourcedRule } from "./permission-types.ts";
+export type { RuleBook } from "./permission-types.ts";
 import { realOrNearest } from "./tools/context.ts";
 import { asOp } from "./tools/file-op.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell-limits.ts";
@@ -63,20 +64,6 @@ const isReadOnly = (readOnly: ReadOnlyCheck | undefined, toolName: string, args:
 /** Tools the "allow-edits" level lets through. `rename` (milestone eleven) is a write across files, decided as an edit. */
 const EDITS = new Set(["write", "edit", "rename"]);
 
-/**
- * The "always allow" rules a check consults and adds to (`ruleBook` in
- * permission-rules.ts makes the session's).
- */
-export type RuleBook = {
-  /** The rules that let this call through, or undefined when it must be asked about. */
-  match(toolName: string, args: unknown): SourcedRule[] | undefined;
-  /** Save a rule made by an "always" answer. Throws when it cannot be saved. */
-  save(rule: PermissionRule): SourcedRule;
-  /** The prefix "always" proposes for a command. */
-  propose(command: string): string;
-  /** What is wrong with a prefix typed for a shell rule, or undefined. */
-  prefixProblem(prefix: string): string | undefined;
-};
 
 export type PermissionCheck = {
   level: PermissionLevel;

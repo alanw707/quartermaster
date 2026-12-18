@@ -1,25 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addSplit, costWords, type CostSplit } from "./outcome.ts";
-import type { RunFile } from "./run.ts";
+import type { Estimate, RunFile } from "./types.ts";
+export type { Estimate } from "./types.ts";
 import type { EvalTask } from "./task.ts";
 
-/**
- * The estimate before a paid evaluation run (milestone nine, ticket 07): from
- * earlier runs of the same tasks (the same `task.json`, by hash). Per task,
- * the latest earlier run on the same provider and model gives the mean cost of
- * a trial; when every task has one, the estimate is their sum times the
- * trials. Otherwise the cost is unknown, and earlier runs on any model give a
- * token count for the tasks they cover.
- */
-export type Estimate = {
-  /** The estimated cost, one entry per unit; null when unknown. */
-  cost: CostSplit[] | null;
-  /** Tasks with no earlier priced run on this provider and model. */
-  unknown: string[];
-  /** Tokens estimated from earlier runs on any model, and how many of the tasks they cover. */
-  tokens: { count: number; tasks: number } | null;
-};
 
 /** Earlier runs in `runsDir`, newest first; a file that cannot be read is passed over. */
 export function earlierRuns(runsDir: string): RunFile[] {

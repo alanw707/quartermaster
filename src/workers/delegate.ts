@@ -16,7 +16,7 @@ import { createWorktree, shortIdOf, type SessionWorktree } from "../workspace.ts
 import { worktreeDiff } from "./evidence.ts";
 import type { RunningWorkers } from "./running.ts";
 import type { UndescribedTool } from "../tools/context.ts";
-import type { BriefStart, SessionOptions } from "../runner.ts";
+import type { BriefStart, SessionOptions } from "../session-options.ts";
 import { resolveModel, type ResolvedModel } from "../model-roles.ts";
 import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
 

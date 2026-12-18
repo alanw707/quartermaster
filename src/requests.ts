@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SessionEvent, SessionRecord } from "./record.ts";
+import type { RecordAppender, SessionEvent } from "./session-types.ts";
 import { BudgetRefused, type Fetch } from "./request-routing.ts";
 
 /**
@@ -306,7 +306,7 @@ export class RequestLog {
    * request before (ADR-0030). Off unless set; `QM_RECORD_DELTA=1` turns it on
    * and `QM_RECORD_DELTA=0` off, whatever the setting.
    */
-  constructor(private readonly record: SessionRecord, earlier: readonly SessionEvent[] = [], options: { delta?: boolean } = {}) {
+  constructor(private readonly record: RecordAppender, earlier: readonly SessionEvent[] = [], options: { delta?: boolean } = {}) {
     const env = process.env.QM_RECORD_DELTA;
     this.delta = env === "1" ? true : env === "0" ? false : options.delta === true;
     for (const event of earlier) {
