@@ -34,10 +34,9 @@ afterEach(async () => {
   box.cleanup();
 });
 
-/** Run a whole session and return its id. Session ids carry the start second, so wait one out first. */
+/** Run a whole session and return its id. */
 async function session(): Promise<string> {
   const before = new Set(box.recordFiles());
-  await Bun.sleep(1100);
   fake.script({ chunks: ["Hello."], usage: { input: 10, output: 2 } });
   const result = await box.run(SONNET, "hi\n", env);
   expect(result.code).toBe(0);

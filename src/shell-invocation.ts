@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import type { ShellChoice } from "./tools/shell.ts";
+import type { ShellChoice } from "./tools/shell-types.ts";
 
 // Progress bars otherwise arrive as CLIXML noise on stderr, and console output uses the system code page.
 const POWERSHELL_PREAMBLE = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ";

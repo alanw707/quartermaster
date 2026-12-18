@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { startFakeRegistry, type FakeRegistry } from "./fake-registry.ts";
 import { npmRegistry } from "../src/update.ts";
 import { startFakeProvider } from "./fake-provider.ts";
@@ -159,13 +159,7 @@ test("npx, a project's copy and the setup exe never check; nor does an npm insta
 });
 
 /** Wait until `ready` is true, for up to five seconds. */
-async function waitFor(ready: () => Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 100; i++) {
-    if (await ready()) return;
-    await Bun.sleep(50);
-  }
-  throw new Error("timed out");
-}
+const waitFor = (ready: () => Promise<boolean>) => eventually(ready.toString(), ready, { timeout: 5_000, interval: 50 });
 
 // ------------------------------------------------------------------ applying
 

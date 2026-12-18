@@ -1,6 +1,6 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { capReport, REPORT_CHARS } from "../src/serve/studio.ts";
 import { answerableDecisionKey, blankPlan, recoverRun, sameFailure, templates, type Plan, type Progress } from "../src/studio.ts";
 
@@ -513,8 +513,7 @@ test("a goal with no activity is interrupted, but not while a prompt waits for t
   fake.script({ chunks: [], toolUse: { id: "ask", name: "write", input: { path: "a.txt", content: "a\n" } } });
   const asked = ((await (await run(goal())).json()) as any).progress.id;
   const waiting = async () => (await app.json("/api/sessions")).sessions.find((s: any) => base.endsWith(s.id))?.live?.waitingFor;
-  for (let n = 0; n < 200 && !(await waiting()); n++) await Bun.sleep(10);
-  expect(await waiting()).toEqual({ kind: "permission" });
+  expect(await eventually("the session to wait for a permission", waiting, { timeout: 2_000, interval: 10 })).toEqual({ kind: "permission" });
   await Bun.sleep(1500);
   expect((await app.json(base + "/run")).desktopRun.status).toBe("running");
   expect((await control(asked, "stop")).ok).toBe(true);

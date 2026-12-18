@@ -10,7 +10,7 @@ import type { TestResult } from "./parsers.ts";
  * (ADR-0013) passes as before.
  */
 export type CheckRun = {
-  visual?: import("../browser/visual.ts").VisualEvidence;
+  visual?: import("../browser/visual-config.ts").VisualEvidence;
   name: string;
   command: string;
   definitionHash?: string;

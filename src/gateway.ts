@@ -3,6 +3,7 @@ import { createAssistantMessageEventStream, getModels, getSupportedThinkingLevel
 import { COPILOT, COPILOT_HEADERS, CopilotError, copilotAccess, listCopilotModels, type CopilotModel } from "./copilot.ts";
 import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexModels, type CodexModel } from "./codex.ts";
 import { getCredential } from "./credentials.ts";
+import type { ProviderName } from "./providers.ts";
 import { routeRequests, withSessionFetch } from "./request-routing.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
 import { downgradeImages } from "./image-downgrade.ts";
@@ -14,19 +15,7 @@ import { retryRequests, type AttemptReporter, type ProviderRetries, type Renew }
  * It wraps Pi's provider layer (ADR-0001). Everything above it gets a
  * `Connection` and never asks which provider is behind it.
  */
-export const PROVIDERS = ["anthropic", COPILOT, CODEX] as const;
-export type ProviderName = (typeof PROVIDERS)[number];
-
-/** Providers that are logged in to by storing an API key (`qm login <provider>` reads one). */
-export const API_KEY_PROVIDERS = ["anthropic"] as const;
-
-export function isProvider(name: string): name is ProviderName {
-  return (PROVIDERS as readonly string[]).includes(name);
-}
-
-export function isApiKeyProvider(name: string): name is (typeof API_KEY_PROVIDERS)[number] {
-  return (API_KEY_PROVIDERS as readonly string[]).includes(name);
-}
+export { API_KEY_PROVIDERS, isApiKeyProvider, isProvider, PROVIDERS, type ProviderName } from "./providers.ts";
 
 /** A reason a session cannot start, in words for the developer. */
 export class GatewayError extends Error {}

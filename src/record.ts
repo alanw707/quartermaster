@@ -4,19 +4,14 @@ import { observeAppend } from "./session-index.ts";
 import { sessionsDir } from "./paths.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { runningIn } from "./running-mark.ts";
+import type { SessionEvent } from "./session-types.ts";
 
 /**
  * The session record: one append-only JSONL file per session, and the source
- * of truth for everything that happened in it (ADR-0003).
+ * of truth for everything that happened in it (ADR-0003). Its event type lives
+ * in session-types.ts.
  */
-export type SessionEvent = {
-  /** Position in the record, from 0. */
-  seq: number;
-  /** ISO time the event was written. */
-  time: string;
-  type: string;
-  [field: string]: unknown;
-};
+export type { SessionEvent };
 
 export function newSessionId(): string {
   // UTC start time, then a random suffix so sessions started in the same
@@ -202,6 +197,11 @@ function recordParser(path: string, notice: (text: string) => void, compactReque
 export function lastEnd(events: readonly SessionEvent[]): SessionEvent | undefined {
   const last = events.findLast((event) => event.type === "session_end" || event.type === "session_resumed");
   return last?.type === "session_end" ? last : undefined;
+}
+
+/** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
+export function isHandoffRequest(event: SessionEvent): boolean {
+  return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
 }
 
 /** How many times a session was continued after it ended: its `session_resumed` events. */

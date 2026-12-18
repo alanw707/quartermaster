@@ -54,10 +54,9 @@ afterEach(async () => {
   box.cleanup();
 });
 
-/** Run a whole session and return its id. Session ids carry the start second, so wait one out first. */
+/** Run a whole session and return its id. */
 async function session(args: string[], input: string): Promise<string> {
   const before = new Set(box.recordFiles());
-  await Bun.sleep(1100);
   const result = await box.run(args, input, env);
   expect(result.code).toBe(0);
   return basename(box.recordFiles().find((f) => !before.has(f))!, ".jsonl");

@@ -1,4 +1,4 @@
-import { visualProblem, type Visual } from "../browser/visual.ts";
+import { visualProblem, type Visual } from "../browser/visual-config.ts";
 /**
  * Checks in the config (milestone nine, ticket 01; ADR-0022): what a project
  * names as its checks, and how a config file's entries are told right or wrong.

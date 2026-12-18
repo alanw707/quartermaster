@@ -5,21 +5,11 @@ import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
 import { shellInvocation, startShell } from "../shell-invocation.ts";
+import type { ShellChoice } from "./shell-types.ts";
+import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./shell-limits.ts";
 
-/**
- * The shell the shell tool runs commands in, chosen once when the session
- * starts from the `shell` setting.
- */
-export type ShellChoice = {
-  /** The setting's value. */
-  name: ShellName;
-  /** What is started: `pwsh`, `powershell`, or the full path of Git Bash's `bash.exe`. */
-  program: string;
-  /** What the session record's `session_start.shell` says: `pwsh`, `powershell` or `bash`. */
-  recorded: string;
-  /** The shell's name for people and the model: "PowerShell" or "Git Bash" (for the system prompt's `{{shell}}`). */
-  label: string;
-};
+export { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT };
+export type { ShellChoice } from "./shell-types.ts";
 
 /**
  * PowerShell: PowerShell 7 (`pwsh`) when it is on PATH, otherwise
@@ -83,10 +73,6 @@ export function killProcessTreeSync(pid: number): boolean {
   }
 }
 
-/** Seconds a command may run when the call names no timeout. */
-export const DEFAULT_SHELL_TIMEOUT = 120;
-/** The longest timeout a call may ask for, in seconds. */
-export const MAX_SHELL_TIMEOUT = 3600;
 /**
  * How long the output may stay silent, once the shell has exited, before the
  * tool stops waiting for it. A process the command left running (a server, a

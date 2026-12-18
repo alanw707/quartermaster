@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { eventuallyShows, sandbox, type Sandbox } from "./harness.ts";
 
 // `qm run` (ticket 05): a line typed during a turn is queued as a steer.
 // Steering reads stdin only at a terminal; QM_TEST_STEERING stands in for one (src/steer-input.ts).
@@ -23,14 +23,6 @@ afterEach(async () => {
   box.cleanup();
 });
 
-async function until(read: () => string, wanted: string, timeoutMs = 15_000) {
-  const start = Date.now();
-  while (!read().includes(wanted)) {
-    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for "${wanted}":\n${read()}`);
-    await Bun.sleep(20);
-  }
-}
-
 function collect(stream: ReadableStream<Uint8Array>) {
   let text = "";
   const decoder = new TextDecoder();
@@ -48,14 +40,14 @@ test("a line typed while a reply streams is queued as a steer and sent in the ne
 
   child.stdin.write("start\n");
   child.stdin.flush();
-  await until(out.read, "Working");
+  await eventuallyShows(out.read, "Working");
   child.stdin.write("look in src instead\n");
   child.stdin.flush();
-  await until(err.read, "queued");
+  await eventuallyShows(err.read, "queued");
   // Queued only: not in the record until the loop takes it.
   expect(JSON.stringify(box.records()[0])).not.toContain("look in src instead");
   fake.release();
-  await until(out.read, "Steered.");
+  await eventuallyShows(out.read, "Steered.");
   child.stdin.end();
   expect(await child.exited).toBe(0);
   await Promise.all([out.done, err.done]);

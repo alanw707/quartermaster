@@ -1,7 +1,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { qmHome, sessionsDir } from "./paths.ts";
-import type { SessionEvent } from "./record.ts";
+import type { SessionEvent } from "./session-types.ts";
 
 type Span = { start: number; end: number; kind: "block" | "list" | "other" | "request"; header?: SessionEvent };
 export type SessionIndex = {

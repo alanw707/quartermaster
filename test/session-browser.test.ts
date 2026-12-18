@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir, sweepStaleProfiles } from "../src/browser/session-browser.ts";
+import { eventually } from "./harness.ts";
 
 /**
  * A session's own browser (milestone fourteen, ticket 01; ADR-0029): the installed Edge through
@@ -239,13 +240,11 @@ test("a crashed browser is reported, then starts again in a new profile", async 
   const pid = hosts[0]!.id;
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid browser PID");
   process.kill(pid, "SIGKILL");
-  for (let waited = 0; browser.started && waited < 10_000; waited += 100) await Bun.sleep(100);
-  expect(browser.started).toBe(false);
+  await eventually("the browser to be marked closed", () => !browser.started, { timeout: 10_000, interval: 100 });
   expect(crashes).toHaveLength(1);
   expect(crashes[0]).toContain("The browser closed unexpectedly");
   // Its profile folder goes too, once Edge's helper processes have let go of it.
-  for (let waited = 0; existsSync(dir) && waited < 10_000; waited += 100) await Bun.sleep(100);
-  expect(existsSync(dir)).toBe(false);
+  await eventually("the profile folder to go", () => !existsSync(dir), { timeout: 10_000, interval: 100 });
 
   // Reported to the next call, once.
   expect(await failure(browser.open(`${origin}/page`))).toBeInstanceOf(BrowserCrashed);
