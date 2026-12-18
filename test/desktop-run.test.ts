@@ -51,7 +51,7 @@ test("a goal evaluates its outcome, repairs and audits again", async () => {
 });
 test("a goal respects request limits even inside tool use", async () => {
   fake.script({ chunks: [], toolUse: { name: "read", id: "r", input: { path: "missing" } } });
-  expect((await run({ ...goal(), requests: 1, rounds: 1 })).status).toBe(202);
+  expect((await run({ ...goal(), requests: 1 })).status).toBe(202);
   const r = await wait("blocked");
   expect(fake.requests).toHaveLength(1);
   expect((await control(r.id, "resume")).ok).toBe(false);
@@ -66,7 +66,7 @@ test("a goal respects request limits even inside tool use", async () => {
 });
 test("pause and resume preserve the goal and reject duplicate starts and stale controls", async () => {
   fake.script({ chunks: ["Start", " hold"], holdLast: true }, { chunks: ["Resume"] }, met);
-  expect((await run({ ...goal(), rounds: 1 })).ok).toBe(true);
+  expect((await run(goal())).ok).toBe(true);
   const r = await wait("running");
   while (!fake.requests.length) await Bun.sleep(10);
   expect((await run(goal())).ok).toBe(false);
@@ -315,12 +315,13 @@ test("goal resumes work instead of auditing a claim while tasks remain", async (
   expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("unfinished task");
 });
 
-test("a failed task update and round cap cannot authorize completion", async () => {
-  fake.script(task("open", "in_progress"), task("invalid", "bogus"), { chunks: ["Done"] }, met);
-  expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+test("a failed task update cannot authorize completion", async () => {
+  fake.script(task("open", "in_progress"), task("invalid", "bogus"), { chunks: ["Done"] }, { chunks: ["BLOCKED: Missing data"] });
+  expect((await run(goal())).status).toBe(202);
   const result = await wait("blocked");
-  expect(result.note).toContain("unfinished task");
-  expect(fake.requests.length).toBe(3);
+  expect(result.openTasks).toBe(1);
+  expect(JSON.stringify(fake.requests[3]!.json.messages)).toContain("unfinished task");
+  expect(fake.requests.length).toBe(4);
 });
 
 test("a goal recovers successful open task updates after the last run snapshot, not before the goal", () => {
@@ -332,9 +333,10 @@ test("a goal recovers successful open task updates after the last run snapshot, 
 });
 
 test("a met audit cannot overrule an unresolved task", async () => {
-  fake.script({ chunks: ["Done"] }, task("new", "pending"), met);
-  expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
-  expect((await wait("blocked")).note).toContain("unfinished task");
+  fake.script({ chunks: ["Done"] }, task("new", "pending"), met, { chunks: ["BLOCKED: Missing data"] });
+  expect((await run(goal())).status).toBe(202);
+  expect((await wait("blocked")).openTasks).toBe(1);
+  expect(JSON.stringify(fake.requests.at(-1)!.json.messages)).toContain("unfinished task");
 });
 
 test("an extra task during audit keeps the goal and asks for fresh evidence", async () => {
@@ -374,7 +376,7 @@ test("steering during review still respects the request cap", async () => {
 }, 15000);
 
 for (const fails of [false, true]) {
-  test(`a read-only shell audit refreshes stale checks without another goal round (${fails ? "failure" : "pass"})`, async () => {
+  test(`a read-only shell audit refreshes stale checks and retries only on failure (${fails ? "failure" : "pass"})`, async () => {
     // Use a flag outside the project so the shell checkpoint sees no file changes.
     const command = fails ? "if (Test-Path ../fail) { exit 1 }" : "exit 0";
     await Bun.write(box.work + "/.quartermaster/config.json", JSON.stringify({ checks: [
@@ -384,19 +386,21 @@ for (const fails of [false, true]) {
     expect(live.status).toBe(201);
     base = "/api/sessions/" + ((await live.json()) as any).id;
     const inspect = fails ? "Set-Content ../fail yes" : "Get-Location";
-    fake.script({ chunks: ["Done."] }, { chunks: [], toolUse: { id: "inspect", name: "shell", input: { command: inspect } } }, met);
-    expect((await run({ ...goal(), rounds: 1 })).status).toBe(202);
+    fake.script({ chunks: ["Done."] }, { chunks: [], toolUse: { id: "inspect", name: "shell", input: { command: inspect } } }, met, { chunks: ["BLOCKED: fixture failed"] });
+    expect((await run(goal())).status).toBe(202);
     const r = await wait(fails ? "blocked" : "complete");
-    if (fails) expect(r.note).toContain("fixture failed");
-    expect(r.evidence).toEqual(["Replayed the check"]);
-    expect(r.attempt).toBe(1);
-    expect(fake.requests).toHaveLength(3);
+    if (fails) {
+      expect(r.note).toContain("fixture failed");
+      expect(r.evidence).toBeUndefined(); // A new attempt cannot reuse the failed audit.
+    } else expect(r.evidence).toEqual(["Replayed the check"]);
+    expect(r.attempt).toBe(fails ? 2 : 1);
+    expect(fake.requests).toHaveLength(fails ? 4 : 3);
   }, 15000);
 }
 
 test("answering a blocked question continues the same round within the original limits", async () => {
   fake.script({ chunks: ["BLOCKED: Which phases should I implement?"] }, { chunks: ["Done."] }, met);
-  await run({ ...goal(), requests: 4, rounds: 1 });
+  await run({ ...goal(), requests: 4 });
   const r = await wait("blocked");
   const answer = { text: "All three phases", answerGoal: answerableDecisionKey(r) };
   expect((await post(base + "/messages", answer)).status).toBe(202);
@@ -424,27 +428,36 @@ for (const action of ["cancelResume", "interrupt"]) {
   }, 15000);
 }
 
-test("exhausted rounds reject immediate and queued Retry, even with higher request limits", async () => {
-  fake.script({ chunks: ["First pass"] }, { chunks: ['{"verdict":"retry","reason":"not done"}'] },
-    { chunks: ["Side", " reply"], holdLast: true });
-  await run({ ...goal(), rounds: 1, requests: 10 });
+test("a saved 3/3 goal can retry without changing its request and time limits", async () => {
+  fake.script({ chunks: ["BLOCKED: waiting"] }, { chunks: ["Repaired"] }, met);
+  await run(goal());
   const r = await wait("blocked");
-  expect(r.blockReason).toBe("rounds");
+  expect((await post(base + "/end", {})).ok).toBe(true);
+  const events = box.records()[0]!;
+  const snapshot = events.findLast(event => event.type === "desktop_run")!;
+  snapshot.progress = { ...r, plan: { ...r.plan, rounds: 3, requests: 300, minutes: 120 }, used: 157,
+    attempt: 3, blockReason: "rounds", note: "Round limit reached. Review the evidence." };
+  await Bun.write(box.recordFiles()[0]!, events.map(event => JSON.stringify(event) + "\n").join(""));
+  expect((await post(base + "/continue", {})).ok).toBe(true);
+  expect((await control(r.id, "resume")).ok).toBe(true);
+  expect(await wait("complete")).toMatchObject({ id: r.id, attempt: 4, used: 159, plan: { requests: 300, minutes: 120 } });
+});
+
+test("a goal can retry beyond three rounds but cannot exceed its request budget", async () => {
+  const retry = { chunks: ['{"verdict":"retry","reason":"missing result"}'] };
+  const work = { chunks: ["Work"] };
+  fake.script(work, retry, work, retry, work, retry, work, met);
+  await run({ ...goal(), requests: 7 });
+  const r = await wait("blocked");
+  expect(r).toMatchObject({ used: 7, attempt: 4, limitReached: true });
   expect((await control(r.id, "resume")).ok).toBe(false);
-  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 20 } })).ok).toBe(false);
-  await post(base + "/messages", { text: "Side task" });
-  for (let n = 0; n < 100 && fake.requests.length < 3; n++) await Bun.sleep(20);
-  expect((await control(r.id, "resume")).ok).toBe(false);
-  expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBeUndefined();
-  fake.release();
-  expect(await wait("blocked")).toEqual(r);
-  expect(fake.requests).toHaveLength(3);
+  expect(fake.requests).toHaveLength(7);
 }, 15000);
 
 test("a delayed answer cannot resolve the next decision of the same goal", async () => {
   fake.script({ chunks: ["BLOCKED: Please choose a folder."] }, { chunks: ["BLOCKED: DECISION: Branch name needed."] },
     { chunks: ["Done."] }, met);
-  await run({ ...goal(), rounds: 1 });
+  await run(goal());
   const r = await wait("blocked");
   const answer = { text: "Folder A", answerGoal: answerableDecisionKey(r) };
   expect(answer.answerGoal).toBeDefined();

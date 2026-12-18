@@ -254,7 +254,7 @@ export function Composer({ session }: { session: LiveSession }) {
       {goal && <div class="facts" role="status" id="goal-preview">
         {busy || (session.run.value && !["stopped", "complete"].includes(session.run.value.status))
           ? "A run is active. Remove the goal prefix to add work without replacing it."
-          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · up to ${quickGoalLimits.requests} requests · ${quickGoalLimits.minutes} min · ${quickGoalLimits.rounds} rounds. Existing budgets apply. Use Run for custom limits.`}
+          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · up to ${quickGoalLimits.requests} requests · ${quickGoalLimits.minutes} min. Existing budgets apply. Use Run for custom limits.`}
       </div>}
       {menu && (
         <ul id="completions" role="listbox" aria-label={menu.completing.kind === "file" ? "Files" : "Commands"}>

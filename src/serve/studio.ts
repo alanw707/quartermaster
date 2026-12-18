@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { answerableDecisionKey, asksForDecision, awaitingDecision, roundsExhausted, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
+import { answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -27,8 +27,8 @@ export function validate(plan: Plan, saving = false) {
     "Enter the goal and at least one success criterion.",
   );
   requireValue(
-    count(plan.requests, 1, 1000) && count(plan.minutes, 1, 1440) && count(plan.rounds, 1, 20),
-    "Set valid request, time and round limits.",
+    count(plan.requests, 1, 1000) && count(plan.minutes, 1, 1440),
+    "Set valid request and time limits.",
   );
   requireValue(
     Array.isArray(plan.steps) && count(plan.steps.length, 1, plan.kind === "workflow" ? 20 : 1),
@@ -179,7 +179,6 @@ export class DesktopRun {
   resumeLimits(limits?: unknown) {
     const r = this.state;
     requireValue(r && active(r), "No active run.");
-    requireValue(!roundsExhausted(r), "Round limit reached. Stop this goal before starting a new one.");
     requireValue(blockReason(r) !== "unconfirmedExit", "Confirm command exit and retry removal before resuming.");
     requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
       "Wait for the current action or approval.");
@@ -352,7 +351,6 @@ export class DesktopRun {
           this.update("running", "Reviewing evidence · round " + r.attempt);
         } else {
           if (!r.continueAttempt) {
-            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before starting another goal."), "rounds");
             r.attempt++;
             r.evidence = undefined;
           }
@@ -360,7 +358,7 @@ export class DesktopRun {
             "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: DECISION: and explain what you need. For other blockers use BLOCKED: alone followed by the reason.\n" +
             objective +
             evidence;
-          this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
+          this.update("running", "Working · round " + r.attempt);
         }
         this.reviewInterrupted = false;
         const ok = await session.desktopTurn(answer === undefined
@@ -415,10 +413,7 @@ export class DesktopRun {
               verdict = await session.runChecks({ names });
               if (!alive()) break;
             }
-            if (!verdict.verified) {
-              if (r.attempt >= p.rounds) return this.update("blocked", verdict.whyNot.join(", "));
-              continue;
-            }
+            if (!verdict.verified) continue;
           }
           return this.update(
             "complete",

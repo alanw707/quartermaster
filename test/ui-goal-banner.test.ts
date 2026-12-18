@@ -70,7 +70,7 @@ test("elapsed time explains a blocked goal with requests still available", () =>
   const goal = { id: "test", plan, stage: 0, attempt: 3, used: 181, elapsed: 5400572, status: "blocked" as const, note: "" };
   expect(runStatus({ ...goal, limitReached: true })).toBe("90 min limit reached");
   expect(runStatus({ ...goal, note: "BLOCKED: need input" })).toBe("Blocked");
-  expect(runStatus({ ...goal, blockReason: "rounds", note: "Reworded" })).toBe("Round limit reached");
+  expect(runStatus({ ...goal, blockReason: "rounds", note: "Reworded" })).toBe("Ready to retry");
   expect(runStatus({ ...goal, blockReason: "other", note: "Round limit reached." })).toBe("Blocked");
 });
 

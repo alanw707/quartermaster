@@ -719,7 +719,8 @@ for (const prefix of ["Goal:", "/goal"]) test(prefix + " starts one bounded goal
   expect((await started).status()).toBe(202);
   const run = (await core!.json(path)).desktopRun;
   expect(run.plan.steps[0].model).toBe(prefix === "/goal" ? "goal" : undefined);
-  expect(run.plan).toMatchObject({kind:"goal",request:"Verify the changes",requests:150,minutes:90,rounds:3});
+  expect(run.plan).toMatchObject({kind:"goal",request:"Verify the changes",requests:150,minutes:90});
+  expect(run.plan.rounds).toBeUndefined();
   await composer().fill("goal: different task");
   await composer().press("Enter");
   expect(await composer().inputValue()).toBe("goal: different task");

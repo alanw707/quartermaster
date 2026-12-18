@@ -25,7 +25,6 @@ export type Plan = {
   criteria: string;
   minutes: number;
   requests: number;
-  rounds: number;
   steps: Step[];
 };
 export type Progress = {
@@ -70,16 +69,10 @@ export function awaitingDecision(r: Progress): boolean {
     (r.blockReason === "decision" || ((!r.blockReason || r.blockReason === "other") && asksForDecision(r.note)));
 }
 
-/** A paused turn, decision or pending audit can finish the current round. */
-export function roundsExhausted(r: Progress): boolean {
-  return r.plan.kind === "goal" && r.attempt >= r.plan.rounds && !r.continueAttempt && !awaitingDecision(r) &&
-    !(r.review && (r.status === "paused" || blockReason(r) === "limit"));
-}
-
 /** Explicit Retry and Resume may wait behind a side reply. The core still
  * validates limits and approvals both when queued and when consumed. */
 export function canQueueResume(r: Progress): boolean {
-  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit" && !roundsExhausted(r);
+  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit";
 }
 
 /** Each new decision follows a new reserved request, including after restart. */
@@ -99,7 +92,7 @@ export function runStatus(r: Progress): string {
       if (r.used >= r.plan.requests) return "Request limit reached";
       return "Goal limit reached";
     }
-    if (reason === "rounds") return "Round limit reached";
+    if (reason === "rounds") return "Ready to retry";
     if (reason === "interrupted") return "Goal interrupted";
   }
   return r.status[0]!.toUpperCase() + r.status.slice(1);
@@ -154,11 +147,10 @@ export const blankPlan = (kind: Plan["kind"]): Plan => ({
   criteria: "",
   minutes: 30,
   requests: 40,
-  rounds: 3,
   steps: [{ ...step(kind === "workflow" ? "First stage" : "Work"), jobs: kind === "workers" ? [{ brief: "", access: "read" }] : [] }],
 });
 /** Explicit shortcuts only. Normal discussion, imported content and queued text are not triggers. */
-export const quickGoalLimits = { requests: 150, minutes: 90, rounds: 3 } as const;
+export const quickGoalLimits = { requests: 150, minutes: 90 } as const;
 export function goalRequest(text: string): string | undefined {
   const match = /^(?:goal:|\/goal(?=\s|$))\s*/i.exec(text.trimStart());
   return match ? text.trimStart().slice(match[0].length).trim() : undefined;
