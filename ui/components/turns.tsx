@@ -204,7 +204,7 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
   const thoughts = folded.filter((row) => row.thought).length;
   const took = start !== undefined && end !== undefined && end > start ? `Worked for ${elapsed(end - start)}` : "Worked";
   return (
-    <section class={`turn${!finished ? " running" : anchor || inspected.current ? " inspected" : ""}`}>
+    <section class={`turn${!finished ? " running" : anchor || inspected.current ? " inspected" : ""}`} data-turn={rows[0]!.key}>
       {developers.map(row => row.node)}
       {folded.length > 0 && (
         <details class={finished ? "worked" : "working-items"} open={!finished || !!anchor || expanded} onToggle={event => {

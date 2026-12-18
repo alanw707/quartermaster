@@ -309,6 +309,15 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const element = scroller.current;
     const inner = content.current;
     if (!element || !inner) return;
+    // Finished turns are laid out only near the view (`content-visibility`, style.css); till then
+    // each takes the height it had when last drawn, kept by the session, so a tab shown again
+    // returns to the same text at the same scroll position.
+    const turns = () => inner.querySelectorAll<HTMLElement>(":scope > .turn[data-turn]");
+    const sized = (turn: HTMLElement) => {
+      const height = session.turnHeights.get(turn.dataset.turn!);
+      if (height !== undefined) turn.style.containIntrinsicSize = `auto ${height}px`;
+    };
+    turns().forEach(sized);
     if (!session.followLatest) position(element, session.scrollTop ?? 0);
     const remaining = () => element.scrollHeight - element.clientHeight - element.scrollTop;
     let quietUntil = 0;
@@ -323,6 +332,26 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
       if (now > quietUntil) moved < 0 ? scrolls.up++ : scrolls.down++;
       quietUntil = now + GESTURE_MS;
     };
+    /**
+     * A turn above the view drawn for the first time changes height as the reader scrolls up to it.
+     * The page's own scroll anchoring is off (style.css), so the text in view is kept in place here.
+     */
+    const anchor = (records: readonly ResizeObserverEntry[]) => {
+      let shift = 0;
+      const top = element.getBoundingClientRect().top;
+      for (const record of records) {
+        const turn = record.target as HTMLElement;
+        if (!turn.dataset.turn) continue;
+        const height = record.borderBoxSize?.[0]?.blockSize ?? turn.getBoundingClientRect().height;
+        const was = heights.get(turn);
+        heights.set(turn, height);
+        session.turnHeights.set(turn.dataset.turn, height);
+        if (was === undefined || was === height || session.followLatest) continue;
+        if (turn.getBoundingClientRect().bottom - (height - was) <= top + 0.5) shift += height - was;
+      }
+      if (shift) position(element, element.scrollTop + shift);
+    };
+    const heights = new WeakMap<Element, number>();
     const fit = () => {
       // Layout can observe a user's scroll before the browser dispatches its event.
       onScroll();
@@ -332,13 +361,28 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     // Establish the initial position before distinguishing user and scripted scrolls.
     if (session.entries.peek().length && session.followLatest) position(element, element.scrollHeight);
     fit();
-    const observer = new ResizeObserver(fit);
+    const observer = new ResizeObserver(records => {
+      anchor(records);
+      fit();
+    });
     observer.observe(element);
     observer.observe(inner);
+    turns().forEach(turn => observer.observe(turn));
+    // Turns come and go as the session runs (and as an earlier one is continued).
+    const added = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof HTMLElement && node.matches(".turn[data-turn]")) {
+          sized(node);
+          observer.observe(node);
+        }
+      }
+    });
+    added.observe(inner, { childList: true });
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       element.removeEventListener("scroll", onScroll);
       observer.disconnect();
+      added.disconnect();
       jump.value = undefined;
     };
   }, [session]);
