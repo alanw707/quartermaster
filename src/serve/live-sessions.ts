@@ -439,7 +439,9 @@ export class LiveSession {
       switched: () => this.owner.modelChanged(this),
     });
     // A recorded change or check result changes the verdict: the app is told rather than asking after every result.
-    this.session.ledger.watch(() => this.verdictChanged());
+    this.session.record.watch((event) => {
+      if (["file_changed", "restored", "check_run", "head_moved"].includes(event.type)) this.verdictChanged();
+    });
     // A file the session changed this turn marks it in the session list (ticket 08), told as the change is recorded.
     this.session.record.watch((event) => {
       if (event.type !== "file_changed" || this.wrote) return;
