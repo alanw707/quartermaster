@@ -24,7 +24,7 @@ import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
-import { answerableDecisionKey, goalRequest, quickGoalLimits } from "../../src/studio.ts";
+import { answerableDecisionKey, goalRequest, DEFAULT_GOAL_TOKENS } from "../../src/studio.ts";
 import { DraftPanel } from "./saved-draft.tsx";
 import { StudioButton, Icon } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
@@ -254,7 +254,7 @@ export function Composer({ session }: { session: LiveSession }) {
       {goal && <div class="facts" role="status" id="goal-preview">
         {busy || (session.run.value && !["stopped", "complete"].includes(session.run.value.status))
           ? "A run is active. Remove the goal prefix to add work without replacing it."
-          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · up to ${quickGoalLimits.requests} requests · ${quickGoalLimits.minutes} min · ${quickGoalLimits.rounds} rounds. Existing budgets apply. Use Run for custom limits.`}
+          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · ${DEFAULT_GOAL_TOKENS.toLocaleString("en-US")} tokens. Existing budgets apply. Use Run for custom limits.`}
       </div>}
       {menu && (
         <ul id="completions" role="listbox" aria-label={menu.completing.kind === "file" ? "Files" : "Commands"}>

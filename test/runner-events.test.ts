@@ -119,6 +119,34 @@ test("a failed turn reports the failure line in the words the command line print
   expect(events.at(-1)).toMatchObject({ type: "turn_ended", ok: false, interrupted: false });
 });
 
+test("request gates are asked before each request, told its tokens and events, and stop when removed", async () => {
+  fake.script({ chunks: ["One."], usage: { input: 40, output: 2, cacheRead: 5 } }, { chunks: ["Two."], usage: { input: 10, output: 1 } });
+  const { s } = await session();
+  const seen = { permits: 0, tokens: [] as number[], events: 0, second: 0 };
+  const ungate = s.addRequestGate({
+    permit: () => (seen.permits++, true),
+    charge: (tokens) => seen.tokens.push(tokens),
+    activity: () => seen.events++,
+  });
+  const ungateSecond = s.addRequestGate({ permit: () => (seen.second++, true) });
+  expect(await s.turn("hi")).toBe(true);
+  expect(seen).toMatchObject({ permits: 1, tokens: [47], second: 1 });
+  expect(seen.events).toBeGreaterThan(0);
+
+  // Removing a gate leaves the other in force; a refusal stops the request before it is sent.
+  ungate();
+  ungateSecond();
+  const refuse = s.addRequestGate({ permit: () => false });
+  const before = { ...seen, tokens: [...seen.tokens] };
+  expect(await s.turn("again")).toBe(false);
+  expect(fake.requests).toHaveLength(1);
+  expect(seen).toEqual(before);
+
+  refuse();
+  expect(await s.turn("last")).toBe(true);
+  expect(fake.requests).toHaveLength(2);
+});
+
 test("the runner writes nothing to stdout or stderr itself", async () => {
   fake.script({ chunks: [], toolUse: { id: "call_1", name: "shell", input: { command: "echo x" } } }, { chunks: ["Ok."] });
   const writes: string[] = [];

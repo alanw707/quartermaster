@@ -24,9 +24,9 @@ import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
-import { DesktopRun } from "./studio.ts";
+import { goalCharge, idleWatch, DesktopRun } from "./studio.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
-import { canQueueResume, HANDOFF_PAUSE, templates, type Plan, type Progress } from "../studio.ts";
+import { limitReached, canQueueResume, HANDOFF_PAUSE, templates, type Plan, type Progress } from "../studio.ts";
 import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
@@ -126,7 +126,7 @@ export const followDecision: AutoContinue = (_handoff, _trigger, decision) =>
   decision.do === "start" ? { autoContinueCount: decision.count } : undefined;
 
 function hasGoalBudget(run: Progress) {
-  return run.used < run.plan.requests && run.elapsed < run.plan.minutes * 60000;
+  return !limitReached(run);
 }
 
 /** The goal loop is paused, but an automatic draft and the successor's first
@@ -139,14 +139,20 @@ function boundHandoffTurn(session: Session, run: Progress) {
     run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
     session.record.append("desktop_run", { progress: run });
   };
-  const timer = setTimeout(() => session.interrupt(), Math.max(1, run.plan.minutes * 60000 - elapsed));
+  // No time limit, but a stuck drafting turn or first reply is interrupted.
+  const idle = idleWatch(() => session.interrupt());
   let active = true;
-  session.desktopPermit = () => {
-    if (!active || !hasGoalBudget(run) || elapsed + Date.now() - started >= run.plan.minutes * 60000) return false;
-    run.used++;
-    account();
-    return true;
-  };
+  const ungate = session.addRequestGate({
+    permit: () => {
+      if (!active || !hasGoalBudget(run)) return false;
+      idle.activity();
+      run.used++;
+      account();
+      return true;
+    },
+    charge: goalCharge(session, run, () => idle.activity()),
+    activity: (event) => idle.activity(event),
+  });
   // A successful draft closes the record before requestHandoff returns.
   const unwatch = session.record.watch(event => {
     if (event.type === "turn_usage") account();
@@ -154,9 +160,9 @@ function boundHandoffTurn(session: Session, run: Progress) {
   return () => {
     active = false;
     finishGoal();
-    clearTimeout(timer);
+    idle.stop();
+    ungate();
     unwatch();
-    session.desktopPermit = undefined;
     if (!session.ended) account();
   };
 }

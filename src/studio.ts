@@ -23,9 +23,9 @@ export type Plan = {
   description: string;
   request: string;
   criteria: string;
-  minutes: number;
-  requests: number;
-  rounds: number;
+  minutes?: number;
+  requests?: number;
+  tokenLimit?: number;
   steps: Step[];
 };
 export type Progress = {
@@ -34,7 +34,9 @@ export type Progress = {
   status: "running" | "paused" | "blocked" | "approval" | "complete" | "stopped";
   stage: number;
   attempt: number;
+  /** Request sequence for decisions and non-goal limits. */
   used: number;
+  tokensUsed?: number;
   elapsed: number;
   note: string;
   assigned?: number;
@@ -44,12 +46,39 @@ export type Progress = {
   /** Count from successful task tool results during this goal, not earlier session plans. */
   openTasks?: number;
   review?: boolean;
+  /** The last round's failure, told to the next round and counted while it repeats. */
+  failure?: RoundFailure;
   limitReached?: true;
   blockReason?: "limit" | "rounds" | "interrupted" | "unconfirmedExit" | "decision" | "other";
   /** Live snapshot only. A restart or Handoff never grants permission to resume. */
   resumeQueued?: true;
   continueAttempt?: true;
 };
+/** `kind` "checks": `detail` lists the failing checks' reasons, sorted.
+ * `kind` "retry": `detail` is the audit's own reason, written by the model. */
+export type RoundFailure = { kind: "checks" | "retry"; detail: string; count: number };
+/** A goal stops when this many rounds in a row fail the same way. */
+export const GOAL_REPEAT_LIMIT = 3;
+
+/** Whether a round's failure repeats the previous round's. Without a round
+ * limit this is what stops a goal that is making no progress. */
+export function sameFailure(previous: RoundFailure | undefined, next: Omit<RoundFailure, "count">): boolean {
+  if (!previous || previous.kind !== next.kind) return false;
+  // Check reasons come from the harness, sorted: exact. Audit reasons are the
+  // model's own words, so ignore case, digits, punctuation and spacing.
+  if (next.kind === "checks") return previous.detail === next.detail;
+  return normalReason(previous.detail) === normalReason(next.detail);
+}
+const normalReason = (text: string) =>
+  text.toLowerCase().replace(/[\d\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim();
+
+export const DEFAULT_GOAL_TOKENS = 20_000_000;
+export const goalBudget = (plan: Plan) => plan.tokenLimit ?? DEFAULT_GOAL_TOKENS;
+export function limitReached(r: Progress) {
+  return r.plan.kind === "goal" ? (r.tokensUsed ?? 0) >= goalBudget(r.plan)
+    : r.used >= r.plan.requests! || r.elapsed >= r.plan.minutes! * 60000;
+}
+
 /** Only records written before typed blockers need to infer the reason from prose. */
 export function blockReason(r: Progress): Progress["blockReason"] {
   if (r.blockReason) return r.blockReason;
@@ -70,22 +99,15 @@ export function awaitingDecision(r: Progress): boolean {
     (r.blockReason === "decision" || ((!r.blockReason || r.blockReason === "other") && asksForDecision(r.note)));
 }
 
-/** A paused turn, decision or pending audit can finish the current round. */
-export function roundsExhausted(r: Progress): boolean {
-  return r.plan.kind === "goal" && r.attempt >= r.plan.rounds && !r.continueAttempt && !awaitingDecision(r) &&
-    !(r.review && (r.status === "paused" || blockReason(r) === "limit"));
-}
-
 /** Explicit Retry and Resume may wait behind a side reply. The core still
  * validates limits and approvals both when queued and when consumed. */
 export function canQueueResume(r: Progress): boolean {
-  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit" && !roundsExhausted(r);
+  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit";
 }
 
 /** Each new decision follows a new reserved request, including after restart. */
 export function answerableDecisionKey(r?: Progress): string | undefined {
-  if (!r || !awaitingDecision(r) || r.resumeQueued || r.used >= r.plan.requests ||
-      r.elapsed >= r.plan.minutes * 60000 || r.limitReached) return;
+  if (!r || !awaitingDecision(r) || r.resumeQueued || limitReached(r) || r.limitReached) return;
   return r.id + ":" + r.used;
 }
 
@@ -94,12 +116,8 @@ export function runStatus(r: Progress): string {
   if (answerableDecisionKey(r)) return "Awaiting your answer";
   if (r.plan.kind === "goal" && r.status === "blocked") {
     const reason = blockReason(r);
-    if (reason === "limit") {
-      if (r.elapsed >= r.plan.minutes * 60000) return `${r.plan.minutes} min limit reached`;
-      if (r.used >= r.plan.requests) return "Request limit reached";
-      return "Goal limit reached";
-    }
-    if (reason === "rounds") return "Round limit reached";
+    if (limitReached(r)) return "Token budget reached";
+    if (reason === "limit" || reason === "rounds") return "Ready to retry";
     if (reason === "interrupted") return "Goal interrupted";
   }
   return r.status[0]!.toUpperCase() + r.status.slice(1);
@@ -121,8 +139,12 @@ export const HANDOFF_PAUSE = "Context limit approaching. Hand off before continu
 export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {
   const snapshot = events.findLast((event) => event.type === "desktop_run");
   const state = snapshot?.progress as Progress | undefined;
-  if (!state || state.status !== "running") return state;
+  if (!state) return;
   const recovered = { ...state };
+  // Also recover usage while an automatic Handoff had the goal paused.
+  const charge = events.findLast(e => e.type === "desktop_tokens" && e.id === state.id);
+  if (charge) recovered.tokensUsed = Math.max(state.tokensUsed ?? 0, Number(charge.tokensUsed) || 0);
+  if (state.status !== "running") return recovered;
   if (state.plan.kind === "goal") {
     // The snapshot already includes all earlier results. Only recover the crash window.
     for (let i = events.length - 1; i >= 0 && events[i] !== snapshot; i--) {
@@ -152,13 +174,10 @@ export const blankPlan = (kind: Plan["kind"]): Plan => ({
   description: "",
   request: "",
   criteria: "",
-  minutes: 30,
-  requests: 40,
-  rounds: 3,
+  ...(kind === "goal" ? { tokenLimit: DEFAULT_GOAL_TOKENS } : { minutes: 30, requests: 40 }),
   steps: [{ ...step(kind === "workflow" ? "First stage" : "Work"), jobs: kind === "workers" ? [{ brief: "", access: "read" }] : [] }],
 });
 /** Explicit shortcuts only. Normal discussion, imported content and queued text are not triggers. */
-export const quickGoalLimits = { requests: 150, minutes: 90, rounds: 3 } as const;
 export function goalRequest(text: string): string | undefined {
   const match = /^(?:goal:|\/goal(?=\s|$))\s*/i.exec(text.trimStart());
   return match ? text.trimStart().slice(match[0].length).trim() : undefined;
@@ -168,7 +187,7 @@ export function quickGoal(request: string, useGoalRole: boolean): Plan {
   const plan = blankPlan("goal");
   if (useGoalRole) plan.steps[0]!.model = "goal";
   return {
-    ...plan, ...quickGoalLimits, request,
+    ...plan, request,
     criteria: "Complete every requested deliverable in the original goal and verify each with concrete evidence. Do not claim success for missing or untested work.",
   };
 }
