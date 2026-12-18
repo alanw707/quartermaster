@@ -30,6 +30,7 @@ import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, is
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
 import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
+import { ReadAhead } from "./tools/read-ahead.ts";
 import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
@@ -389,6 +390,8 @@ export class Session {
   private readonly readOnlyTools: Set<string>;
   /** What each built-in, code, browser, lookup, `delegate` and `stage_done` tool declares as `readOnly`, by name. */
   private readonly declaredReadOnly = new Map<string, ReadOnly | undefined>();
+  /** Pure lookups asked for together run ahead of their turn, each call's record events still in order (tools/read-ahead.ts). */
+  private readAhead?: ReadAhead;
   /**
    * Whether a call changes nothing: its tool declares so, or it is an extension tool registered `readOnly`. A `file`
    * call is decided as its op (`asOp`), which the `file` tool answers when the session has it in place of `read`.
@@ -1042,6 +1045,8 @@ export class Session {
           return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
         });
       }
+      const readAhead = (this.readAhead = new ReadAhead(() => this.tools, this.readOnlyCall, () => !this.extensions.events.handles("tool_call")));
+      this.tools = this.tools.map((tool) => (ReadAhead.wraps(tool.name) ? readAhead.wrap(tool) : tool));
       const handoffProjectFiles = Object.values(this.handoffPrompts)
         .filter((prompt) => prompt.layer === "project")
         .map((prompt) => projectFileName("prompts", prompt.name));
@@ -1804,9 +1809,14 @@ export class Session {
       maxRetries: 0,
       // For a provider that keys its prompt cache on it; the gateway decides whether to send it.
       sessionId: this.record.sessionId,
-      // One tool at a time, so each call's record events sit together and in order.
+      // One tool at a time, so each call's record events sit together and in order. Pure lookups the
+      // same reply asks for run ahead once the first is allowed; the loop still takes each in turn.
       toolExecution: "sequential",
-      beforeToolCall: async ({ toolCall, args }, signal) => this.checkPermission(toolCall.id, toolCall.name, args, signal),
+      beforeToolCall: async ({ assistantMessage, toolCall, args }, signal) => {
+        const blocked = await this.checkPermission(toolCall.id, toolCall.name, args, signal);
+        if (!blocked) this.readAhead?.allowed(assistantMessage, toolCall.id, signal);
+        return blocked;
+      },
       // Extensions' `tool_result` handlers may change the result (ticket 03); then the full text is stored and
       // the preview rules choose what the model sees (milestone seven), before it is recorded.
       afterToolCall: async ({ toolCall, args, result, isError }) => {
