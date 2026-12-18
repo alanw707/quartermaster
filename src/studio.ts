@@ -144,6 +144,10 @@ export function recoverRun(events: readonly import("./record.ts").SessionEvent[]
   // Also recover usage while an automatic Handoff had the goal paused.
   const charge = events.findLast(e => e.type === "desktop_tokens" && e.id === state.id);
   if (charge) recovered.tokensUsed = Math.max(state.tokensUsed ?? 0, Number(charge.tokensUsed) || 0);
+  // Requests are recorded alone (`desktop_request`), not as a snapshot each, also while a paused goal's Handoff turn runs.
+  const reservation = events.findLast((event) => event.type === "desktop_request" && event.id === state.id);
+  recovered.used = Math.max(state.used, Number(reservation?.used) || 0);
+  recovered.elapsed = Math.max(state.elapsed, Number(reservation?.elapsed) || 0);
   if (state.status !== "running") return recovered;
   if (state.plan.kind === "goal") {
     // The snapshot already includes all earlier results. Only recover the crash window.
@@ -152,12 +156,7 @@ export function recoverRun(events: readonly import("./record.ts").SessionEvent[]
       if (count !== undefined) { recovered.openTasks = count; break; }
     }
   }
-  const reservation = events.findLast((event) => event.type === "desktop_request" && event.id === state.id);
-  return {
-    ...recovered,
-    used: Math.max(state.used, Number(reservation?.used) || 0),
-    elapsed: Math.max(state.elapsed, Number(reservation?.elapsed) || 0),
-  };
+  return recovered;
 }
 
 export const step = (name = "", instructions = "", checks: Step["checks"] = [], gate = false): Step => ({

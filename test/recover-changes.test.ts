@@ -55,7 +55,7 @@ async function crashedCall(name: string, args: Record<string, unknown>, disk: ()
   for (const end = Date.now() + 20_000; ofType(box.records()[0] ?? [], "tool_call").length < 2; await Bun.sleep(20)) {
     if (Date.now() > end) throw new Error("the session never got that far");
   }
-  killProcessTree(child.pid);
+  await killProcessTree(child.pid);
   await child.exited;
   const id = String(box.records()[0]![0]!.sessionId);
 
@@ -160,7 +160,7 @@ test("a killed shell and later user edits are reviewable but cannot be restored 
       if (Date.now() > end) throw Error("Shell never reached its write");
     }
   } finally {
-    killProcessTree(child.pid);
+    await killProcessTree(child.pid);
     await child.exited;
   }
   writeFileSync(b, "developer wrote\n");

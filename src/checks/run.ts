@@ -1,6 +1,6 @@
 import { killProcessTree, type ShellChoice } from "../tools/shell.ts";
 import type { OutputStore } from "../context/output-store.ts";
-import { shellInvocation } from "../shell-invocation.ts";
+import { shellInvocation, startShell } from "../shell-invocation.ts";
 import type { CheckConfig } from "./config.ts";
 
 /**
@@ -23,7 +23,7 @@ const TAIL_CHARS = 2_000;
 
 /** What a check did: its exit code, or that it timed out, was stopped, or could not be found. */
 export type CheckResult = {
-  visual?: import("../browser/visual.ts").VisualEvidence;
+  visual?: import("../browser/visual-config.ts").VisualEvidence;
   exitCode?: number;
   timedOut?: true;
   interrupted?: true;
@@ -81,13 +81,9 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
   const invocation = shellInvocation(options.shell, check.command);
   let child;
   try {
-    child = Bun.spawn(invocation.argv, { cwd, stdin: invocation.stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
-    if (invocation.stdin !== undefined) {
-      const stdin = child.stdin;
-      if (!stdin) throw new Error("PowerShell stdin is unavailable");
-      stdin.write(invocation.stdin);
-      stdin.end();
-    }
+    // The environment as it is now (Bun on Windows otherwise starts children with the one the process started with),
+    // in a spare PowerShell already started when there is one.
+    child = startShell(invocation, cwd);
   } catch (error) {
     // The shell itself could not be started.
     return finish({ missing: true }, `Could not start ${options.shell.program}: ${error instanceof Error ? error.message : String(error)}`);
@@ -113,12 +109,12 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
   let interrupted = false;
   const onAbort = () => {
     interrupted = true;
-    killProcessTree(pid);
+    void killProcessTree(pid);
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => {
     timedOut = true;
-    killProcessTree(pid);
+    void killProcessTree(pid);
   }, options.timeoutMs ?? check.timeoutSeconds * 1000);
   try {
     const exitCode = await child.exited;

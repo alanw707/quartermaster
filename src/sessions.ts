@@ -7,7 +7,7 @@ import { textOf } from "./message-text.ts";
 import { unknownCostText, unknownTurnsWords, withUnknown, type UnknownTurns } from "./cost-words.ts";
 import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
-import { lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
+import { firstLines, lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { runningIn } from "./running-mark.ts";
@@ -185,32 +185,110 @@ function summaryFromIndex(path: string, index: SessionIndex) {
   return summary;
 }
 
-export function indexedSession(path: string, revision = recordRevision(path)): Cached {
+/** Every library pass (list, chain, tree, Handoff lookup) visits all records in
+ * the same order, and a cyclic scan larger than the cache misses on every entry
+ * under any eviction order. So the cap sits far above real libraries, and only
+ * bounds memory for pathological ones. Entries hold summary facts, not events. */
+export const SUMMARY_CACHE_LIMIT = 16_384;
+
+/** Least recently used first: a hit moves the entry to the back. */
+function recent(path: string): Cached | undefined {
   const saved = summaries.get(path);
+  if (saved) {
+    summaries.delete(path);
+    summaries.set(path, saved);
+  }
+  return saved;
+}
+
+function remember(path: string, entry: Cached) {
+  summaries.delete(path);
+  while (summaries.size >= SUMMARY_CACHE_LIMIT) forgetHistory(summaries.keys().next().value!);
+  summaries.set(path, entry);
+  const { from, brief, id } = entry.summary;
+  if (from && !brief) noteSuccessor(from, id, path);
+  return entry;
+}
+
+// ---------------------------------------------------------------------------
+// Handoff successors
+// ---------------------------------------------------------------------------
+
+/**
+ * The library's Handoff edges as this process knows them: from a session to
+ * the one started from its Handoff (a Handoff starts at most one, ADR-0002),
+ * with that session's record. The old record never names its successor, so
+ * the edge is learned from the successor's `started_from`: from summaries as
+ * they are made, from a start in this process (`noteSuccessor`), and for a
+ * record not seen before, from its first two lines.
+ */
+const successors = new Map<string, { id: string; path: string }>();
+/** Records whose first two lines have been read: a record's start never changes once written. */
+const startsRead = new Set<string>();
+
+/** Learn that `id`, whose record is `path`, was started from the Handoff of `from`. */
+export function noteSuccessor(from: string, id: string, path: string): void {
+  if (!successors.has(from)) successors.set(from, { id, path });
+  startsRead.add(path);
+}
+
+/**
+ * The session started from this session's Handoff, from what this process
+ * knows, reading only the starts of records it has not seen. A start in
+ * another process since is found by its new record; a successor whose record
+ * has gone (to the trash) is forgotten. For display and early refusals: a
+ * start itself checks again by reading every record under its claim
+ * (`startedFromHandoffOf` in handoff.ts).
+ */
+export function handoffSuccessor(sessionId: string, readStart: (path: string) => { from?: string; id?: string; whole: boolean }): string | undefined {
+  const known = successors.get(sessionId);
+  if (known) {
+    if (existsSync(known.path)) return known.id;
+    successors.delete(sessionId);
+    startsRead.delete(known.path);
+  }
+  for (const path of recordPaths()) {
+    if (startsRead.has(path)) continue;
+    let start;
+    try {
+      start = readStart(path);
+    } catch {
+      continue;
+    }
+    if (start.from && start.id) noteSuccessor(start.from, start.id, path);
+    // A record caught between its first two appends is read again next time.
+    else if (start.whole) startsRead.add(path);
+  }
+  return successors.get(sessionId)?.id;
+}
+
+export function indexedSession(path: string, revision = recordRevision(path)): Cached {
+  const saved = recent(path);
   if (saved?.index.revision === revision) return saved;
   const old = loadIndex(path) ?? saved?.index;
   const index = old?.revision === revision ? old : buildIndex(path, revision, summaryFact, old).index;
   const summary = summaryFromIndex(path, index);
   forgetHistory(path);
-  if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
-  const entry = { index, summary };
-  summaries.set(path, entry);
-  return entry;
+  return remember(path, { index, summary });
 }
 
 export function hasIndex(path: string, revision: string) {
-  if (summaries.get(path)?.index.revision === revision) return true;
+  if (recent(path)?.index.revision === revision) return true;
   const index = loadIndex(path);
   if (index?.revision !== revision) return false;
-  if (summaries.size >= 1024) forgetHistory(summaries.keys().next().value!);
-  summaries.set(path, { index, summary: summaryFromIndex(path, index) });
+  remember(path, { index, summary: summaryFromIndex(path, index) });
   return true;
 }
 
-/** Session-chain previews only need the start and parent, never the transcript. */
-export function cachedStart(path: string, revision: string) {
-  const index = summaries.get(path)?.index;
-  if (index?.revision === revision && index.strict) return index.facts.slice(0, 2);
+/**
+ * A record's summary from its index, in memory or saved, when the index is of
+ * this revision and the record read strictly: no event is read. Undefined
+ * otherwise, for the caller to read the record.
+ */
+export function indexedSummary(path: string, revision: string): SessionSummary | undefined {
+  if (!hasIndex(path, revision)) return undefined;
+  const saved = summaries.get(path);
+  return saved?.index.strict ? saved.summary : undefined;
 }
 
 export function cachedHistory(path: string, revision: string, mode: "history" | "request-list" = "history"): ReadSession | undefined {
@@ -397,11 +475,37 @@ export const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
 export function recordPaths(): string[] {
   const dir = sessionsDir();
   const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".jsonl")) : [];
-  // Session ids start with the UTC start time, so names sort by start time.
+  // Session ids start with the UTC start second, so names sort by start time. Sessions started in
+  // the same second (their ids differ only in the random suffix) are put in the order their
+  // `session_start` says, to the millisecond; only those records' first lines are read.
+  const second = (name: string) => name.slice(0, 15);
+  const starts = new Map<string, string>();
+  const startOf = (name: string) => {
+    let start = starts.get(name);
+    if (start === undefined) {
+      start = startTime(join(dir, name));
+      starts.set(name, start);
+    }
+    return start;
+  };
   return files
-    .sort()
-    .reverse()
+    .sort((a, b) => {
+      if (second(a) !== second(b)) return second(a) < second(b) ? 1 : -1;
+      const [x, y] = [startOf(a), startOf(b)];
+      if (x !== y) return x < y ? 1 : -1;
+      return a < b ? 1 : a > b ? -1 : 0;
+    })
     .map((name) => join(dir, name));
+}
+
+/** The ISO time a record's first event (its `session_start`) was written; empty when it cannot be read. */
+function startTime(path: string): string {
+  try {
+    const time = JSON.parse(firstLines(path, 1, 1024 * 1024)[0] ?? "").time;
+    return typeof time === "string" ? time : "";
+  } catch {
+    return "";
+  }
 }
 
 /** A session record read strictly, with its summary. */

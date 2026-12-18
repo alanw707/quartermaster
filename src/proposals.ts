@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { filesField, localDay, MEMORY_TYPES, memoryId, parseMemory, projectMemoryDir, readMemoryFile, userMemoryDir, withFrontmatter, type MemoryFileRef, type MemoryLayer, type MemoryType } from "./memory/files.ts";
 import { canVerify, reviewMemory } from "./proposal-review.ts";
@@ -6,7 +6,8 @@ import { recordVerification } from "./memory/integrity.ts";
 import { MemoryIndex } from "./memory/index.ts";
 import { qmHome, sessionsDir } from "./paths.ts";
 import { projectPromptsDir, userPromptsDir } from "./prompts.ts";
-import { lastEnd, readEvents, SessionRecord, type SessionEvent } from "./record.ts";
+import { lastEnd, readEvents, readRecordAsync, SessionRecord, type SessionEvent } from "./record.ts";
+import { appendedHas, type TailMark } from "./record-tail.ts";
 import { sha256 } from "./requests.ts";
 import { recordPaths } from "./sessions.ts";
 import { skillRoots, SKILL_FILE } from "./skills.ts";
@@ -449,23 +450,47 @@ export function undecided(events: readonly SessionEvent[]): Proposal[] {
   });
 }
 
-/** Every proposal waiting for a decision, across the sessions that have ended, newest session first. */
-export function pendingProposals(): PendingProposal[] {
+/** The proposals of one ended session waiting for a decision, from its events. */
+function pendingIn(events: readonly SessionEvent[]): PendingProposal[] {
+  const end = lastEnd(events);
+  const start = events.find((event) => event.type === "session_start");
+  if (!end || !start) return [];
+  return undecided(events).map((proposal) => ({ sessionId: String(start.sessionId), cwd: String(start.cwd), model: String(start.model), endedAt: end.time, proposal }));
+}
+
+/**
+ * What is known of each record, by its size and modification time when it was
+ * looked at: how far it has been searched, whether it holds a proposal at all,
+ * and, once read, its pending proposals. Records are append-only, so a record
+ * that grew is searched only in what was appended.
+ */
+type Scanned = { size: number; mtimeMs: number; mark: TailMark; proposes: boolean; pending?: PendingProposal[] };
+const scanned = new Map<string, Scanned>();
+const PROPOSAL = '"improvement_proposal"';
+
+/**
+ * Every proposal waiting for a decision, across the sessions that have ended, newest session first.
+ * Most records hold no proposal: those are never parsed, and once searched, only their new bytes are.
+ */
+export async function pendingProposals(): Promise<PendingProposal[]> {
   const pending: PendingProposal[] = [];
-  for (const path of recordPaths()) {
-    let events: SessionEvent[];
+  const paths = recordPaths();
+  const current = new Set(paths);
+  for (const path of scanned.keys()) if (!current.has(path)) scanned.delete(path);
+  for (const path of paths) {
     try {
-      // Most records hold no proposal: those are not parsed.
-      if (!readFileSync(path, "utf8").includes('"improvement_proposal"')) continue;
-      events = readEvents(path);
+      const { size, mtimeMs } = statSync(path);
+      let known = scanned.get(path);
+      if (!known || known.size !== size || known.mtimeMs !== mtimeMs) {
+        const { found, mark, reset } = await appendedHas(path, known?.mark, size, PROPOSAL);
+        known = { size, mtimeMs, mark, proposes: found || (!reset && known!.proposes) };
+        scanned.set(path, known);
+      }
+      if (!known.proposes) continue;
+      known.pending ??= pendingIn(await readRecordAsync(path, (text) => console.error(text)));
+      pending.push(...known.pending);
     } catch {
-      continue;
-    }
-    const end = lastEnd(events);
-    const start = events.find((event) => event.type === "session_start");
-    if (!end || !start) continue;
-    for (const proposal of undecided(events)) {
-      pending.push({ sessionId: String(start.sessionId), cwd: String(start.cwd), model: String(start.model), endedAt: end.time, proposal });
+      scanned.delete(path);
     }
   }
   return pending;

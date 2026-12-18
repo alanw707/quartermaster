@@ -17,6 +17,48 @@ export async function openTurns(page: { evaluate(script: string): Promise<unknow
   await page.evaluate(`document.querySelectorAll("details.worked").forEach((d) => { d.open = true; })`);
 }
 
+/** How `eventually` waits: for at most `timeout` ms, asking every `interval` ms; `state` says what the timeout reports. */
+export type EventuallyOptions = { timeout?: number; interval?: number; state?: () => unknown };
+
+/**
+ * Wait until `check` gives a truthy value, and return it. A check that throws
+ * (an `expect` that does not hold yet) is asked again. On timeout the error
+ * names `what` and the last state seen: `state()` when given, else the last
+ * value `check` gave or the error it last threw. Use it instead of a fixed
+ * sleep wherever the thing waited for can be observed.
+ */
+export async function eventually<T>(what: string, check: () => T | Promise<T>, options: EventuallyOptions = {}): Promise<NonNullable<T>> {
+  const { timeout = 10_000, interval = 20 } = options;
+  const deadline = Date.now() + timeout;
+  let last: unknown;
+  for (;;) {
+    try {
+      const value = await check();
+      if (value) return value as NonNullable<T>;
+      last = value;
+    } catch (error) {
+      last = error;
+    }
+    if (Date.now() >= deadline) break;
+    await Bun.sleep(interval);
+  }
+  let state = options.state ? options.state() : last;
+  if (state instanceof Error) state = state.message;
+  else if (typeof state !== "string") {
+    try {
+      state = JSON.stringify(state) ?? String(state);
+    } catch {
+      state = String(state);
+    }
+  }
+  throw new Error(`timed out after ${timeout} ms waiting for ${what}; last state:\n${state}`);
+}
+
+/** Wait until the text `read` gives (a child's output so far) includes `wanted`; the timeout reports the text. */
+export function eventuallyShows(read: () => string, wanted: string, timeout = 15_000): Promise<boolean> {
+  return eventually(JSON.stringify(wanted), () => read().includes(wanted), { timeout, state: read });
+}
+
 /**
  * The built-in Handoff drafting instruction as records name it: its source
  * and the expected SHA-256 of its text. Update this pin when intentionally

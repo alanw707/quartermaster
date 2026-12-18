@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { startFakeRegistry, type FakeRegistry } from "./fake-registry.ts";
 import { MAX_UNREADY_RETRIES, STALE_AFTER_MS, Updates } from "../src/serve/update-api.ts";
 import type { LiveSessions } from "../src/serve/live-sessions.ts";
@@ -48,13 +48,8 @@ function npmEnv(extra: Record<string, string> = {}): Record<string, string> {
   };
 }
 
-async function waitFor(ready: () => Promise<boolean> | boolean, tries = 100): Promise<void> {
-  for (let i = 0; i < tries; i++) {
-    if (await ready()) return;
-    await Bun.sleep(50);
-  }
-  throw new Error("timed out");
-}
+/** Wait until `ready` is true, for up to five seconds. */
+const waitFor = (ready: () => Promise<boolean> | boolean) => eventually(ready.toString(), ready, { timeout: 5_000, interval: 50 });
 
 test("a helper that cannot start does not quit the app: the update is reported failed, and nothing is left restarting", async () => {
   const launcher = join(box.home, "..", "launcher-bin");

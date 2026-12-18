@@ -27,10 +27,9 @@ afterEach(async () => {
   box.cleanup();
 });
 
-/** Run a whole session and return its id. Session ids carry the start second, so wait one out first. */
+/** Run a whole session and return its id. */
 async function session(args: string[], input: string): Promise<string> {
   const before = new Set(box.recordFiles());
-  await Bun.sleep(1100);
   const result = await box.run(args, input, env);
   expect(result.code).toBe(0);
   const file = box.recordFiles().find((f) => !before.has(f))!;
@@ -47,7 +46,6 @@ async function copilotSession(model: string, scripts: Script[], input: string): 
     await box.run(["login", "copilot"], "", copilot.env);
     copilot.chat.script(...scripts);
     const before = new Set(box.recordFiles());
-    await Bun.sleep(1100);
     const result = await box.run(["run", "--provider", "copilot", "--model", model], input, copilot.env);
     expect(result.stderr).not.toContain("qm: ");
     expect(result.code).toBe(0);
@@ -168,7 +166,6 @@ test("a record with a torn last line, from a session that was killed, still list
   const done = await session(SONNET, "alpha\n");
 
   // A second session is killed after its first turn, so it has no session_end.
-  await Bun.sleep(1100);
   const before = new Set(box.recordFiles());
   const child = box.spawn(SONNET, env);
   child.stdin.write("beta\n");

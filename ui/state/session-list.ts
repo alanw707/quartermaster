@@ -106,8 +106,26 @@ function bump(id: string): void {
   changesOf.value = new Map(changesOf.value).set(id, (changesOf.value.get(id) ?? 0) + 1);
 }
 
+/** Every listed conversation (`conversations`), worked out again only when the list changes. */
+export const conversationList = computed(() => conversations(listed.value));
+
+/** A session listed or changed: replaced where it is, or put in its place by id (newest first); the rest are not sorted again. */
 function put(entry: ListEntry): void {
-  listed.value = [...listed.value.filter((e) => e.id !== entry.id), entry].sort(newestFirst);
+  const list = listed.peek();
+  const at = list.findIndex((e) => e.id === entry.id);
+  const next = list.slice();
+  if (at >= 0) next[at] = entry;
+  else {
+    let low = 0;
+    let high = next.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (newestFirst(next[mid]!, entry) <= 0) low = mid + 1;
+      else high = mid;
+    }
+    next.splice(low, 0, entry);
+  }
+  listed.value = next;
   bump(entry.id);
 }
 
@@ -139,7 +157,7 @@ export function applyListEvent(event: any): void {
         update.value = event.update as UpdateState;
         return;
       case "status": {
-        const entry = listed.value.find((e) => e.id === event.id);
+        const entry = byId.peek().get(event.id);
         if (entry) put({ ...entry, status: "running", live: { status: event.status, busy: event.busy, ...(event.waitingFor ? { waitingFor: event.waitingFor } : {}), ...(event.writing ? { writing: true } : {}) } });
         return;
       }

@@ -113,9 +113,9 @@ test("a session started from the app streams its reply as text deltas, then the 
   expect(usage.text).toContain("turn 1 tokens: 1,000 input, 200 output, 0 cached-read, 0 cache-write\n");
   expect(usage.text).toContain("turn 1 cost: $0.006000 (anthropic, USD)\nsession cost: $0.006000 (anthropic, USD) over 1 turn\n");
   expect(events.events.at(-1)).toEqual({ type: "turn_ended", turn: 1, ok: true, interrupted: false, cli: { out: "", err: "" } });
-  // Each event carries what `qm run` prints for it.
+  // Each event the app shows as a line carries what `qm run` prints for it; a streamed reply's deltas do not.
   expect(usage.cli).toEqual({ out: "\n", err: usage.text });
-  expect(events.events.find((e) => e.type === "text_delta").cli).toEqual({ out: "Hello ", err: "" });
+  expect(events.events.find((e) => e.type === "text_delta").cli).toBeUndefined();
 
   // The record is the session's own, with the folder and level chosen.
   const start_ = recordOf(id)[0];
@@ -140,8 +140,8 @@ test("a tool call at allow-edits writes the file, with the call and the level's 
     {
       type: "tool_call", toolCallId: "toolu_w1", name: "write", arguments: { path: "new.txt", content: "fresh\n" },
       // new.txt did not exist (ticket 09).
+      // A tool call shows as its card, so it carries no `cli` line.
       previous: null,
-      cli: { out: '\n[write] {"path":"new.txt","content":"fresh\\n"}\n', err: "" },
     },
     { type: "permission_decided", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "level", how: "level", cli: { out: "", err: "" } },
   ]);
@@ -458,7 +458,7 @@ test("a write asked about is allowed from the app: the prompt carries the CLI's 
   });
   expect(timeless(recordOf(id).find((e) => e.type === "permission"))).toEqual({ type: "permission", toolCallId: "toolu_w1", name: "write", decision: "allowed", by: "user", how: "asked" });
   expect(events.events.find((e) => e.type === "tool_result")).toEqual({
-    type: "tool_result", toolCallId: "toolu_w1", name: "write", text: "Created new.txt (6 characters).", isError: false, cli: { out: "", err: "" },
+    type: "tool_result", toolCallId: "toolu_w1", name: "write", text: "Created new.txt (6 characters).", isError: false,
   });
 
   // Answered once: a second answer, or an answer to an id never asked, is refused.

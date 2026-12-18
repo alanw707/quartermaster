@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Jobs, jobPurpose, jobTool, MAX_JOBS } from "../src/tools/job.ts";
 import { chooseShell, shellTool } from "../src/tools/shell.ts";
 import { startFakeProvider } from "./fake-provider.ts";
-import { sandbox } from "./harness.ts";
+import { eventually, sandbox } from "./harness.ts";
 
 /**
  * Milestone seven, ticket 05: a command still running at its timeout runs on
@@ -32,15 +32,6 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
-}
-
-async function until(condition: () => boolean, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (condition()) return true;
-    await Bun.sleep(100);
-  }
-  return condition();
 }
 
 test("activity summaries use the purpose of a whole script, even when its first line is not useful", () => {
@@ -150,12 +141,12 @@ test("a fifth timeout stops the command and says why; ending the session kills e
   expect(fifth.message).toContain("Shell exited; descendant status unknown.");
   expect(fifth.message).toContain(`It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end.`);
   const fifthPid = Number(fifth.message.replaceAll("\r", "").match(/\n(\d+)\n?/)![1]);
-  expect(await until(() => !alive(fifthPid), 5000)).toBe(true);
+  await eventually("the fifth job's process to exit", () => !alive(fifthPid), { timeout: 5000, interval: 100 });
   // The four jobs were left alone.
   expect(pids.every(alive)).toBe(true);
 
   jobs.stopAll();
-  expect(await until(() => !pids.some(alive), 10_000)).toBe(true);
+  await eventually("every job's process to exit", () => !pids.some(alive), { timeout: 10_000, interval: 100, state: () => pids.filter(alive) });
 }, 150_000);
 
 test("without jobs, as in a session from before them, a timed-out command is stopped as it always was", async () => {
@@ -213,7 +204,7 @@ test("a real session: the job tool is sent after the built-ins and needs no perm
 
     // The session has ended: the second command's processes are gone.
     const pid = Number(second!.match(/\n(\d+)\n/)![1]);
-    expect(await until(() => !alive(pid), 10_000)).toBe(true);
+    await eventually("the job's process to exit", () => !alive(pid), { timeout: 10_000, interval: 100 });
   } finally {
     await fake.stop();
     box.cleanup();

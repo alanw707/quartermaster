@@ -1,12 +1,11 @@
 import { teamUpdate, type Progress } from "./studio.ts";
 import type { Tokens, TurnUsage } from "./cost.ts";
 import { readReason, type SwitchReason } from "./model-roles.ts";
-import type { SessionEvent } from "./record.ts";
+import { isHandoffRequest, type SessionEvent } from "./record.ts";
 import { backgroundJobOf, type BackgroundJob } from "./job-display.ts";
 import { textOf } from "./message-text.ts";
 import { isChatImage, type ChatImage } from "./chat-image.ts";
 import { costRow } from "./sessions.ts";
-import { isHandoffRequest } from "./handoff.ts";
 import type { PreviousContent } from "./tools/previous.ts";
 import { isQueueKind, type QueueKind } from "./queue.ts";
 import type { DialogKind, NotifyLevel } from "./dialogs.ts";

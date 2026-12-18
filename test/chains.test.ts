@@ -35,7 +35,6 @@ const rowOf = (output: string, id: string) => output.split("\n").find((line) => 
 /** The ids of records that appeared while `action` ran. */
 async function newRecords(action: () => Promise<unknown>): Promise<string[]> {
   const before = new Set(box.recordFiles());
-  await Bun.sleep(1100);
   await action();
   return box.recordFiles().filter((f) => !before.has(f)).map((f) => basename(f, ".jsonl"));
 }

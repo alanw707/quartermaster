@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { checkRecord } from "../src/rebuild-check.ts";
 import { textOf } from "../src/message-text.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox } from "./harness.ts";
+import { eventuallyShows, sandbox, serve, type Sandbox } from "./harness.ts";
 
 /**
  * Extension events and messages (milestone five, ticket 03; ADR-0013), through
@@ -232,14 +232,6 @@ function collect(stream: ReadableStream<Uint8Array>) {
   return () => text;
 }
 
-async function until(read: () => string, wanted: string, timeoutMs = 15_000) {
-  const start = Date.now();
-  while (!read().includes(wanted)) {
-    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for "${wanted}":\n${read()}`);
-    await Bun.sleep(20);
-  }
-}
-
 test("a dialog asked while qm run's prompt waits for a line gets the next line, and the prompt the one after", async () => {
   const project = join(box.work, ".quartermaster", "extensions");
   rmSync(project, { recursive: true, force: true });
@@ -251,10 +243,10 @@ test("a dialog asked while qm run's prompt waits for a line gets the next line, 
   child.stdin.write("hi\n");
   child.stdin.flush();
   // The turn has ended and the prompt waits for a line when the handler asks, 300 ms later.
-  await until(out, "Another round?");
+  await eventuallyShows(out, "Another round?");
   child.stdin.write("y\n");
   child.stdin.flush();
-  await until(err, "answer: true");
+  await eventuallyShows(err, "answer: true");
   child.stdin.write("bye\n");
   child.stdin.end();
   expect(await child.exited).toBe(0);

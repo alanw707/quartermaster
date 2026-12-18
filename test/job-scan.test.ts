@@ -13,7 +13,7 @@ import { ShellScan } from "../src/checkpoints/shell-scan.ts";
 import { applyRestore, AT_SESSION_END, changesOf, planRestore, readIn } from "../src/checkpoints/restore.ts";
 import type { UndescribedTool } from "../src/tools/context.ts";
 import { startFakeProvider } from "./fake-provider.ts";
-import { checkRecords } from "./harness.ts";
+import { checkRecords, eventually } from "./harness.ts";
 
 // The files a background job (milestone seven) writes after its shell call returned: found by the scan
 // of the `job` call that observes them, or of a later shell call, or of the session's end (ADR-0021).
@@ -48,15 +48,6 @@ function repository(): void {
   writeFileSync(join(work, "a.txt"), "a\n");
   gitIn(work, "add", ".");
   gitIn(work, "commit", "-q", "-m", "first");
-}
-
-async function until(condition: () => boolean, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (condition()) return true;
-    await Bun.sleep(100);
-  }
-  return condition();
 }
 
 // --- ShellScan with stand-in tools ---
@@ -185,7 +176,7 @@ test("a job still running at the session's end: its write is recorded at the end
       { chunks: ["It runs on."] },
     ],
     async () => {
-      expect(await until(() => existsSync(join(work, "a.txt")) && readFileSync(join(work, "a.txt"), "utf8") === "A", 30_000)).toBe(true);
+      await eventually("a.txt to hold A", () => existsSync(join(work, "a.txt")) && readFileSync(join(work, "a.txt"), "utf8") === "A", { timeout: 30_000, interval: 100 });
     },
   );
   expect(fileChanges(events)).toEqual([

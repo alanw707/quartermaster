@@ -8,9 +8,22 @@ import type { SessionFiles } from "../checkpoints/change.ts";
 /**
  * A tool as its module builds it: everything but the description, which
  * comes from the prompt file `tools/<name>.md` (ADR-0012). Parameter
- * descriptions stay in code, with the parameters.
+ * descriptions stay in code, with the parameters. `readOnly` says whether its calls change nothing.
  */
-export type UndescribedTool<P extends TSchema> = Omit<AgentTool<P>, "description">;
+export type UndescribedTool<P extends TSchema> = Omit<AgentTool<P> & { readOnly?: ReadOnly }, "description">;
+
+/**
+ * Whether a tool changes nothing, so the permission check lets its calls through unasked (recorded
+ * `read_only`): always, or by the call's arguments (a `file` read, a browser snapshot). A tool that
+ * does not say is asked about, so a new tool is never let through by oversight.
+ */
+export type ReadOnly = boolean | ((args: unknown) => boolean);
+
+/** Whether `tool` declares this call read-only. */
+export function readOnlyCall(tool: { readOnly?: ReadOnly } | undefined, args: unknown): boolean {
+  const flag = tool?.readOnly;
+  return typeof flag === "function" ? flag(args) === true : flag === true;
+}
 
 /** What every tool is given when the session's tool set is built. */
 export type ToolContext = {

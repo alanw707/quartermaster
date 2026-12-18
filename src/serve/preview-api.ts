@@ -15,7 +15,7 @@ const format = (path: string) => formats.get(extname(path).toLowerCase());
 /** Authenticated project reads. No arbitrary root, raw HTML or server-side URL fetch. */
 export function addPreviewRoutes(router: Router) {
   router.get("/api/sessions/:id/preview", async ({ params, url }) => {
-    const { session } = await openRecord(params.id!, undefined, "history");
+    const { session } = await openRecord(params.id!, undefined, "meta");
     const path = url.searchParams.get("path") ?? "";
     if (!session.cwd || !isAbsolute(session.cwd)) throw new ApiError(404, "No project folder for this conversation.");
     if (isAbsolute(path) || /[:\\\0]/.test(path) || path.split("/").some(p => p === ".." || p === ".git")) {

@@ -48,7 +48,7 @@ export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void
   });
 
   router.get("/api/sessions/:id/worktree", async ({ params }) => {
-    const record = await openRecord(params.id!, sessions);
+    const record = await openRecord(params.id!, sessions, "history");
     const worktree = recordedWorktree(record.events);
     if (!worktree) return json({ worktree: null });
     const leftovers = await worktreeLeftovers(worktree.path, worktree.startHead);
@@ -56,7 +56,7 @@ export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void
   });
 
   router.post("/api/sessions/:id/worktree/remove", async ({ params }) => {
-    const record = await openRecord(params.id!, sessions);
+    const record = await openRecord(params.id!, sessions, "history");
     const worktree = recordedWorktree(record.events);
     if (!worktree) throw new ApiError(404, `session ${record.session.id} was not started in a worktree`);
     if (record.session.status !== "ended") throw new ApiError(409, `session ${record.session.id} has not ended; remove its worktree once it has`);

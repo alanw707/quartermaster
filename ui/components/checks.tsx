@@ -6,7 +6,8 @@ import { BrowserEvidence, CheckEvidence } from "./evidence.tsx";
  * The verdict is the core's (`GET /api/sessions/:id/verdict`); an open session keeps it up
  * to date from its stream (state/sessions.ts).
  */
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
+import { LoadVersion } from "./common.tsx";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { resultWords, took } from "../../src/checks/words.ts";
@@ -65,6 +66,8 @@ export function ChecksPanel({ id }: { id: string }) {
   const live = open?.verdict.value;
   const [loaded, setLoaded] = useState<VerdictView>();
   const [problem, setProblem] = useState<string>();
+  // Read again as the session changes (the drawer's `LoadVersion`).
+  const version = useContext(LoadVersion);
   useEffect(() => {
     if (open) {
       open.loadVerdict(0);
@@ -78,7 +81,7 @@ export function ChecksPanel({ id }: { id: string }) {
     return () => {
       current = false;
     };
-  }, [id, open]);
+  }, [id, open, version]);
   if (problem)
     return (
       <p class="error" role="alert">

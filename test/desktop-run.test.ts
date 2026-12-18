@@ -1,6 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { capReport, REPORT_CHARS } from "../src/plan-run.ts";
 import { answerableDecisionKey, blankPlan, recoverRun, sameFailure, templates, type Plan, type Progress } from "../src/studio.ts";
 
 let fake: FakeProvider, box: Sandbox, app: Served, base: string;
@@ -512,8 +513,7 @@ test("a goal with no activity is interrupted, but not while a prompt waits for t
   fake.script({ chunks: [], toolUse: { id: "ask", name: "write", input: { path: "a.txt", content: "a\n" } } });
   const asked = ((await (await run(goal())).json()) as any).progress.id;
   const waiting = async () => (await app.json("/api/sessions")).sessions.find((s: any) => base.endsWith(s.id))?.live?.waitingFor;
-  for (let n = 0; n < 200 && !(await waiting()); n++) await Bun.sleep(10);
-  expect(await waiting()).toEqual({ kind: "permission" });
+  expect(await eventually("the session to wait for a permission", waiting, { timeout: 2_000, interval: 10 })).toEqual({ kind: "permission" });
   await Bun.sleep(1500);
   expect((await app.json(base + "/run")).desktopRun.status).toBe("running");
   expect((await control(asked, "stop")).ok).toBe(true);
@@ -550,4 +550,22 @@ test("a recovered goal keeps the last charged total without double counting", ()
     { type: "desktop_tokens", time: "", seq: 1, id: "g", tokensUsed: 35 },
     { type: "desktop_tokens", time: "", seq: 2, id: "other", tokensUsed: 80 }];
   expect(recoverRun(events)?.tokensUsed).toBe(35);
+});
+
+test("a paused goal recovers the requests and time its Handoff turn recorded alone", () => {
+  const progress = { id: "g", plan: goal(), status: "paused", tokensUsed: 20, used: 3, elapsed: 1000 };
+  const events = [{ type: "desktop_run", time: "", seq: 0, progress },
+    { type: "desktop_request", time: "", seq: 1, id: "g", used: 4, elapsed: 1500 },
+    { type: "desktop_request", time: "", seq: 2, id: "g", used: 5, elapsed: 2500 },
+    { type: "desktop_request", time: "", seq: 3, id: "other", used: 9, elapsed: 9000 }];
+  expect(recoverRun(events)).toMatchObject({ status: "paused", used: 5, elapsed: 2500, tokensUsed: 20 });
+});
+
+test("a workers' report is kept to its cap with every job's heading and start", () => {
+  const job = (n: number, size: number) => `## Job ${n} of 3 (read)\nReport ${n} ${"z".repeat(size)}\n`;
+  const report = job(1, 100_000) + job(2, 10) + job(3, 100_000);
+  const kept = capReport(report)!;
+  expect(kept.length).toBeLessThanOrEqual(REPORT_CHARS);
+  for (const n of [1, 2, 3]) expect(kept).toContain(`## Job ${n} of 3 (read)\nReport ${n} `);
+  expect(capReport("short")).toBe("short");
 });

@@ -383,3 +383,38 @@ describe("the client's lifecycle, on a stand-in server", () => {
     }
   });
 });
+
+describe("one server per folder in a process", () => {
+  test("adapters over the same root and command share one server, which stops when the last lets go", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "qm-lsp-shared-"));
+    const other = mkdtempSync(path.join(tmpdir(), "qm-lsp-other-"));
+    const make = (root: string) =>
+      new LspAdapter({
+        language: "Fake",
+        root,
+        server: async () => ({ command: [process.execPath, FAKE_SERVER], root, languageIds: { ".ts": "typescript" } }),
+        projectFiles: async () => [],
+      });
+    const [chief, worker, elsewhere] = [make(dir), make(dir), make(other)];
+    try {
+      const [a, b, c] = await Promise.all([chief.client(), worker.client(), elsewhere.client()]);
+      expect(b).toBe(a);
+      expect(c).not.toBe(a);
+      await chief.stop();
+      expect(a.status).toBe("running");
+      writeFileSync(path.join(dir, "a.ts"), "export const a = 1;\n");
+      expect((await worker.diagnostics("a.ts"))[0]!.message).toBe("version 1");
+      await worker.stop();
+      expect(a.status).toBe("stopped");
+      // A new adapter after that starts a server of its own again.
+      const later = make(dir);
+      const d = await later.client();
+      expect(d).not.toBe(a);
+      await later.stop();
+    } finally {
+      await Promise.all([chief.stop(), worker.stop(), elsewhere.stop()]);
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+});

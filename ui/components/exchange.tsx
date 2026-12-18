@@ -16,39 +16,49 @@ import { usageCost, usageWords } from "../state/working-line.ts";
  * without its call (none in a well-formed record) still shows on its own.
  * Shell results that started a job also supply the subject of later checks.
  */
-export function indexChatCalls(items: readonly any[]) {
-  const calls = new Map<string, { name: string; args: unknown }>();
-  const results = new Map<string, ToolResult>();
-  const origins = new Map<number, { callId: string; subject: string }>();
-  const jobOrigins = new Map<string, { callId: string; subject: string; id: number }>();
-  const approvals = new Set<string>();
-  for (const item of items) {
-    if (item?.kind === "session_end" || item?.kind === "continued") origins.clear();
-    if (item?.kind === "permission" && !quietDecision(item.how)) approvals.add(item.toolCallId);
+export function indexChatCalls(items: readonly any[]): ChatCallIndex {
+  const index = new ChatCallIndex();
+  for (const item of items) index.add(item);
+  return index;
+}
+
+/**
+ * `indexChatCalls`, kept up to date an item at a time: a live session adds its
+ * items as they arrive, so the whole record is not read again for each one.
+ */
+export class ChatCallIndex {
+  private readonly calls = new Map<string, { name: string; args: unknown }>();
+  private readonly origins = new Map<number, { callId: string; subject: string }>();
+  readonly results = new Map<string, ToolResult>();
+  readonly jobOrigins = new Map<string, { callId: string; subject: string; id: number }>();
+  readonly approvals = new Set<string>();
+
+  add(item: any): void {
+    if (item?.kind === "session_end" || item?.kind === "continued") this.origins.clear();
+    if (item?.kind === "permission" && !quietDecision(item.how)) this.approvals.add(item.toolCallId);
     if (item?.kind === "tool_call") {
       const call = shownCall(item);
-      calls.set(item.toolCallId, call);
+      this.calls.set(item.toolCallId, call);
       if (call.name === "job") {
         const id = jobId(call.args);
-        const origin = id === undefined ? undefined : origins.get(id);
-        if (id !== undefined && origin) jobOrigins.set(item.toolCallId, { ...origin, id });
+        const origin = id === undefined ? undefined : this.origins.get(id);
+        if (id !== undefined && origin) this.jobOrigins.set(item.toolCallId, { ...origin, id });
       }
     }
     if (item?.kind === "tool_result") {
-      const call = calls.get(item.toolCallId);
-      if (!call) continue;
+      const call = this.calls.get(item.toolCallId);
+      if (!call) return;
       const result: ToolResult = item.inner ? { ...item, name: item.inner } : item;
-      results.set(item.toolCallId, result);
+      this.results.set(item.toolCallId, result);
       const command = (call.args as { command?: unknown } | undefined)?.command;
       if (!result.isError && call.name === "shell" && result.name === "shell" && result.backgroundJob && typeof command === "string") {
-        origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: describeCommand(command).main });
+        this.origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: describeCommand(command).main });
       }
     }
   }
-  return { results, jobOrigins, approvals };
 }
 
-type ChatCalls = ReturnType<typeof indexChatCalls>;
+type ChatCalls = Pick<ChatCallIndex, "results" | "jobOrigins" | "approvals">;
 
 export function jobRow(row: Row, { results, jobOrigins, approvals }: ChatCalls): Row {
   if (!row.callId) return row;
@@ -133,8 +143,8 @@ export function callRow(call: { name: string; skillName?: string; inner?: string
 /** How a queued message the loop took is named (milestone five, ticket 05). */
 export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next turn" } as const;
 
-/** One item. `results` are those shown in their call's card (`indexChatCalls`); such a result renders nothing of its own. */
-export function ExchangeItem({ item, results, live, running, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string; running?: boolean; jobSubject?: string }) {
+/** One item. `results` (or the item's own `result`) are those shown in their call's card (`indexChatCalls`); such a result renders nothing of its own. */
+export function ExchangeItem({ item, results, result = results?.get(item.toolCallId), live, running, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; jobSubject?: string }) {
   switch (item.kind) {
     case "user":
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
@@ -175,7 +185,7 @@ export function ExchangeItem({ item, results, live, running, jobSubject }: { ite
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} skillName={item.skillName} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
+      return <ToolCard {...shownCall(item)} skillName={item.skillName} previous={item.previous} result={result} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
     case "permission":
       if (quietDecision(item.how)) return null;
       return (
@@ -191,7 +201,7 @@ export function ExchangeItem({ item, results, live, running, jobSubject }: { ite
       );
     case "tool_result":
       // A result an extension changed (ticket 03) says so beside its card, which shows what was sent.
-      if (results?.has(item.toolCallId)) return item.changedBy ? <div class="item meta changed">{`${item.inner ?? item.name} result changed by ${item.changedBy.join(", ")}`}</div> : null;
+      if (result) return item.changedBy ? <div class="item meta changed">{`${item.inner ?? item.name} result changed by ${item.changedBy.join(", ")}`}</div> : null;
       return (
         <div class="item">
           <FullOutput result={item} />

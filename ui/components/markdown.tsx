@@ -11,7 +11,7 @@ import {chatLink, isWeb} from "../state/preview.ts";
 import MarkdownIt from "markdown-it";
 import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { highlight, languagesLoaded } from "../highlight.ts";
-import { settledMarkdown } from "../state/streaming-markdown.ts";
+import { settledBlockEnd, settledMarkdown } from "../state/streaming-markdown.ts";
 
 function renderer(decorate: boolean) {
   const md = new MarkdownIt({
@@ -60,8 +60,8 @@ export function renderMarkdown(text: string): string {
 
 // Keep the reader's scroll position and selection in the growing block.
 // Only reuse elements with the same tag and attributes, including link targets.
-function updateChildren(parent: Element, rendered: DocumentFragment | Element) {
-  let old = parent.firstChild;
+function updateChildren(parent: Element, rendered: DocumentFragment | Element, start: ChildNode | null = parent.firstChild) {
+  let old = start;
   let next = rendered.firstChild;
   while (old && next) {
     if (!old.isEqualNode(next)) {
@@ -134,19 +134,45 @@ function rememberSelection(parent: Element) {
 export function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   // Read so that a language arriving renders the reply again, highlighted.
   const loaded = streaming ? 0 : languagesLoaded.value;
-  const html = useMemo(() => streaming ? live.render(settledMarkdown(text)) : renderMarkdown(text), [text, streaming, loaded]);
+  const html = useMemo(() => streaming ? undefined : renderMarkdown(text), [text, streaming, loaded]);
   const root = useRef<HTMLDivElement>(null);
+  /**
+   * While the text streams, its settled blocks (`settledBlockEnd`) are drawn once and kept: each
+   * frame renders only what settled since and the block still growing. `text` is the settled
+   * part's text, `last` its last node in `root` (null when nothing has settled).
+   */
+  const settled = useRef<{ text: string; last: ChildNode | null }>({ text: "", last: null });
   useLayoutEffect(() => {
     const target = root.current!;
-    // Both renderers disable raw HTML and embedded images. Keep unchanged blocks
-    // in the document so selecting earlier text survives a growing reply.
-    if (!target.firstChild) {
-      target.innerHTML = html;
+    const kept = settled.current;
+    if (html !== undefined) {
+      // Drawn whole once it has ended, highlighted. Unchanged blocks stay in the document.
+      settled.current = { text: "", last: null };
+      if (!target.firstChild) target.innerHTML = html;
+      else updateChildren(target, fragment(html));
       return;
     }
-    const template = document.createElement("template");
-    template.innerHTML = html;
-    updateChildren(target, template.content);
-  }, [html]);
+    // A text that no longer continues the settled part is drawn afresh.
+    if (!text.startsWith(kept.text) || (kept.last && kept.last.parentNode !== target)) {
+      kept.text = "";
+      kept.last = null;
+    }
+    const end = settledBlockEnd(text, kept.text.length);
+    const rendered = fragment(live.render(text.slice(kept.text.length, end)));
+    const count = rendered.childNodes.length;
+    rendered.append(fragment(live.render(settledMarkdown(text.slice(end)))));
+    // Both renderers disable raw HTML and embedded images. Keep unchanged blocks
+    // in the document so selecting earlier text survives a growing reply.
+    updateChildren(target, rendered, kept.last ? kept.last.nextSibling : target.firstChild);
+    let last = kept.last;
+    for (let n = 0; n < count; n++) last = last ? last.nextSibling : target.firstChild;
+    settled.current = { text: text.slice(0, end), last };
+  }, [html, text]);
   return <div class="markdown" onClick={chatLink} data-streaming={streaming || undefined} ref={root} />;
 }
+
+const fragment = (html: string) => {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return template.content;
+};

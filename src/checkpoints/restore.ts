@@ -6,6 +6,7 @@ import { replaceFile, withFileLock } from "../file-update.ts";
 import type { SessionEvent } from "../record.ts";
 import { unavailableReason, type FileChange } from "./change.ts";
 import { sha256, storable, type CheckpointStore } from "./store.ts";
+import { logicalTurns } from "../turns.ts";
 
 /**
  * Restore (milestone eight, ticket 05; ADR-0021): undo a session's changes to
@@ -49,23 +50,8 @@ export function changeTurns(): (event: SessionEvent) => { turn: number; toolCall
   };
 }
 
-/** A fallback can split one logical turn across several model accounting records.
- * Older records identify a split by the immediately following fallback switch. */
-export function logicalTurns() {
-  let last = 0, splits = 0, legacy = false;
-  return (event: SessionEvent): number => {
-    if (legacy && event.type === "model_changed" && (event.reason as {kind?: string} | undefined)?.kind === "fallback") {
-      splits++;
-      last--;
-    }
-    legacy = false;
-    if (event.type === "turn_usage" && typeof event.turn === "number") {
-      legacy = typeof event.logicalTurn !== "number";
-      last = typeof event.logicalTurn === "number" ? event.logicalTurn - (event.partialTurn ? 1 : 0) : event.turn - splits;
-    }
-    return last;
-  };
-}
+/** Logical turn numbering now lives in turns.ts, shared with the Inspector and the Context report. */
+export { logicalTurns } from "../turns.ts";
 
 /** The `file_changed` events of a record that `filter` picks, in call order, each with its turn (`changeTurns`). */
 export function changesOf(events: readonly SessionEvent[], filter: ChangeFilter = {}): ChangeToUndo[] {

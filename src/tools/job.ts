@@ -38,7 +38,8 @@ type Job = {
   stopFailed?: boolean;
   advice?: string;
   ended: Promise<void>;
-  kill(): void;
+  kill(): void | Promise<void>;
+  killSync?: () => void;
 };
 
 /** What the shell tool hands over when a command passes its timeout. */
@@ -50,8 +51,13 @@ export type Adopted = {
   /** Resolves with the shell's exit code. */
   exited: Promise<number>;
   onExit?: (code: number) => string | undefined;
-  /** Stops the shell and everything it started. */
-  kill(): void;
+  /** Stops the shell and everything it started; rejects (or throws) when the stop request failed. */
+  kill(): void | Promise<void>;
+  /**
+   * The same, done before it returns: what the session's end uses, as the process may exit right after it and a
+   * stop still under way would be cut off with it, leaving the command running. Without it `kill` is used.
+   */
+  killSync?: () => void;
 };
 
 export type JobStatus = { passed?: number; failed?: number; output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
@@ -142,6 +148,7 @@ export class Jobs {
       if (keep.has(job.id)) continue;
       job.unread = "";
       job.kill = () => {};
+      job.killSync = undefined;
       this.jobs.delete(job.id);
       this.previews.delete(job.id);
     }
@@ -171,6 +178,7 @@ export class Jobs {
       stopRequested: false,
       ended: Promise.resolve(),
       kill: run.kill,
+      ...(run.killSync ? { killSync: run.killSync } : {}),
     };
     job.ended = run.exited.then(
       (code) => {
@@ -182,12 +190,14 @@ export class Jobs {
         }
         job.endedAt = Date.now();
         job.kill = () => {};
+        job.killSync = undefined;
         this.compact();
       },
       () => {
         if (job.goalId) this.lostExits.add(job.goalId);
         job.endedAt = Date.now();
         job.kill = () => {};
+        job.killSync = undefined;
         this.compact();
       },
     );
@@ -246,26 +256,42 @@ export class Jobs {
     const jobs = this.running().filter(job => job.goalId === id);
     const confirmed = () => !this.lostExits.has(id) && ![...this.foreground.values()].includes(id);
     if (!jobs.length) return confirmed();
-    for (const job of jobs) requestStop(job, true);
+    await Promise.all(jobs.map((job) => requestStop(job, true)));
     let timer: ReturnType<typeof setTimeout>;
     const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, graceMs); });
     await Promise.race([Promise.all(jobs.map(job => job.ended)), deadline]).finally(() => clearTimeout(timer));
     return confirmed() && jobs.every(job => job.exitCode !== undefined);
   }
 
-  /** Stop every running job: the session is ending. */
+  /** Stop every running job: the session is ending, so each is stopped before this returns where it can be. */
   stopAll(): void {
     for (const job of this.running()) {
-      requestStop(job);
+      if (job.stopRequested && !job.stopFailed) continue;
+      if (!job.killSync) {
+        void requestStop(job);
+        continue;
+      }
+      job.stopRequested = true;
+      try {
+        job.killSync();
+        job.stopFailed = false;
+      } catch {
+        // One failed request must not prevent cleanup of the other jobs.
+        job.stopFailed = true;
+      }
     }
   }
 }
 
-function requestStop(job: Job, retry = false) {
+async function requestStop(job: Job, retry = false) {
   if (!retry && job.stopRequested && !job.stopFailed) return;
   job.stopRequested = true;
   try {
-    job.kill();
+    // A kill that stops it at once settles the request before its exit is seen (`stopped` reads it there);
+    // one under way is taken to succeed until it says otherwise, as the exit may come first.
+    job.stopFailed = undefined;
+    const pending = job.kill();
+    if (pending) await pending;
     job.stopFailed = false;
   } catch {
     // One failed request must not prevent cleanup of the other jobs.
@@ -296,6 +322,7 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
   const unit = timing.waitUnitMs ?? 1000;
   return {
     name: "job",
+    readOnly: true,
     label: "Job",
     parameters,
     async execute(_id, { id, wait, stop }, signal) {
@@ -303,7 +330,7 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
       if (!job) throw new Error(`There is no job ${id}. ${jobs.list()}`);
       if (signal?.aborted) throw new Error("Job poll interrupted.");
       if (stop && job.endedAt === undefined) {
-        requestStop(job);
+        await requestStop(job);
         // Its processes are being stopped; the pipes close a moment later.
         await Promise.race([job.ended, Bun.sleep(timing.stopGraceMs ?? 5000)]);
       } else if (wait !== undefined && job.endedAt === undefined) {

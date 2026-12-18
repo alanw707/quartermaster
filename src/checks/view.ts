@@ -13,7 +13,7 @@ import { outcomeWords, recordedChecks, verdict, type CheckOutcome, type Verdict,
 
 /** One run of a check, as shown: what the record holds, less the permission, with its words. */
 export type CheckRunView = {
-  visual?: import("../browser/visual.ts").VisualEvidence;
+  visual?: import("../browser/visual-config.ts").VisualEvidence;
   /** `check typecheck: failed, exit 2 (3.1s)`, as `qm run` prints it. */
   words: string;
   exitCode?: number;
@@ -116,7 +116,7 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
     turns: turns.map((turn, n) => {
       const next = turns[n + 1];
       // An earlier turn is judged on the HEAD the record knew then; the last, as now.
-      const { head: _head, ...rest } = options;
+      const { head: _head, fileState: _now, ...rest } = options;
       const then = next ? unchecked ?? verdict(events.slice(0, next.first), rest) : now;
       return { toolCallIds: turn.toolCallIds, verified: then.verified, whyNot: then.whyNot };
     }),

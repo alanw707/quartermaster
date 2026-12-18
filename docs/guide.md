@@ -175,6 +175,16 @@ For measuring only, a session can send its older messages as one summary instead
 - Each summary is recorded (`history_summarised`) before the request that first sends it; a continued session keeps it, and every request still rebuilds from the record.
 - `qm replay <session> --summarise 0.3 [--keep 20]` shows what summaries would have saved on a recorded session. `evals/token-efficiency/history` compares the four strategies on fixed tasks.
 
+### Smaller session records
+
+A long session's record can be written several times smaller by storing each request's messages as a continuation of the request before (ADR-0030). This version reads such records; it writes them only when asked, because older versions cannot verify them:
+
+```json
+{ "record": { "requestDeltas": true } }
+```
+
+Every request still rebuilds from the record and is checked against the hash of the bytes sent. A later release turns this on by default.
+
 ### Summarisers
 
 A summariser shows the model the evidence in a command's output instead of the whole log; the whole output is still kept, and the summary says where. None is on by default. Name the ones a new session should use:

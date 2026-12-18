@@ -1,22 +1,18 @@
-import { appendFileSync, closeSync, createReadStream, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
+import { appendFileSync, closeSync, createReadStream, mkdirSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { observeAppend } from "./session-index.ts";
 import { sessionsDir } from "./paths.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { runningIn } from "./running-mark.ts";
+import { continuesEarlier } from "./requests.ts";
+import type { SessionEvent } from "./session-types.ts";
 
 /**
  * The session record: one append-only JSONL file per session, and the source
- * of truth for everything that happened in it (ADR-0003).
+ * of truth for everything that happened in it (ADR-0003). Its event type lives
+ * in session-types.ts.
  */
-export type SessionEvent = {
-  /** Position in the record, from 0. */
-  seq: number;
-  /** ISO time the event was written. */
-  time: string;
-  type: string;
-  [field: string]: unknown;
-};
+export type { SessionEvent };
 
 export function newSessionId(): string {
   // UTC start time, then a random suffix so sessions started in the same
@@ -50,11 +46,43 @@ export class SessionRecord {
     const event: SessionEvent = { seq: this.seq++, time: new Date().toISOString(), type, ...fields };
     const line = JSON.stringify(event) + "\n";
     observeAppend(this.path, () => appendFileSync(this.path, line));
-    for (const watcher of this.watchers) watcher(event);
+    this.notify(event);
     return event;
   }
 
   private readonly watchers = new Set<(event: SessionEvent) => void>();
+  /** Events in the file that not every watcher has heard yet, in file order. */
+  private readonly unheard: SessionEvent[] = [];
+  private notifying = false;
+
+  /**
+   * Tell the watchers about `event`. A watcher may append in turn (the budget's
+   * `budget_settled` after the `request_failed` that caused it): that event is
+   * in the file at once, but heard only after every watcher has heard this
+   * one, so each watcher hears the events in the order they are in the file.
+   * A watcher that throws does not keep the others from hearing; the first
+   * error is thrown once every event has been heard.
+   */
+  private notify(event: SessionEvent): void {
+    this.unheard.push(event);
+    if (this.notifying) return;
+    this.notifying = true;
+    let failure: { error: unknown } | undefined;
+    try {
+      for (let next = this.unheard.shift(); next; next = this.unheard.shift()) {
+        for (const watcher of this.watchers) {
+          try {
+            watcher(next);
+          } catch (error) {
+            failure ??= { error };
+          }
+        }
+      }
+    } finally {
+      this.notifying = false;
+    }
+    if (failure) throw failure.error;
+  }
 
   /**
    * Hear each event as it is appended, once it is in the file (the app's
@@ -90,9 +118,7 @@ export class DamagedRecordError extends Error {
 
 /** `readEvents` with the notice about an incomplete last line sent to `notice`. */
 export function readRecord(path: string, notice: (text: string) => void): SessionEvent[] {
-  const parser = recordParser(path, notice);
-  for (const line of readFileSync(path, "utf8").split("\n")) parser.line(line);
-  return parser.finish();
+  return readLines(path, recordParser(path, notice));
 }
 
 /** Up to `count` whole lines from the start of a file, read a piece at a time rather than whole. */
@@ -118,7 +144,15 @@ export function firstLines(path: string, count: number, maxBytes = Infinity): st
 
 /** Read a continuation record without retaining older captured request bodies. */
 export function readContinuationRecord(path: string, notice: (text: string) => void): SessionEvent[] {
-  const parser = recordParser(path, notice, true);
+  return readLines(path, recordParser(path, notice, true));
+}
+
+/**
+ * Feed a file's lines to `parser` a megabyte at a time, so a large record is
+ * never held whole as one string beside its events. Only whole lines are
+ * decoded, so a UTF-8 character split across two reads stays whole.
+ */
+function readLines(path: string, parser: ReturnType<typeof recordParser>): SessionEvent[] {
   const fd = openSync(path, "r");
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   const parts: Buffer[] = [];
@@ -165,7 +199,7 @@ export async function readRecordAsync(path: string, notice: (text: string) => vo
 
 function recordParser(path: string, notice: (text: string) => void, compactRequests = false) {
   const events: SessionEvent[] = [];
-  let priorRequest: SessionEvent | undefined;
+  const retained: SessionEvent[] = [];
   let number = 0;
   let damaged: { number: number; length: number; message: string } | undefined;
   return {
@@ -176,8 +210,13 @@ function recordParser(path: string, notice: (text: string) => void, compactReque
       try {
         const event = JSON.parse(line) as SessionEvent;
         if (compactRequests && event.type === "request") {
-          if (priorRequest) priorRequest.body = undefined;
-          priorRequest = event;
+          // A request that continues earlier ones needs their bodies to rebuild (ADR-0030): they are let go
+          // only when a request holds its lists whole, which starts every chain over.
+          if (!continuesEarlier(event.body)) {
+            for (const prior of retained) prior.body = undefined;
+            retained.length = 0;
+          }
+          retained.push(event);
         }
         events.push(event);
       } catch (error) {
@@ -202,6 +241,11 @@ function recordParser(path: string, notice: (text: string) => void, compactReque
 export function lastEnd(events: readonly SessionEvent[]): SessionEvent | undefined {
   const last = events.findLast((event) => event.type === "session_end" || event.type === "session_resumed");
   return last?.type === "session_end" ? last : undefined;
+}
+
+/** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
+export function isHandoffRequest(event: SessionEvent): boolean {
+  return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
 }
 
 /** How many times a session was continued after it ended: its `session_resumed` events. */
@@ -246,7 +290,8 @@ export type NewEvent = { type: string; fields: Record<string, unknown> };
  */
 export async function appendAllToIdleRecord(path: string, make: () => readonly NewEvent[], isRunning?: (sessionId: string) => boolean): Promise<SessionEvent[]> {
   const sessionIdOf = (events: readonly SessionEvent[]) => String(events.find((event) => event.type === "session_start")?.sessionId ?? "");
-  const id = sessionIdOf(readRecord(path, () => {}));
+  // `session_start` is a record's first line, so only that is read before the claim.
+  const id = sessionIdOfFirstLine(path) || sessionIdOf(readRecord(path, () => {}));
   if (!id) throw new RecordBusy(`the record ${path} has no session_start`);
   return withContinueClaim(id, () => {
     let torn = false;
@@ -261,4 +306,14 @@ export async function appendAllToIdleRecord(path: string, make: () => readonly N
     const record = new SessionRecord(id, (events.at(-1)?.seq ?? -1) + 1);
     return make().map(({ type, fields }) => record.append(type, fields));
   });
+}
+
+/** The session id in a record's first line when that is its `session_start`; empty otherwise. */
+function sessionIdOfFirstLine(path: string): string {
+  try {
+    const first = JSON.parse(firstLines(path, 1)[0] ?? "") as SessionEvent | null;
+    return first?.type === "session_start" && typeof first.sessionId === "string" ? first.sessionId : "";
+  } catch {
+    return "";
+  }
 }

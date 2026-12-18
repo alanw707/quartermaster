@@ -9,15 +9,16 @@
   },
   "scripts": {
     "qm": "bun run src/cli.ts",
-    "test": "bun test --timeout 30000 '--path-ignore-patterns=.claude/**'",
+    "test": "bun test --timeout 30000 --parallel=6 '--path-ignore-patterns=.claude/**'",
     "test:affected": "bun scripts/test-affected.ts",
-    "test:ui": "bun test --timeout 30000 '--path-ignore-patterns=.claude/**' test/ui",
+    "test:ui": "bun test --timeout 30000 --parallel=6 '--path-ignore-patterns=.claude/**' test/ui",
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
+    "check:imports": "bun scripts/check-imports.ts",
     "build": "bun run scripts/build.ts",
     "build:app": "bun run scripts/build-app.ts",
     "version": "bun run scripts/version.ts",
     "npm:stage": "bun run scripts/npm-stage.ts",
-    "test:exe": "bun run scripts/build.ts && QM_CLI=dist/qm.exe bun test --timeout 30000"
+    "test:exe": "bun run scripts/build.ts && QM_CLI=dist/qm.exe bun test --timeout 30000 --parallel=6"
   },
   "dependencies": {
     "@mariozechner/pi-agent-core": "0.73.1",

@@ -13,7 +13,7 @@ import { api, loadContext } from "../api.ts";
 import { count, money, percent, tokens } from "../format.ts";
 import { Notes, useLoad } from "../components/common.tsx";
 import { shownSegments } from "../state/bars.ts";
-import { partLabel, requestsPath } from "./inspector.tsx";
+import { partLabel, requestsPath } from "../state/requests.ts";
 import { BackToSession } from "./session.tsx";
 import { hasTree, TreeTotal } from "../components/tree-total.tsx";
 import { totalWords } from "../state/working-line.ts";

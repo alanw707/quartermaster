@@ -2,7 +2,7 @@ import { relative, resolve, sep } from "node:path";
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
 import { realOrNearest } from "./tools/context.ts";
 import { asOp } from "./tools/file-op.ts";
-import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
+import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell-limits.ts";
 
 /**
  * Permission levels. A level is chosen when the session starts and holds for
@@ -50,11 +50,16 @@ export type PermissionDecision = {
 export type RuleUse = PermissionRule & { source: SourcedRule["source"]; file: string };
 
 /**
- * Tools that change nothing: they are always allowed, and recorded as `read_only`. `tool_search` only
- * reads the lookup's catalogue; `use_tool` is decided as the tool it calls (runner.ts `checkPermission`).
+ * Which calls change nothing: they are always allowed, and recorded as `read_only`. Each tool declares it
+ * (`readOnly` on the tool, tools/context.ts): the read and search built-ins, `tool_search` (it only reads the
+ * lookup's catalogue), `delegate` (it only starts workers, whose own calls are each decided, ADR-0023), the code
+ * lookups, a `file` read, a browser snapshot. An extension tool registered `readOnly` is in a set of names.
+ * `use_tool` is decided as the tool it calls (runner.ts `checkPermission`).
  */
-// `delegate` too: it only starts workers, whose own calls are each decided (ADR-0023).
-const NO_PERMISSION_NEEDED = new Set(["read", "grep", "find", "ls", "memory_search", "memory_get", "tool_search", "job", "result_search", "delegate", "stage_done"]);
+export type ReadOnlyCheck = ReadonlySet<string> | ((toolName: string, args: unknown) => boolean);
+
+const isReadOnly = (readOnly: ReadOnlyCheck | undefined, toolName: string, args: unknown) =>
+  readOnly === undefined ? false : typeof readOnly === "function" ? readOnly(toolName, args) : readOnly.has(toolName);
 /** Tools the "allow-edits" level lets through. `rename` (milestone eleven) is a write across files, decided as an edit. */
 const EDITS = new Set(["write", "edit", "rename"]);
 
@@ -85,8 +90,8 @@ export type PermissionCheck = {
   rules?: RuleBook;
   /** The turn's abort signal. An interrupt while the prompt waits denies the call. */
   signal?: AbortSignal;
-  /** Tools besides the built-in read-only ones that run without asking: extension tools registered `readOnly`. */
-  readOnly?: ReadonlySet<string>;
+  /** Which calls run without asking: by the called tool's name and arguments (before a `file` op is resolved). Without it every call is decided by level, rule or prompt. */
+  readOnly?: ReadOnlyCheck;
   /** What the prompt shows, in place of `describeCall`: a rename's diff per file, worked out before it is asked about (milestone eleven). */
   description?: string;
   /** The session's folder, which a write's path is resolved against to tell whether it is a protected file. */
@@ -170,8 +175,9 @@ export async function decide(check: PermissionCheck, calledName: string, calledA
  * it would ask. A Worker's calls (milestone ten, ticket 03) queue for their chief's one prompt only when they ask.
  */
 export function decideWithoutAsking(check: Pick<PermissionCheck, "level" | "rules" | "readOnly" | "cwd" | "writes">, calledName: string, calledArgs: unknown): PermissionDecision | undefined {
+  if (isReadOnly(check.readOnly, calledName, calledArgs)) return { decision: "allowed", by: "read_only", how: "read_only" };
   const { name: toolName, args } = asOp(calledName, calledArgs);
-  if (NO_PERMISSION_NEEDED.has(toolName) || check.readOnly?.has(toolName)) return { decision: "allowed", by: "read_only", how: "read_only" };
+  if (isReadOnly(check.readOnly, toolName, args)) return { decision: "allowed", by: "read_only", how: "read_only" };
   if (check.level === "yolo") return { decision: "allowed", by: "level", how: "yolo" };
   // Neither the level nor a rule lets a write through to a file that grants permissions or runs code.
   const paths = [(args as { path?: unknown } | undefined)?.path, ...(check.writes ?? [])];

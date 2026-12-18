@@ -54,3 +54,10 @@ export function sharedCostUnit(costTexts: readonly string[]): { unit?: string; c
   if (priced.length === 0 || units.size !== 1 || costTexts.some((text) => !one.test(text) && !unpricedCell(text))) return { cells: [...costTexts] };
   return { unit: [...units][0], cells: costTexts.map((text) => one.exec(text)?.[1] ?? text) };
 }
+
+/** What `qm run` says when no Handoff was drafted, by reason. */
+export const NO_HANDOFF: Record<string, string> = {
+  failed: "the drafting request failed",
+  interrupted: "the drafting turn was interrupted",
+  no_text: "the reply had no text",
+};

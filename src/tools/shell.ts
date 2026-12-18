@@ -4,22 +4,12 @@ import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
-import { shellInvocation } from "../shell-invocation.ts";
+import { shellInvocation, startShell } from "../shell-invocation.ts";
+import type { ShellChoice } from "./shell-types.ts";
+import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./shell-limits.ts";
 
-/**
- * The shell the shell tool runs commands in, chosen once when the session
- * starts from the `shell` setting.
- */
-export type ShellChoice = {
-  /** The setting's value. */
-  name: ShellName;
-  /** What is started: `pwsh`, `powershell`, or the full path of Git Bash's `bash.exe`. */
-  program: string;
-  /** What the session record's `session_start.shell` says: `pwsh`, `powershell` or `bash`. */
-  recorded: string;
-  /** The shell's name for people and the model: "PowerShell" or "Git Bash" (for the system prompt's `{{shell}}`). */
-  label: string;
-};
+export { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT };
+export type { ShellChoice } from "./shell-types.ts";
 
 /**
  * PowerShell: PowerShell 7 (`pwsh`) when it is on PATH, otherwise
@@ -47,12 +37,33 @@ export function chooseShell(name: ShellName, env: Record<string, string | undefi
   return { name, program, recorded: program, label: "PowerShell" };
 }
 
-/** Kill a process and everything it started. On Windows, killing the shell alone leaves its children running. */
-export function killProcessTree(pid: number): boolean {
+/**
+ * Kill a process and everything it started; true when that was done. On Windows, killing the shell alone leaves
+ * its children running, so `taskkill /T` is run, and waited for without blocking: it takes a few hundred ms even
+ * for a process already gone. Never rejects.
+ */
+export async function killProcessTree(pid: number): Promise<boolean> {
   if (process.platform === "win32") {
     // PowerShell startup can spend several seconds under endpoint scanning; a 2 s
     // taskkill window produced false “stop failed” reports while the process tree
     // was still terminating. Keep it bounded, but allow Windows to finish the tree kill.
+    try {
+      const taskkill = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 8000, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      return (await taskkill.exited) === 0;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    return process.kill(pid, "SIGKILL");
+  } catch {
+    return false;
+  }
+}
+
+/** `killProcessTree`, done before it returns (blocking, up to 8 s on Windows): for a process about to exit, which would cut off a kill still under way. */
+export function killProcessTreeSync(pid: number): boolean {
+  if (process.platform === "win32") {
     return Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { timeout: 8000, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
   }
   try {
@@ -62,10 +73,6 @@ export function killProcessTree(pid: number): boolean {
   }
 }
 
-/** Seconds a command may run when the call names no timeout. */
-export const DEFAULT_SHELL_TIMEOUT = 120;
-/** The longest timeout a call may ask for, in seconds. */
-export const MAX_SHELL_TIMEOUT = 3600;
 /**
  * How long the output may stay silent, once the shell has exited, before the
  * tool stops waiting for it. A process the command left running (a server, a
@@ -95,7 +102,7 @@ function parametersFor(shell: ShellChoice) {
 /** What the tool waits on, replaceable in tests so none of them sleeps for minutes. */
 export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSettleMs?: number; stopGraceMs?: number;
   spawn?: () => { pid: number; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; exited: Promise<number> };
-  stop?: (pid: number) => boolean | void;
+  stop?: (pid: number) => boolean | void | Promise<boolean | void>;
 };
 
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
@@ -157,19 +164,9 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if (timing.spawn) {
           child = timing.spawn();
         } else {
-          child = Bun.spawn(invocation.argv, {
-            cwd: context.cwd,
-            // Never the session's own stdin: scripted PowerShell only receives the generated command source and then EOF.
-            stdin: invocation.stdin === undefined ? "ignore" : "pipe",
-            stdout: "pipe",
-            stderr: "pipe",
-          });
-          if (invocation.stdin !== undefined) {
-            const stdin = child.stdin;
-            if (!stdin) throw new Error("PowerShell stdin is unavailable");
-            stdin.write(invocation.stdin);
-            stdin.end();
-          }
+          // Never the session's own stdin: scripted PowerShell only receives the generated command source and then EOF,
+          // written to a spare PowerShell already started when there is one.
+          child = startShell(invocation, context.cwd);
         }
       } catch (error) {
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
@@ -177,8 +174,8 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
       jobs?.watchForeground(child.exited);
       const pid = child.pid;
       const startedAt = Date.now();
-      const stop = () => {
-        if ((timing.stop ?? killProcessTree)(pid) === false) throw new Error("Stop request failed.");
+      const stop = async () => {
+        if ((await (timing.stop ?? killProcessTree)(pid)) === false) throw new Error("Stop request failed.");
       };
       let onAbort!: () => void;
       const aborted = new Promise<"abort">(resolve => { onAbort = () => resolve("abort"); });
@@ -216,7 +213,8 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         const waiting = [exit, timeoutPassed, aborted];
         let reason = await Promise.race(point ? [...waiting, point.ready] : waiting);
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
-          job = jobs?.adopt({ command, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop });
+          job = jobs?.adopt({ command, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop,
+            ...(timing.stop ? {} : { killSync: () => { if (!killProcessTreeSync(pid)) throw new Error("Stop request failed."); } }) });
           if (job) {
             // The job manager now owns future output and applies its own 1 MiB bound.
             // Keep only the pre-timeout report in this call, not a second growing copy.
@@ -245,7 +243,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if (typeof reason === "string") {
           timedOut = reason === "timeout" && !signal?.aborted;
           noRoom = jobs !== undefined;
-          try { stop(); } catch { /* Only an observed exit confirms the shell ended. */ }
+          await stop().catch(() => { /* Only an observed exit confirms the shell ended. */ });
           reason = await Promise.race([exit, Bun.sleep(timing.stopGraceMs ?? 3000).then(() => "abort" as const)]);
         }
         if (typeof reason !== "number") {

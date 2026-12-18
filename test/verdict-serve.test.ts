@@ -108,6 +108,8 @@ test("the verdict route: stale after an edit, a new failure beside its baseline,
   // The edit made, the turn not yet ended: the baseline ran before the edit, so it is stale.
   await post(`/api/sessions/${id}/messages`, { text: "break it" });
   await events.until((e) => e.type === "tool_result" && e.toolCallId === "toolu_w1");
+  // The app is told the verdict changed with the file change, rather than having to ask after every result.
+  await events.until((e) => e.type === "verdict_changed");
   let stale = await verdictOf(id);
   for (const deadline = Date.now() + 10_000; !stale.changed && Date.now() < deadline; stale = await verdictOf(id)) await Bun.sleep(20);
   expect(stale.checks[0]).toMatchObject({ outcome: "stale", outcomeWords: "stale", latest: { exitCode: 0, baseline: true }, baseline: { exitCode: 0, baseline: true } });
