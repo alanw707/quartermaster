@@ -17,7 +17,7 @@ import { Composer } from "../components/composer.tsx";
 import { StartFacts } from "../components/common.tsx";
 import { callRow, ChatCallIndex, ExchangeItem, itemRole, itemRow, jobRow, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
-import { Markdown } from "../components/markdown.tsx";
+import { ReplyText } from "../components/reply-text.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { BudgetPrompt } from "../components/budget-prompt.tsx";
 import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-card.tsx";
@@ -623,7 +623,7 @@ const Entry = memo(function Entry({ session, entry, result, running, jobSubject 
       return (
         <div class="item reply">
           <Who text="model" />
-          {entry.goalReview && !entry.streaming.value ? <GoalReview text={entry.text.value} /> : <Markdown text={entry.text.value} streaming={entry.streaming.value} />}
+          {entry.goalReview && !entry.streaming.value ? <GoalReview text={entry.text.value} /> : <ReplyText text={entry.text.value} streaming={entry.streaming.value} />}
         </div>
       );
     case "thinking":
