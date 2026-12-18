@@ -1,4 +1,5 @@
 import { checkActivity, type CheckActivity } from "../checks/activity.ts";
+import { LiveExchange } from "./live-exchange.ts";
 import type { EndReason, RunnerEvent, RunnerEventListener, WorkerLabel } from "../events.ts";
 import type { CancelOutcome, RunningWorker } from "../workers/running.ts";
 import type { ChatImage } from "../chat-image.ts";
@@ -263,6 +264,8 @@ export class LiveSession {
   readonly workerProgress = new Map<string, Map<number, Extract<RunnerEvent, { type: "worker_started" | "worker_ended" }>>>();
   readonly id: string;
   readonly record: string;
+  /** The exchange so far, kept from the record's appends, for a stream's `stream_opened`. */
+  readonly exchange: LiveExchange;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
   turnStartedAt?: number;
@@ -432,6 +435,7 @@ export class LiveSession {
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
     this.record = this.session.record.path;
+    this.exchange = new LiveExchange(this.record, (listener) => this.session.record.watch(listener));
     this.studio = new DesktopRun(this.session, {
       update: (progress) => this.broadcast({ type: "desktop_progress", progress }),
       workersEnded: () => this.owner.workersReported?.(this.id),
