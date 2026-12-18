@@ -1,0 +1,64 @@
+{
+  "mode": "chief",
+  "base": "6c548bc89d01fdd75a30e812c4b866f9d0e4735d",
+  "folder": "C:\\Users\\alanw\\AppData\\Local\\Temp\\qm-live-09-chief-2026-12-18T15-01-41-375Z",
+  "session": "20261218-150209-fc2992",
+  "turnMs": 288112,
+  "delegateCalls": 1,
+  "accepts": [
+    {
+      "workerId": "20261218-150236-2426b9",
+      "job": 1,
+      "files": [
+        [
+          "src/cli.ts",
+          "applied"
+        ],
+        [
+          "src/sessions.ts",
+          "applied"
+        ],
+        [
+          "test/sessions.test.ts",
+          "applied"
+        ]
+      ],
+      "checks": "started",
+      "acceptMs": 6335
+    },
+    {
+      "workerId": "20261218-150236-b489b3",
+      "job": 2,
+      "files": [
+        [
+          "src/cli.ts",
+          "applied"
+        ],
+        [
+          "src/worktrees-cli.ts",
+          "applied"
+        ],
+        [
+          "test/worktrees-cli.test.ts",
+          "applied"
+        ]
+      ],
+      "checks": "started",
+      "acceptMs": 6383
+    }
+  ],
+  "acceptedMs": 301917,
+  "chiefVerdict": null,
+  "verify": {
+    "typecheck": 0,
+    "tests": [
+      "test/sessions.test.ts",
+      "test/worktrees-cli.test.ts"
+    ],
+    "test": 0,
+    "testTail": "bun test v1.4.5 (a7733435c)\n\n 10 pass\n 0 fail\n 115 expect() calls\nRan 10 tests across 2 files. [12.66s]"
+  },
+  "diffStat": "src/cli.ts            | 23 +++++++++++++++--------\n src/sessions.ts       | 30 ++++++++++++++++++++----------\n src/worktrees-cli.ts  | 40 ++++++++++++++++++++++++++++++++++++++--\n test/sessions.test.ts | 37 +++++++++++++++++++++++++++++++++++++\n 4 files changed, 110 insertions(+), 20 deletions(-)",
+  "untracked": "test/worktrees-cli.test.ts",
+  "cost": "Session Tree of 20261218-150209-fc2992: the chief and 2 workers\n\nrole      session                 job  provider  model          turns  cost                              status\nchief     20261218-150209-fc2992    -  codex     gpt-6.3-astra      1  $0.088221 (codex, USD, notional)  interrupted\n  worker  20261218-150236-b489b3    2  codex     gpt-6-luna         1  $0.004875 (codex, USD, notional)  ended\n  worker  20261218-150236-2426b9    1  codex     gpt-6.2-sol        1  $0.085174 (codex, USD, notional)  ended\n\nSession Tree of 3 sessions, by provider and unit:\ntotal: $0.178270 (codex, USD, notional) over 3 sessions\nqm: note: session 20261218-150209-fc2992: the record has no session_end: the session was interrupted or is still running."
+}
