@@ -5,24 +5,11 @@ import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
 import { shellInvocation } from "../shell-invocation.ts";
+import type { ShellChoice } from "./shell-types.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./shell-limits.ts";
 
 export { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT };
-
-/**
- * The shell the shell tool runs commands in, chosen once when the session
- * starts from the `shell` setting.
- */
-export type ShellChoice = {
-  /** The setting's value. */
-  name: ShellName;
-  /** What is started: `pwsh`, `powershell`, or the full path of Git Bash's `bash.exe`. */
-  program: string;
-  /** What the session record's `session_start.shell` says: `pwsh`, `powershell` or `bash`. */
-  recorded: string;
-  /** The shell's name for people and the model: "PowerShell" or "Git Bash" (for the system prompt's `{{shell}}`). */
-  label: string;
-};
+export type { ShellChoice } from "./shell-types.ts";
 
 /**
  * PowerShell: PowerShell 7 (`pwsh`) when it is on PATH, otherwise

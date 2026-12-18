@@ -4,19 +4,14 @@ import { observeAppend } from "./session-index.ts";
 import { sessionsDir } from "./paths.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { runningIn } from "./running-mark.ts";
+import type { SessionEvent } from "./session-types.ts";
 
 /**
  * The session record: one append-only JSONL file per session, and the source
- * of truth for everything that happened in it (ADR-0003).
+ * of truth for everything that happened in it (ADR-0003). Its event type lives
+ * in session-types.ts.
  */
-export type SessionEvent = {
-  /** Position in the record, from 0. */
-  seq: number;
-  /** ISO time the event was written. */
-  time: string;
-  type: string;
-  [field: string]: unknown;
-};
+export type { SessionEvent };
 
 export function newSessionId(): string {
   // UTC start time, then a random suffix so sessions started in the same

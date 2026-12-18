@@ -1,4 +1,4 @@
-import type { RequestSummary } from "./inspect.ts";
+import type { RequestSummary } from "./session-types.ts";
 import type { TurnUsage } from "./cost.ts";
 
 /** Coverage counts units of work. It never converts or combines money. */

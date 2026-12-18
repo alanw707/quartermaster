@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
 import { originAllowed, originOf } from "./origins.ts";
 import { fillPlainText, type ConsoleEntry, type SessionBrowser } from "./session-browser.ts";
+import type { StoredScreenshot } from "./visual-config.ts";
 
 /**
  * `browser` (milestone fourteen, ticket 02; ADR-0029): the model's view of the app it builds, in the
@@ -41,8 +42,7 @@ export const BROWSER_PARAMETERS = Type.Object({
 });
 export type BrowserArgs = Static<typeof BROWSER_PARAMETERS>;
 
-/** A screenshot as stored: its SHA-256, its file, and its size in bytes. */
-export type StoredScreenshot = { sha256: string; path: string; bytes: number };
+export type { StoredScreenshot };
 
 /** What a `browser_action` event holds (besides its type, time and seq). */
 export type BrowserActionFields = {

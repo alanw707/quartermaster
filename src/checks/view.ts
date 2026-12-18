@@ -13,7 +13,7 @@ import { outcomeWords, recordedChecks, verdict, type CheckOutcome, type Verdict,
 
 /** One run of a check, as shown: what the record holds, less the permission, with its words. */
 export type CheckRunView = {
-  visual?: import("../browser/visual.ts").VisualEvidence;
+  visual?: import("../browser/visual-config.ts").VisualEvidence;
   /** `check typecheck: failed, exit 2 (3.1s)`, as `qm run` prints it. */
   words: string;
   exitCode?: number;

@@ -1,27 +1,16 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 
-import { fillPlainText, SessionBrowser, type ConsoleEntry } from "./session-browser.ts";
+import { fillPlainText, SessionBrowser } from "./session-browser.ts";
 import { DEFAULT_ORIGINS, originAllowed } from "./origins.ts";
-import { storeScreenshot, type StoredScreenshot } from "./tool.ts";
+import { storeScreenshot } from "./tool.ts";
 import type { CheckConfig } from "../checks/config.ts";
 import type { CheckResult } from "../checks/run.ts";
 import { tailOf } from "../checks/run.ts";
 import type { OutputStore } from "../context/output-store.ts";
-import { visualProblem, type Visual } from "./visual-config.ts";
+import { visualProblem, type Visual, type VisualEvidence } from "./visual-config.ts";
 
-export { visualProblem, type Visual };
-
-export type VisualEvidence = {
-  actual?: StoredScreenshot;
-  expected?: StoredScreenshot;
-  difference?: number;
-  console: ConsoleEntry[];
-  steps: number;
-  /** Wall time from the first close request until browser and profile cleanup finish. */
-  cleanupMs?: number;
-  refused: string[];
-};
+export { visualProblem, type Visual, type VisualEvidence };
 
 function decode(data: Buffer) {
   if (data.length < 24 || data.readUInt32BE(16) > 4096 || data.readUInt32BE(20) > 4096) throw Error("Invalid or oversized baseline");

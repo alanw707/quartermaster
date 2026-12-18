@@ -2,6 +2,8 @@
  * A visual check's configuration and its validation, apart from the runner
  * (`visual.ts`), so reading settings never loads the browser.
  */
+import type { ConsoleEntry } from "./session-browser.ts";
+
 export type Visual = {
   kind: "visual";
   url: string;
@@ -25,3 +27,18 @@ export function visualProblem(e: Record<string, unknown>): string | undefined {
   if (view !== undefined && (!view || ![view.width, view.height].every(n => Number.isInteger(n) && n > 0 && n <= 4096))) return "needs a viewport width and height between 1 and 4096";
   return undefined;
 }
+
+/** A screenshot as stored: its SHA-256, its file, and its size in bytes (`tool.ts` stores them). */
+export type StoredScreenshot = { sha256: string; path: string; bytes: number };
+
+/** What a visual check saw, kept with its result. */
+export type VisualEvidence = {
+  actual?: StoredScreenshot;
+  expected?: StoredScreenshot;
+  difference?: number;
+  console: ConsoleEntry[];
+  steps: number;
+  /** Wall time from the first close request until browser and profile cleanup finish. */
+  cleanupMs?: number;
+  refused: string[];
+};
