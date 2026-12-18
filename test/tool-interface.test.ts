@@ -3,7 +3,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { maskText } from "../src/context/masking.ts";
+import { FileOutputStore } from "../src/context/output-store.ts";
 import { choose, DEFAULT_PREVIEW_RULES } from "../src/context/preview.ts";
+import { replay } from "../src/context/replay.ts";
 import { toolResultCosts } from "../src/inspect.ts";
 import { decideWithoutAsking, describeCall } from "../src/permissions.ts";
 import { BUILTIN_PROMPTS } from "../src/prompts.ts";
@@ -299,6 +301,22 @@ test("compact edits and task status changes expand locally without rewriting mod
   const exact = { path, oldText: "middle".repeat(100), newText: "short" };
   expect(JSON.stringify(generated.arguments).length).toBeLessThan(JSON.stringify(exact).length / 4);
   expect(JSON.stringify(fake.requests.at(-1)!.json.messages)).toContain(range);
+}, 30_000);
+
+test("a compact read's snapshot footer is reproduced by replay from the record and stored output", async () => {
+  useInterface("compact");
+  const path = "example.ts";
+  writeFileSync(join(box.work, path), Array.from({ length: 50 }, (_, i) => `export const n${i} = ${i};`).join("\n"));
+  fake.script(call("ranged", "read", { path, offset: 10, limit: 5 }), call("whole", "read", { path }), { chunks: ["Done."] });
+  const result = await box.run(RUN, "look\n", env);
+  expect(result.code).toBe(0);
+  const events = box.records()[0]!;
+  const ranged = resultOf(events, "ranged");
+  expect(ranged.details.shown.rule).toBe("whole");
+  expect(ranged.content[0].text).toMatch(/\n\[snapshot [a-f0-9]{16}\]$/);
+  const sessionId = String(startOf(events).sessionId);
+  const store = new FileOutputStore(join(box.home, "sessions", `${sessionId}.outputs`));
+  expect(replay(events, store).verification.notReproduced).toEqual([]);
 }, 30_000);
 
 test("a compact range with overlapping matches must not edit the wrong occurrence", async () => {

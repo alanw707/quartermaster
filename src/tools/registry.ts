@@ -8,6 +8,7 @@
 import type { AgentTool } from "@mariozechner/pi-agent-core";
 import type { ReadOnly } from "./index.ts";
 import type { Settings } from "../settings.ts";
+import { compactRecorded } from "./compact.ts";
 
 /** Where a tool comes from. The order is the order families are sent in (ADR-0006): changing it changes every prefix. */
 export const FAMILY_ORDER = ["builtin", "extension", "lookup", "code", "browser", "delegate", "stage_done"] as const;
@@ -149,7 +150,7 @@ export function familiesOn(ctx: FamilyContext): FamiliesOn {
     delegate: !ctx.worker && (recorded ? has(named("delegate")) : settings.workers.enabled),
     stageDone: !ctx.worker && (recorded ? has(named("stage_done")) : ctx.chief || ctx.hasWorkflows() || ctx.carriesWorkflow),
     compact: recorded
-      ? recorded.tools.some((t) => (t.name === "edit" && t.parameters?.properties?.range) || (t.name === "tasks" && t.parameters?.properties?.statuses))
+      ? compactRecorded(recorded.tools)
       : settings.tools.interface === "compact",
   };
 }

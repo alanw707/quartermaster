@@ -15,6 +15,36 @@ export function compactDefinition<T extends { name: string; parameters: any }>(t
   return { ...tool, parameters };
 }
 
+/** Whether a session's recorded tool definitions are the compact interface's (as `compactDefinition` makes them). */
+export function compactRecorded(tools: readonly { name?: unknown; parameters?: any }[]): boolean {
+  return tools.some((t) => (t.name === "edit" && t.parameters?.properties?.range) || (t.name === "tasks" && t.parameters?.properties?.statuses));
+}
+
+/** A ranged read's numbered lines with the snapshot footer an edit `range` names. */
+export type SnapshotRead = { text: string; hash: string; first: number; lines: string[] };
+
+/**
+ * What a compact session sends for a read in place of its preview, or undefined when it sends the preview.
+ * Decided from what the record keeps (the call, the result's details, the stored output and the cap), so the
+ * runner and `qm replay` decide it alike: the footer is added after the preview rules, and is not in the store.
+ */
+export function snapshotRead(call: {
+  toolName: string; args: unknown; details: unknown; isError: boolean; changed: boolean; shown: string; full: string; cap: number;
+}): SnapshotRead | undefined {
+  if (call.toolName !== "read" || call.isError || call.changed) return undefined;
+  const hash = (call.details as { fileSha256?: unknown } | undefined)?.fileSha256;
+  const range = call.args as { offset?: number; limit?: number } | undefined;
+  if (typeof hash !== "string" || !(range?.offset || range?.limit)) return undefined;
+  const numbered = call.shown;
+  if (numbered !== call.full || numbered.length + 30 > call.cap || numbered.length > 65536) return undefined;
+  const rows = numbered.split("\n");
+  const footer = /^\[lines (\d+)-(\d+) of \d+\]$/.exec(rows.pop() ?? "");
+  if (!footer || rows.length !== Number(footer[2]) - Number(footer[1]) + 1) return undefined;
+  const first = Number(footer[1]);
+  if (!rows.every((row, i) => row.startsWith(`${first + i}\t`))) return undefined;
+  return { text: numbered + `\n[snapshot ${hash.slice(0, 16)}]`, hash, first, lines: rows.map(row => row.slice(row.indexOf("\t") + 1)) };
+}
+
 /** One bounded displayed range, never a read from disk on the model's behalf.
  * A resumed session must read again or use exact text. No new persistent state. */
 export class CompactCalls {
@@ -27,15 +57,8 @@ export class CompactCalls {
     this.tasks = items.map(item => item.content);
   }
 
-  rememberRead(path: string, hash: string, numbered: string): string {
-    if (numbered.length > 65536) return numbered;
-    const rows = numbered.split("\n");
-    const footer = /^\[lines (\d+)-(\d+) of \d+\]$/.exec(rows.pop() ?? "");
-    if (!footer || rows.length !== Number(footer[2]) - Number(footer[1]) + 1) return numbered;
-    const first = Number(footer[1]);
-    if (!rows.every((row, i) => row.startsWith(`${first + i}\t`))) return numbered;
-    this.read = { path, hash, first, lines: rows.map(row => row.slice(row.indexOf("\t") + 1)) };
-    return numbered + `\n[snapshot ${hash.slice(0, 16)}]`;
+  rememberRead(path: string, read: SnapshotRead): void {
+    this.read = { path, hash: read.hash, first: read.first, lines: read.lines };
   }
 
   // Resolve before permissions, validation by the original tool, and recovery logging.
