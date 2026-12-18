@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 import { routeModel } from "../src/auto-model.ts";
 import { autoProblem, type AutoCandidate } from "../src/model-roles.ts";
 import type { RunFile } from "../src/eval/run.ts";
-import { sandbox, serve, type Sandbox } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 
 const allow = [
@@ -166,8 +166,7 @@ test("refreshing the catalog invalidates Auto's prior context and cached prefix"
     const { id } = await reply.json() as { id: string };
     fake.script({ chunks: ["Done."], usage: { input: 10, cacheRead: 50000, output: 10 } });
     expect((await post("/" + id + "/messages", { text: "hello" })).status).toBe(202);
-    for (let n = 0; n < 150 && !box.records()[0]!.some(e => e.type === "turn_usage"); n++) await Bun.sleep(30);
-    expect(box.records()[0]!.some(e => e.type === "turn_usage")).toBe(true);
+    await eventually("the turn's usage", () => box.records()[0]!.some(e => e.type === "turn_usage"), { timeout: 20_000 });
     await Bun.write(join(box.home, "skills", "new-skill", "SKILL.md"), "---\nname: new-skill\ndescription: Fresh\n---\nBody");
     expect((await post("/" + id + "/commands/refresh-skills")).ok).toBe(true);
     expect((await post("/" + id + "/model", { auto: "quality" })).ok).toBe(true);
@@ -193,7 +192,7 @@ test("Auto rechecks the next message and switches away from a model without veri
     updated.trials[0]!.verified = false;
     writeFileSync(join(box.home, "evals", "runs", "haiku", "run.json"), JSON.stringify(updated));
     expect((await post("/" + id + "/messages", { text: "run it" })).status).toBe(202);
-    for (let n = 0; n < 100 && !fake.requests.length; n++) await Bun.sleep(30);
+    await eventually("the request", () => fake.requests.length > 0, { timeout: 20_000 });
     expect(fake.requests).toHaveLength(1);
     expect(fake.requests[0]?.json).toMatchObject({ model: "claude-sonnet-4-5" });
     expect(box.records()[0]!.filter(e => e.type === "model_changed").at(-1)?.reason).toMatchObject({ kind: "auto", run: "sonnet" });

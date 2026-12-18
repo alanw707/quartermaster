@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { crashProcess, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { ageRunningMarks, crashProcess, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { rebuildRequest, requestEvents } from "../src/requests.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
@@ -48,6 +48,7 @@ async function crashWhen(env: Record<string, string>, ready: (events: SessionEve
     if (Date.now() > end) throw new Error("the session never got that far");
   }
   await crashProcess(child);
+  ageRunningMarks(box.home);
   const events = box.records()[0]!;
   expect(ofType(events, "session_end")).toHaveLength(0);
   return String(events[0]!.sessionId);

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { crashProcess, sandbox, type Sandbox } from "./harness.ts";
+import { ageRunningMarks, crashProcess, sandbox, type Sandbox } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import { sha256 } from "../src/checkpoints/store.ts";
@@ -55,6 +55,7 @@ async function crashedCall(name: string, args: Record<string, unknown>, disk: ()
     if (Date.now() > end) throw new Error("the session never got that far");
   }
   await crashProcess(child);
+  ageRunningMarks(box.home);
   const id = String(box.records()[0]![0]!.sessionId);
 
   const path = join(box.home, "sessions", `${id}.jsonl`);
@@ -160,6 +161,7 @@ test("a killed shell and later user edits are reviewable but cannot be restored 
   } finally {
     await crashProcess(child);
   }
+  ageRunningMarks(box.home);
   writeFileSync(b, "developer wrote\n");
   const id = String(box.records()[0]![0]!.sessionId);
   fake.script({ chunks: ["Continuing."] });

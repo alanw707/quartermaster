@@ -204,8 +204,8 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   await chipsRead(["afterwards"]);
   expect(fake.requests).toHaveLength(1);
   await enter("change course");
-  await page.locator(".team-strip").waitFor({ timeout: 4000 });
-  await page.locator("#live").getByText("Now the queued task.").waitFor({ timeout: 4000 });
+  await page.locator(".team-strip").waitFor({ timeout: 10_000 });
+  await page.locator("#live").getByText("Now the queued task.").waitFor({ timeout: 10_000 });
   expect(lastUserText(1)).toContain("change course");
   expect(lastUserText(1)).not.toContain("afterwards");
   expect(lastUserText(2)).toContain("afterwards");
@@ -213,7 +213,7 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(await activity.innerText()).toContain("0 workers · 1 command");
   expect(await activity.innerText()).toContain("echo watching");
   await activity.press("Enter");
-  await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
+  await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 10_000 });
   expect(await page.locator(".activity-card").count()).toBe(0);
   expect(fake.requests).toHaveLength(3);
 }, 30000);

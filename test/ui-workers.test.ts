@@ -86,7 +86,7 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   // Worker 1's write is asked about in the chief's Exchange, labelled with the worker.
   const prompt = page.locator(".item.prompt.from-worker");
   await prompt.locator(".worker-asks", { hasText: "Worker 1 asks:" }).waitFor();
-  expect(await item.locator(".status").textContent()).toContain("waiting for permission");
+  await item.locator(".status", { hasText: "waiting for permission" }).waitFor();
   await page.getByRole("button", { name: /^Needs you/ }).click();
   await item.locator(".status", { hasText: "waiting for permission" }).waitFor();
   await page.getByRole("button", { name: "Show all sessions", exact: true }).click();

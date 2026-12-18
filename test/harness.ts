@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { readEvents, readRecord, type SessionEvent } from "../src/record.ts";
@@ -66,6 +66,24 @@ export function eventuallyShows(read: () => string, wanted: string, timeout = 15
 export async function nextSecond(): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   await eventually("the next second", () => Math.floor(Date.now() / 1000) > now, { timeout: 2_000, interval: 10 });
+}
+
+/**
+ * Date the running marks under `home` back a minute, as a qm that ran a while
+ * leaves them. A test's qm lives a few seconds before it is killed, and the
+ * mark allows 10 s for the gap between a process's start and the start it
+ * reads for itself: once the dead qm's pid is handed to a new process (soon,
+ * on a busy machine), that process started within those 10 s and reads as
+ * the qm still running, so the session is not offered for recovery.
+ */
+export function ageRunningMarks(home: string, byMs = 60_000): void {
+  const dir = join(home, "sessions");
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir).filter((f) => f.endsWith(".running"))) {
+    const path = join(dir, name);
+    const mark = JSON.parse(readFileSync(path, "utf8"));
+    if (typeof mark.startedAt === "number") writeFileSync(path, JSON.stringify({ ...mark, startedAt: mark.startedAt - byMs }) + "\n");
+  }
 }
 
 /**
