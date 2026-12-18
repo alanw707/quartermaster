@@ -127,13 +127,16 @@ export function parseGitignore(text: string, base = ""): GitignoreRule[] {
  */
 export function matchRules(rules: readonly GitignoreRule[], path: string, isDir: boolean): boolean | undefined {
   let result: boolean | undefined;
+  let name: string | undefined;
   for (const rule of rules) {
     if (rule.dirOnly && !isDir) continue;
     let below: string;
-    if (rule.base === "") below = path;
-    else if (path.startsWith(rule.base + "/")) below = path.slice(rule.base.length + 1);
+    const at = rule.base.length;
+    if (at === 0) below = path;
+    else if (path.length > at && path.charCodeAt(at) === 47 /* "/" */ && path.startsWith(rule.base)) below = path.slice(at + 1);
     else continue;
-    const subject = rule.anchored ? below : below.slice(below.lastIndexOf("/") + 1);
+    // A rule without a slash matches the name alone, which is the same for every rule based above it.
+    const subject = rule.anchored ? below : (name ??= path.slice(path.lastIndexOf("/") + 1));
     if (rule.regex.test(subject)) result = !rule.negate;
   }
   return result;
@@ -141,10 +144,12 @@ export function matchRules(rules: readonly GitignoreRule[], path: string, isDir:
 
 /**
  * The `.gitignore` rules of one folder tree. Each folder's `.gitignore` is
- * read the first time a path in it is asked about, and kept.
+ * read the first time a path in it is asked about, and kept, as are the rules
+ * in force in each folder (its own after those of every folder above it).
  */
 export class Gitignore {
   private readonly cache = new Map<string, GitignoreRule[]>();
+  private readonly chains = new Map<string, readonly GitignoreRule[]>();
 
   /** `root`: the folder the paths are relative to, usually the session's folder. */
   constructor(readonly root: string) {}
@@ -164,17 +169,28 @@ export class Gitignore {
   }
 
   /**
+   * Every rule in force for the entries of `folder` (relative, with `/`; "" for the root): the root's first,
+   * deeper files' after, so theirs win. Worked out once per folder; a folder without a `.gitignore` shares its parent's.
+   */
+  rulesIn(folder: string): readonly GitignoreRule[] {
+    let chain = this.chains.get(folder);
+    if (!chain) {
+      const parent = folder === "" ? undefined : this.rulesIn(folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "");
+      const own = this.rulesOf(folder);
+      chain = parent === undefined ? own : own.length === 0 ? parent : [...parent, ...own];
+      this.chains.set(folder, chain);
+    }
+    return chain;
+  }
+
+  /**
    * Whether one entry is ignored, given that its folder is not. This is what
    * a walk asks as it goes down: `path` relative to the root, with `/`.
    */
   ignoresEntry(path: string, isDir: boolean): boolean {
-    const name = path.slice(path.lastIndexOf("/") + 1);
-    if (isDir && name === ".git") return true;
-    // Deeper files come last, so their rules win.
-    const parts = path.split("/");
-    const rules: GitignoreRule[] = [];
-    for (let depth = 0; depth < parts.length; depth++) rules.push(...this.rulesOf(parts.slice(0, depth).join("/")));
-    return matchRules(rules, path, isDir) === true;
+    const slash = path.lastIndexOf("/");
+    if (isDir && path.slice(slash + 1) === ".git") return true;
+    return matchRules(this.rulesIn(slash < 0 ? "" : path.slice(0, slash)), path, isDir) === true;
   }
 
   /**

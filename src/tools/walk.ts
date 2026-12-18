@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
-import { Gitignore } from "./gitignore.ts";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { Gitignore, matchRules } from "./gitignore.ts";
 
 /**
  * A glob as the search tools take it: one with no `/` matches a name at any
@@ -42,6 +42,8 @@ export type WalkOptions = {
  * Walk a folder tree under `root`, starting at `start` (relative to `root`,
  * with `/`; "" or "." for the root itself), calling `visit` for every entry
  * that is not ignored, folders before what is in them. `visit` returns false
+ * (or a promise of false, which the walk waits for before going on: a caller
+ * can hold the walk while its work catches up)
  * to stop the walk. Entries come in the order of their sorted paths. Links that lead
  * outside `root` are skipped, and links to folders are never entered.
  *
@@ -51,7 +53,7 @@ export type WalkOptions = {
 export async function walkFolder(
   root: string,
   start: string,
-  visit: (entry: WalkEntry) => boolean | void,
+  visit: (entry: WalkEntry) => boolean | void | Promise<boolean | void>,
   options: WalkOptions = {},
 ): Promise<{ hidden: number }> {
   const ignore = options.gitignore === false ? undefined : new Gitignore(root);
@@ -72,6 +74,8 @@ export async function walkFolder(
     // A folder sorts as its name with "/", so the walk meets paths in the order of their sorted full paths.
     const key = (d: (typeof dirents)[number]) => (d.isDirectory() ? d.name + "/" : d.name);
     dirents.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    // The rules in force here, worked out once for the folder rather than once per entry.
+    const rules = ignore?.rulesIn(folder);
     for (const dirent of dirents) {
       if (stopped || options.signal?.aborted) return;
       const path = folder === "" ? dirent.name : `${folder}/${dirent.name}`;
@@ -99,11 +103,13 @@ export async function walkFolder(
         if (folder === begin) hidden++;
         continue;
       }
-      if (ignore?.ignoresEntry(path, isDir)) {
+      if (rules && rules.length > 0 && matchRules(rules, path, isDir) === true) {
         if (folder === begin) hidden++;
         continue;
       }
-      if (visit({ path, full, kind }) === false) {
+      let went = visit({ path, full, kind });
+      if (went instanceof Promise) went = await went;
+      if (went === false) {
         stopped = true;
         return;
       }
@@ -113,4 +119,45 @@ export async function walkFolder(
 
   await walk(begin);
   return { hidden };
+}
+
+/** Characters that make a glob segment more than a plain name. */
+const GLOB_SPECIAL = /[*?[\]{}!\\]/;
+
+/**
+ * Where a walk for the glob `pattern` under `start` (as `walkFolder` takes it) need begin: the folder named by the
+ * glob's plain leading segments (`pkg0/mod0` for `pkg0/mod0/**\/*.ts`), when it is inside `start`, so the rest of the
+ * tree is never read. `start` itself when the glob has no such segments (or no `/`, so it matches a name at any depth).
+ * Undefined when nothing the walk could meet matches: that folder is outside `start`, is not there under that very
+ * name (another case, or through a link, which a walk never enters), is `.git`, or is ignored below `start`.
+ */
+export function globStart(root: string, start: string, pattern: string, options: { gitignore?: boolean } = {}): string | undefined {
+  const cleaned = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!cleaned.includes("/") || isAbsolute(start)) return start;
+  const segments = cleaned.split("/").slice(0, -1);
+  const plain: string[] = [];
+  for (const segment of segments) {
+    if (segment === "" || segment === "." || segment === ".." || GLOB_SPECIAL.test(segment)) break;
+    plain.push(segment);
+  }
+  if (plain.length === 0) return start;
+  const begin = start === "." ? "" : start.replace(/\/+$/, "");
+  const prefix = plain.join("/");
+  if (begin !== "" && (begin === prefix || begin.startsWith(prefix + "/"))) return start;
+  if (begin !== "" && !prefix.startsWith(begin + "/")) return undefined;
+  try {
+    const realRoot = realpathSync.native(root);
+    const real = realpathSync.native(join(root, prefix));
+    if (relative(realRoot, real).split(sep).join("/") !== prefix || !statSync(real).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  const ignore = options.gitignore === false ? undefined : new Gitignore(root);
+  const below = begin === "" ? plain : plain.slice(begin.split("/").length);
+  let at = begin;
+  for (const segment of below) {
+    at = at === "" ? segment : `${at}/${segment}`;
+    if (segment === ".git" || ignore?.ignoresEntry(at, true)) return undefined;
+  }
+  return prefix;
 }
