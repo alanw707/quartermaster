@@ -307,7 +307,21 @@ test("a manual worker assignment can be steered from its chief before the worker
   expect((await app.json(base + "/combined")).calls).toHaveLength(1);
 }, 15000);
 
-const task = (id: string, status: string) => ({ chunks: [], toolUse: { id, name: "tasks", input: { items: [{ content: "Finish the result", status }] } } });
+const task = (id: string, status: string, ...others: { content: string; status: string }[]) => ({
+  chunks: [], toolUse: { id, name: "tasks", input: { items: [{ content: "Finish the result", status }, ...others] } },
+});
+
+test("external handoff tasks stay pending without blocking the current goal", async () => {
+  const approval = { content: "[external] Owner approval", status: "pending" };
+  const update = task("list", "pending", approval);
+  const finish = task("finish", "done", approval);
+  fake.script(update, { chunks: ["Done"] }, finish, { chunks: ["Verified"] }, met);
+  expect((await run(goal())).status).toBe(202);
+  expect(await wait("complete")).toMatchObject({ attempt: 2, openTasks: 0 });
+  expect(JSON.stringify(fake.requests[0]!.json.messages)).toContain("[external]");
+  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("1 unfinished task(s)");
+  expect(JSON.stringify(fake.requests[3]!.json.messages)).toContain("[external] Owner approval");
+});
 
 test("goal resumes work instead of auditing a claim while tasks remain", async () => {
   fake.script(task("open", "pending"), { chunks: ["Done"] }, task("closed", "done"), { chunks: ["Now done"] }, met);
@@ -331,6 +345,10 @@ test("a goal recovers successful open task updates after the last run snapshot, 
   const taskResult = { seq: 1, time, type: "tool_result", message: { toolName: "tasks", isError: false, details: { items: [{status: "pending"}] } } };
   expect(recoverRun([taskResult, snapshot])?.openTasks).toBeUndefined();
   expect(recoverRun([snapshot, { ...taskResult, seq: 3 }])?.openTasks).toBe(1);
+  const external = (status: string) => ({ ...taskResult, seq: 3, message: { ...taskResult.message,
+    details: { items: [{ content: "[external] Owner approval", status }] } } });
+  expect(recoverRun([snapshot, external("pending")])?.openTasks).toBe(0);
+  expect(recoverRun([snapshot, external("in_progress")])?.openTasks).toBe(1);
 });
 
 test("a met audit cannot overrule an unresolved task", async () => {
