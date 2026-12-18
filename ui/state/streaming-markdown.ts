@@ -41,6 +41,8 @@ export function settledMarkdown(text: string): string {
     const line = lines[i]!;
     if (fence) {
       if (closes(line, fence)) {
+        // A complete closer is safe to render, even before its newline.
+        if (i === lines.length - 1) return text;
         fence = undefined;
         blockStart = i + 1;
       }
@@ -56,7 +58,13 @@ export function settledMarkdown(text: string): string {
     // The empty last line after a final newline is no blank line: nothing follows it yet.
     if (line.trim() === "" && i < lines.length - 1) blockStart = i + 1;
   }
-  if (fence) return text;
+  if (fence) {
+    // A partial closer would briefly add a line of code, then jerk the
+    // transcript back up when the last marker arrives. Keep the prior newline.
+    const marks = /^ {0,3}(`+|~+)$/.exec(partial)?.[1];
+    if (marks && marks[0] === fence.char && marks.length < fence.length) return text.slice(0, -partial.length);
+    return text;
+  }
 
   let kept = lines;
   // A trailing line that is only a marker so far shows nothing until it says more.
