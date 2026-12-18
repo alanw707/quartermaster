@@ -56,7 +56,7 @@ function plan(home: string, root: string, holdingRestoreLock = false) {
   const missing = [...related].filter(id => !records.has(id)).sort();
   const files: string[] = [], folders: string[] = [], conflicts: string[] = [];
   const fingerprint = createHash("sha256");
-  let bytes = 0, outputs = 0, drafts = 0;
+  let bytes = 0, outputs = 0, drafts = 0, missingCheckpoints = 0, missingOutputs = 0;
   function file(name: string) {
     const info = stat(join(trash, name));
     if (!info?.isFile() || info.isSymbolicLink() || info.nlink !== 1n) throw Error("An item in Trash is missing, linked or not a file. Nothing moved.");
@@ -75,7 +75,10 @@ function plan(home: string, root: string, holdingRestoreLock = false) {
     const record = records.get(id)!;
     try {
       const events = readContinuationRecord(join(trash, id + ".jsonl"), () => { throw Error(); });
-      record.unavailable = evidence(home, trash, id, events).unknown;
+      const proof = evidence(home, trash, id, events);
+      record.unavailable = proof.unknown;
+      missingCheckpoints += proof.missingCheckpoints;
+      missingOutputs += proof.missingOutputs;
       record.interrupted = !lastEnd(events);
       record.checks = events.filter(e => e.type === "check_run").length;
     } catch { unknown++; }
@@ -89,7 +92,7 @@ function plan(home: string, root: string, holdingRestoreLock = false) {
   // Publish records last: a reader must never see a record before its evidence.
   for (const id of ids) file(id + ".jsonl");
   const summary = { ids, retained, missing, conflicts, bytes, outputs, drafts, unknown,
-    locked, stages, draftLocks,
+    locked, stages, draftLocks, missingCheckpoints, missingOutputs,
     blocked: !!(locked || unknown || missing.length || conflicts.length || ids.length > 256),
     unavailable: ids.reduce((n, id) => n + records.get(id)!.unavailable, 0),
     checks: ids.reduce((n, id) => n + records.get(id)!.checks, 0),

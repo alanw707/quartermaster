@@ -10,7 +10,7 @@ export function trashPreview(home: string, ids: string[]) {
   const revision = selectionRevision(home, ids);
   const selected = new Set(ids);
   const inside = new Set<string>(), outside = new Set<string>();
-  const totals = { records: 0, drafts: 0, outputs: 0, checks: 0, bytes: 0, unknown: 0 };
+  const totals = { records: 0, drafts: 0, outputs: 0, checks: 0, bytes: 0, unknown: 0, missingCheckpoints: 0, missingOutputs: 0 };
   let budget = 256 * 1024 * 1024;
   function directory(path: string) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -56,6 +56,8 @@ export function trashPreview(home: string, ids: string[]) {
           totals.checks += events.filter(e => e.type === "check_run").length;
           const proof = evidence(home, dir, name.slice(0, -6), events);
           totals.unknown += proof.unknown;
+          totals.missingCheckpoints += proof.missingCheckpoints;
+          totals.missingOutputs += proof.missingOutputs;
           for (const hash of proof.refs) inside.add(hash);
         } else {
           for (const hash of blobReferences(events, () => { totals.unknown++; return undefined; })) outside.add(hash);
