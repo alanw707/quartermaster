@@ -43,7 +43,7 @@ function expectSystemParity(inspection: any, bytes: Uint8Array, text: unknown) {
   const part = inspection.parts[0];
   expect(inspection.hash).toBe(sha256(bytes));
   expect(part.text).toBe(text);
-  expect(part.breakdown[0]).toMatchObject({ category: "persona", text: "You are a senior software engineer. Be concise." });
+  expect(part.breakdown[0]).toMatchObject({ category: "persona", text: expect.stringContaining("You are a pragmatic, senior software engineer.") });
   expect(part.breakdown.reduce((sum: number, section: any) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
   expect(part.breakdown.reduce((sum: number, section: any) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
 }

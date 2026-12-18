@@ -6,13 +6,6 @@ import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
-/**
- * Skills in a session (milestone five, ticket 06): found in the four
- * folders, listed in the first request's system prompt, readable by `read`
- * outside the session's folder, and run as `/name args` from `qm run` and
- * from the app's composer. Driven over pipes and HTTP against the fake provider.
- */
-
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
 
@@ -126,7 +119,7 @@ test("the composed preview matches the first request without duplicating role, s
   expect(preview.persona).toMatchObject({ name: "PERSONA.md", layer: "user" });
   expect(preview.memory.pinned.map((entry: any) => entry.id)).toEqual(["note-123456"]);
   expect(preview.systemPrompt).toBe([
-    role, `${os} · ${shell} · ${date}`, `Folder: ${cwd}`,
+    role, "", "Read files before editing; prefer targeted edits over full rewrites. Solve the root problem end-to-end without scope creep. Verify changes with builds or tests using quiet flags. Ask before destructive commands and honor all explicit approval requirements.", "", `OS: ${os} | Shell: ${shell} | Date: ${date}`, `Repo: ${cwd}`,
     "Skills (announce the skill by name, then use the read tool, not shell, to load and follow its SKILL.md):",
     `- review: Review a change for bugs (${paths.review})`,
     `- deploy: Deploy: the steps, in order (${paths.deploy})`,
