@@ -19,6 +19,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
   const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
   const field = page.locator("#composer textarea");
   const ids: string[] = [];
+  const outage = tabs === 10 || native;
   let channels = 0;
   page.on("request", r => { if (new URL(r.url()).pathname === "/api/live/events") channels++; });
   try {
@@ -28,7 +29,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       { chunks: ["Recovered."] },
     );
     if ("open" in core) await page.goto(core.open);
-    if (tabs === 10) await page.evaluate(`{
+    if (outage) await page.evaluate(`{
       const original = window.fetch;
       let offlineUntil = 0;
       window.fetch = function(input, init) {
@@ -56,14 +57,19 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       }
     }
     expect(channels).toBe(1);
-    if (tabs === 10) {
+    if (outage) {
       const restored = new Set<string>();
       page.on("response", r => {
         for (const id of ids) if (r.ok() && r.url().endsWith(`/api/sessions/${id}/events`)) restored.add(id);
       });
+      await field.fill("unsent during recovery");
+      const started = performance.now();
       await page.evaluate("window.dropLiveStream()");
       for (let i = 0; i < 110 && restored.size < tabs; i++) await page.waitForTimeout(100);
       expect(restored.size).toBe(tabs);
+      expect(await field.inputValue()).toBe("unsent during recovery");
+      expect(fake.requests).toHaveLength(1);
+      console.log(JSON.stringify({ tabs, outageMs: 2500, restoredMs: Math.round(performance.now() - started) }));
     }
     await field.fill("independent");
     await field.press("Enter");
@@ -76,7 +82,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
     await page.getByText("Recovered.", {exact:true}).waitFor();
     expect(fake.requests).toHaveLength(3);
     expect(await item(ids[0]!).locator(".status").textContent()).toBe("running");
-    expect(channels).toBe(tabs === 10 ? 2 : 1);
+    expect(channels).toBe(outage ? 2 : 1);
     await page.locator(`#tabs [data-session="${ids[0]}"] button[aria-pressed]`).click();
     await page.locator(".stop-turn").click();
     await item(ids[0]!).locator(".status", {hasText:"idle"}).waitFor();

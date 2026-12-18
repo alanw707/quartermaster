@@ -8,7 +8,7 @@ import { entryOf } from "../state/session-list.ts";
 import { messageOf } from "../format.ts";
 import { Beacon } from "./team.tsx";
 
-type Shell = { host: HTMLDivElement; term: Terminal; fit: FitAddon; done: boolean; serial: Promise<void> };
+type Shell = { host: HTMLDivElement; term: Terminal; fit: FitAddon; done: boolean; serial: Promise<void>; stopping?: Promise<boolean>; stopError?: string };
 const shells = new Map<string, Shell>();
 function command(id: string, action: string, args = {}) {
   return desktopTool<void>("terminal", { id, action, ...args });
@@ -17,19 +17,32 @@ export const activeShells = signal(new Set<string>());
 function updateActive() {
   activeShells.value = new Set([...shells].filter(([,s])=>!s.done).map(([id])=>id));
 }
-async function release(id: string) {
-  const shell = shells.get(id);
-  if (!shell) return;
+function dispose(id: string, shell: Shell) {
+  if (shells.get(id) !== shell) return;
   shells.delete(id);
   shell.term.dispose();
   updateActive();
-  await shell.serial.then(() => command(id, "stop")).catch(() => {});
+}
+function release(id: string): Promise<boolean> {
+  const shell = shells.get(id);
+  if (!shell) return Promise.resolve(true);
+  if (shell.stopping) return shell.stopping;
+  shell.stopError = undefined;
+  shell.stopping = shell.serial.then(() => command(id, "stop")).then(() => {
+    dispose(id, shell);
+    return true;
+  }, e => {
+    shell.stopError = messageOf(e);
+    return false;
+  }).finally(() => { shell.stopping = undefined; updateActive(); });
+  updateActive();
+  return shell.stopping;
 }
 window.addEventListener("qm-session-deleted", event => release((event as CustomEvent<string>).detail));
 
 export function TerminalPanel({id}: {id: string}) {
   const area = useRef<HTMLDivElement>(null);
-  const [shell, setShell] = useState(shells.get(id));
+  const shell = shells.get(id);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -67,7 +80,7 @@ export function TerminalPanel({id}: {id: string}) {
       const output = new Channel<number[]>();
       const send = (action: string, args: object) => {
         next.serial = next.serial.then(async () => {
-          if (!next.done && shells.get(id) === next) await command(id, action, args);
+          if (!next.done && !next.stopping && shells.get(id) === next) await command(id, action, args);
         }).catch(e => term.writeln("\r\n" + messageOf(e)));
       };
       output.onmessage = data => {
@@ -84,22 +97,27 @@ export function TerminalPanel({id}: {id: string}) {
       shells.set(id,next);
       next.serial = command(id,"start",{data:cwd,output,cols:term.cols,rows:term.rows});
       await next.serial;
-      if (shells.get(id) === next) { updateActive(); setShell(next); }
-    } catch (e) { release(id); setError(messageOf(e)); }
+      updateActive();
+    } catch (e) {
+      const failed = shells.get(id);
+      if (failed) dispose(id, failed);
+      setError(messageOf(e));
+    }
     finally { setStarting(false); }
   }
   return <section class="terminal-panel" aria-label="Project terminal" onKeyDown={e => { if (shell && (e.target as Element).closest(".terminal-surface") && e.key !== "F1") e.stopPropagation(); }}>
     <div class="tool-row">
       <strong title={cwd}>{cwd?.split(/[\\/]/).pop() || "Terminal"}</strong>
-      {shell && <span role="status" class={active?"shell-status active":"shell-status"}>{active?"Running":"Exited"}</span>}
-      {shell?.done && !active ? <button type="button" onClick={async () => { setConfirm(false); await release(id); setShell(undefined); await start(); }}>Restart terminal</button> : shell && <>
+      {shell && <span role="status" class={active?"shell-status active":"shell-status"}>{shell.stopping ? "Stopping…" : active ? "Running" : "Exited"}</span>}
+      {shell?.stopping ? null : shell?.done && !active ? <button type="button" onClick={async () => { setConfirm(false); if (await release(id)) await start(); }}>Restart terminal</button> : shell && <>
         <button type="button" onClick={() => { shell.term.clear(); shell.term.focus(); }}>Clear</button>
         <button type="button" onClick={() => setConfirm(true)}>End terminal</button>
       </>}
     </div>
-    {confirm && active && <div class="tool-row" role="alert">End this shell and its running work?
+    {shell?.stopError && <p role="alert" class="error">{shell.stopError} · {active ? "Exit not confirmed. Retry End terminal." : "Retry Restart terminal."}</p>}
+    {confirm && active && !shell?.stopping && <div class="tool-row" role="alert">End this shell and its running work?
       <button onClick={() => setConfirm(false)}>Cancel</button>
-      <button onClick={() => { release(id); setShell(undefined); setConfirm(false); }}>End</button>
+      <button onClick={() => { setConfirm(false); void release(id); }}>End</button>
     </div>}
     {shell ? <div ref={area} class="terminal-surface" /> :
       <div class="tool-empty">
