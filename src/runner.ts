@@ -1,7 +1,7 @@
 import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
-import { planMasks, planSummary } from "./context/strategy.ts";
+import { ContextPlanner, contextPolicy } from "./context/planner.ts";
 import { PhaseTracker, type SessionPhase } from "./session-phase.ts";
 import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
@@ -11,8 +11,8 @@ import { UsageMeter } from "./cost.ts";
 import { Jobs, describeTools, toolDefinitions, readOnlyCall, undescribedTools, type ReadOnly, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { preview } from "./context/preview.ts";
-import { applyMasks, estimateRequest, repeatedResults, masksInForce, type Masking } from "./context/masking.ts";
-import { applySummary, summaryInForce, summaryRange, type Summary, type Summarising } from "./context/summary.ts";
+import { estimateRequest, type Masking } from "./context/masking.ts";
+import { summaryRange, type Summarising } from "./context/summary.ts";
 import { connect as gatewayConnect, type Connection, type ContextLimit, type ProviderName } from "./gateway.ts";
 import { routeModel } from "./auto-model.ts";
 import { type Objective, fallbacksFor, loggedIn, roleList, specText, type SwitchReason } from "./model-roles.ts";
@@ -260,12 +260,14 @@ export class Session {
   private readonly previewRules: readonly string[];
   /** Masking old tool outputs (ADR-0020), fixed for the session; null when off. */
   private readonly masking: Masking | null;
-  /** The masks in force: tool call id to the line sent in its result's place. Each is in a recorded `context_masked`. */
-  private readonly masks = new Map<string, string>();
   /** History summaries (milestone 7B, ADR-0028), fixed for the session; null when off. */
   private readonly summarising: Summarising | null;
-  /** The summary in force: the first messages sent as one, by a recorded `history_summarised`; null when none. */
-  private summary: Summary | null = null;
+  /**
+   * The context planner (ADR-0020, ADR-0028): the masks in force (tool call id to the line sent in its result's
+   * place, each in a recorded `context_masked`) and the summary in force (by a recorded `history_summarised`).
+   * `qm replay` plans with the same planner, so it reproduces these decisions from the record.
+   */
+  private readonly context: ContextPlanner;
   /** Background commands. */
   private readonly jobs = new Jobs();
   private readonly sharedGate = promptGate();
@@ -471,34 +473,22 @@ export class Session {
   private maskOld(messages: AgentMessage[]): AgentMessage[] {
     // Measured against the capped limit (`contextCap`), as the handoff and the warning are.
     const limit = this.meter.contextLimit ? cappedLimit(this.meter.contextLimit, this.settings.settings.contextCap) : null;
-    if ((this.masking || this.summarising) && limit) this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
-    const plan = { messages, masks: this.masks, summary: this.summary, fixedChars: this.fixedChars ?? 0,
-      limit: limit ?? 0, provider: this.connection.provider, model: this.model.id };
-    if (this.masking && limit) {
-      const batch = planMasks(plan, this.masking);
-      if (batch) {
-        const { lines, ...decision } = batch;
-        this.record.append("context_masked", { rule: "mask", ...decision });
-        for (const [id, line] of lines) this.masks.set(id, line);
-      }
-    }
-    if (this.summarising && limit) {
-      const batch = planSummary(plan, this.summarising);
-      if (batch) {
+    if (this.context.sized && limit) this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
+    const sizing = { fixedChars: this.fixedChars ?? 0, limit, provider: this.connection.provider, model: this.model.id };
+    for (const decision of this.context.plan(messages, sizing)) {
+      if (decision.rule === "mask") {
+        const { lines, ...batch } = decision.batch;
+        this.record.append("context_masked", { rule: "mask", ...batch });
+      } else if (decision.rule === "summarise") {
+        const { batch } = decision;
         const range = summaryRange(readRecord(this.record.path, () => {}), batch.messages);
         this.record.append("history_summarised", { range, text: batch.text, rule: "summarise", reason: batch.reason, tokens: batch.tokens, savedTokens: batch.savedTokens });
-        this.summary = { messages: batch.messages, text: batch.text };
+      } else {
+        this.record.append("context_masked", { toolCallIds: [...decision.lines.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
       }
     }
-    if (this.masking && this.previewRules.includes("adaptive")) {
-      const repeats = repeatedResults(applySummary(messages, this.summary), this.masks, this.previewRules.includes("evidence"));
-      if (repeats.size) {
-        this.record.append("context_masked", { toolCallIds: [...repeats.keys()], rule: "repeat", reason: "Identical results already in the visible history" });
-        for (const [id, line] of repeats) this.masks.set(id, line);
-      }
-    }
-    const sent = applySummary(applyMasks(messages, this.masks), this.summary);
-    if (this.masks.size || this.summary) this.meter.sentHistory(sent);
+    const sent = this.context.sent(messages);
+    if (this.context.masks.size || this.context.summary) this.meter.sentHistory(sent);
     return sent;
   }
   /** The characters of the system prompt and the tool definitions, which every request carries; counted once. */
@@ -528,7 +518,7 @@ export class Session {
     const last = this.meter.turns.at(-1);
     const warm = !this.promptChangedAfterTurn && last?.model === this.model.id && last.provider === this.connection.provider;
     this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
-    const context = estimateRequest(applySummary(applyMasks(this.messages, this.masks), this.summary), this.fixedChars);
+    const context = estimateRequest(this.context.sent(this.messages), this.fixedChars);
     let pick;
     try {
       pick = routeModel(settings.models.auto, objective, {
@@ -742,6 +732,7 @@ export class Session {
     this.previewRules = facts.previewRules;
     this.masking = facts.masking;
     this.summarising = facts.summarising;
+    this.context = new ContextPlanner(contextPolicy(this.masking, this.summarising, this.previewRules));
     // The tool set, fixed for the session (ADR-0006): the tools the settings leave on, or for a
     // continued session the tools it recorded, sent with their recorded definitions byte for byte.
     let memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined;
@@ -1027,8 +1018,7 @@ export class Session {
       this.ledger = new CheckLedger(earlier);
       this.ledger.follow(this.record);
       this.messages.push(...recorded.messages);
-      for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
-      this.summary = summaryInForce(earlier);
+      this.context.resume(earlier);
       this.meter.carryOn(recorded.turns);
       this.promptChangedAfterTurn = earlier.findLastIndex(e => e.type === "skills_refreshed") > earlier.findLastIndex(e => e.type === "turn_usage");
       const completed = logicalTurns();
@@ -1740,7 +1730,7 @@ export class Session {
       const limitTokens = connection.contextLimit?.tokens ?? connection.contextWindows[0]?.tokens;
       if (limitTokens !== undefined || autoTurn) {
         this.fixedChars ??= fixedCharacters(this.systemPrompt, toolDefinitions(this.tools));
-        const needed = estimateRequest(applySummary(applyMasks(history, this.masks), this.summary), this.fixedChars);
+        const needed = estimateRequest(this.context.sent(history), this.fixedChars);
         if (!limitTokens || needed >= cappedLimit(limitTokens, this.settings.settings.contextCap)) {
           this.fallbackNotes.push("The fallback " + target + " has insufficient or unknown context capacity");
           continue;
