@@ -68,7 +68,10 @@ test("the footer line and the Checks tab show a passing and a failing check besi
     join(box.work, ".quartermaster", "config.json"),
     JSON.stringify({
       checks: [
-        { name: "typecheck", command: "Write-Output 'no errors'; exit 0" },
+        // A turn that changed files is auto-verified at its end (runner.ts), which would make "stale" pass
+        // under the test as soon as the checks finish. Once fixed.txt exists, the first check waits for
+        // go.txt, so the stale results stay until the test has looked at them and lets the run go on.
+        { name: "typecheck", command: "if ((Test-Path fixed.txt) -and -not (Test-Path go.txt)) { $n = 0; while (-not (Test-Path go.txt) -and $n -lt 600) { Start-Sleep -Milliseconds 100; $n++ } }; Write-Output 'no errors'; exit 0" },
         { name: "tests", command: "if (Test-Path fixed.txt) { Write-Output 'all passed'; exit 0 } else { Write-Output '1 failed'; exit 1 }" },
       ],
     }),
@@ -122,6 +125,8 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   await drawer.getByRole("button", { name: "Restore file fixed.txt" }).waitFor({ timeout: 5000 });
   expect(await drawer.locator("#analysis-view").inputValue()).toBe("changes");
   await footLine().click();
+  // Let the turn's auto-verify run; Run checks is enabled once it (and so the turn) has ended.
+  writeFileSync(join(box.work, "go.txt"), "go");
 
   // Checked again: verified, and the mark goes.
   // From the tab itself (with the drawer open, the narrow head puts Session details over the head's Verify).
