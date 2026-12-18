@@ -46,12 +46,32 @@ export type Progress = {
   /** Count from successful task tool results during this goal, not earlier session plans. */
   openTasks?: number;
   review?: boolean;
+  /** The last round's failure, told to the next round and counted while it repeats. */
+  failure?: RoundFailure;
   limitReached?: true;
   blockReason?: "limit" | "rounds" | "interrupted" | "unconfirmedExit" | "decision" | "other";
   /** Live snapshot only. A restart or Handoff never grants permission to resume. */
   resumeQueued?: true;
   continueAttempt?: true;
 };
+/** `kind` "checks": `detail` lists the failing checks' reasons, sorted.
+ * `kind` "retry": `detail` is the audit's own reason, written by the model. */
+export type RoundFailure = { kind: "checks" | "retry"; detail: string; count: number };
+/** A goal stops when this many rounds in a row fail the same way. */
+export const GOAL_REPEAT_LIMIT = 3;
+
+/** Whether a round's failure repeats the previous round's. Without a round
+ * limit this is what stops a goal that is making no progress. */
+export function sameFailure(previous: RoundFailure | undefined, next: Omit<RoundFailure, "count">): boolean {
+  if (!previous || previous.kind !== next.kind) return false;
+  // Check reasons come from the harness, sorted: exact. Audit reasons are the
+  // model's own words, so ignore case, digits, punctuation and spacing.
+  if (next.kind === "checks") return previous.detail === next.detail;
+  return normalReason(previous.detail) === normalReason(next.detail);
+}
+const normalReason = (text: string) =>
+  text.toLowerCase().replace(/[\d\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim();
+
 export const DEFAULT_GOAL_TOKENS = 20_000_000;
 export const goalBudget = (plan: Plan) => plan.tokenLimit ?? DEFAULT_GOAL_TOKENS;
 export function limitReached(r: Progress) {

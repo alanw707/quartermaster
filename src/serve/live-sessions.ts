@@ -24,7 +24,7 @@ import { continueSession } from "../continue.ts";
 import { useFolder } from "../recent-folders.ts";
 import { MessageQueue, type QueuedMessage, type QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
-import { goalCharge, DesktopRun } from "./studio.ts";
+import { goalCharge, idleWatch, DesktopRun } from "./studio.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { limitReached, canQueueResume, HANDOFF_PAUSE, templates, type Plan, type Progress } from "../studio.ts";
 import { newSessionId, type SessionEvent } from "../record.ts";
@@ -139,14 +139,20 @@ function boundHandoffTurn(session: Session, run: Progress) {
     run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
     session.record.append("desktop_run", { progress: run });
   };
-  session.desktopCharge = goalCharge(session, run);
+  // No time limit, but a stuck drafting turn or first reply is interrupted.
+  const idle = idleWatch(() => session.interrupt());
   let active = true;
-  session.desktopPermit = () => {
-    if (!active || !hasGoalBudget(run)) return false;
-    run.used++;
-    account();
-    return true;
-  };
+  const ungate = session.addRequestGate({
+    permit: () => {
+      if (!active || !hasGoalBudget(run)) return false;
+      idle.activity();
+      run.used++;
+      account();
+      return true;
+    },
+    charge: goalCharge(session, run, () => idle.activity()),
+    activity: (event) => idle.activity(event),
+  });
   // A successful draft closes the record before requestHandoff returns.
   const unwatch = session.record.watch(event => {
     if (event.type === "turn_usage") account();
@@ -154,9 +160,9 @@ function boundHandoffTurn(session: Session, run: Progress) {
   return () => {
     active = false;
     finishGoal();
-    session.desktopCharge = undefined;
+    idle.stop();
+    ungate();
     unwatch();
-    session.desktopPermit = undefined;
     if (!session.ended) account();
   };
 }

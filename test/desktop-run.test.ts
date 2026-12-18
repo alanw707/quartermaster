@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { answerableDecisionKey, blankPlan, recoverRun, templates, type Plan, type Progress } from "../src/studio.ts";
+import { answerableDecisionKey, blankPlan, recoverRun, sameFailure, templates, type Plan, type Progress } from "../src/studio.ts";
 
 let fake: FakeProvider, box: Sandbox, app: Served, base: string;
 const post = (path: string, data: unknown) =>
@@ -444,9 +444,10 @@ test("a saved 3/3 goal can retry without changing its request and time limits", 
 });
 
 test("a goal can retry beyond three rounds but cannot exceed its token budget", async () => {
-  const retry = { chunks: ['{"verdict":"retry","reason":"missing result"}'] };
+  // Different reasons each round: progress, so only the budget stops it.
+  const retry = (reason: string) => ({ chunks: [JSON.stringify({ verdict: "retry", reason })] });
   const work = { chunks: ["Work"] };
-  fake.script(work, retry, work, retry, work, retry, work, met);
+  fake.script(work, retry("missing the parser"), work, retry("missing the tests"), work, retry("missing the docs"), work, met);
   await run({ ...goal(), tokenLimit: 105 });
   const r = await wait("blocked");
   expect(r).toMatchObject({ used: 7, tokensUsed: 105, attempt: 4, limitReached: true });
@@ -472,6 +473,63 @@ test("a delayed answer cannot resolve the next decision of the same goal", async
   expect((await post(base + "/messages", { text: "main", answerGoal: answerableDecisionKey(next) })).ok).toBe(true);
   expect(await wait("complete")).toMatchObject({ id: r.id, attempt: 1, used: 4 });
 }, 15000);
+
+test("checks repeat only on an exact match; audit reasons repeat after normalising", () => {
+  const was = (kind: "checks" | "retry", detail: string) => ({ kind, detail, count: 1 });
+  expect(sameFailure(undefined, { kind: "checks", detail: "fixture failed" })).toBe(false);
+  expect(sameFailure(was("checks", "fixture failed"), { kind: "checks", detail: "fixture failed" })).toBe(true);
+  expect(sameFailure(was("checks", "fixture failed"), { kind: "checks", detail: "Fixture failed" })).toBe(false);
+  expect(sameFailure(was("retry", "Missing the 2 tests."), { kind: "retry", detail: "missing  the 3 tests" })).toBe(true);
+  expect(sameFailure(was("retry", "missing the tests"), { kind: "retry", detail: "missing the docs" })).toBe(false);
+  expect(sameFailure(was("retry", "fixture failed"), { kind: "checks", detail: "fixture failed" })).toBe(false);
+});
+
+test("a goal whose checks fail the same way three rounds in a row stops and tells each round why", async () => {
+  await Bun.write(box.work + "/.quartermaster/config.json", JSON.stringify({ checks: [{ name: "fixture", command: "exit 1" }] }));
+  const live = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  base = "/api/sessions/" + ((await live.json()) as any).id;
+  fake.script({ chunks: ["Done."] }, { chunks: ["Done again."] }, { chunks: ["Still done."] }, { chunks: ["Never sent."] });
+  expect((await run(goal())).status).toBe(202);
+  const r = await wait("blocked");
+  expect(r.note).toContain("repeated for 3 rounds");
+  expect(r).toMatchObject({ attempt: 3, failure: { kind: "checks", count: 3 } });
+  expect(fake.requests).toHaveLength(3);
+  expect(JSON.stringify(fake.requests[1]!.json.messages)).toContain("did not pass the project checks");
+  // Retry counts again from one instead of stopping straight away.
+  fake.script({ chunks: ["Fourth try."] }, { chunks: ["Fifth."] }, { chunks: ["Sixth."] });
+  expect((await control(r.id, "resume")).ok).toBe(true);
+  expect(await wait("blocked")).toMatchObject({ attempt: 6, failure: { count: 3 } });
+}, 20000);
+
+test("a goal with no activity is interrupted, but not while a prompt waits for the developer", async () => {
+  await app.stop();
+  app = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0", QM_GOAL_IDLE_MS: "500" });
+  const open = async (permissionLevel: string) => {
+    const live = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel });
+    base = "/api/sessions/" + ((await live.json()) as any).id;
+  };
+  await open("ask");
+  fake.script({ chunks: [], toolUse: { id: "ask", name: "write", input: { path: "a.txt", content: "a\n" } } });
+  const asked = ((await (await run(goal())).json()) as any).progress.id;
+  const waiting = async () => (await app.json("/api/sessions")).sessions.find((s: any) => base.endsWith(s.id))?.live?.waitingFor;
+  for (let n = 0; n < 200 && !(await waiting()); n++) await Bun.sleep(10);
+  expect(await waiting()).toEqual({ kind: "permission" });
+  await Bun.sleep(1500);
+  expect((await app.json(base + "/run")).desktopRun.status).toBe("running");
+  expect((await control(asked, "stop")).ok).toBe(true);
+  await wait("stopped");
+
+  await open("yolo");
+  fake.script({ chunks: ["Working", " on it"], holdLast: true });
+  expect((await run(goal())).status).toBe(202);
+  const stuck = await wait("blocked");
+  expect(stuck).toMatchObject({ blockReason: "interrupted", continueAttempt: true });
+  expect(stuck.note).toContain("No activity for 1 s");
+  fake.release();
+  fake.script({ chunks: ["Done."] }, met);
+  expect((await control(stuck.id, "resume")).ok).toBe(true);
+  expect((await wait("complete")).id).toBe(stuck.id);
+}, 20000);
 
 test("goal workers charge cached and uncached tokens before the chief can start", async () => {
   const plan = goal();

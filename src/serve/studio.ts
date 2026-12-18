@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { goalBudget, limitReached, answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
+import { sameFailure, GOAL_REPEAT_LIMIT, type RoundFailure, goalBudget, limitReached, answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -113,6 +113,31 @@ export function goalCharge(session: Session, run: Progress, notify?: () => void)
     run.tokensUsed = (run.tokensUsed ?? 0) + tokens;
     session.record.append("desktop_tokens", { id: run.id, tokensUsed: run.tokensUsed });
     notify?.();
+  };
+}
+
+/** Goals have no time limit, but a goal that shows no activity (no event, request
+ * or charged response) for this long is treated as stuck and interrupted. Time
+ * spent waiting on the developer's answer to a prompt or dialog does not count. */
+export const goalIdleMs = () => Number(process.env.QM_GOAL_IDLE_MS) || 30 * 60_000;
+export const idleText = (ms: number) => ms >= 60_000 ? Math.round(ms / 60_000) + " min" : Math.round(ms / 1000) + " s";
+const waitKey = (event: { type: string; toolCallId?: string; dialogId?: string }) =>
+  event.type.startsWith("permission_") ? "p:" + event.toolCallId : event.type.startsWith("dialog_") ? "d:" + event.dialogId : "budget";
+export function idleWatch(onIdle: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waiting = new Set<string>();
+  const arm = () => {
+    clearTimeout(timer);
+    timer = waiting.size ? undefined : setTimeout(onIdle, goalIdleMs());
+  };
+  arm();
+  return {
+    activity(event?: { type: string }) {
+      if (event && /^(permission|dialog|budget)_asked$/.test(event.type)) waiting.add(waitKey(event));
+      else if (event && /^(permission_decided|dialog_answered|budget_decided)$/.test(event.type)) waiting.delete(waitKey(event));
+      arm();
+    },
+    stop: () => clearTimeout(timer),
   };
 }
 
@@ -227,6 +252,8 @@ export class DesktopRun {
         if (r.plan.kind !== "goal") r.attempt = 0;
         r.review = false;
         delete r.continueAttempt;
+        // Retry after a repeated failure starts counting again.
+        delete r.failure;
       }
       r.plan = { ...r.plan, ...next };
       delete r.limitReached;
@@ -275,9 +302,13 @@ export class DesktopRun {
     this.since = Date.now();
     const goal = p.kind === "goal";
     const until = goal ? Infinity : this.since + p.minutes! * 60000 - r.elapsed;
-    if (goal) session.desktopCharge = goalCharge(session, r, () => this.hooks.update(r));
     const atLimit = () => limitReached(r) || Date.now() >= until;
-    let exhausted = false;
+    let exhausted = false, stalled = false;
+    const idle = goal ? idleWatch(() => {
+      stalled = true;
+      controller.abort();
+      session.interrupt();
+    }) : undefined;
     const timeout = goal ? undefined : setTimeout(
       () => {
         exhausted = true;
@@ -287,17 +318,34 @@ export class DesktopRun {
       Math.max(1, until - this.since),
     );
     const alive = () => !controller.signal.aborted && !exhausted;
-    session.desktopPermit = () => {
-      if (!alive()) return false;
-      if (atLimit()) {
-        exhausted = true;
-        return false;
-      }
-      r.used++;
-      session.record.append("desktop_request", { id: r.id, used: r.used, elapsed: r.elapsed + Math.max(0, Date.now() - this.since) });
-      this.hooks.update(r);
-      return true;
+    // One gate for the run's limits, its workers included; removed when the run ends.
+    const ungate = session.addRequestGate({
+      permit: () => {
+        if (!alive()) return false;
+        if (atLimit()) {
+          exhausted = true;
+          return false;
+        }
+        r.used++;
+        idle?.activity();
+        session.record.append("desktop_request", { id: r.id, used: r.used, elapsed: r.elapsed + Math.max(0, Date.now() - this.since) });
+        this.hooks.update(r);
+        return true;
+      },
+      ...(idle ? {
+        charge: goalCharge(session, r, () => { idle.activity(); this.hooks.update(r); }),
+        activity: (event: { type: string }) => idle.activity(event),
+      } : {}),
+    });
+    /** Record a failed round; true once it has repeated GOAL_REPEAT_LIMIT times. */
+    const failed = (kind: RoundFailure["kind"], detail: string) => {
+      const next = { kind, detail };
+      r.failure = { ...next, count: sameFailure(r.failure, next) ? r.failure!.count + 1 : 1 };
+      r.note = detail;
+      return r.failure.count >= GOAL_REPEAT_LIMIT;
     };
+    const repeated = () => this.update("blocked",
+      `The same problem repeated for ${r.failure!.count} rounds: ${r.failure!.detail}`.slice(0, 400) + " Review the session, then Retry.", "other");
     this.update("running", "Preparing work");
     try {
       while (alive()) {
@@ -379,6 +427,7 @@ export class DesktopRun {
           prompt =
             "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: DECISION: and explain what you need. For other blockers use BLOCKED: alone followed by the reason.\n" +
             objective +
+            (r.failure ? "\nThe last round did not pass " + (r.failure.kind === "checks" ? "the project checks: " : "review: ") + r.failure.detail.slice(0, 2000) : "") +
             evidence;
           this.update("running", "Working · round " + r.attempt);
         }
@@ -409,7 +458,7 @@ export class DesktopRun {
               break;
             }
             if (!verdict.verified) {
-              r.note = verdict.whyNot.join(", ");
+              if (failed("checks", [...verdict.whyNot].sort().join(", "))) return repeated();
               continue;
             }
           }
@@ -435,7 +484,10 @@ export class DesktopRun {
               verdict = await session.runChecks({ names });
               if (!alive()) break;
             }
-            if (!verdict.verified) continue;
+            if (!verdict.verified) {
+              if (failed("checks", [...verdict.whyNot].sort().join(", "))) return repeated();
+              continue;
+            }
           }
           return this.update(
             "complete",
@@ -446,18 +498,21 @@ export class DesktopRun {
         }
         if (audit?.verdict !== "retry")
           return this.update("blocked", String(audit?.reason || "Review needs more evidence.").slice(0, 400));
+        if (failed("retry", String(audit.reason || "Review asked for another round.").trim())) return repeated();
       }
     } catch (error) {
       if (alive()) this.update("blocked", error instanceof Error ? error.message : String(error));
     } finally {
       clearTimeout(timeout);
+      idle?.stop();
       this.abort = undefined;
-      session.desktopPermit = undefined;
-      session.desktopCharge = undefined;
+      ungate();
       if (exhausted && !this.stopping) {
         r.limitReached = true;
         this.update("blocked", goal ? "Token budget reached. Increase the total to resume." : "Request or time limit reached. Adjust limits to resume this run.", "limit");
       }
+      else if (stalled && !this.stopping)
+        this.update("blocked", `No activity for ${idleText(goalIdleMs())}. Check the session for a stuck command, then Retry.`, "interrupted");
       else if (controller.signal.aborted) await this.finishStop();
       this.since = 0;
     }

@@ -222,6 +222,17 @@ export type AutoContinue = { do: "start"; count: number; limit: number } | { do:
 /** What a turn was doing when it was interrupted, as written to the `interrupt` event. */
 type TurnPhase = { during: "reply" | "tool" | "permission"; toolCallId?: string };
 
+/** Work that limits a session's model requests from outside it, such as a goal
+ * run's token budget. Installed with `addRequestGate`; every part is optional. */
+export type RequestGate = {
+  /** Asked before each model attempt, HTTP retries included. False refuses it. */
+  permit?: () => boolean;
+  /** Told the tokens of each completed response, cache reads and writes included. */
+  charge?: (tokens: number) => void;
+  /** Told every event the session emits, before its listeners. */
+  activity?: (event: RunnerEvent) => void;
+};
+
 /** The session runner: drives one session's turns and records every event before acting on it. */
 export class Session {
   readonly chatOnly: boolean;
@@ -424,9 +435,8 @@ export class Session {
   readonly workers = new RunningWorkers();
   /** The tree's budgets (milestone twelve, ticket 03): checked before every request; undefined when none is set. */
   private budget: TreeBudget | undefined;
-  /** One reservation counter shared by an explicit desktop run and all of its workers. */
-  desktopPermit?: () => boolean;
-  desktopCharge?: (tokens: number) => void;
+  /** Request gates in force (an explicit desktop run, an automatic Handoff turn), shared with workers. */
+  private readonly gates = new Set<RequestGate>();
   readonly previousRun?: import("./studio.ts").Progress;
   private reservation: number | undefined;
   private attemptSent = false;
@@ -868,8 +878,9 @@ export class Session {
               model: { provider: this.connection.provider, model: this.model.id },
               newSession: (workerOptions) => {
                 const worker = new Session(workerOptions);
-                worker.desktopPermit = this.desktopPermit;
-                worker.desktopCharge = this.desktopCharge;
+                // A worker spends its chief's allowance: it holds the gates in force when it starts,
+                // and keeps reporting to them until it ends, so its last responses are still charged.
+                for (const gate of this.gates) worker.gates.add(gate);
                 // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
                 options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
                 return worker;
@@ -1264,15 +1275,31 @@ export class Session {
    * those after credential renewal, must independently pass the same gate. */
   private async beforeAttempt(): Promise<boolean> {
     if (this.options.workerCancelled?.()) return false;
-    if (!this.budget) return this.desktopPermit?.() ?? true;
+    if (!this.budget) return this.gatesPermit();
     if (this.retryStopped || this.current?.signal.aborted) return false;
-    if (!this.attemptSent) return this.desktopPermit?.() ?? true;
+    if (!this.attemptSent) return this.gatesPermit();
     this.finishReservation(false);
     if (!await this.budgetAllows(this.current?.signal)) {
       this.retryStopped = true;
       return false;
     }
-    return this.desktopPermit?.() ?? true;
+    return this.gatesPermit();
+  }
+
+  /**
+   * Put a gate on this session's model requests until the returned function is
+   * called. Every gate must permit each attempt, HTTP retries included; the
+   * first refusal stops it, and later gates are not asked. Workers started
+   * while it is in force share it.
+   */
+  addRequestGate(gate: RequestGate): () => void {
+    this.gates.add(gate);
+    return () => void this.gates.delete(gate);
+  }
+
+  private gatesPermit(): boolean {
+    for (const gate of this.gates) if (gate.permit && !gate.permit()) return false;
+    return true;
   }
 
   /**
@@ -1356,6 +1383,7 @@ export class Session {
   }
 
   private emit(event: RunnerEvent): void {
+    for (const gate of this.gates) gate.activity?.(event);
     this.options.onEvent(event);
   }
 
@@ -1658,7 +1686,7 @@ export class Session {
       if (event.type !== "message_end") return;
       const message = event.message as Message;
       const charge = this.meter.observe(message);
-      if (charge) this.desktopCharge?.(charge);
+      if (charge) for (const gate of this.gates) gate.charge?.(charge);
       // The Working Line's figures, after each response (milestone six): sent, never recorded.
       if (message.role === "assistant") {
         const progress = this.meter.progress();
