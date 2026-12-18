@@ -43,7 +43,9 @@ function expectSystemParity(inspection: any, bytes: Uint8Array, text: unknown) {
   const part = inspection.parts[0];
   expect(inspection.hash).toBe(sha256(bytes));
   expect(part.text).toBe(text);
-  expect(part.breakdown[0]).toMatchObject({ category: "persona", text: expect.stringContaining("You are a pragmatic, senior software engineer.") });
+  // The role and rules lead; the persona follows them.
+  expect(part.breakdown[0].text).toStartWith("You are an autonomous coding agent.");
+  expect(part.breakdown[1]).toMatchObject({ category: "persona", text: expect.stringContaining("Work as a pragmatic, senior software engineer.") });
   expect(part.breakdown.reduce((sum: number, section: any) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
   expect(part.breakdown.reduce((sum: number, section: any) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
 }
