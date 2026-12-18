@@ -372,7 +372,7 @@ test("after automatic handoff Resume waits quietly for the new reply and retains
     { chunks: [HANDOFF] },
     { chunks: ["Continuing now", "."], holdLast: true },
   );
-  const plan = { ...blankPlan("goal"), request: "Finish work", criteria: "Show evidence", requests: 150, minutes: 90 };
+  const plan = { ...blankPlan("goal"), request: "Finish work", criteria: "Show evidence", tokenLimit: 20000000 };
   const started = await core!.api(`/api/sessions/${id}/run`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "start", plan }),
   });
@@ -380,7 +380,7 @@ test("after automatic handoff Resume waits quietly for the new reply and retains
   const runId = ((await started.json()) as any).progress.id;
   await page.getByText("Continuing now").first().waitFor({ timeout: 5000 });
   const bar = page.locator('.run-bar[data-status="paused"]');
-  await bar.getByText("3/150 requests").waitFor({ timeout: 3000 });
+  await bar.getByText("111,115/20,000,000 tokens").waitFor({ timeout: 3000 });
   await bar.getByRole("button", { name: /Progress|Review & resume/ }).click();
   const resume = page.getByRole("button", { name: "Resume", exact: true });
   const studio = page.locator(".studio");
@@ -402,8 +402,8 @@ test("after automatic handoff Resume waits quietly for the new reply and retains
   expect(fake.requests).toHaveLength(3);
   fake.script({ chunks: [JSON.stringify({ verdict: "met", evidence: ["Confirmed result."] })] });
   fake.release();
-  await page.locator('.run-bar[data-status="complete"]').getByText("4/150 requests").waitFor({ timeout: 5000 });
-  expect((await core!.json(new URL(response.url()).pathname)).desktopRun).toMatchObject({ id: runId, used: 4, attempt: 1, plan: { minutes: 90, requests: 150 } });
+  await page.locator('.run-bar[data-status="complete"]').getByText("111,145/20,000,000 tokens").waitFor({ timeout: 5000 });
+  expect((await core!.json(new URL(response.url()).pathname)).desktopRun).toMatchObject({ id: runId, used: 4, attempt: 1, plan: { tokenLimit: 20000000 } });
 }, 30_000);
 
 test("Progress raises exhausted goal limits and resumes the same run", async () => {
@@ -413,18 +413,17 @@ test("Progress raises exhausted goal limits and resumes the same run", async () 
   const started = await core!.api(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "start", plan: { ...blankPlan("goal"), request: "Finish work", criteria: "Show evidence", requests: 1 } }),
+    body: JSON.stringify({ action: "start", plan: { ...blankPlan("goal"), request: "Finish work", criteria: "Show evidence", tokenLimit: 15 } }),
   });
   expect(started.status).toBe(202);
   const runId = ((await started.json()) as any).progress.id;
   await page.locator('.run-bar[data-status="blocked"]').getByRole("button", { name: "Progress" }).click();
-  await page.getByRole("button", { name: "Adjust limits" }).click();
-  await page.getByLabel("Request limit", { exact: true }).fill("150");
-  await page.getByLabel("Time limit (minutes)", { exact: true }).fill("60");
+  await page.getByRole("button", { name: "Adjust token budget" }).click();
+  await page.getByLabel("Token budget", { exact: true }).fill("60");
   fake.script({ chunks: [JSON.stringify({ verdict: "met", evidence: ["Confirmed result."] })] });
-  await page.getByRole("button", { name: "Resume with limits" }).click();
-  await page.locator('.run-bar[data-status="complete"]').getByText("2/150 requests").waitFor();
-  expect((await core!.json(path)).desktopRun).toMatchObject({ id: runId, used: 2, attempt: 1, plan: { minutes: 60, requests: 150 } });
+  await page.getByRole("button", { name: "Resume with budget" }).click();
+  await page.locator('.run-bar[data-status="complete"]').getByText("30/60 tokens").waitFor();
+  expect((await core!.json(path)).desktopRun).toMatchObject({ id: runId, used: 2, attempt: 1, plan: { tokenLimit: 60 } });
 }, 30_000);
 
 test("double submission and a late acknowledgement cannot duplicate a message or erase the next draft", async () => {
@@ -713,14 +712,16 @@ for (const prefix of ["Goal:", "/goal"]) test(prefix + " starts one bounded goal
   const firstChunk = Promise.withResolvers<void>();
   fake.script({ chunks: ["Work", " complete"], holdLast: true, onChunkSent: () => firstChunk.resolve() }, {chunks:[JSON.stringify({verdict:"met", evidence:["Tests passed"]})]});
   await composer().fill(prefix + " Verify the changes");
-  await page.locator("#goal-preview", {hasText:"150 requests"}).waitFor();
+  await page.locator("#goal-preview", {hasText:"20,000,000 tokens"}).waitFor();
   const started = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
   await composer().press("Enter");
   expect((await started).status()).toBe(202);
   const run = (await core!.json(path)).desktopRun;
   expect(run.plan.steps[0].model).toBe(prefix === "/goal" ? "goal" : undefined);
-  expect(run.plan).toMatchObject({kind:"goal",request:"Verify the changes",requests:150,minutes:90});
+  expect(run.plan).toMatchObject({kind:"goal",request:"Verify the changes",tokenLimit:20000000});
   expect(run.plan.rounds).toBeUndefined();
+  expect(run.plan.requests).toBeUndefined();
+  expect(run.plan.minutes).toBeUndefined();
   await composer().fill("goal: different task");
   await composer().press("Enter");
   expect(await composer().inputValue()).toBe("goal: different task");

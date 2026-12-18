@@ -481,7 +481,7 @@ export class UsageMeter {
   }
 
   /** Show the meter one completed message of the turn, in order: user, assistant or tool result. */
-  observe(message: MeteredMessage): void {
+  observe(message: MeteredMessage): number | undefined {
     const turn = this.current;
     if (!turn) return;
     const before = this.contextCharacters;
@@ -514,6 +514,7 @@ export class UsageMeter {
     turn.requests += 1;
     // What the next request will carry: everything this one read, plus its reply.
     this.context = { tokens: tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output, countedLocally };
+    return this.context.tokens;
   }
 
   /**

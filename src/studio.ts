@@ -23,8 +23,9 @@ export type Plan = {
   description: string;
   request: string;
   criteria: string;
-  minutes: number;
-  requests: number;
+  minutes?: number;
+  requests?: number;
+  tokenLimit?: number;
   steps: Step[];
 };
 export type Progress = {
@@ -33,7 +34,9 @@ export type Progress = {
   status: "running" | "paused" | "blocked" | "approval" | "complete" | "stopped";
   stage: number;
   attempt: number;
+  /** Request sequence for decisions and non-goal limits. */
   used: number;
+  tokensUsed?: number;
   elapsed: number;
   note: string;
   assigned?: number;
@@ -49,6 +52,13 @@ export type Progress = {
   resumeQueued?: true;
   continueAttempt?: true;
 };
+export const DEFAULT_GOAL_TOKENS = 20_000_000;
+export const goalBudget = (plan: Plan) => plan.tokenLimit ?? DEFAULT_GOAL_TOKENS;
+export function limitReached(r: Progress) {
+  return r.plan.kind === "goal" ? (r.tokensUsed ?? 0) >= goalBudget(r.plan)
+    : r.used >= r.plan.requests! || r.elapsed >= r.plan.minutes! * 60000;
+}
+
 /** Only records written before typed blockers need to infer the reason from prose. */
 export function blockReason(r: Progress): Progress["blockReason"] {
   if (r.blockReason) return r.blockReason;
@@ -77,8 +87,7 @@ export function canQueueResume(r: Progress): boolean {
 
 /** Each new decision follows a new reserved request, including after restart. */
 export function answerableDecisionKey(r?: Progress): string | undefined {
-  if (!r || !awaitingDecision(r) || r.resumeQueued || r.used >= r.plan.requests ||
-      r.elapsed >= r.plan.minutes * 60000 || r.limitReached) return;
+  if (!r || !awaitingDecision(r) || r.resumeQueued || limitReached(r) || r.limitReached) return;
   return r.id + ":" + r.used;
 }
 
@@ -87,12 +96,8 @@ export function runStatus(r: Progress): string {
   if (answerableDecisionKey(r)) return "Awaiting your answer";
   if (r.plan.kind === "goal" && r.status === "blocked") {
     const reason = blockReason(r);
-    if (reason === "limit") {
-      if (r.elapsed >= r.plan.minutes * 60000) return `${r.plan.minutes} min limit reached`;
-      if (r.used >= r.plan.requests) return "Request limit reached";
-      return "Goal limit reached";
-    }
-    if (reason === "rounds") return "Ready to retry";
+    if (limitReached(r)) return "Token budget reached";
+    if (reason === "limit" || reason === "rounds") return "Ready to retry";
     if (reason === "interrupted") return "Goal interrupted";
   }
   return r.status[0]!.toUpperCase() + r.status.slice(1);
@@ -114,8 +119,12 @@ export const HANDOFF_PAUSE = "Context limit approaching. Hand off before continu
 export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {
   const snapshot = events.findLast((event) => event.type === "desktop_run");
   const state = snapshot?.progress as Progress | undefined;
-  if (!state || state.status !== "running") return state;
+  if (!state) return;
   const recovered = { ...state };
+  // Also recover usage while an automatic Handoff had the goal paused.
+  const charge = events.findLast(e => e.type === "desktop_tokens" && e.id === state.id);
+  if (charge) recovered.tokensUsed = Math.max(state.tokensUsed ?? 0, Number(charge.tokensUsed) || 0);
+  if (state.status !== "running") return recovered;
   if (state.plan.kind === "goal") {
     // The snapshot already includes all earlier results. Only recover the crash window.
     for (let i = events.length - 1; i >= 0 && events[i] !== snapshot; i--) {
@@ -145,12 +154,10 @@ export const blankPlan = (kind: Plan["kind"]): Plan => ({
   description: "",
   request: "",
   criteria: "",
-  minutes: 30,
-  requests: 40,
+  ...(kind === "goal" ? { tokenLimit: DEFAULT_GOAL_TOKENS } : { minutes: 30, requests: 40 }),
   steps: [{ ...step(kind === "workflow" ? "First stage" : "Work"), jobs: kind === "workers" ? [{ brief: "", access: "read" }] : [] }],
 });
 /** Explicit shortcuts only. Normal discussion, imported content and queued text are not triggers. */
-export const quickGoalLimits = { requests: 150, minutes: 90 } as const;
 export function goalRequest(text: string): string | undefined {
   const match = /^(?:goal:|\/goal(?=\s|$))\s*/i.exec(text.trimStart());
   return match ? text.trimStart().slice(match[0].length).trim() : undefined;
@@ -160,7 +167,7 @@ export function quickGoal(request: string, useGoalRole: boolean): Plan {
   const plan = blankPlan("goal");
   if (useGoalRole) plan.steps[0]!.model = "goal";
   return {
-    ...plan, ...quickGoalLimits, request,
+    ...plan, request,
     criteria: "Complete every requested deliverable in the original goal and verify each with concrete evidence. Do not claim success for missing or untested work.",
   };
 }

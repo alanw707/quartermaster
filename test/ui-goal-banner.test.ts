@@ -65,11 +65,11 @@ async function enter(text: string) {
   await page.keyboard.press("Enter");
 }
 
-test("elapsed time explains a blocked goal with requests still available", () => {
+test("elapsed time and request count do not exhaust a goal budget", () => {
   const plan = { ...blankPlan("goal"), minutes: 90, requests: 300 };
   const goal = { id: "test", plan, stage: 0, attempt: 3, used: 181, elapsed: 5400572, status: "blocked" as const, note: "" };
-  expect(runStatus({ ...goal, limitReached: true })).toBe("90 min limit reached");
-  expect(runStatus({ ...goal, note: "BLOCKED: need input" })).toBe("Blocked");
+  expect(runStatus({ ...goal, limitReached: true })).toBe("Ready to retry");
+  expect(runStatus({ ...goal, note: "BLOCKED: need input" })).toBe("Awaiting your answer");
   expect(runStatus({ ...goal, blockReason: "rounds", note: "Reworded" })).toBe("Ready to retry");
   expect(runStatus({ ...goal, blockReason: "other", note: "Round limit reached." })).toBe("Blocked");
 });
@@ -77,12 +77,12 @@ test("elapsed time explains a blocked goal with requests still available", () =>
 test("a goal limit is not a generic blocker", async () => {
   fake.script({ chunks: ["Work finished."] });
   const id = await openLive();
-  const plan = { ...blankPlan("goal"), request: "Check the menu", criteria: "Works", requests: 1 };
+  const plan = { ...blankPlan("goal"), request: "Check the menu", criteria: "Works", tokenLimit: 15 };
   const start = await core!.api(`/api/sessions/${id}/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "start", plan }) });
   expect(start.status).toBe(202);
   const bar = page.locator('.run-bar[data-status="blocked"]');
   await bar.waitFor();
-  expect(await bar.locator("strong").textContent()).toBe("Request limit reached");
+  expect(await bar.locator("strong").textContent()).toBe("Token budget reached");
   await page.setViewportSize({ width: 320, height: 740 });
   expect(await bar.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientHeight < 110)).toBe(true);
 }, 30000);

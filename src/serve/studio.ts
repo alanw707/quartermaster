@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
+import { goalBudget, limitReached, answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -27,8 +27,8 @@ export function validate(plan: Plan, saving = false) {
     "Enter the goal and at least one success criterion.",
   );
   requireValue(
-    count(plan.requests, 1, 1000) && count(plan.minutes, 1, 1440),
-    "Set valid request and time limits.",
+    plan.kind === "goal" ? count(plan.tokenLimit === undefined ? goalBudget(plan) : plan.tokenLimit, 1, Number.MAX_SAFE_INTEGER) : count(plan.requests!, 1, 1000) && count(plan.minutes!, 1, 1440),
+    plan.kind === "goal" ? "Set a positive integer token budget." : "Set valid request and time limits.",
   );
   requireValue(
     Array.isArray(plan.steps) && count(plan.steps.length, 1, plan.kind === "workflow" ? 20 : 1),
@@ -106,6 +106,16 @@ export function saveTemplate(plan: Plan, replace: boolean) {
 type Hooks = { update: (progress: Progress) => void; workersEnded: () => void; switched: () => void };
 const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
 
+/** Charge completed model responses once, including workers and Handoff turns.
+ * Concurrent requests already in flight may take the total over the budget. */
+export function goalCharge(session: Session, run: Progress, notify?: () => void) {
+  return (tokens: number) => {
+    run.tokensUsed = (run.tokensUsed ?? 0) + tokens;
+    session.record.append("desktop_tokens", { id: run.id, tokensUsed: run.tokensUsed });
+    notify?.();
+  };
+}
+
 /** Recovered runs require explicit Resume. */
 export class DesktopRun {
   state?: Progress;
@@ -182,7 +192,15 @@ export class DesktopRun {
     requireValue(blockReason(r) !== "unconfirmedExit", "Confirm command exit and retry removal before resuming.");
     requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
       "Wait for the current action or approval.");
-    let { requests, minutes } = r.plan;
+    if (r.plan.kind === "goal") {
+      const current = goalBudget(r.plan);
+      const tokenLimit = limits === undefined ? current : (limits as Partial<Plan> | null)?.tokenLimit;
+      requireValue(typeof tokenLimit === "number" && count(tokenLimit, current, Number.MAX_SAFE_INTEGER),
+        "Enter a whole token total at least as large as the current budget.");
+      requireValue(tokenLimit > (r.tokensUsed ?? 0), "Token budget reached. Raise the total in Progress.");
+      return { tokenLimit };
+    }
+    let requests = r.plan.requests!, minutes = r.plan.minutes!;
     if (limits !== undefined) {
       const proposed = limits as Partial<Pick<Plan, "requests" | "minutes">> | null;
       requireValue(proposed && typeof proposed === "object", "Set valid request and time limits.");
@@ -202,7 +220,7 @@ export class DesktopRun {
     requireValue(r && active(r), "No active run.");
     requireValue(action === "resume" || limits === undefined, "Limits can only be adjusted when resuming.");
     if (action === "resume") {
-      const { requests, minutes } = this.resumeLimits(limits);
+      const next = this.resumeLimits(limits);
       const budgetBlocked = blockReason(r) === "limit";
       if (awaitingDecision(r)) r.continueAttempt = true;
       else if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
@@ -210,7 +228,7 @@ export class DesktopRun {
         r.review = false;
         delete r.continueAttempt;
       }
-      r.plan = { ...r.plan, requests, minutes };
+      r.plan = { ...r.plan, ...next };
       delete r.limitReached;
       return this.run();
     }
@@ -255,9 +273,12 @@ export class DesktopRun {
     const controller = (this.abort = new AbortController());
     this.stopping = false;
     this.since = Date.now();
-    const until = this.since + p.minutes * 60000 - r.elapsed;
+    const goal = p.kind === "goal";
+    const until = goal ? Infinity : this.since + p.minutes! * 60000 - r.elapsed;
+    if (goal) session.desktopCharge = goalCharge(session, r, () => this.hooks.update(r));
+    const atLimit = () => limitReached(r) || Date.now() >= until;
     let exhausted = false;
-    const timeout = setTimeout(
+    const timeout = goal ? undefined : setTimeout(
       () => {
         exhausted = true;
         controller.abort();
@@ -268,7 +289,7 @@ export class DesktopRun {
     const alive = () => !controller.signal.aborted && !exhausted;
     session.desktopPermit = () => {
       if (!alive()) return false;
-      if (r.used >= p.requests || Date.now() >= until) {
+      if (atLimit()) {
         exhausted = true;
         return false;
       }
@@ -297,7 +318,7 @@ export class DesktopRun {
           delete r.continueAttempt;
         }
         const step = p.steps[r.stage]!;
-        if (r.used >= p.requests || Date.now() >= until) {
+        if (atLimit()) {
           exhausted = true;
           break;
         }
@@ -326,6 +347,7 @@ export class DesktopRun {
               "A worker stopped or failed. Review the reports. Retry runs all workers in this group again.",
             );
           if (p.kind === "workers") return this.update("complete", "Worker reports ready");
+          if (goal && atLimit()) { exhausted = true; break; }
           if (step.jobs.some((j) => j.access === "write"))
             return this.update("paused", "Review and accept worker changes before resuming.");
         }
@@ -431,9 +453,10 @@ export class DesktopRun {
       clearTimeout(timeout);
       this.abort = undefined;
       session.desktopPermit = undefined;
+      session.desktopCharge = undefined;
       if (exhausted && !this.stopping) {
         r.limitReached = true;
-        this.update("blocked", "Request or time limit reached. Adjust limits to resume this run.", "limit");
+        this.update("blocked", goal ? "Token budget reached. Increase the total to resume." : "Request or time limit reached. Adjust limits to resume this run.", "limit");
       }
       else if (controller.signal.aborted) await this.finishStop();
       this.since = 0;

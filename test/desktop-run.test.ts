@@ -49,19 +49,19 @@ test("a goal evaluates its outcome, repairs and audits again", async () => {
   expect(r.used).toBe(4);
   expect(fake.requests.length).toBe(4);
 });
-test("a goal respects request limits even inside tool use", async () => {
+test("a goal respects the token budget even inside tool use", async () => {
   fake.script({ chunks: [], toolUse: { name: "read", id: "r", input: { path: "missing" } } });
-  expect((await run({ ...goal(), requests: 1 })).status).toBe(202);
+  expect((await run({ ...goal(), tokenLimit: 15 })).status).toBe(202);
   const r = await wait("blocked");
   expect(fake.requests).toHaveLength(1);
   expect((await control(r.id, "resume")).ok).toBe(false);
-  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 1, minutes: 60 } })).ok).toBe(false);
-  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 150, minutes: 10 } })).ok).toBe(false);
-  expect((await wait("blocked")).plan.minutes).toBe(30);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { tokenLimit: 15 } })).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { tokenLimit: 10 } })).ok).toBe(false);
+  expect(await wait("blocked")).toMatchObject({ tokensUsed: 15, plan: { tokenLimit: 15 } });
   fake.script({ chunks: ["Complete the interrupted round"] }, met);
-  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 150, minutes: 60 } })).status).toBe(202);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { tokenLimit: 60 } })).status).toBe(202);
   const finished = await wait("complete");
-  expect(finished).toMatchObject({ id: r.id, attempt: r.attempt, used: 3, plan: { requests: 150, minutes: 60 } });
+  expect(finished).toMatchObject({ id: r.id, attempt: r.attempt, used: 3, tokensUsed: 45, plan: { tokenLimit: 60 } });
   expect(finished.elapsed).toBeGreaterThanOrEqual(r.elapsed);
 });
 test("pause and resume preserve the goal and reject duplicate starts and stale controls", async () => {
@@ -153,7 +153,7 @@ test("a reopened goal retains its request count and waits for explicit resume", 
     { chunks: ["Repaired"] },
     met,
   );
-  expect((await run({ ...goal(), requests: 4 })).ok).toBe(true);
+  expect((await run({ ...goal(), tokenLimit: 60 })).ok).toBe(true);
   const r = await wait("blocked");
   expect(r.used).toBe(2);
   expect((await post(base + "/end", {})).ok).toBe(true);
@@ -161,7 +161,7 @@ test("a reopened goal retains its request count and waits for explicit resume", 
   expect((await wait("blocked")).id).toBe(r.id);
   expect(fake.requests).toHaveLength(2);
   expect((await control(r.id, "resume")).ok).toBe(true);
-  expect((await wait("complete")).used).toBe(4);
+  expect(await wait("complete")).toMatchObject({ used: 4, tokensUsed: 60 });
 });
 
 test("a stage halts at the retry limit and can be stopped without another turn", async () => {
@@ -229,10 +229,10 @@ test("a built-in workflow can start from the composer and rejects another active
   expect(fake.requests).toHaveLength(2);
 });
 
-test("two consecutive automatic Handoffs keep the same goal request ceiling", async () => {
+test("two consecutive automatic Handoffs keep the same goal token budget", async () => {
   const full = { chunks: ["Work done."], usage: { input: 111_000, output: 100 } };
   fake.script(full, { chunks: ["First Handoff."] }, full, { chunks: ["Second Handoff."] }, { chunks: ["Ready."] });
-  const started = await run({ ...goal(), requests: 5 });
+  const started = await run({ ...goal(), tokenLimit: 222245 });
   const id = ((await started.json()) as any).progress.id;
   for (let hop = 0; hop < 2; hop++) {
     let next: string | undefined;
@@ -243,19 +243,19 @@ test("two consecutive automatic Handoffs keep the same goal request ceiling", as
     expect(next).toBeTruthy();
     base = "/api/sessions/" + next;
   }
-  expect(await wait("paused")).toMatchObject({ id, used: 5, plan: { requests: 5 } });
+  expect(await wait("paused")).toMatchObject({ id, used: 5, plan: { tokenLimit: 222245 } });
   expect((await control(id, "resume")).ok).toBe(false);
   expect(fake.requests).toHaveLength(5);
 });
 
-test("a goal with one request left drafts a Handoff but cannot spend another to start a session", async () => {
+test("a Handoff can exhaust the remaining token budget before starting the next session", async () => {
   fake.script({ chunks: ["Work done."], usage: { input: 111_000, output: 100 } }, { chunks: ["Carry over."] });
-  expect((await run({ ...goal(), requests: 2 })).ok).toBe(true);
+  expect((await run({ ...goal(), tokenLimit: 111115 })).ok).toBe(true);
   for (let i = 0; i < 150; i++) {
     const result = await app.json(base + "/handoff");
     if (result.handoff) {
       expect(result.handoff.startedSessionId).toBeNull();
-      expect(result.handoff.desktopRun).toMatchObject({ used: 2, status: "paused", plan: { requests: 2 } });
+      expect(result.handoff.desktopRun).toMatchObject({ used: 2, status: "paused", plan: { tokenLimit: 111115 } });
       expect(fake.requests).toHaveLength(2);
       return;
     }
@@ -366,9 +366,9 @@ test("a side task during goal work is delivered once, without replacing the obje
   expect(box.records()[0]!.filter(e => e.type === "user_message" && e.delivery === "steer")).toHaveLength(1);
 }, 15000);
 
-test("steering during review still respects the request cap", async () => {
-  fake.script({ chunks: ["Initial work"] }, { chunks: ["Reviewing", "..."], holdLast: true }, { chunks: ["Side task finished."] }, met);
-  expect((await run({ ...goal(), requests: 3 })).status).toBe(202);
+test("steering during review still respects the token budget", async () => {
+  fake.script({ chunks: ["Initial work"] }, { chunks: ["Reviewing", "..."], holdLast: true }, { chunks: ["Side task finished."], usage: { input: 100000, output: 2 } }, met);
+  expect((await run({ ...goal(), tokenLimit: 100000 })).status).toBe(202);
   for (let n = 0; n < 200 && fake.requests.length < 2; n++) await Bun.sleep(10);
   expect((await post(base + "/queue", {kind:"steer", immediate:true, text:"Check logs"})).status).toBe(201);
   expect((await wait("blocked")).limitReached).toBe(true);
@@ -400,7 +400,7 @@ for (const fails of [false, true]) {
 
 test("answering a blocked question continues the same round within the original limits", async () => {
   fake.script({ chunks: ["BLOCKED: Which phases should I implement?"] }, { chunks: ["Done."] }, met);
-  await run({ ...goal(), requests: 4 });
+  await run({ ...goal(), tokenLimit: 60 });
   const r = await wait("blocked");
   const answer = { text: "All three phases", answerGoal: answerableDecisionKey(r) };
   expect((await post(base + "/messages", answer)).status).toBe(202);
@@ -443,13 +443,13 @@ test("a saved 3/3 goal can retry without changing its request and time limits", 
   expect(await wait("complete")).toMatchObject({ id: r.id, attempt: 4, used: 159, plan: { requests: 300, minutes: 120 } });
 });
 
-test("a goal can retry beyond three rounds but cannot exceed its request budget", async () => {
+test("a goal can retry beyond three rounds but cannot exceed its token budget", async () => {
   const retry = { chunks: ['{"verdict":"retry","reason":"missing result"}'] };
   const work = { chunks: ["Work"] };
   fake.script(work, retry, work, retry, work, retry, work, met);
-  await run({ ...goal(), requests: 7 });
+  await run({ ...goal(), tokenLimit: 105 });
   const r = await wait("blocked");
-  expect(r).toMatchObject({ used: 7, attempt: 4, limitReached: true });
+  expect(r).toMatchObject({ used: 7, tokensUsed: 105, attempt: 4, limitReached: true });
   expect((await control(r.id, "resume")).ok).toBe(false);
   expect(fake.requests).toHaveLength(7);
 }, 15000);
@@ -472,3 +472,24 @@ test("a delayed answer cannot resolve the next decision of the same goal", async
   expect((await post(base + "/messages", { text: "main", answerGoal: answerableDecisionKey(next) })).ok).toBe(true);
   expect(await wait("complete")).toMatchObject({ id: r.id, attempt: 1, used: 4 });
 }, 15000);
+
+test("goal workers charge cached and uncached tokens before the chief can start", async () => {
+  const plan = goal();
+  plan.steps[0]!.jobs = [{ brief: "Inspect the fixture", access: "read" }];
+  fake.script({ chunks: ["Worker result"], usage: { input: 21, output: 5, cacheRead: 8, cacheWrite: 6 } });
+  expect((await run({ ...plan, tokenLimit: 39 })).status).toBe(202);
+  const blocked = await wait("blocked");
+  expect(blocked).toMatchObject({ tokensUsed: 40, limitReached: true });
+  expect(fake.requests).toHaveLength(1);
+  fake.script({ chunks: ["Finished."] }, met);
+  expect((await post(base + "/run", { action: "resume", id: blocked.id, limits: { tokenLimit: 70 } })).ok).toBe(true);
+  expect(await wait("complete")).toMatchObject({ tokensUsed: 70, used: 3 });
+}, 15000);
+
+test("a recovered goal keeps the last charged total without double counting", () => {
+  const progress = { id: "g", plan: goal(), status: "running", tokensUsed: 20, used: 1, elapsed: 0 };
+  const events = [{ type: "desktop_run", time: "", seq: 0, progress },
+    { type: "desktop_tokens", time: "", seq: 1, id: "g", tokensUsed: 35 },
+    { type: "desktop_tokens", time: "", seq: 2, id: "other", tokensUsed: 80 }];
+  expect(recoverRun(events)?.tokensUsed).toBe(35);
+});

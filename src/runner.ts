@@ -426,6 +426,7 @@ export class Session {
   private budget: TreeBudget | undefined;
   /** One reservation counter shared by an explicit desktop run and all of its workers. */
   desktopPermit?: () => boolean;
+  desktopCharge?: (tokens: number) => void;
   readonly previousRun?: import("./studio.ts").Progress;
   private reservation: number | undefined;
   private attemptSent = false;
@@ -868,6 +869,7 @@ export class Session {
               newSession: (workerOptions) => {
                 const worker = new Session(workerOptions);
                 worker.desktopPermit = this.desktopPermit;
+                worker.desktopCharge = this.desktopCharge;
                 // Told as soon as its record holds its start, so `qm serve`'s list shows it running (ticket 07).
                 options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
                 return worker;
@@ -1655,7 +1657,8 @@ export class Session {
       }
       if (event.type !== "message_end") return;
       const message = event.message as Message;
-      this.meter.observe(message);
+      const charge = this.meter.observe(message);
+      if (charge) this.desktopCharge?.(charge);
       // The Working Line's figures, after each response (milestone six): sent, never recorded.
       if (message.role === "assistant") {
         const progress = this.meter.progress();

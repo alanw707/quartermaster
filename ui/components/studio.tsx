@@ -2,7 +2,7 @@ import { Icon } from "./studio-icon.tsx";
 export { Icon };
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { blockReason, canQueueResume, answerableDecisionKey, runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
+import { goalBudget, DEFAULT_GOAL_TOKENS, limitReached, blockReason, canQueueResume, answerableDecisionKey, runStatus, blankPlan, step, templates, type Assignment, type Plan, type Progress, type Step } from "../../src/studio.ts";
 import { api, ApiProblem, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { catalogue, loadCatalogue } from "../state/model-menu.ts";
@@ -95,7 +95,7 @@ export function RunBar({ session }: { session: LiveSession }) {
         </span>
       </button>
       <span class="run-count">
-        {r.used}/{r.plan.requests} requests
+        {r.plan.kind === "goal" ? `${(r.tokensUsed ?? 0).toLocaleString("en-US")}/${goalBudget(r.plan).toLocaleString("en-US")} tokens` : `${r.used}/${r.plan.requests} requests`}
       </span>
       <button type="button" onClick={() => show(session.id, "progress")}>
         {r.call ? "Reports" : r.status === "paused" && r.plan.kind === "goal" ? "Review & resume" : "Progress"}
@@ -418,7 +418,7 @@ export function GoalReview({ text }: { text: string }) {
 
 function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; error: (s: string) => void }) {
   const [waiting, setWaiting] = useState(false);
-  const [limits, setLimits] = useState<Pick<Plan, "requests" | "minutes">>();
+  const [limits, setLimits] = useState<Pick<Plan, "requests" | "minutes" | "tokenLimit">>();
   const [turnConflict, setTurnConflict] = useState(false);
   const act = async (action: string, nextLimits?: typeof limits) => {
     setTurnConflict(false);
@@ -439,12 +439,17 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
   const busy = canAdjust && session.busy.value;
   const canQueue = canQueueResume(r);
   const unconfirmed = r.status === "blocked" && blockReason(r) === "unconfirmedExit";
-  const exhausted = canAdjust && (r.used >= p.requests || r.elapsed >= p.minutes * 60000);
+  const goal = p.kind === "goal";
+  const used = goal ? r.tokensUsed ?? 0 : r.used;
+  const total = goal ? goalBudget(p) : p.requests!;
+  const exhausted = canAdjust && limitReached(r);
   const actionLabel = r.status === "running" ? "Pause" : r.status === "blocked" && !answerableDecisionKey(r) ? "Retry" : "Resume";
-  const minRequests = Math.max(p.requests, r.used + 1);
-  const minMinutes = Math.max(p.minutes, Math.floor(r.elapsed / 60000) + 1);
-  const validLimits = limits && Number.isInteger(limits.requests) && limits.requests >= minRequests && limits.requests <= 1000
-    && Number.isInteger(limits.minutes) && limits.minutes >= minMinutes && limits.minutes <= 1440;
+  const minRequests = Math.max(p.requests ?? 0, r.used + 1);
+  const minMinutes = Math.max(p.minutes ?? 0, Math.floor(r.elapsed / 60000) + 1);
+  const validLimits = limits && (goal
+    ? Number.isSafeInteger(limits.tokenLimit) && limits.tokenLimit! >= total && limits.tokenLimit! > used
+    : Number.isInteger(limits.requests) && limits.requests! >= minRequests && limits.requests! <= 1000
+      && Number.isInteger(limits.minutes) && limits.minutes! >= minMinutes && limits.minutes! <= 1440);
   const workers = [...session.workers.value.values()].filter((w) => w.state === "running" || w.state === "cancelling");
   return (
     <>
@@ -454,7 +459,8 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
       </div>
       {p.request && <p class="run-objective">{p.request}</p>}
       <div role="status">{r.resumeQueued ? "Resume queued. Your goal will continue after this reply finishes."
-        : r.status === "blocked" && blockReason(r) === "rounds" ? (exhausted ? "Choose Adjust limits to raise the exhausted limit before resuming." : "Choose Retry to continue this saved goal with its remaining requests and time.")
+        : exhausted && goal ? "Token budget reached. Increase the total to continue."
+        : goal && r.status === "blocked" && ["rounds", "limit"].includes(blockReason(r) ?? "") ? "Choose Retry to continue with the token budget."
         : exhausted && !unconfirmed ? `${r.note} Choose Adjust limits to raise the exhausted limit before resuming.`
         : busy && canQueue ? `Choose ${actionLabel} to continue your goal after this reply.`
         : turnConflict ? "A reply was in progress. Please try again when it finishes." : r.note}</div>
@@ -463,10 +469,10 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
           Return to session to answer
         </button>
       )}
-      <progress aria-label="Requests used" value={r.used} max={p.requests} />
+      <progress aria-label={goal ? "Tokens used" : "Requests used"} value={used} max={total} />
       <div class="studio-between">
         <span>
-          {r.used} of {p.requests} requests
+          {goal ? `${used.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} tokens` : `${used} of ${total} requests`}
         </span>
         <span>{p.kind === "goal" ? "Round " + r.attempt : p.minutes + " min limit"}</span>
       </div>
@@ -539,8 +545,8 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
             </button>
           )}
           {canAdjust && !unconfirmed && !r.resumeQueued && <button type="button" disabled={waiting} aria-expanded={!!limits}
-            onClick={() => setLimits(limits ? undefined : { requests: Math.min(1000, minRequests), minutes: Math.min(1440, minMinutes) })}>
-            Adjust limits
+            onClick={() => setLimits(limits ? undefined : goal ? { tokenLimit: exhausted ? used + DEFAULT_GOAL_TOKENS : total } : { requests: Math.min(1000, minRequests), minutes: Math.min(1440, minMinutes) })}>
+            {goal ? "Adjust token budget" : "Adjust limits"}
           </button>}
           <button type="button" disabled={waiting || busy} onClick={() => act("stop")}>
             Stop run
@@ -549,12 +555,14 @@ function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; e
       )}
       {canAdjust && !unconfirmed && !r.resumeQueued && limits && (
         <fieldset class="run-limits" disabled={waiting}>
-          <legend>Adjust limits</legend>
-          <p>These are totals. Requests and time already used still count.</p>
+          <legend>{goal ? "Adjust token budget" : "Adjust limits"}</legend>
+          <p>{goal ? "Enter the new total. Tokens already used still count." : "These are totals. Requests and time already used still count."}</p>
           <div class="run-actions">
-            <Count name="Request limit" value={limits.requests} min={Math.min(1000, minRequests)} max={1000} onPick={(requests) => setLimits({ ...limits, requests })} />
-            <Count name="Time limit (minutes)" value={limits.minutes} min={Math.min(1440, minMinutes)} max={1440} onPick={(minutes) => setLimits({ ...limits, minutes })} />
-            <button type="button" class="primary" disabled={(busy && !canQueue) || !validLimits} onClick={() => act("resume", limits)}>Resume with limits</button>
+            {goal ? <Count name="Token budget" value={limits.tokenLimit!} min={Math.max(total, used + 1)} max={Number.MAX_SAFE_INTEGER} onPick={tokenLimit => setLimits({ tokenLimit })} /> : <>
+            <Count name="Request limit" value={limits.requests!} min={Math.min(1000, minRequests)} max={1000} onPick={(requests) => setLimits({ ...limits, requests })} />
+            <Count name="Time limit (minutes)" value={limits.minutes!} min={Math.min(1440, minMinutes)} max={1440} onPick={(minutes) => setLimits({ ...limits, minutes })} />
+            </>}
+            <button type="button" class="primary" disabled={(busy && !canQueue) || !validLimits} onClick={() => act("resume", limits)}>{goal ? "Resume with budget" : "Resume with limits"}</button>
           </div>
         </fieldset>
       )}
@@ -825,10 +833,12 @@ function Planner({ initial }: { initial: NonNullable<typeof dialog.value> }) {
               <div class="studio-limits">
                 <strong>Run limits</strong>
                 <div class="studio-fields">
-                  <Count name="Requests" value={plan.requests} max={1000} onPick={(requests) => update({ requests })} />
-                  <Count name="Minutes" value={plan.minutes} max={1440} onPick={(minutes) => update({ minutes })} />
+                  {mode === "goal" ? <Count name="Token budget" value={goalBudget(plan)} max={Number.MAX_SAFE_INTEGER} onPick={tokenLimit => update({ tokenLimit })} /> : <>
+                  <Count name="Requests" value={plan.requests!} max={1000} onPick={(requests) => update({ requests })} />
+                  <Count name="Minutes" value={plan.minutes!} max={1440} onPick={(minutes) => update({ minutes })} />
+                  </>}
                 </div>
-                <p>Requests include workers and retries. Configured spending limits also apply.</p>
+                <p>{mode === "goal" ? "Includes input, output, cache reads and writes, and workers. In-flight requests can exceed this total." : "Requests include workers and retries."} Configured spending limits also apply.</p>
                 {Object.entries(data.budgets ?? {}).map(
                   ([scope, b]) =>
                     b && (
