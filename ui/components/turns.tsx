@@ -26,12 +26,13 @@ import { memo } from "../memo.ts";
  * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line.
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
+ * `note`: a note to the model (an extension's message, a recall note), queued ahead of the turn it is for.
  * `silent`: renders nothing (a result shown in its card, a read-only permission decision); it does not end an Explored run.
  * `jobActivity`, `quietPollFor`: a shell that started a job, or an uneventful check linked to that call.
  * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
 
 /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
 export const grouped = (rows: readonly Row[]): Row[] =>
@@ -92,7 +93,10 @@ function Explored({ rows, calls }: { rows: Row[]; calls: Row[] }) {
 
 type Turn = { rows: Row[]; apart?: boolean };
 
-/** The rows in turns: each from a developer message to the next; rows before the first are a turn of their own. */
+/**
+ * The rows in turns: each from a developer message to the next; rows before the first are a turn of their own,
+ * and so is work that follows a turn's end without a developer message.
+ */
 export function groupTurns(rows: readonly Row[]): Turn[] {
   const turns: Turn[] = [];
   let current: Turn | undefined;
@@ -102,8 +106,17 @@ export function groupTurns(rows: readonly Row[]): Turn[] {
       current = undefined;
       continue;
     }
-    // A developer message starts a turn, unless the turn has only developer messages so far (a queued pair).
-    if (row.role === "developer" && !(current && current.rows.every((r) => r.role === "developer"))) current = undefined;
+    // A developer message starts a turn, unless the turn has only developer messages so far (a queued pair). Notes
+    // queued just before it (an extension's note for the next turn) are for that turn, and go with it.
+    if (row.role === "developer" && !(current && current.rows.every((r) => r.role === "developer"))) {
+      const queued: Row[] = [];
+      while (current?.rows.at(-1)?.note) queued.unshift(current.rows.pop()!);
+      if (current && !current.rows.length) turns.pop();
+      turns.push((current = { rows: queued }));
+    }
+    // Work after a turn's end with no developer message of its own (a goal's rounds, an automatic continuation)
+    // is a turn of its own: joined to the ended turn, it was folded under that turn's Worked line, below its last reply.
+    if ((row.role === "work" || row.role === "reply") && current?.rows.some((r) => r.ends)) current = undefined;
     if (!current) turns.push((current = { rows: [] }));
     current.rows.push(row);
   }

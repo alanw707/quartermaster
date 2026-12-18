@@ -234,6 +234,8 @@ const keyOf = (entry: LiveEntry) => {
  */
 const scrolls = ((globalThis as any).qmScrolls ??= { up: 0, down: 0 }) as { up: number; down: number };
 const GESTURE_MS = 300;
+/** How long after input that scrolls (a wheel, a key, a touch) a scroll is taken as the developer's. */
+const INPUT_MS = 1000;
 
 // Verdict requests complete after the first paint. Subscribe only the footer and
 // individual turn marks, so a response never rebuilds the full conversation.
@@ -313,10 +315,31 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     if (!session.followLatest) position(element, session.scrollTop ?? 0);
     const remaining = () => element.scrollHeight - element.clientHeight - element.scrollTop;
     let quietUntil = 0;
+    /**
+     * Whether a scroll is the developer's: input that scrolls (a wheel, a touch, keys, the scrollbar held) came
+     * just before it. Only such a scroll stops following. The page moves the view too, with no input: the browser
+     * clamps the position when the bottom shrinks, and on a busy machine new rows land before that scroll event
+     * is dispatched; taken for reading back, it stopped the follow with the newest rows out of sight (0.5.21).
+     */
+    let inputAt = -Infinity;
+    let holding = false;
+    const input = () => { inputAt = Date.now(); };
+    // Typing in the composer or another field scrolls nothing here.
+    const key = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) input();
+    };
+    const press = () => { holding = true; input(); };
+    const release = () => { if (holding) input(); holding = false; };
+    const developers = () => holding || Date.now() - inputAt < INPUT_MS;
     const onScroll = () => {
       const moved = element.scrollTop - (session.scrollTop ?? 0);
       // A scroll event from position() can arrive after the next chunk has grown the content.
       if (!moved) return;
+      if (session.followLatest && !developers()) {
+        position(element, element.scrollHeight);
+        return;
+      }
       session.scrollTop = element.scrollTop;
       session.followLatest = remaining() <= 2;
       setBelow(!session.followLatest);
@@ -369,8 +392,19 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     });
     added.observe(inner, { childList: true });
     element.addEventListener("scroll", onScroll, { passive: true });
+    const inputs = ["wheel", "touchmove"] as const;
+    for (const type of inputs) element.addEventListener(type, input, { passive: true });
+    element.ownerDocument.addEventListener("keydown", key, { capture: true });
+    element.addEventListener("pointerdown", press, { passive: true });
+    element.ownerDocument.addEventListener("pointerup", release, { capture: true });
+    element.ownerDocument.addEventListener("pointercancel", release, { capture: true });
     return () => {
       element.removeEventListener("scroll", onScroll);
+      for (const type of inputs) element.removeEventListener(type, input);
+      element.ownerDocument.removeEventListener("keydown", key, { capture: true });
+      element.removeEventListener("pointerdown", press);
+      element.ownerDocument.removeEventListener("pointerup", release, { capture: true });
+      element.ownerDocument.removeEventListener("pointercancel", release, { capture: true });
       observer.disconnect();
       added.disconnect();
       jump.value = undefined;
