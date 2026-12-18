@@ -7,7 +7,7 @@ import { textOf } from "./message-text.ts";
 import { unknownCostText, unknownTurnsWords, withUnknown, type UnknownTurns } from "./cost-words.ts";
 import { addCosts, formatCost, formatCostParts, respondedTo, sessionTotal, type Cost, type SessionTotal, type Tokens, type TurnUsage } from "./cost.ts";
 import { sessionsDir } from "./paths.ts";
-import { lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
+import { firstLines, lastEnd, readRecord, readRecordAsync, timesContinued, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { modelInEffect } from "./model-switch.ts";
 import { runningIn } from "./running-mark.ts";
@@ -416,11 +416,37 @@ export const plural = (n: number) => `${n} ${n === 1 ? "session" : "sessions"}`;
 export function recordPaths(): string[] {
   const dir = sessionsDir();
   const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".jsonl")) : [];
-  // Session ids start with the UTC start time, so names sort by start time.
+  // Session ids start with the UTC start second, so names sort by start time. Sessions started in
+  // the same second (their ids differ only in the random suffix) are put in the order their
+  // `session_start` says, to the millisecond; only those records' first lines are read.
+  const second = (name: string) => name.slice(0, 15);
+  const starts = new Map<string, string>();
+  const startOf = (name: string) => {
+    let start = starts.get(name);
+    if (start === undefined) {
+      start = startTime(join(dir, name));
+      starts.set(name, start);
+    }
+    return start;
+  };
   return files
-    .sort()
-    .reverse()
+    .sort((a, b) => {
+      if (second(a) !== second(b)) return second(a) < second(b) ? 1 : -1;
+      const [x, y] = [startOf(a), startOf(b)];
+      if (x !== y) return x < y ? 1 : -1;
+      return a < b ? 1 : a > b ? -1 : 0;
+    })
     .map((name) => join(dir, name));
+}
+
+/** The ISO time a record's first event (its `session_start`) was written; empty when it cannot be read. */
+function startTime(path: string): string {
+  try {
+    const time = JSON.parse(firstLines(path, 1, 1024 * 1024)[0] ?? "").time;
+    return typeof time === "string" ? time : "";
+  } catch {
+    return "";
+  }
 }
 
 /** A session record read strictly, with its summary. */

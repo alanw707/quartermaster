@@ -37,9 +37,8 @@ afterEach(async () => {
   box.cleanup();
 });
 
-/** A real session; waits first so each session id (which carries the start second) is its own. */
+/** A real session. */
 async function session(args: string[], input: string): Promise<string> {
-  if (box.recordFiles().length > 0) await Bun.sleep(1100);
   const before = new Set(box.recordFiles());
   const result = await box.run(args, input, env);
   expect(result.code).toBe(0);

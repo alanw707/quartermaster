@@ -452,7 +452,6 @@ test("suggestions are shown with their figures and a link to the session they ca
   await page.locator("#exchange").waitFor();
 
   // A later session on the cheapest model trips nothing: over the one most recent session, nothing to suggest.
-  await Bun.sleep(1100);
   fake.script({ chunks: ["Done."], usage: { input: 1000, output: 200 } });
   const cheap = ["run", "--provider", "anthropic", "--model", "claude-3-haiku-20240307"];
   expect((await box.run(cheap, "do it\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
