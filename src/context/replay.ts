@@ -1,15 +1,15 @@
 import { planMasks, planSummary, type PlanInput } from "./strategy.ts";
 import { modelInEffect } from "../model-switch.ts";
 import { cappedLimit } from "../handoff-settings.ts";
-import { contextCharacters, historyCharacters, estimate, fixedCharacters } from "./size.ts";
+import { contextCharacters, historyCharacters, estimate, fixedCharacters, IMAGE_TOKENS, sizedJson } from "./size.ts";
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import type { SessionEvent } from "../record.ts";
-import { checkRecord } from "../rebuild-check.ts";
-import { rebuildRequest, requestEvents } from "../requests.ts";
+import { checkMessages, checkMessagesInBody, checkRecord } from "../rebuild-check.ts";
+import { rebuildRequest, RequestRebuilder, requestEvents } from "../requests.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
 import type { OutputStore } from "./output-store.ts";
 import { choose, textOf, type PreviewInput } from "./preview.ts";
-import { applyMasks, masksInForce, type Masking } from "./masking.ts";
+import { applyMasks, maskItems, maskLines, masksInForce, type Masking } from "./masking.ts";
 import { summaryInForce, isMessageEvent, summaryMessage, type Summary, type Summarising } from "./summary.ts";
 
 /**
@@ -102,14 +102,49 @@ export function shownWith(event: SessionEvent, args: unknown, cap: number, store
   return choose(input, rules).content;
 }
 
+/**
+ * `contextCharacters` of a request body: each message sized once however many requests carry it
+ * (`RequestRebuilder` gives the same object for the same message), the rest of the body as it is.
+ */
+const sizes = new WeakMap<object, { chars: number; images: number }>();
+function bodyCharacters(body: Record<string, unknown>): number {
+  // `sizedJson` sizes the messages of `messages`, or else of `input`, and the rest of the body as JSON.
+  const key = Array.isArray(body.messages) ? "messages" : Array.isArray(body.input) ? "input" : undefined;
+  if (!key || Object.hasOwn(body, "__proto__")) return contextCharacters(body);
+  const items = body[key] as unknown[];
+  let chars = 2 + Math.max(0, items.length - 1);
+  let images = 0;
+  for (const item of items) {
+    let size = item && typeof item === "object" ? sizes.get(item) : undefined;
+    if (!size) {
+      const { json, images } = sizedJson([item]);
+      size = { chars: json.length - 2, images };
+      if (item && typeof item === "object") sizes.set(item, size);
+    }
+    chars += size.chars;
+    images += size.images;
+  }
+  // The body without its messages, sized as a whole, with an empty array where they go.
+  const rest = JSON.stringify({ ...body, [key]: [] });
+  return rest.length - 2 + chars + images * IMAGE_TOKENS * 4;
+}
+
+/** The preview rules a recorded session ran with: what its `session_start` names, the cap alone for a record from before them. */
+export function recordedRules(events: readonly SessionEvent[]): string[] {
+  const start = events.find((event) => event.type === "session_start");
+  if (!start) throw new Error("the record has no session_start");
+  return Array.isArray(start.previewRules) ? start.previewRules.filter((name): name is string => typeof name === "string") : ["cap"];
+}
+
 export function replay(events: readonly SessionEvent[], store: OutputStore, options: ReplayOptions = {}): Replay {
   const start = events.find((event) => event.type === "session_start");
   if (!start) throw new Error("the record has no session_start");
   if (options.summarising && options.masking) throw new Error("history summaries and masking are replayed one at a time");
   if (options.summarising && events.some((event) => event.type === "history_summarised")) throw new Error("the session already summarised its history, so a replayed summary cannot be measured against it");
   const cap = typeof start.toolOutputCap === "number" ? start.toolOutputCap : DEFAULT_TOOL_OUTPUT_CAP;
-  const recordedRules = Array.isArray(start.previewRules) ? start.previewRules.filter((name): name is string => typeof name === "string") : ["cap"];
-  const rules = [...(options.preview ?? recordedRules)];
+  const recorded = recordedRules(events);
+  const rules = [...(options.preview ?? recorded)];
+  const sameRules = rules.length === recorded.length && rules.every((rule, i) => rule === recorded[i]);
 
   const argsOf = new Map<string, unknown>();
   for (const event of events) if (event.type === "tool_call") argsOf.set(String(event.toolCallId), event.arguments);
@@ -126,7 +161,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     if (event.type !== "tool_result") continue;
     const message = event.message as { toolCallId?: string; content: Content };
     const args = argsOf.get(String(message.toolCallId));
-    const again = shownWith(event, args, cap, store, recordedRules);
+    const again = shownWith(event, args, cap, store, recorded);
     sentChars.set(String(message.toolCallId), textOf(message.content).length);
     if (!again) {
       missing++;
@@ -135,7 +170,8 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     replayed++;
     const recordedText = textOf(message.content);
     if (textOf(again) !== recordedText) notReproduced.push(String(message.toolCallId));
-    const content = shownWith(event, args, cap, store, rules)!;
+    // The same rules show the same: worked out once.
+    const content = sameRules ? again : shownWith(event, args, cap, store, rules)!;
     const replayedText = textOf(content);
     if ((options.summarising || options.masking) && replayedText !== recordedText) replacements.set(event, content);
     if (replayedText.length !== recordedText.length) changes.push({ seq: event.seq, id: String(message.toolCallId), chars: replayedText.length - recordedText.length });
@@ -170,9 +206,36 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
   const recordedMasks = new Set<string>();
   const conversation = events.filter(isMessageEvent);
   let covered = -1;
-  for (const request of requestEvents(all)) {
+  // The record is walked once, in order (`seq`), and each request is worked out from what came before it:
+  // its blocks (`RequestRebuilder`), the masks and summary recorded before it, and its messages so far.
+  const requestList = requestEvents(all);
+  const ordered = events.every((event, i) => i === 0 || events[i - 1]!.seq < event.seq);
+  const unique = new Set(requestList.map((request) => request.index)).size === requestList.length;
+  const rebuilder = ordered && unique ? new RequestRebuilder() : undefined;
+  // The rebuild check of each request whose body rebuilt here, given the body rather than rebuilding it again (`checkRecord`).
+  const checked: { index: number; reason: string }[] = [];
+  // Every message as the replay sends it, once, so each is the same object request after request (and sized once).
+  const sentMessage = new Map(conversation.map((event) => {
+    const content = replacements.get(event);
+    return [event, content ? { ...(event.message as object), content } : event.message] as const;
+  }));
+  const allItems = maskItems(events.filter((event) => event.type === "assistant_message" || event.type === "tool_result").map((event) => event.message));
+  const maskedIds = new Set<string>();
+  const repeatIds = new Set<string>();
+  let recordedSummary: Summary | null = null;
+  let said = 0;
+  for (const request of requestList) {
     while (cursor < events.length && events[cursor]!.seq < request.seq) {
       const event = events[cursor++]!;
+      rebuilder?.add(event);
+      if (event.type === "context_masked" && Array.isArray(event.toolCallIds)) for (const id of event.toolCallIds) {
+        maskedIds.add(String(id));
+        if (event.rule === "repeat") repeatIds.add(String(id));
+      }
+      if (event.type === "history_summarised") {
+        const range = event.range as { messages?: unknown } | undefined;
+        if (typeof range?.messages === "number" && typeof event.text === "string") recordedSummary = { messages: range.messages, text: event.text };
+      }
       if (event.type === "skills_refreshed" && typeof event.systemPrompt === "string") fixedChars = fixedCharacters(event.systemPrompt, tools);
       if (event.type === "history_summarised") {
         const n = Number((event.range as { messages?: number })?.messages);
@@ -202,27 +265,37 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     if (masking) masking.limit ??= limit;
     if (summaries) summaries.limit ??= limit;
     const index = Number(request.index);
-    const rebuilt = rebuildRequest(all, index);
-    if (!rebuilt.ok) requestFailures.push({ index, reason: rebuilt.reason });
     let chars = typeof request.byteLength === "number" ? request.byteLength : 0;
-    if (rebuilt.ok) {
-      try {
-        chars = contextCharacters(JSON.parse(new TextDecoder().decode(rebuilt.bytes)));
-      } catch {
-        requestFailures.push({ index, reason: "request body is not JSON" });
+    const fast = rebuilder?.rebuild(request);
+    if (fast) {
+      chars = bodyCharacters(fast.body);
+      const check = checkMessagesInBody(events, request.seq, fast.body);
+      if (!check.ok) checked.push({ index, reason: check.reason });
+    } else {
+      const rebuilt = rebuildRequest(all, index);
+      if (!rebuilt.ok) requestFailures.push({ index, reason: rebuilt.reason });
+      if (rebuilder) {
+        const check = checkMessages(events, index);
+        if (!check.ok) checked.push({ index, reason: check.reason });
+      }
+      if (rebuilt.ok) {
+        try {
+          chars = contextCharacters(JSON.parse(new TextDecoder().decode(rebuilt.bytes)));
+        } catch {
+          requestFailures.push({ index, reason: "request body is not JSON" });
+        }
       }
     }
     const change = changes.filter((c) => c.seq > covered && c.seq < request.seq && !recordedMasks.has(c.id)).reduce((sum, c) => sum + c.chars, 0);
     const saved = () => [...replayMasked.values()].reduce((sum, chars) => sum + chars, 0);
     if ((masking && limit) || (summaries && (limit || summary))) {
-      const masks = masksInForce(events, request.seq);
+      // `masksInForce(events, request.seq)` and `summaryInForce`, from what the walk has seen.
+      const masks = rebuilder ? maskLines(allItems, maskedIds, repeatIds) : masksInForce(events, request.seq);
       for (const [id, line] of replayLines) masks.set(id, line);
-      const messages = conversation.filter(event => event.seq < request.seq).map(event => {
-        const content = replacements.get(event);
-        return content ? { ...(event.message as object), content } : event.message;
-      });
+      while (said < conversation.length && conversation[said]!.seq < request.seq) said++;
+      const messages = rebuilder ? conversation.slice(0, said).map((event) => sentMessage.get(event)) : conversation.filter(event => event.seq < request.seq).map((event) => sentMessage.get(event));
       const { provider, model } = modelInEffect(events, request.seq);
-      const plan: PlanInput = { messages, masks, summary: summaries ? summary : summaryInForce(events, request.seq),
+      const plan: PlanInput = { messages, masks, summary: summaries ? summary : rebuilder ? recordedSummary : summaryInForce(events, request.seq),
         fixedChars, limit: limit ?? 0, model, provider };
       if (masking && limit) {
         const batch = planMasks(plan, masking);
@@ -247,13 +320,15 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
     }
     requests.push({ index, recordedTokens: estimate(chars), tokens: estimate(Math.max(0, chars + change - saved())) });
   }
-  for (const failure of checkRecord(events)) {
+  // The rebuild check of every request: those rebuilt here were checked as they were rebuilt; any other is checked on its own.
+  const failures = rebuilder ? checked : checkRecord(events);
+  for (const failure of failures) {
     if (!requestFailures.some((known) => known.index === failure.index)) requestFailures.push(failure);
   }
 
   return {
     sessionId: String(start.sessionId),
-    recordedRules,
+    recordedRules: recorded,
     rules,
     requests,
     total: {

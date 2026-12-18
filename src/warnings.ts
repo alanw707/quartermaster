@@ -54,16 +54,51 @@ export function prefixChange(before: Json, after: Json): string | null {
 export type PrefixChange = { what: "model" | "tools" | "system"; text: string } | { what: "message"; item: number; gone: boolean; text: string };
 
 export function prefixChangeAt(before: Json, after: Json): PrefixChange | null {
-  if (before.model !== after.model) return { what: "model", text: "the model" };
-  if (JSON.stringify(before.tools) !== JSON.stringify(after.tools)) return { what: "tools", text: "the tool definitions" };
+  return changeBetween(prefixOf(before), prefixOf(after));
+}
+
+/**
+ * What the prefix watch keeps of a request: the model, and a digest of the JSON of the tool definitions,
+ * the system prompt and each message (its cache marker taken off), in place of the body itself.
+ */
+export type Prefix = { model: unknown; tools: string; system: string; messages: string[] };
+
+/** Digests by the parsed value they were made from: a request reuses most of the previous one's values (requests.ts), so each is digested once. */
+const digests = new WeakMap<object, string>();
+const digestOf = (value: Json): string => {
+  const cached = value && typeof value === "object" ? digests.get(value) : undefined;
+  if (cached !== undefined) return cached;
+  const text = JSON.stringify(value);
+  // A missing value and an absent one compare equal, as JSON.stringify's undefined does.
+  const digest = text === undefined ? "" : String(Bun.hash(text)) + ":" + text.length;
+  if (value && typeof value === "object") digests.set(value, digest);
+  return digest;
+};
+const messageDigests = new WeakMap<object, string>();
+const messageDigest = (message: Json): string => {
+  const cached = message && typeof message === "object" ? messageDigests.get(message) : undefined;
+  if (cached !== undefined) return cached;
+  const text = JSON.stringify(unmarked(message));
+  const digest = text === undefined ? "" : String(Bun.hash(text)) + ":" + text.length;
+  if (message && typeof message === "object") messageDigests.set(message, digest);
+  return digest;
+};
+
+/** The prefix of a parsed request body, as `changeBetween` compares it. */
+export function prefixOf(body: Json): Prefix {
+  const history: Json[] = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : [];
   // `instructions` and `input` are the responses format's system prompt and messages (Codex).
-  if (JSON.stringify(before.system ?? before.instructions) !== JSON.stringify(after.system ?? after.instructions)) return { what: "system", text: "the system prompt" };
-  const history = (body: Json): Json[] => (Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : []);
-  const earlier = history(before);
-  const later = history(after);
-  for (let k = 0; k < earlier.length; k++) {
-    if (k >= later.length) return { what: "message", item: k, gone: true, text: `message ${k + 1} (no longer sent)` };
-    if (JSON.stringify(unmarked(earlier[k])) !== JSON.stringify(unmarked(later[k]))) return { what: "message", item: k, gone: false, text: `message ${k + 1}` };
+  return { model: body.model, tools: digestOf(body.tools), system: digestOf(body.system ?? body.instructions), messages: history.map(messageDigest) };
+}
+
+/** `prefixChangeAt` on two prefixes. */
+export function changeBetween(before: Prefix, after: Prefix): PrefixChange | null {
+  if (before.model !== after.model) return { what: "model", text: "the model" };
+  if (before.tools !== after.tools) return { what: "tools", text: "the tool definitions" };
+  if (before.system !== after.system) return { what: "system", text: "the system prompt" };
+  for (let k = 0; k < before.messages.length; k++) {
+    if (k >= after.messages.length) return { what: "message", item: k, gone: true, text: `message ${k + 1} (no longer sent)` };
+    if (before.messages[k] !== after.messages[k]) return { what: "message", item: k, gone: false, text: `message ${k + 1}` };
   }
   return null;
 }
@@ -94,7 +129,8 @@ function formatThreshold(amount: number, unit: string): string {
  * turn's warnings once the turn's usage is known.
  */
 export class TurnWarnings {
-  private last: Json | undefined;
+  /** The previous request's prefix, as digests: not its body. */
+  private last: Prefix | undefined;
   /** The first change to the prefix seen in the current turn's requests. */
   private change: string | null = null;
   /** The model changed before the turn now running (ADR-0018): its cache starts over, so its first turn is not warned about. */
@@ -126,9 +162,15 @@ export class TurnWarnings {
     } catch {
       return;
     }
+    this.observeBody(body);
+  }
+
+  /** `observeRequest` with the request's body already parsed (`RequestLog.write` returns it); nothing for one that is not JSON. */
+  observeBody(body: Json): void {
     if (!body || typeof body !== "object") return;
-    if (this.last && this.change === null) this.change = prefixChange(this.last, body);
-    this.last = body;
+    const prefix = prefixOf(body);
+    if (this.last && this.change === null) this.change = changeBetween(this.last, prefix)?.text ?? null;
+    this.last = prefix;
   }
 
   /**

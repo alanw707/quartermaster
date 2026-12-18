@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FileOutputStore, sha256Of, type OutputStore } from "../context/output-store.ts";
 import { textOf } from "../context/preview.ts";
-import { replay, shownWith, type Replay } from "../context/replay.ts";
+import { recordedRules, replay, shownWith, type Replay } from "../context/replay.ts";
 import { withSummarisers } from "../context/summarisers.ts";
 import { readRecord, type SessionEvent } from "../record.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
@@ -115,8 +115,8 @@ export function withCappedLimit(events: readonly SessionEvent[], cap: number): r
 /** A recorded session's estimate under one change's replay. */
 export function estimateSession(recordedEvents: readonly SessionEvent[], store: OutputStore, how: ChangeReplay): Omit<TrialEstimate, "task" | "trial"> {
   const events = how.contextCap !== undefined && (how.mask || how.summarise) ? withCappedLimit(recordedEvents, how.contextCap) : recordedEvents;
-  const recorded = replay(events, store);
-  const rules = withSummarisers(recorded.recordedRules, how.on ?? []);
+  // Only the recorded rules are needed of the session as recorded; the replay below reports on both.
+  const rules = withSummarisers(recordedRules(events), how.on ?? []);
   const result = replay(events, store, { preview: rules, ...(how.mask ? { masking: how.mask } : {}), ...(how.summarise ? { summarising: how.summarise } : {}) });
   const { requestFailures, notReproduced } = result.verification;
   const problems = [

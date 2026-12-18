@@ -2,7 +2,7 @@ import { readEvents } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
 import { FileOutputStore, outputsDir } from "./output-store.ts";
 import { PREVIEW_RULES } from "./preview.ts";
-import { replay } from "./replay.ts";
+import { recordedRules, replay } from "./replay.ts";
 import { AVAILABLE_SUMMARISERS, withSummarisers } from "./summarisers.ts";
 import { DEFAULT_MASKING_SETTINGS } from "./masking.ts";
 import { DEFAULT_HISTORY_SETTINGS } from "./summary.ts";
@@ -69,8 +69,9 @@ export async function replayCommand(args: string[]): Promise<number> {
   const events = readEvents(path);
   const sessionId = String(events.find((event) => event.type === "session_start")?.sessionId ?? session);
   const store = new FileOutputStore(outputsDir(sessionId));
-  const recorded = replay(events, store);
-  const rules = only ? [only] : withSummarisers(recorded.recordedRules.filter((rule) => !off.includes(rule)), on);
+  // Only the recorded rules are needed of the session as recorded; the replay below reports on both.
+  const recorded = recordedRules(events);
+  const rules = only ? [only] : withSummarisers(recorded.filter((rule) => !off.includes(rule)), on);
   if (summarise !== undefined && events.some((event) => event.type === "history_summarised")) {
     throw new ReprintError(`session ${sessionId} already summarised its history, so --summarise cannot be measured against it`);
   }

@@ -1221,8 +1221,9 @@ export class Session {
     this.watchConnection = (watched) =>
       watched.watch(
         (request) => {
-          requests.write(request, watched.provider === "copilot" ? watched.model.input.includes("image") : undefined);
-          this.warnings.observeRequest(request);
+          // Parsed once: the request log hands the prefix watch the body it parsed.
+          const body = requests.write(request, watched.provider === "copilot" ? watched.model.input.includes("image") : undefined);
+          this.warnings.observeBody(body);
         },
         this.attempts,
         (scan) => this.meter.noteResponse(scan),

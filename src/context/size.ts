@@ -49,12 +49,46 @@ export function sizedJson(value: unknown) {
 }
 
 /** The runner's local metadata (timings, usage, stored copies) isn't part of model input. */
+const sizedFields = (message: unknown) => {
+  if (!message || typeof message !== "object" || !("role" in message) || !("content" in message)) return message;
+  const { role, content, toolCallId, toolName, isError } = message as Record<string, unknown>;
+  return { role, content, toolCallId, toolName, isError };
+};
+
+type MessageSize = { role: unknown; content: unknown; toolCallId: unknown; toolName: unknown; isError: unknown; chars: number; images: number };
+
+/**
+ * Each message's size, by the message object. A history is the same message
+ * objects request after request, so only new messages are sized: the JSON of
+ * an array is its items' JSON, comma-separated, inside brackets. An entry is
+ * used only while the fields sized are the very values it was sized from.
+ */
+const messageSizes = new WeakMap<object, MessageSize>();
+
+function sizeOf(message: unknown): { chars: number; images: number } {
+  const sized = (value: unknown) => {
+    const { json, images } = sizedJson([value]);
+    // Without its brackets: the item as it is written inside the history's array.
+    return { chars: json.length - 2, images };
+  };
+  if (!message || typeof message !== "object") return sized(message);
+  const m = message as Record<string, unknown>;
+  const known = messageSizes.get(message);
+  if (known && known.role === m.role && known.content === m.content && known.toolCallId === m.toolCallId && known.toolName === m.toolName && known.isError === m.isError) return known;
+  const size = sized(sizedFields(message));
+  messageSizes.set(message, { role: m.role, content: m.content, toolCallId: m.toolCallId, toolName: m.toolName, isError: m.isError, ...size });
+  return size;
+}
+
 export function historyCharacters(messages: readonly unknown[]): number {
-  return contextCharacters(messages.map(message => {
-    if (!message || typeof message !== "object" || !("role" in message) || !("content" in message)) return message;
-    const { role, content, toolCallId, toolName, isError } = message as Record<string, unknown>;
-    return { role, content, toolCallId, toolName, isError };
-  }));
+  let chars = 2 + Math.max(0, messages.length - 1);
+  let images = 0;
+  for (const message of messages) {
+    const size = sizeOf(message);
+    chars += size.chars;
+    images += size.images;
+  }
+  return chars + images * IMAGE_TOKENS * 4;
 }
 
 export function contextCharacters(value: unknown): number {
