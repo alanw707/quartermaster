@@ -4,6 +4,7 @@ import { observeAppend } from "./session-index.ts";
 import { sessionsDir } from "./paths.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { runningIn } from "./running-mark.ts";
+import { continuesEarlier } from "./requests.ts";
 import type { SessionEvent } from "./session-types.ts";
 
 /**
@@ -198,7 +199,7 @@ export async function readRecordAsync(path: string, notice: (text: string) => vo
 
 function recordParser(path: string, notice: (text: string) => void, compactRequests = false) {
   const events: SessionEvent[] = [];
-  let priorRequest: SessionEvent | undefined;
+  const retained: SessionEvent[] = [];
   let number = 0;
   let damaged: { number: number; length: number; message: string } | undefined;
   return {
@@ -209,8 +210,13 @@ function recordParser(path: string, notice: (text: string) => void, compactReque
       try {
         const event = JSON.parse(line) as SessionEvent;
         if (compactRequests && event.type === "request") {
-          if (priorRequest) priorRequest.body = undefined;
-          priorRequest = event;
+          // A request that continues earlier ones needs their bodies to rebuild (ADR-0030): they are let go
+          // only when a request holds its lists whole, which starts every chain over.
+          if (!continuesEarlier(event.body)) {
+            for (const prior of retained) prior.body = undefined;
+            retained.length = 0;
+          }
+          retained.push(event);
         }
         events.push(event);
       } catch (error) {
