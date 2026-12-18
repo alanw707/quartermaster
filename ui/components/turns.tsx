@@ -92,7 +92,10 @@ function Explored({ rows, calls }: { rows: Row[]; calls: Row[] }) {
 
 type Turn = { rows: Row[]; apart?: boolean };
 
-/** The rows in turns: each from a developer message to the next; rows before the first are a turn of their own. */
+/**
+ * The rows in turns: each from a developer message to the next; rows before the first are a turn of their own,
+ * and so is work that follows a turn's end without a developer message.
+ */
 export function groupTurns(rows: readonly Row[]): Turn[] {
   const turns: Turn[] = [];
   let current: Turn | undefined;
@@ -104,6 +107,9 @@ export function groupTurns(rows: readonly Row[]): Turn[] {
     }
     // A developer message starts a turn, unless the turn has only developer messages so far (a queued pair).
     if (row.role === "developer" && !(current && current.rows.every((r) => r.role === "developer"))) current = undefined;
+    // Work after a turn's end with no developer message of its own (a goal's rounds, an automatic continuation)
+    // is a turn of its own: joined to the ended turn, it was folded under that turn's Worked line, below its last reply.
+    if ((row.role === "work" || row.role === "reply") && current?.rows.some((r) => r.ends)) current = undefined;
     if (!current) turns.push((current = { rows: [] }));
     current.rows.push(row);
   }

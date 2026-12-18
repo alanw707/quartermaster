@@ -51,8 +51,11 @@ const lines = (name: string, n = 60) => Array.from({ length: n }, (_, i) => `${n
 
 /** The Exchange's scroll position. */
 const scrollTop = () => page.locator("#live").evaluate((live: any) => live.scrollTop as number);
-/** Scroll the Exchange to `top`. */
-const scrollTo = (top: number) => page.locator("#live").evaluate((live: any, top) => void (live.scrollTop = top), top);
+/** Scroll the Exchange to `top` as the developer does: with input that scrolls (a wheel). */
+const scrollTo = (top: number) => page.locator("#live").evaluate((live: any, top) => {
+  live.dispatchEvent(new (globalThis as any).WheelEvent("wheel", { bubbles: true, deltaY: top - live.scrollTop }));
+  live.scrollTop = top;
+}, top);
 const bottomGap = () => page.locator("#live").evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
 
 test("the Exchange follows streaming answers, pauses while reading and resumes at the bottom", async () => {
@@ -152,6 +155,8 @@ for (const deep of [false, true]) test(`finishing a turn leaves inspected work o
   await live.getByText("Reading 59.").waitFor();
   const card = turn.locator(".card[data-tool='shell'] > details");
   const summary = card.locator("> summary");
+  // The developer scrolls to the work to inspect it.
+  await live.dispatchEvent("wheel");
   await summary.scrollIntoViewIfNeeded();
   await summary.focus();
   await summary.press("Enter");
@@ -160,6 +165,7 @@ for (const deep of [false, true]) test(`finishing a turn leaves inspected work o
     // Emulate tall output without depending on the shell's line limit.
     await card.evaluate(el => {
       el.style.minHeight = "1600px";
+      el.dispatchEvent(new (globalThis as any).WheelEvent("wheel", { bubbles: true }));
       el.scrollIntoView({ block: "center" });
     });
     expect((await summary.boundingBox())!.y).toBeLessThan(0);

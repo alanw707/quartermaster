@@ -149,7 +149,7 @@ test(`a session of ${TURNS * 10} entries opens to its last turn in under a secon
 }, 60_000);
 
 test("scrolling from top to bottom has no frame over 50 ms", async () => {
-  await page.locator("#live").evaluate((live: any) => void (live.scrollTop = 0));
+  await page.locator("#live").evaluate((live: any) => { live.dispatchEvent(new (globalThis as any).WheelEvent("wheel", { bubbles: true, deltaY: -live.scrollTop })); live.scrollTop = 0; });
   // A screen (less a little) a frame, top to bottom; the longest gap between frames is the worst one.
   const worst = (await page.evaluate(`new Promise((done) => {
     const live = document.getElementById("live");
@@ -287,6 +287,7 @@ test(`reading back, typing and interrupting during a long reply in the ${TURNS *
   const at = await page.evaluate(`(() => {
     const live = document.getElementById("live");
     if (live.scrollTop < 2 * live.clientHeight) throw Error("No history to read back");
+    live.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -2 * live.clientHeight }));
     live.scrollTop -= 2 * live.clientHeight;
     const start = live.scrollTop;
     window.qmLag = [];
