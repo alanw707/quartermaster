@@ -55,6 +55,7 @@ export function cliText(event: RunnerEvent): CliText {
       if (event.saved) return out(`(always allowed from now on: ${describeRule(event.saved)}, saved in ${event.saved.file})\n`);
       if (event.notSaved) return out(`(allowed, but the rule was not saved: ${event.notSaved})\n`);
       return out("");
+    case "phase_changed":
     case "background_jobs":
     case "worker_activity":
       return out("");

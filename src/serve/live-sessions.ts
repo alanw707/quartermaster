@@ -33,6 +33,7 @@ import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
 import { loadSettings, type LoadedSettings } from "../settings.ts";
 import type { PendingGate } from "../workflows/state.ts";
+import type { SessionPhase } from "../session-phase.ts";
 
 /**
  * The sessions `qm serve` is running. Each live session wraps one runner
@@ -172,21 +173,28 @@ export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waiting
 /** `gate` (milestone thirteen, ticket 04): a workflow stage waits for the developer's approval. */
 export type WaitingFor = { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string } | { kind: "gate"; workflow: string; stage: string };
 
-export function liveStatus(live: LiveSession): LiveStatus {
-  const dialog = live.pendingDialogs[0];
-  const gate = live.pendingGate;
-  const waitingFor: WaitingFor | undefined = live.pendingPrompt
-    ? { kind: "permission" }
-    : live.pendingBudget ? { kind: "budget" }
-    : dialog
-      ? { kind: "dialog", by: dialog.by }
-      : gate
-        ? { kind: "gate", workflow: gate.name, stage: gate.stage }
-        : undefined;
+/** What the session list says a session waits for, read from the runner's phase (`Session.phase`). */
+export function waitingFor(phase: SessionPhase): WaitingFor | undefined {
+  if (phase.kind !== "awaiting") return undefined;
+  const { awaiting } = phase;
+  switch (awaiting.kind) {
+    case "permission":
+      return { kind: "permission" };
+    case "budget":
+      return { kind: "budget" };
+    case "dialog":
+      return { kind: "dialog", by: awaiting.by };
+    case "gate":
+      return { kind: "gate", workflow: awaiting.workflow, stage: awaiting.stage };
+  }
+}
+
+/** Where a running session stands: its phase, as the runner owns it, and `busy` from its turn and its running workers. */
+export function liveStatus(live: Pick<LiveSession, "phase" | "busy" | "writing">): LiveStatus {
+  const waiting = waitingFor(live.phase);
   const writing = live.writing ? { writing: true as const } : {};
-  const workersBusy = [...live.workerProgress.values()].some(group => [...group.values()].some(event => event.type === "worker_started"));
-  const busy = live.busy || workersBusy;
-  return waitingFor ? { status: "waiting", busy, waitingFor, ...writing } : { status: "running", busy, ...writing };
+  const busy = live.busy;
+  return waiting ? { status: "waiting", busy, waitingFor: waiting, ...writing } : { status: "running", busy, ...writing };
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -214,11 +222,53 @@ type Hooks = {
   onWorker: (worker: { sessionId: string; record: string }) => void;
 };
 
+/**
+ * The hooks for a runner session the core makes itself (`startFromHandoff`, `continueSession`), before the live
+ * session that hears it exists. Events and workers told before `attach` are kept and told, in order, at
+ * `release`; a read of an answer (a permission prompt asked in that moment) and an extension's turn wait for
+ * `release` too, rather than being denied or lost.
+ */
+function relayHooks() {
+  let relay: Hooks | undefined;
+  let released = false;
+  const early: (() => void)[] = [];
+  const relayed = Promise.withResolvers<void>();
+  const later = (tell: (hooks: Hooks) => void) => {
+    if (released) tell(relay!);
+    else early.push(() => tell(relay!));
+  };
+  const hooks: Hooks = {
+    onEvent: (event) => later((to) => to.onEvent(event)),
+    onWorker: (worker) => later((to) => to.onWorker(worker)),
+    startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
+    readAnswer: async (signal) => {
+      await relayed.promise;
+      return relay!.readAnswer(signal);
+    },
+  };
+  return {
+    hooks,
+    /** The live session's own hooks, given as it is made; what was told so far waits for `release`. */
+    attach(to: Hooks) {
+      relay = to;
+    },
+    /** Tell what was kept, then relay everything as it comes. */
+    release() {
+      while (early.length) early.shift()!();
+      released = true;
+      relayed.resolve();
+    },
+  };
+}
+
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
 type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown>; boundedGoal?: Progress };
 
 export class LiveSession {
-  /** Keep terminal outcomes for reconnects until the combined record supersedes them. */
+  /**
+   * Each `delegate` call's workers as they start and end, for the Combined view's pending call: terminal outcomes
+   * are kept for reconnects until the call's result is recorded, which supersedes them and prunes its group.
+   */
   readonly workerProgress = new Map<string, Map<number, Extract<RunnerEvent, { type: "worker_started" | "worker_ended" }>>>();
   readonly id: string;
   readonly record: string;
@@ -226,7 +276,14 @@ export class LiveSession {
   readonly exchange: LiveExchange;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
-  turnStartedAt?: number;
+  /** When the running turn started (a drafting turn included), from the runner's phase; undefined between turns. */
+  get turnStartedAt(): number | undefined {
+    return this.session.phase.turnStartedAt;
+  }
+  /** Where the session stands (`Session.phase`): what it does, or what it waits for from the developer. */
+  get phase(): SessionPhase {
+    return this.session.phase;
+  }
   private readonly session: Session;
   get chatOnly() { return this.session.chatOnly; }
   get budgets() {
@@ -247,6 +304,8 @@ export class LiveSession {
     }));
   }
   private unsafeToResume = false;
+  /** What the session waited for when its phase was last heard, so the session list is told of a change once. */
+  private toldWaiting = "null";
   get runProgress(): Progress | undefined {
     return this.studio.progress;
   }
@@ -331,10 +390,18 @@ export class LiveSession {
   constructor(make: (hooks: Hooks) => Made, private readonly owner: Pick<LiveSessions, "forget" | "continueFrom" | "changed" | "modelChanged"> & Partial<Pick<LiveSessions, "workerStarted" | "workersReported">>) {
     const made = make({
       onEvent: (event) => {
+        // The runner's phase moved: the session list is told when what the session waits for changed (busy and
+        // writing are told by `track`); the stream is not, as the app reads the events themselves.
+        if (event.type === "phase_changed") {
+          const waiting = JSON.stringify(waitingFor(event.phase) ?? null);
+          if (waiting !== this.toldWaiting) {
+            this.toldWaiting = waiting;
+            this.owner.changed(this);
+          }
+          return;
+        }
         if (event.type === "failure" || event.type === "interrupted" || event.type === "budget_stopped") this.unsafeToResume = true;
         this.activeChecks = checkActivity(this.activeChecks, event);
-        if (event.type === "turn_started") this.turnStartedAt = Date.now();
-        if (event.type === "turn_ended") this.turnStartedAt = undefined;
         // A new turn clears the pencil (ticket 08). A turn the developer starts may tell `turn_started` before
         // `track` marks the session busy; `track` clears it too and tells both at once, so it is told here only mid-run
         // (a drafting or auto-continued turn after the one tracked).
@@ -371,7 +438,6 @@ export class LiveSession {
         }
         if (event.type === "worker_ended") this.owner.workersReported?.(this.id, event.workerId);
         this.broadcast(event);
-        if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "budget_asked", "budget_decided", "workflow_stage", "workflow_gate"].includes(event.type)) this.owner.changed(this);
       },
       readAnswer: (signal) => this.readAnswer(signal),
       // Later than now: the session may start one while it is being made, before this live session is registered.
@@ -388,6 +454,12 @@ export class LiveSession {
       update: (progress) => this.broadcast({ type: "desktop_progress", progress }),
       workersEnded: () => this.owner.workersReported?.(this.id),
       switched: () => this.owner.modelChanged(this),
+    });
+    // A `delegate` call's result recorded supersedes its workers' progress (combined-api reads the record from then on).
+    this.session.record.watch((event) => {
+      if (event.type !== "tool_result" && event.type !== "desktop_workers") return;
+      const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: unknown } } | undefined;
+      if (message?.toolName === "delegate" && !message.details?.pending && message.toolCallId) this.workerProgress.delete(message.toolCallId);
     });
     // A recorded change or check result changes the verdict: the app is told rather than asking after every result.
     this.session.record.watch((event) => {
@@ -1072,12 +1144,7 @@ export class LiveSessions {
    * when the provider cannot be reached.
    */
   async startFromHandoff(handoff: Handoff, choices: HandoffChoices, goalId?: string): Promise<LiveSession> {
-    // The core makes the runner session itself, so its events reach the live
-    // session through a relay; any sent before the live session exists are kept for it.
-    // A permission prompt asked in that moment waits for the live session too, rather than be denied.
-    let relay: Hooks | undefined;
-    const early: RunnerEvent[] = [];
-    const relayed = Promise.withResolvers<void>();
+    const relay = relayHooks();
     let boundedGoal: Progress | undefined;
     let finish: (() => void) | undefined;
     const started = await startFromHandoff(handoff, {
@@ -1088,19 +1155,10 @@ export class LiveSessions {
         boundedGoal = bound?.run;
         finish = bound?.finish;
       },
-      onWorker: (worker) => relay?.onWorker(worker),
-      onEvent: (event) => {
-        if (relay) relay.onEvent(event);
-        else early.push(event);
-      },
-      startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
-      readAnswer: async (signal) => {
-        await relayed.promise;
-        return relay!.readAnswer(signal);
-      },
+      ...relay.hooks,
     });
     const live = new LiveSession((hooks) => {
-      relay = hooks;
+      relay.attach(hooks);
       return {
         session: started.session,
         provider: choices.provider ?? handoff.provider,
@@ -1111,8 +1169,7 @@ export class LiveSessions {
         boundedGoal,
       };
     }, this);
-    for (const event of early) relay!.onEvent(event);
-    relayed.resolve();
+    relay.release();
     return this.register(live);
   }
 
@@ -1125,22 +1182,17 @@ export class LiveSessions {
    */
   async continueSession(id: string): Promise<LiveSession> {
     // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
-    let relay: Hooks | undefined;
-    const relayed = Promise.withResolvers<void>();
+    const relay = relayHooks();
     const session = await continueSession(id, {
-      onWorker: (worker) => relay?.onWorker(worker),
-      onEvent: (event) => relay?.onEvent(event),
-      readAnswer: (signal) => relay!.readAnswer(signal),
-      startTurn: (run) => void relayed.promise.then(() => relay!.startTurn(run)),
+      ...relay.hooks,
       isRunning: (sessionId) => this.sessions.has(sessionId),
     });
     const live = new LiveSession((hooks) => {
-      relay = hooks;
+      relay.attach(hooks);
       return { session, ...session.runsOn };
     }, this);
-    const registered = this.register(live);
-    relayed.resolve();
-    return registered;
+    relay.release();
+    return this.register(live);
   }
 
   /** Auto-continue after an automatic Handoff (ticket 06's `AutoContinue`): the session started, or undefined to wait. */
