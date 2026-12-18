@@ -110,17 +110,36 @@ export class FileOutputStore implements OutputStore {
   put(text: string, from?: StoredFrom): Stored {
     const sha256 = sha256Of(text);
     const path = this.pathOf(sha256);
-    // The index is opened (and when new, built) before this output is written, so a rebuild cannot take it for one the record lost.
-    if (from) this.indexed(() => undefined);
-    if (!existsSync(path)) {
-      mkdirSync(this.dir, { recursive: true });
-      // Written whole under another name, then renamed: a reader never sees half an output.
-      const part = `${path}.${process.pid}.part`;
-      writeFileSync(part, text, "utf8");
-      renameSync(part, path);
-    }
+    let written = false;
+    const write = () => {
+      if (!existsSync(path)) {
+        mkdirSync(this.dir, { recursive: true });
+        // Written whole under another name, then renamed: a reader never sees half an output.
+        const part = `${path}.${process.pid}.part`;
+        writeFileSync(part, text, "utf8");
+        renameSync(part, path);
+      }
+      written = true;
+    };
     // Only a result the runner stores for a call is indexed: a replay or a test putting text leaves no index behind.
-    if (from) this.indexed((db) => insert(db, { ...from, sha256, chars: text.length, lines: lineCount(text), storedAt: new Date().toISOString() }));
+    // The index is opened once: opened (and when new, built) before this output is written, so a rebuild
+    // cannot take it for one the record lost, and the row added in the same open.
+    let failed: { error: unknown } | undefined;
+    if (from) this.indexed((db) => {
+      if (!written) {
+        try {
+          write();
+        } catch (error) {
+          // The output's own failure, not the index's: it must not make the index be rebuilt.
+          failed = { error };
+          return;
+        }
+      }
+      insert(db, { ...from, sha256, chars: text.length, lines: lineCount(text), storedAt: new Date().toISOString() });
+    });
+    const failure = failed as { error: unknown } | undefined;
+    if (failure) throw failure.error;
+    if (!written) write();
     return { sha256, chars: text.length, path };
   }
 
