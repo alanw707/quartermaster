@@ -346,6 +346,9 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
         const was = heights.get(turn);
         heights.set(turn, height);
         session.turnHeights.set(turn.dataset.turn, height);
+        // A turn just finished is skipped for a frame before the page sees it in view: it must keep
+        // its height meanwhile, or the Exchange shrinks under the reader and the view jumps.
+        turn.style.containIntrinsicSize = `auto ${height}px`;
         if (was === undefined || was === height || session.followLatest) continue;
         if (turn.getBoundingClientRect().bottom - (height - was) <= top + 0.5) shift += height - was;
       }
