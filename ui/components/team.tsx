@@ -56,10 +56,9 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     drawerTab.value = "workers";
     drawerOpen.value = true;
   };
-  const connected = useRef(false);
-  if (!session.awaitingSnapshot.value) connected.current = true;
-  const reconnecting = session.awaitingSnapshot.value && connected.current;
-  const warning = reconnecting && <span class="team-status" role="status">Reconnecting… Activity may be out of date.</span>;
+  const notice = session.connectionNotice.value;
+  const reconnecting = session.awaitingSnapshot.value;
+  const warning = notice && <span class="team-status" role="status">{notice}</span>;
   const visible = useRef<string[]>([]);
 
   const last = session.busy.value ? session.entries.value.at(-1) : undefined;
@@ -81,6 +80,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   // transient: once the last active worker or command ends, it disappears.
   if (!total) {
     visible.current = [];
+    if (warning) return warning;
     if (failed) return <button type="button" class="activity-failure" onClick={openDetails}>{failed} failed · Review activity ›</button>;
     return warning || (processing ? <div role="status" class="team-status">Processing results…</div> : null);
   }

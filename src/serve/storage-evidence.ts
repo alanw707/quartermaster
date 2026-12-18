@@ -8,7 +8,7 @@ import type { SessionEvent } from "../record.ts";
 /** Derive a candidate store key lexically. Never stat a project path from a record.
  * Aliases and offline project roots can therefore produce unknowns, not false assurances. */
 export function evidence(home: string, dir: string, id: string, events: SessionEvent[]) {
-  let unknown = 0;
+  let unknown = 0, missingCheckpoints = 0, missingOutputs = 0;
   const cwd = events.find(e => e.type === "session_start")?.cwd;
   const git = events.find(e => e.type === "workspace")?.git as { worktreeOf?: unknown; root?: unknown } | undefined;
   const folder = git?.worktreeOf ?? git?.root ?? cwd;
@@ -26,10 +26,12 @@ export function evidence(home: string, dir: string, id: string, events: SessionE
       const info = lstatSync(file);
       if (!info.isFile() || info.size > MAX_STORED_BYTES || (budget -= info.size) < 0) return false;
       return sha256(readFileSync(file)) === hash;
-    } catch { return false; }
+    } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : false; }
   }
   for (const hash of refs) {
-    if (!key || !verify(home, ["checkpoints", key, "blobs"], hash, hash)) unknown++;
+    const result = key && verify(home, ["checkpoints", key, "blobs"], hash, hash);
+    if (result !== true) unknown++;
+    if (result === "missing") missingCheckpoints++;
   }
   const outputs = new Set<string>();
   for (const e of events) {
@@ -37,8 +39,12 @@ export function evidence(home: string, dir: string, id: string, events: SessionE
     const hash = (e.message as { details?: { shown?: { sha256?: unknown } } })?.details?.shown?.sha256;
     if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) outputs.add(hash);
   }
-  for (const hash of outputs) if (!verify(dir, [id + ".outputs"], hash + ".txt", hash)) unknown++;
-  return { refs, unknown };
+  for (const hash of outputs) {
+    const result = verify(dir, [id + ".outputs"], hash + ".txt", hash);
+    if (result !== true) unknown++;
+    if (result === "missing") missingOutputs++;
+  }
+  return { refs, unknown, missingCheckpoints, missingOutputs };
 }
 
 /** A cheap snapshot of the selected bundle, not the changing contents of other sessions. */

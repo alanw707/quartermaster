@@ -141,3 +141,29 @@ test("interrupted linked restore reports locks and staging without clearing eith
     expect(existsSync(stage)).toBe(true);
   } finally { box.cleanup(); }
 });
+
+test("a process exit during linked publication leaves the originals intact and blocks unsafe replay", () => {
+  const { box, live, trash, record, recover } = fixture();
+  try {
+    const chief = record("chief"), worker = record("worker", { kind: "brief", chief: "chief" });
+    const unrelated = record("other");
+    writeFileSync(join(trash, "worker.draft.txt"), "draft");
+    const result = Bun.spawnSync([process.execPath, "-e", `
+      import { trashRecovery } from "./src/serve/restore-trash.ts";
+      import { linkSync } from "node:fs";
+      const home = process.env.QM_FIXTURE;
+      const { preview } = trashRecovery(home, "chief");
+      trashRecovery(home, "chief", preview.revision, (source, dest) => {
+        linkSync(source, dest);
+        if (dest.endsWith("chief.jsonl")) process.exit(73);
+      });
+    `], { env: { ...process.env, QM_FIXTURE: box.home } });
+    expect(result.exitCode).toBe(73);
+    expect(recover()).toMatchObject({ preview: { blocked: true, locked: true, ids: ["chief", "worker"], draftLocks: ["chief", "worker"] } });
+    expect(readFileSync(join(live, "chief.jsonl"), "utf8")).toBe(chief);
+    expect(readFileSync(join(trash, "chief.jsonl"), "utf8")).toBe(chief);
+    expect(readFileSync(join(trash, "worker.jsonl"), "utf8")).toBe(worker);
+    expect(readFileSync(join(trash, "worker.draft.txt"), "utf8")).toBe("draft");
+    expect(readFileSync(join(trash, "other.jsonl"), "utf8")).toBe(unrelated);
+  } finally { box.cleanup(); }
+});

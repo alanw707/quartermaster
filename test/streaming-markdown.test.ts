@@ -56,4 +56,6 @@ test("smooth reveal paces bursts without splitting graphemes or delaying large p
   expect(revealLength("a👩🏽‍💻b")).toBe("a👩🏽‍💻".length);
   expect(revealLength("ab\u0301c")).toBe(3);
   expect(revealLength("x".repeat(3000))).toBe(3000);
+  const burst = "- **Status**: ready for review.\n".repeat(3);
+  expect(revealLength(burst)).toBe(burst.length);
 });

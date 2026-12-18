@@ -19,6 +19,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
   const item = (id: string) => page.locator(`#sidebar [data-session="${id}"]`);
   const field = page.locator("#composer textarea");
   const ids: string[] = [];
+  const outage = tabs === 10 || native;
   let channels = 0;
   page.on("request", r => { if (new URL(r.url()).pathname === "/api/live/events") channels++; });
   try {
@@ -26,9 +27,11 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       { chunks: [], toolUse: { id: "watch", name: "shell", input: {command:"echo watching; Start-Sleep 40", timeout:60} } },
       { chunks: ["Other reply", " never finished"], holdLast: true },
       { chunks: ["Recovered."] },
+      { chunks: ["Steering now", " held"], holdLast: true },
+      { chunks: ["Redirection received."] },
     );
     if ("open" in core) await page.goto(core.open);
-    if (tabs === 10) await page.evaluate(`{
+    if (outage) await page.evaluate(`{
       const original = window.fetch;
       let offlineUntil = 0;
       window.fetch = function(input, init) {
@@ -37,6 +40,11 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
           const drop = new AbortController();
           window.dropLiveStream = () => { offlineUntil = Date.now() + 2500; drop.abort(); };
           init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
+        }
+        if (typeof input === 'string' && input.endsWith('/queue')) {
+          const sent = original.call(window, input, init);
+          window.dropLiveStream();
+          return sent;
         }
         return original.call(window, input, init);
       };
@@ -56,14 +64,19 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       }
     }
     expect(channels).toBe(1);
-    if (tabs === 10) {
+    if (outage) {
       const restored = new Set<string>();
       page.on("response", r => {
         for (const id of ids) if (r.ok() && r.url().endsWith(`/api/sessions/${id}/events`)) restored.add(id);
       });
+      await field.fill("unsent during recovery");
+      const started = performance.now();
       await page.evaluate("window.dropLiveStream()");
       for (let i = 0; i < 110 && restored.size < tabs; i++) await page.waitForTimeout(100);
       expect(restored.size).toBe(tabs);
+      expect(await field.inputValue()).toBe("unsent during recovery");
+      expect(fake.requests).toHaveLength(1);
+      console.log(JSON.stringify({ tabs, outageMs: 2500, restoredMs: Math.round(performance.now() - started) }));
     }
     await field.fill("independent");
     await field.press("Enter");
@@ -76,12 +89,31 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
     await page.getByText("Recovered.", {exact:true}).waitFor();
     expect(fake.requests).toHaveLength(3);
     expect(await item(ids[0]!).locator(".status").textContent()).toBe("running");
-    expect(channels).toBe(tabs === 10 ? 2 : 1);
+    expect(channels).toBe(outage ? 2 : 1);
+    if (outage) {
+      await field.fill("begin the next task");
+      await field.press("Enter");
+      await page.getByText("Steering now", { exact: true }).waitFor();
+      const started = performance.now();
+      await field.fill("redirect precisely once");
+      await field.press("Enter");
+      await field.fill("separate unsent draft");
+      await page.getByText("Redirection received.", { exact: true }).waitFor({ timeout: 12000 });
+      console.log(JSON.stringify({ tabs, midSteerRecoveryMs: Math.round(performance.now() - started) }));
+      expect(await field.inputValue()).toBe("separate unsent draft");
+      expect(channels).toBe(3);
+      expect(fake.requests).toHaveLength(5);
+      const messages = JSON.stringify(fake.requests[4]!.json.messages);
+      expect(messages.split("redirect precisely once")).toHaveLength(2);
+      expect(messages).not.toContain("separate unsent draft");
+    }
     await page.locator(`#tabs [data-session="${ids[0]}"] button[aria-pressed]`).click();
     await page.locator(".stop-turn").click();
     await item(ids[0]!).locator(".status", {hasText:"idle"}).waitFor();
     await page.locator(".stop-turn").waitFor({state:"detached"});
     expect(await page.locator("#live").getByText("Recovered.").count()).toBe(0);
+    expect(await page.locator("#live").getByText("Redirection received.").count()).toBe(0);
+    expect(await field.inputValue()).toBe("");
   } finally {
     if (ids.length) await post(`/api/sessions/${ids[0]}/interrupt`);
     fake.release();

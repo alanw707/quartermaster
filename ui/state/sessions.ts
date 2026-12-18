@@ -171,6 +171,8 @@ export class LiveSession {
   readonly refreshing = signal(false);
   /** Wait for the opening snapshot before fetching reports that depend on it. */
   readonly awaitingSnapshot = signal(false);
+  readonly connectionNotice = signal("");
+  private recoveryTimer?: ReturnType<typeof setTimeout>;
   /** What each tool call still running has printed lately, by call id; gone once its result is in. */
   readonly outputs = signal<ReadonlyMap<string, string>>(new Map());
   /** Why the session ended, once it has (while open or before). */
@@ -283,7 +285,13 @@ export class LiveSession {
     followTab(`${this.base}/events`, this.stop.signal, value => {
       const event = decodeLiveEvent(value);
       this.apply(event);
-      if (event.type === "stream_opened") retries = 0;
+      if (event.type === "stream_opened") {
+        if (retries) {
+          this.connectionNotice.value = "Reconnected. Activity refreshed.";
+          this.recoveryTimer = setTimeout(() => { this.connectionNotice.value = ""; }, 4000);
+        }
+        retries = 0;
+      }
     }).then(() => {
       if (this.awaitingSnapshot.peek()) throw new Error("The session stream closed before its first update.");
     }).catch(async (error) => {
@@ -292,11 +300,16 @@ export class LiveSession {
       const transient = !(error instanceof ApiProblem) || error.status === 409 || error.status >= 500;
       if (this.running && transient) {
         const delay = 250 * 2 ** Math.min(retries, 5);
+        this.awaitingSnapshot.value = true;
+        clearTimeout(this.recoveryTimer);
+        this.connectionNotice.value = `Reconnecting… Activity may be out of date. Attempt ${retries + 1}.`;
         setTimeout(() => {
           if (this.running && !this.stop.signal.aborted) this.follow(retries + 1);
         }, delay);
         return;
       }
+      clearTimeout(this.recoveryTimer);
+      this.connectionNotice.value = "Live updates stopped. Reopen this tab to retry.";
       this.stopping.value = false;
       if (this.awaitingSnapshot.peek()) {
         // The previous GET can still say running when the event stream is already gone.
@@ -317,6 +330,7 @@ export class LiveSession {
 
   close(): void {
     this.stop.abort();
+    clearTimeout(this.recoveryTimer);
     clearTimeout(this.verdictTimer);
   }
 

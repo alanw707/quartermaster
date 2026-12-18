@@ -26,3 +26,21 @@ test("storage preview counts shared hashes across Trash, ignores unrelated asset
     expect(readdirSync(home, { recursive: true })).toEqual(before);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("missing checkpoint and output paths remain unknown, distinct from unreadable evidence", () => {
+  const home = mkdtempSync(join(tmpdir(), "qm-missing-"));
+  try {
+    const live = join(home, "sessions");
+    mkdirSync(live);
+    const hash = "a".repeat(64);
+    writeFileSync(join(live, "chosen.jsonl"), [
+      { type: "session_start", sessionId: "chosen", cwd: join(home, "offline") },
+      { type: "file_changed", before: hash, after: hash },
+      { type: "tool_result", message: { details: { shown: { sha256: hash } } } },
+    ].map(row => JSON.stringify(row)).join("\n") + "\n");
+    expect(trashPreview(home, ["chosen"])).toMatchObject({ unknown: 2, missingCheckpoints: 1, missingOutputs: 1 });
+    mkdirSync(join(live, "chosen.outputs"));
+    writeFileSync(join(live, "chosen.outputs", hash + ".txt"), "corrupt");
+    expect(trashPreview(home, ["chosen"])).toMatchObject({ unknown: 2, missingCheckpoints: 1, missingOutputs: 0 });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

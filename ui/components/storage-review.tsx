@@ -103,6 +103,7 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
           {review?.id === row.id && plan && <div role="region" aria-label="Restore selection">
             <p>Restore {plan.ids.length} sessions ({plan.workers} workers, {plan.interrupted} interrupted) · {plan.drafts} drafts · {plan.outputs} output files · {size(plan.bytes)} temporary space required</p>
             <p>{plan.checks} recorded checks. Project folder availability not verified.</p>
+            {(plan.missingCheckpoints > 0 || plan.missingOutputs > 0) && <p>Not found at expected paths: {plan.missingCheckpoints} checkpoint references · {plan.missingOutputs} saved outputs.</p>}
             {plan.unavailable > 0 && <p role="alert">{plan.unavailable} evidence references could not be verified. Restoring history cannot recreate missing evidence.</p>}
             {plan.ids.length > 256 && <p role="alert">More than 256 sessions cannot be locked safely.</p>}
             <p>{plan.ids.join(", ")}</p>
