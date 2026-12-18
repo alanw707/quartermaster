@@ -14,6 +14,7 @@ import { switchedText } from "./model-switch.ts";
 import { budgetAmount, type BudgetScope } from "./budgets.ts";
 import { headMovedText } from "./checkpoints/head.ts";
 import { checkRunWords, isCheckRun } from "./checks/events.ts";
+import { setupWords, type WorktreeSetupRun } from "./worktree-setup.ts";
 import { checksNoticeText, checksReportedWords, reportedOf } from "./checks/notice.ts";
 import { gateWords, stageWords, type GateFields, type StageFields } from "./workflows/state.ts";
 
@@ -407,6 +408,10 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
       }
       case "browser_action":
         if (event.screenshot || event.console || event.refused) items.push({...(event as unknown as import("./browser/tool.ts").BrowserActionFields),time,kind:"browser_action",sessionId:String(events[0]?.sessionId ?? "")});
+        break;
+      // A new worktree's setup that failed (`worktrees.setup`): no baseline was run, shown as warnings are.
+      case "worktree_setup":
+        if (event.ok === false) items.push({ time, kind: "warning", warning: "worktree_setup", text: setupWords(event as unknown as WorktreeSetupRun) });
         break;
       case "check_run":
         if (!isCheckRun(event)) break;

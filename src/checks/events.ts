@@ -96,7 +96,7 @@ export function lastKnownHead(events: readonly SessionEvent[]): string | null {
 }
 
 /** How long a check took, said briefly: "0.4s", "12s", "3m 5s". */
-function took(ms: number): string {
+export function took(ms: number): string {
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
   const seconds = Math.round(ms / 1000);
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;

@@ -1049,6 +1049,8 @@ export class Session {
       turnRunning: () => this.current !== undefined,
       thinking: () => ({ reasoning: !!this.model.reasoning, level: this.thinking, levels: this.connection.thinkingLevels }),
       ran: (found) => { this.flow.refreshGate(found); },
+      // A worktree made for this session (a writing worker's, `workIn`'s): its setup runs before the baseline.
+      worktree: options.worktree !== undefined,
     }, earlier, this.access, (message) => new TurnRunningError(message));
     // Dialogs (ticket 04) can be shown from here on: each is recorded, and sent to the client.
     options.extensions.dialogs.attach({ record: (fields) => this.record.append("dialog", fields), emit: (event) => this.emit(event) });
@@ -1374,8 +1376,14 @@ export class Session {
   private async run(prompts: { text: string; fields: Record<string, unknown>; images?: ChatImage[] }[], marker?: WrittenByQuartermaster): Promise<boolean> {
     // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
     if (this.options.workerCancelled?.()) return false;
+    // A new worktree's setup (`worktrees.setup`) first: a fresh worktree has no ignored files, such as `node_modules`.
+    if (this.sessionChecks.setupPending) await this.sessionChecks.setup();
+    if (this.options.workerCancelled?.()) return false;
     if (this.sessionChecks.baselinePending) await this.runChecks({ baselineOnly: true });
     if (this.options.workerCancelled?.()) return false;
+    // A setup that failed is told to the model first, so it knows its checks have no baseline. Not in a drafting turn.
+    const setup = marker ? undefined : this.sessionChecks.setupNotice();
+    if (setup) prompts = [setup, ...prompts];
     // HEAD moved since the model was last told (ticket 04): recorded now, and sent first. Not in a drafting turn, which Quartermaster writes.
     const head = marker ? undefined : this.headMoved();
     // Check results not yet told (ticket 03): recorded now, and sent after any HEAD notice, before the rest.
@@ -2033,6 +2041,11 @@ export class Session {
     for (const message of this.messages.slice(at)) this.meter.observe(message as Message);
     this.turns++;
     this.record.append("turn_usage", { ...this.meter.endTurn(), logicalTurn: this.turns, recovered: true });
+  }
+
+  /** The worktree's setup (`worktrees.setup`) as it ran before the first turn; undefined before then or with none. */
+  get worktreeSetup(): import("./worktree-setup.ts").WorktreeSetupRun | undefined {
+    return this.sessionChecks.setupResult;
   }
 
   /** The checks this session runs: the settings' (milestone nine), read at its start. */

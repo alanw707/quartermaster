@@ -79,6 +79,8 @@ export type JobReport = {
   diff?: string;
   /** A writing job's checks, as the model is told them (milestone nine); undefined when the project configures none. */
   checks?: string;
+  /** A writing job's worktree setup that failed (`worktrees.setup`), in words: its checks then have no baseline. */
+  setup?: string;
   /** Stopped at a turn boundary by a limit (ticket 04). */
   stopped?: WorkerStop;
   /** Cancelled by the developer (ticket 05). */
@@ -141,7 +143,10 @@ export function reportText(report: JobReport): string {
   const parts = [body || "(The worker gave no reply.)", ...(report.problem ? [`(${report.problem})`] : [])];
   if (questions) parts.push(`### Open questions\n\n${questions}`);
   if (report.access === "write") {
-    if (report.checks !== undefined || report.worktree) parts.push(`### Checks\n\n${report.checks ?? "No checks are configured for this project."}`);
+    if (report.checks !== undefined || report.worktree) {
+      const checks = report.checks ?? "No checks are configured for this project.";
+      parts.push(`### Checks\n\n${report.setup ? `${report.setup}\n\n${checks}` : checks}`);
+    }
     if (report.worktree) {
       const { path, branch, startHead } = report.worktree;
       const where = `Worktree ${path}, branch ${branch}, from ${startHead.slice(0, 12)}.`;
