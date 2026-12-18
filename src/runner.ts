@@ -2,7 +2,7 @@ import { CompactCalls, compactDefinition } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { planMasks, planSummary } from "./context/strategy.ts";
-import { PhaseTracker, type SessionPhase } from "./session-phase.ts";
+import { PhaseTracker, type ReadAnswer, type SessionPhase } from "./session-phase.ts";
 import { HANDOFF_PAUSE, recoverRun } from "./studio.ts";
 import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
 import { clampThinkingLevel, type Api, type Message, type Model } from "@mariozechner/pi-ai";
@@ -95,7 +95,7 @@ export type SessionOptions = {
   /** Fixed for the session. Defaults to asking before every write, edit and command. */
   permissionLevel?: PermissionLevel;
   /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: ReadAnswer;
   /**
    * The Handoff this session starts from, recorded as `started_from` right
    * after `session_start` (ADR-0002). `autoContinueCount`, when the session
@@ -1351,7 +1351,7 @@ export class Session {
         : readJob
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyCall }, asked, askedArgs)
           : await this.decideGated(
-              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
+              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, question: toolCallId, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
               asked,
               askedArgs,
             );

@@ -69,7 +69,7 @@ export type Chief = {
   /** Tell the chief's client something: a worker's prompts (labelled), its start and its end. Never recorded in the chief's record. */
   emit(event: RunnerEvent): void;
   /** The chief's client's answers: a writing worker's prompts are answered where the chief's are (ticket 03). */
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("../session-phase.ts").ReadAnswer;
   /** The chief's running workers, to list and cancel (ticket 05). */
   workers: RunningWorkers;
   gate?: ReturnType<typeof promptGate>;

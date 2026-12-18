@@ -8,6 +8,8 @@ import { useState } from "preact/hooks";
 import { budgetAmount } from "../../src/budgets.ts";
 
 export type BudgetQuestion = {
+  /** The id the answer names (#11); left out by an older core. */
+  questionId?: string;
   text: string;
   scope: "session" | "tree" | "day" | "month";
   unit: string;

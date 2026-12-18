@@ -371,7 +371,7 @@ export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   onWorker?: SessionOptions["onWorker"];
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
   /** The text to start from, when the developer edited the Handoff (ticket 04). */

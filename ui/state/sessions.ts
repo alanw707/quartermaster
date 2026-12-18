@@ -168,6 +168,8 @@ export class LiveSession {
   /** A permission prompt waits for its answer: Enter in the composer goes to it rather than steering (milestone six). */
   readonly asking = signal(false);
   readonly budgetWaiting = signal(false);
+  /** The id of the budget question waiting (`budget_asked.questionId`), named by its answer. */
+  private budgetQuestionId: string | undefined;
   /** A workflow gate waiting for the developer's approval (milestone thirteen, ticket 04): shown above the composer until answered. */
   readonly gate = signal<GateView | undefined>(undefined);
   /** The extensions' dialogs waiting for an answer, oldest first (ticket 04): the first shows as a modal. */
@@ -390,6 +392,7 @@ export class LiveSession {
     const waiting = signal(true);
     this.waiting.set(BUDGET_KEY, waiting);
     this.budgetWaiting.value = true;
+    this.budgetQuestionId = question.questionId;
     this.asking.value = true;
     this.add({ kind: "budget", question, waiting });
   }
@@ -915,7 +918,9 @@ export class LiveSession {
   /** Answer the budget's question: raise it by an amount, or stop. Returns why the core refused, if it did. */
   async answerBudget(answer: { raise: number } | "stop"): Promise<string | undefined> {
     try {
-      await post(`${this.base}/budget`, answer === "stop" ? { answer: "stop" } : { answer: "raise", by: answer.raise });
+      // The question answered is named (#11), so an answer meant for one never goes to another.
+      const named = this.budgetQuestionId !== undefined ? { questionId: this.budgetQuestionId } : {};
+      await post(`${this.base}/budget`, answer === "stop" ? { answer: "stop", ...named } : { answer: "raise", by: answer.raise, ...named });
       return undefined;
     } catch (error) {
       // Answered meanwhile, from another page: nothing is left to answer.

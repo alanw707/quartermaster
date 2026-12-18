@@ -15,13 +15,13 @@ test("a turn, its checks and a drafting turn are phases; questions wait above th
   const started = phases.phase(undefined, undefined);
   expect(started).toMatchObject({ kind: "turn", turnStartedAt: expect.any(Number) });
   hear({ type: "permission_asked", toolCallId: "t1", name: "shell", arguments: {}, description: "ls" });
-  hear({ type: "budget_asked" });
+  hear({ type: "budget_asked", questionId: "b1" });
   expect(phases.phase({ dialogId: "d1", by: "ext" }, gate)).toMatchObject({ kind: "awaiting", awaiting: { kind: "permission", toolCallId: "t1" }, during: "turn" });
   // A decision for another call leaves the prompt waiting.
   hear({ type: "permission_decided", toolCallId: "other", name: "shell" });
   expect(phases.phase(undefined, undefined)).toMatchObject({ awaiting: { kind: "permission" } });
   hear({ type: "permission_decided", toolCallId: "t1", name: "shell" });
-  expect(phases.phase(undefined, undefined)).toMatchObject({ awaiting: { kind: "budget" } });
+  expect(phases.phase(undefined, undefined)).toMatchObject({ awaiting: { kind: "budget", questionId: "b1" } });
   hear({ type: "budget_decided" });
   expect(phases.phase({ dialogId: "d1", by: "ext" }, gate)).toMatchObject({ awaiting: { kind: "dialog", dialogId: "d1", by: "ext" } });
   hear({ type: "checks_started", names: [], baseline: false });
