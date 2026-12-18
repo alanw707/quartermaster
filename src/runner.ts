@@ -60,6 +60,7 @@ import type { FileChange } from "./checkpoints/change.ts";
 import { callOf, SeenFiles, type SeenCall } from "./checkpoints/seen.ts";
 import { shellJournal, reviewInterruptedShell } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
+import { discardSpareShells } from "./shell-invocation.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
 import { type CheckRun } from "./checks/events.ts";
@@ -2657,6 +2658,7 @@ export class Session {
     this.endReason = reason;
     // Commands still running as jobs end with the session, and so does the language server (ADR-0025).
     this.jobs.stopAll();
+    void discardSpareShells();
     void this.code?.stop();
     // What a job wrote since the last scan, found once its jobs are stopped: recorded with no tool call.
     for (const change of this.shellScan?.finish() ?? []) this.record.append("file_changed", { ...change });

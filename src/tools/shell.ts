@@ -4,7 +4,7 @@ import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
-import { shellInvocation } from "../shell-invocation.ts";
+import { shellInvocation, startShell } from "../shell-invocation.ts";
 
 /**
  * The shell the shell tool runs commands in, chosen once when the session
@@ -157,19 +157,9 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if (timing.spawn) {
           child = timing.spawn();
         } else {
-          child = Bun.spawn(invocation.argv, {
-            cwd: context.cwd,
-            // Never the session's own stdin: scripted PowerShell only receives the generated command source and then EOF.
-            stdin: invocation.stdin === undefined ? "ignore" : "pipe",
-            stdout: "pipe",
-            stderr: "pipe",
-          });
-          if (invocation.stdin !== undefined) {
-            const stdin = child.stdin;
-            if (!stdin) throw new Error("PowerShell stdin is unavailable");
-            stdin.write(invocation.stdin);
-            stdin.end();
-          }
+          // Never the session's own stdin: scripted PowerShell only receives the generated command source and then EOF,
+          // written to a spare PowerShell already started when there is one.
+          child = startShell(invocation, context.cwd);
         }
       } catch (error) {
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
