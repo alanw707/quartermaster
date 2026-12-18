@@ -32,6 +32,7 @@ export function fileTool(handlers: Partial<Record<FileOp, UndescribedTool<any>>>
   });
   return {
     name: FILE,
+    readOnly: (args) => (args as { op?: unknown } | undefined)?.op === "read",
     label: "File",
     parameters,
     async execute(id, args, signal, onUpdate) {

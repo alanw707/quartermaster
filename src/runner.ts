@@ -12,7 +12,7 @@ import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
 import { ceilingFor, budgetQuestion, budgetWords, parseBudgetAnswer, suggestedRaise, type BudgetDecision, type ScopeState } from "./budgets.ts";
 import type { BudgetReached } from "./events.ts";
 import { UsageMeter } from "./cost.ts";
-import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, undescribedTools, type UndescribedTool } from "./tools/index.ts";
+import { DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, toolDefinitions, readOnlyCall, undescribedTools, type ReadOnly, type UndescribedTool } from "./tools/index.ts";
 import { FileOutputStore, outputsDir, storingFor, type OutputStore } from "./context/output-store.ts";
 import { preview } from "./context/preview.ts";
 import { sessionPreviewRules } from "./context/session-policy.ts";
@@ -26,10 +26,11 @@ import { readRecord, SessionRecord, type SessionEvent } from "./record.ts";
 import { markRunning, unmarkRunning } from "./running-mark.ts";
 import { rebuildRequest, RequestLog, type SentRequest } from "./requests.ts";
 import type { TurnUsage } from "./cost.ts";
-import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type RuleBook } from "./permissions.ts";
+import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, isPermissionLevel, type PermissionLevel, type ReadOnlyCheck, type RuleBook } from "./permissions.ts";
 import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
 import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
-import { asOp, FILE } from "./tools/file-op.ts";
+import { asOp, FILE, isFileOp } from "./tools/file-op.ts";
+import { ReadAhead } from "./tools/read-ahead.ts";
 import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
 import { TurnWarnings } from "./warnings.ts";
@@ -392,6 +393,19 @@ export class Session {
   readonly extensions: SessionExtensions;
   /** The extension tools that run without asking; a late source's join when a search lists them (ticket 08). */
   private readonly readOnlyTools: Set<string>;
+  /** What each built-in, code, browser, lookup, `delegate` and `stage_done` tool declares as `readOnly`, by name. */
+  private readonly declaredReadOnly = new Map<string, ReadOnly | undefined>();
+  /** Pure lookups asked for together run ahead of their turn, each call's record events still in order (tools/read-ahead.ts). */
+  private readAhead?: ReadAhead;
+  /**
+   * Whether a call changes nothing: its tool declares so, or it is an extension tool registered `readOnly`. A `file`
+   * call is decided as its op (`asOp`), which the `file` tool answers when the session has it in place of `read`.
+   */
+  private readonly readOnlyCall = (name: string, args: unknown): boolean =>
+    this.readOnlyTools.has(name) ||
+    (this.declaredReadOnly.has(name) || !isFileOp(name)
+      ? readOnlyCall({ readOnly: this.declaredReadOnly.get(name) }, args)
+      : readOnlyCall({ readOnly: this.declaredReadOnly.get(FILE) }, { ...(args as object), op: name }));
   /** `tool_search` and `use_tool`, over the tools behind them (ADR-0014); undefined when nothing is behind the lookup. */
   private readonly lookup: Lookup | undefined;
   /** The tools behind the lookup, by name, in catalogue order, as `session_start.lookup` records them. */
@@ -1025,6 +1039,9 @@ export class Session {
         const describe = (name: string) => descriptions[name]!;
         this.tools = [...(placement.compact ? sent.map(compactSearch) : sent), ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
       }
+      // Each tool says whether its calls change nothing (finding: `readOnly` on the tool); a hidden built-in too.
+      for (const tool of [...available, ...(this.lookup?.tools ?? []), ...code, ...browser, ...delegate, ...stageTools] as { name: string; readOnly?: ReadOnly }[])
+        this.declaredReadOnly.set(tool.name, tool.readOnly);
       if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
         const compact = this.compact = new CompactCalls(this.cwd, this.seen);
         this.tools = this.tools.map(tool => {
@@ -1033,6 +1050,8 @@ export class Session {
           return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
         });
       }
+      const readAhead = (this.readAhead = new ReadAhead(() => this.tools, this.readOnlyCall, () => !this.extensions.events.handles("tool_call")));
+      this.tools = this.tools.map((tool) => (ReadAhead.wraps(tool.name) ? readAhead.wrap(tool) : tool));
       const handoffProjectFiles = Object.values(this.handoffPrompts)
         .filter((prompt) => prompt.layer === "project")
         .map((prompt) => projectFileName("prompts", prompt.name));
@@ -1435,10 +1454,10 @@ export class Session {
     // the call applies exactly those edits. One that cannot be worked out changes nothing, so it is decided as read-only.
     let description: string | undefined;
     let writes: string[] | undefined;
-    let readOnly = this.readOnlyTools;
+    let readOnly: ReadOnlyCheck = this.readOnlyCall;
     if (asked === RENAME && this.code && !readJob) {
       const plan = await this.code.planRename(toolCallId, askedArgs);
-      if ("error" in plan) readOnly = new Set([...readOnly, RENAME]);
+      if ("error" in plan) readOnly = (tool, args) => tool === RENAME || this.readOnlyCall(tool, args);
       else {
         description = plan.description;
         writes = plan.files.map((file) => file.full);
@@ -1448,7 +1467,7 @@ export class Session {
       readJob && (asOp(asked, askedArgs).name === "write" || asOp(asked, askedArgs).name === "edit" || asked === RENAME)
         ? undefined
         : readJob
-          ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyTools }, asked, askedArgs)
+          ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyCall }, asked, askedArgs)
           : await this.decideGated(
               { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
               asked,
@@ -1799,9 +1818,14 @@ export class Session {
       maxRetries: 0,
       // For a provider that keys its prompt cache on it; the gateway decides whether to send it.
       sessionId: this.record.sessionId,
-      // One tool at a time, so each call's record events sit together and in order.
+      // One tool at a time, so each call's record events sit together and in order. Pure lookups the
+      // same reply asks for run ahead once the first is allowed; the loop still takes each in turn.
       toolExecution: "sequential",
-      beforeToolCall: async ({ toolCall, args }, signal) => this.checkPermission(toolCall.id, toolCall.name, args, signal),
+      beforeToolCall: async ({ assistantMessage, toolCall, args }, signal) => {
+        const blocked = await this.checkPermission(toolCall.id, toolCall.name, args, signal);
+        if (!blocked) this.readAhead?.allowed(assistantMessage, toolCall.id, signal);
+        return blocked;
+      },
       // Extensions' `tool_result` handlers may change the result (ticket 03); then the full text is stored and
       // the preview rules choose what the model sees (milestone seven), before it is recorded.
       afterToolCall: async ({ toolCall, args, result, isError }) => {

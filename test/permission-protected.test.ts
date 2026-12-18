@@ -9,6 +9,10 @@ import { decideWithoutAsking } from "../src/permissions.ts";
 import { newSessionId } from "../src/record.ts";
 import { Session } from "../src/runner.ts";
 import { startFakeProvider } from "./fake-provider.ts";
+import { browserTool } from "../src/browser/tool.ts";
+import { CodeTools } from "../src/code/tools.ts";
+import { readOnlyCall } from "../src/tools/context.ts";
+import { fileTool } from "../src/tools/file.ts";
 
 test("both names of a linked write are checked, even for new files and planned renames", () => {
   const link = (target: string, path: string) => symlinkSync(join(folder, target), join(folder, path), process.platform === "win32" ? "junction" : "dir");
@@ -120,4 +124,20 @@ test("allow-edits still lets ordinary writes through, the project's memory and w
 
 test("yolo lets a protected write through: it already runs any command", () => {
   expect(decideWithoutAsking({ level: "yolo", cwd: folder }, "write", { path: ".quartermaster/permissions.json", content: "{}" })).toMatchObject({ how: "yolo" });
+});
+
+test("each tool declares which of its calls are read-only: the code lookups, a file read and the browser's looking actions", () => {
+  const browser = browserTool(() => { throw new Error("not run"); });
+  const code = new CodeTools({ cwd: folder, adapter: null }).tools();
+  const file = fileTool({});
+  const tools = new Map<string, { readOnly?: unknown }>([...code, browser, file].map((tool) => [tool.name, tool]));
+  const check = { level: "ask" as const, readOnly: (name: string, args: unknown) => readOnlyCall(tools.get(name) as never, args) };
+  for (const name of ["definition", "references", "diagnostics"]) expect(decideWithoutAsking(check, name, { path: "a.ts" })).toMatchObject({ how: "read_only" });
+  expect(decideWithoutAsking(check, "rename", { path: "a.ts", newName: "b" })).toBeUndefined();
+  for (const action of ["snapshot", "console", "screenshot"]) expect(decideWithoutAsking(check, "browser", { action })).toMatchObject({ how: "read_only" });
+  for (const action of ["open", "click", "type"]) expect(decideWithoutAsking(check, "browser", { action })).toBeUndefined();
+  expect(decideWithoutAsking(check, "file", { op: "read", path: "a.ts" })).toMatchObject({ how: "read_only" });
+  expect(decideWithoutAsking(check, "file", { op: "write", path: "a.ts", content: "" })).toBeUndefined();
+  // A tool that declares nothing is asked about.
+  expect(decideWithoutAsking(check, "read", { path: "a.ts" })).toBeUndefined();
 });

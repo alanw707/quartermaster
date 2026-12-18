@@ -48,7 +48,7 @@ async function crashWhen(env: Record<string, string>, ready: (events: SessionEve
   for (const end = Date.now() + 20_000; !ready(box.records()[0] ?? []); await Bun.sleep(20)) {
     if (Date.now() > end) throw new Error("the session never got that far");
   }
-  killProcessTree(child.pid);
+  await killProcessTree(child.pid);
   await child.exited;
   const events = box.records()[0]!;
   expect(ofType(events, "session_end")).toHaveLength(0);

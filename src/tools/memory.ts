@@ -32,6 +32,7 @@ const searchParameters = Type.Object({
 export function memorySearchTool(host: MemoryHost = unavailable): UndescribedTool<typeof searchParameters> {
   return {
     name: "memory_search",
+    readOnly: true,
     label: "Search memory",
     parameters: searchParameters,
     async execute(_id, { query, kind }) {
@@ -52,6 +53,7 @@ const getParameters = Type.Object({
 export function memoryGetTool(host: MemoryHost = unavailable): UndescribedTool<typeof getParameters> {
   return {
     name: "memory_get",
+    readOnly: true,
     label: "Read memory",
     parameters: getParameters,
     async execute(_id, { id }) {

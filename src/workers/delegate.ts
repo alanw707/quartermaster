@@ -111,6 +111,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
   let reserved = 0;
   return {
     name: DELEGATE,
+    readOnly: true,
     label: "Delegate",
     parameters: delegateParameters(roles),
     async execute(toolCallId, args, signal) {

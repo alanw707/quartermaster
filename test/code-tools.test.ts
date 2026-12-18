@@ -235,6 +235,27 @@ test("the allow-edits level lets a rename through; one with nothing to rename is
   expect(recorded.filter((e) => e.type === "file_changed").map((e) => e.toolCallId)).toEqual(["n1"]);
 }, 60_000);
 
+test("under ask, definition, references and diagnostics are decided as read-only and never prompt", async () => {
+  typescriptFolder();
+  fake.script(
+    call("d1", "definition", { path: "src/main.ts", symbol: "areaOf", line: 4 }),
+    call("r1", "references", { path: "src/shapes.ts", line: 5, column: 17 }),
+    call("g1", "diagnostics", { path: "src/broken.ts" }),
+    { chunks: ["OK."] },
+  );
+  const { s, events, record } = await session("ask");
+  expect(await s.turn("look around")).toBe(true);
+  s.end("user_exit");
+  expect(events.filter((e) => e.type === "permission_asked")).toEqual([]);
+  const recorded = record();
+  expect(recorded.filter((e) => e.type === "permission").map((e) => [e.toolCallId, e.decision, e.how])).toEqual([
+    ["d1", "allowed", "read_only"],
+    ["r1", "allowed", "read_only"],
+    ["g1", "allowed", "read_only"],
+  ]);
+  for (const id of ["d1", "r1", "g1"]) expect(resultText(recorded, id).isError).toBe(false);
+}, 60_000);
+
 test("a folder without TypeScript gets no code tools", async () => {
   writeFileSync(join(work, "notes.txt"), "plain\n");
   fake.script({ chunks: ["Hi."] });
@@ -417,6 +438,42 @@ test("a nested checkout and tagged cache changing do not cancel the outer projec
     await rename.execute("outer", args);
     expect(readFileSync(join(work, args.path), "utf8")).toContain("function squareArea");
     for (const dir of dirs) expect(readFileSync(join(dir, "other.ts"), "utf8")).toBe("export const other = 3;\n");
+  } finally {
+    await ts.stop();
+  }
+}, 30_000);
+
+test("a lookup takes the project's source inventory once, skipping what .gitignore ignores, and still sees an answer's file change", async () => {
+  typescriptFolder();
+  mkdirSync(join(work, "generated"));
+  writeFileSync(join(work, ".gitignore"), "generated/\n");
+  writeFileSync(join(work, "generated", "big.ts"), "export const big = 1;\n");
+  const ts = typescriptAdapter(work)!;
+  const lang = (ts as unknown as { lang: { sourceVersions: () => Promise<Map<string, string>> } }).lang;
+  const inventory = lang.sourceVersions;
+  let taken = 0;
+  let last = new Map<string, string>();
+  lang.sourceVersions = async () => {
+    taken++;
+    return (last = await inventory());
+  };
+  try {
+    await ts.references(join(work, "src", "shapes.ts"), 5, 17);
+    await ts.definition(join(work, "src", "main.ts"), 4, 13);
+    expect(taken).toBe(2);
+    expect([...last.keys()].some((file) => file.includes("generated"))).toBe(false);
+    expect([...last.keys()].some((file) => file.endsWith("shapes.ts"))).toBe(true);
+    // A file of the answer written while the server answers: the answer is refused, as before.
+    const client = await ts.client();
+    const request = client.request.bind(client);
+    const caller = join(work, "src", "totals.ts");
+    client.request = async <T>(method: string, params: unknown, timeout?: number) => {
+      const result = await request<T>(method, params, timeout);
+      if (method === "textDocument/references") writeFileSync(caller, "// Saved while waiting.\n" + readFileSync(caller, "utf8"));
+      return result;
+    };
+    await expect(ts.references(join(work, "src", "shapes.ts"), 5, 17)).rejects.toThrow("Source files changed during lookup");
+    expect(taken).toBe(3);
   } finally {
     await ts.stop();
   }

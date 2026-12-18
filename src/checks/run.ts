@@ -109,12 +109,12 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
   let interrupted = false;
   const onAbort = () => {
     interrupted = true;
-    killProcessTree(pid);
+    void killProcessTree(pid);
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => {
     timedOut = true;
-    killProcessTree(pid);
+    void killProcessTree(pid);
   }, options.timeoutMs ?? check.timeoutSeconds * 1000);
   try {
     const exitCode = await child.exited;

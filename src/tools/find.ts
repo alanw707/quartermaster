@@ -1,7 +1,7 @@
 import { Type } from "@mariozechner/pi-ai";
 import { CappedLines } from "./cap.ts";
 import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from "./context.ts";
-import { globMatcher, walkFolder } from "./walk.ts";
+import { globMatcher, globStart, walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
   pattern: Type.String({ description: "Such as *.ts or src/**/*.test.ts." }),
@@ -11,6 +11,7 @@ const parameters = Type.Object({
 export function findTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "find",
+    readOnly: true,
     label: "Find",
     parameters,
     async execute(_id, { pattern, path }, signal) {
@@ -18,17 +19,22 @@ export function findTool(context: ToolContext): UndescribedTool<typeof parameter
       if (start.kind !== "folder") throw new Error(`Not a folder: ${path}. The find tool searches a folder; use ls or read for one file.`);
       const matches = globMatcher(pattern);
       const out = new CappedLines(outputCapOf(context));
-      let found = 0;
-      await walkFolder(
-        context.cwd,
-        start.shown,
-        (entry) => {
-          if (!matches(entry.path)) return true;
-          found++;
-          return out.add(entry.kind === "file" ? entry.path : `${entry.path}/`);
-        },
-        { gitignore: context.gitignore !== false, ...(signal ? { signal } : {}) },
-      );
+      const gitignore = context.gitignore !== false;
+      // A glob that names its folders (`src/app/**/*.ts`) is walked from there, not from the top.
+      const begin = globStart(context.cwd, start.shown, pattern, { gitignore });
+      // The folder it begins at is a path the full walk would have met first.
+      if (begin !== undefined && begin !== start.shown && matches(begin)) out.add(`${begin}/`);
+      if (begin !== undefined && !out.cut) {
+        await walkFolder(
+          context.cwd,
+          begin,
+          (entry) => {
+            if (!matches(entry.path)) return true;
+            return out.add(entry.kind === "file" ? entry.path : `${entry.path}/`);
+          },
+          { gitignore, ...(signal ? { signal } : {}) },
+        );
+      }
       if (signal?.aborted) throw new Error("The search was interrupted.");
       if (out.lines.length === 0 && !out.cut) {
         return { content: [{ type: "text", text: `No paths match ${pattern} in ${start.shown}.` }], details: { found: 0 } };

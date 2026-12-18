@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { walkFolder } from "../tools/walk.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LspAdapter } from "./adapter.ts";
 
@@ -133,32 +134,30 @@ async function projectFiles(root: string, exe: string): Promise<string[]> {
 /**
  * TypeScript's own directory watcher may run after our next request. Collect
  * local source metadata before asking it about callers, including unopened
- * files. Bound outstanding I/O and leave dependency trees and links alone.
+ * files. Bound outstanding I/O and leave dependency trees, links and what
+ * `.gitignore` ignores alone (the search tools' walk).
  */
 async function sourceVersions(root: string): Promise<Map<string, string>> {
   const versions = new Map<string, string>();
-  const dirs = [root];
   const files: string[] = [];
-  while (dirs.length) {
-    const batch = dirs.splice(-16);
-    await Promise.all(batch.map(async dir => {
-      const entries = await readdir(dir, { withFileTypes: true });
+  await walkFolder(
+    root,
+    "",
+    (entry) => {
+      if (entry.kind === "file" && /\.(?:[cm]?[tj]sx?|json)$/i.test(entry.path)) files.push(entry.full);
+    },
+    {
       // A checkout can contain dozens of other Git worktrees. Their edits
       // must not invalidate this project's preview. Cargo tags its cache.
-      if (dir !== root && entries.some(e => e.name === ".git" || e.name === "CACHEDIR.TAG")) return;
-      for (const entry of entries) {
-        if (entry.isDirectory()) {
-          if (!/^(?:node_modules|\.git)$/i.test(entry.name)) dirs.push(path.join(dir, entry.name));
-        } else if (entry.isFile() && /\.(?:[cm]?[tj]sx?|json)$/i.test(entry.name)) {
-          files.push(path.join(dir, entry.name));
-        }
-      }
-    }));
-  }
+      enter: (folder, names) =>
+        !/(?:^|\/)node_modules$/i.test(folder) && !names.some((name) => name === ".git" || name === "CACHEDIR.TAG"),
+    },
+  );
+  // Stamped as `fileStamp` (lsp.ts) stamps a file; one gone since the walk is left out, as deleted.
   for (let i = 0; i < files.length; i += 32) {
     await Promise.all(files.slice(i, i + 32).map(async file => {
-      const info = await stat(file, { bigint: true });
-      versions.set(file, [info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/"));
+      const info = await stat(file, { bigint: true }).catch(() => undefined);
+      if (info) versions.set(file, [info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/"));
     }));
   }
   return versions;

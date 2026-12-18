@@ -16,13 +16,14 @@ import { shellTool, type ShellChoice } from "./shell.ts";
 import { writeTool } from "./write.ts";
 
 export { capResult, DEFAULT_TOOL_OUTPUT_CAP } from "./cap.ts";
-export type { ToolContext, UndescribedTool } from "./context.ts";
+export type { ReadOnly, ToolContext, UndescribedTool } from "./context.ts";
+export { readOnlyCall } from "./context.ts";
 export { chooseShell, GIT_BASH_NOT_FOUND, shellProgram, type ShellChoice } from "./shell.ts";
 export { findGitBash } from "./git-bash.ts";
 export type { MemoryHost } from "./memory.ts";
 export { Jobs } from "./job.ts";
 export { Gitignore, matchRules, parseGitignore, type GitignoreRule } from "./gitignore.ts";
-export { globMatcher, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
+export { globMatcher, globStart, walkFolder, type WalkEntry, type WalkOptions } from "./walk.ts";
 
 /**
  * What chooses a session's tools: which are on (the `tools` setting), the shell the shell tool runs,
