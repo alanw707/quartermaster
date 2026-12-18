@@ -205,7 +205,61 @@ function remember(path: string, entry: Cached) {
   summaries.delete(path);
   while (summaries.size >= SUMMARY_CACHE_LIMIT) forgetHistory(summaries.keys().next().value!);
   summaries.set(path, entry);
+  const { from, brief, id } = entry.summary;
+  if (from && !brief) noteSuccessor(from, id, path);
   return entry;
+}
+
+// ---------------------------------------------------------------------------
+// Handoff successors
+// ---------------------------------------------------------------------------
+
+/**
+ * The library's Handoff edges as this process knows them: from a session to
+ * the one started from its Handoff (a Handoff starts at most one, ADR-0002),
+ * with that session's record. The old record never names its successor, so
+ * the edge is learned from the successor's `started_from`: from summaries as
+ * they are made, from a start in this process (`noteSuccessor`), and for a
+ * record not seen before, from its first two lines.
+ */
+const successors = new Map<string, { id: string; path: string }>();
+/** Records whose first two lines have been read: a record's start never changes once written. */
+const startsRead = new Set<string>();
+
+/** Learn that `id`, whose record is `path`, was started from the Handoff of `from`. */
+export function noteSuccessor(from: string, id: string, path: string): void {
+  if (!successors.has(from)) successors.set(from, { id, path });
+  startsRead.add(path);
+}
+
+/**
+ * The session started from this session's Handoff, from what this process
+ * knows, reading only the starts of records it has not seen. A start in
+ * another process since is found by its new record; a successor whose record
+ * has gone (to the trash) is forgotten. For display and early refusals: a
+ * start itself checks again by reading every record under its claim
+ * (`startedFromHandoffOf` in handoff.ts).
+ */
+export function handoffSuccessor(sessionId: string, readStart: (path: string) => { from?: string; id?: string; whole: boolean }): string | undefined {
+  const known = successors.get(sessionId);
+  if (known) {
+    if (existsSync(known.path)) return known.id;
+    successors.delete(sessionId);
+    startsRead.delete(known.path);
+  }
+  for (const path of recordPaths()) {
+    if (startsRead.has(path)) continue;
+    let start;
+    try {
+      start = readStart(path);
+    } catch {
+      continue;
+    }
+    if (start.from && start.id) noteSuccessor(start.from, start.id, path);
+    // A record caught between its first two appends is read again next time.
+    else if (start.whole) startsRead.add(path);
+  }
+  return successors.get(sessionId)?.id;
 }
 
 export function indexedSession(path: string, revision = recordRevision(path)): Cached {
@@ -235,12 +289,6 @@ export function indexedSummary(path: string, revision: string): SessionSummary |
   if (!hasIndex(path, revision)) return undefined;
   const saved = summaries.get(path);
   return saved?.index.strict ? saved.summary : undefined;
-}
-
-/** Session-chain previews only need the start and parent, never the transcript. */
-export function cachedStart(path: string, revision: string) {
-  const index = summaries.get(path)?.index;
-  if (index?.revision === revision && index.strict) return index.facts.slice(0, 2);
 }
 
 export function cachedHistory(path: string, revision: string, mode: "history" | "request-list" = "history"): ReadSession | undefined {

@@ -3,6 +3,7 @@ import { connect, isProvider } from "./gateway.ts";
 import { withContinueClaim } from "./handoff-claim.ts";
 import { startedFromHandoffOf } from "./handoff.ts";
 import { DamagedRecordError, lastEnd, readContinuationRecord, type SessionEvent } from "./record.ts";
+import { recordRevision } from "./session-index.ts";
 import { findRecord, ReprintError } from "./reprint.ts";
 import { Session, UnusableRecord, type SessionOptions } from "./runner.ts";
 import { noExtensions, loadExtensions } from "./extensions.ts";
@@ -69,21 +70,33 @@ export type ContinueOptions = {
   isRunning?: (sessionId: string) => boolean;
 };
 
-/**
- * A session's record read strictly, checked to be one that may be continued.
- * Throws `CannotContinue` otherwise.
- */
-function continuable(path: string, isRunning?: (sessionId: string) => boolean): { events: SessionEvent[]; recovering: boolean } {
-  let events: SessionEvent[];
+/** A session's record read strictly, with whether its last line is torn and the revision it was read at. */
+type ReadForContinue = { events: SessionEvent[]; torn: boolean; revision: string };
+
+/** Read a session's record strictly; `CannotContinue` "damaged" for a damaged one. */
+function readForContinue(path: string): ReadForContinue {
+  // Taken before the read: an append during it changes the revision, so the read is not reused.
+  const revision = recordRevision(path);
   let torn = false;
   try {
-    events = readContinuationRecord(path, () => {
+    const events = readContinuationRecord(path, () => {
       torn = true;
     });
+    return { events, torn, revision };
   } catch (error) {
     if (error instanceof DamagedRecordError) throw new CannotContinue("damaged", error.message);
     throw error;
   }
+}
+
+/**
+ * A session's record read strictly, checked to be one that may be continued.
+ * Throws `CannotContinue` otherwise. `read`: the record as already read, used
+ * again when the file has not changed since.
+ */
+function continuable(path: string, isRunning?: (sessionId: string) => boolean, read?: ReadForContinue): { events: SessionEvent[]; recovering: boolean; read: ReadForContinue } {
+  const current = read && read.revision === recordRevision(path) ? read : readForContinue(path);
+  const { events, torn } = current;
   const start = events.find((event) => event.type === "session_start");
   const id = String(start?.sessionId ?? path);
   if (!start) throw new CannotContinue("damaged", `the record ${path} has no session_start, so session ${id} cannot be continued`);
@@ -95,7 +108,8 @@ function continuable(path: string, isRunning?: (sessionId: string) => boolean): 
     throw new CannotContinue("running", `session ${id} has not ended: it is running, here or in another qm (process ${holder}), so it cannot be continued`);
   }
   if (end?.reason === "handoff") {
-    const started = startedFromHandoffOf(id) ?? null;
+    // For the message only: who goes on from here, as this process knows it.
+    const started = startedFromHandoffOf(id, true) ?? null;
     throw new CannotContinue(
       "handoff",
       started
@@ -106,7 +120,7 @@ function continuable(path: string, isRunning?: (sessionId: string) => boolean): 
   }
   // Appending after a torn line would leave it inside the record, where it reads as damage.
   if (torn) throw new CannotContinue("damaged", `the last line of ${path} is incomplete, so session ${id} cannot be continued`);
-  return { events, recovering: !end };
+  return { events, recovering: !end, read: current };
 }
 
 /**
@@ -129,7 +143,7 @@ export async function continueSession(session: string, options: ContinueOptions)
     throw error;
   }
   // Refused before connecting, so a refusal costs nothing...
-  const { events } = continuable(path, options.isRunning);
+  const { events, read } = continuable(path, options.isRunning);
   const start = events.find((event) => event.type === "session_start")!;
   const id = String(start.sessionId);
   const inEffect = modelInEffect(events);
@@ -142,10 +156,11 @@ export async function continueSession(session: string, options: ContinueOptions)
   // Its extensions, as they are now: a tool the record names must still be registered.
   const settings = loadSettings(start.chatOnly ? undefined : String(start.cwd));
   const extensions = start.chatOnly ? noExtensions(id) : await loadExtensions({ cwd: String(start.cwd), settings, model: String(inEffect.model), sessionId: id });
-  // ...and checked again under the claim, read afresh: `new Session` writes
-  // `session_resumed` synchronously, so no other continue comes between.
+  // ...and checked again under the claim: `new Session` writes `session_resumed`
+  // synchronously, so no other continue comes between. The record is read
+  // afresh only if it changed since the read above.
   return withContinueClaim(id, () => {
-    const { events: current, recovering } = continuable(path, options.isRunning);
+    const { events: current, recovering } = continuable(path, options.isRunning, read);
     try {
       return new Session({
         connection,

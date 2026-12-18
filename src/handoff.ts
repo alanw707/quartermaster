@@ -5,7 +5,7 @@ import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
 import { firstLines, readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
-import { cachedStart, recordRevision, recordPaths } from "./sessions.ts";
+import { handoffSuccessor, noteSuccessor, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
 import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
 import { loadExtensions } from "./extensions.ts";
@@ -327,16 +327,27 @@ export class HandoffAlreadyStarted extends Error {
  * every record for a `started_from` naming it, since the old record never
  * names its successor. The runner writes `started_from` as a record's second
  * event, so only each record's first two lines are read.
+ *
+ * With `known`, from the successors this process knows (`handoffSuccessor`
+ * in sessions.ts), reading only records it has not seen: for display and for
+ * refusing early. A start's own guard, under its claim, reads every record, so
+ * a start never relies on what was known.
  */
-export function startedFromHandoffOf(sessionId: string, useHistory = false): string | undefined {
+export function startedFromHandoffOf(sessionId: string, known = false): string | undefined {
+  if (known) return handoffSuccessor(sessionId, readStart);
   for (const path of recordPaths()) {
-    // The archive already scanned these files. Keep the start guard on a
-    // direct read so an action never relies on a cached successor.
-    const saved = useHistory && cachedStart(path, recordRevision(path));
-    const [first, second] = saved || firstLines(path, 2).map(parseEvent);
+    const [first, second] = firstLines(path, 2).map(parseEvent);
     if (first && second?.type === "started_from" && second.sessionId === sessionId) return String(first.sessionId);
   }
   return undefined;
+}
+
+/** A record's start: the session it was started from by a Handoff, if any, and whether both its first lines are whole. */
+function readStart(path: string): { from?: string; id?: string; whole: boolean } {
+  const [first, second] = firstLines(path, 2).map(parseEvent);
+  const whole = first !== undefined && second !== undefined;
+  if (first && second?.type === "started_from" && typeof second.sessionId === "string") return { from: second.sessionId, id: String(first.sessionId), whole };
+  return { whole };
 }
 
 /** A record line as an event, or undefined when it is not one (an incomplete or damaged line). */
@@ -348,9 +359,12 @@ function parseEvent(line: string): SessionEvent | undefined {
   }
 }
 
-/** Throw `HandoffAlreadyStarted` when a session has already started from this session's Handoff. */
-function refuseSecondStart(sessionId: string): void {
-  const started = startedFromHandoffOf(sessionId);
+/**
+ * Throw `HandoffAlreadyStarted` when a session has already started from this session's Handoff:
+ * from the successors known, before connecting, and with `direct` by reading every record's start.
+ */
+function refuseSecondStart(sessionId: string, direct = false): void {
+  const started = startedFromHandoffOf(sessionId, !direct);
   if (started !== undefined) throw new HandoffAlreadyStarted(sessionId, started);
 }
 
@@ -410,7 +424,7 @@ export async function startFromHandoff(
   // writes `started_from` synchronously, so no other start, in this process or
   // another, can come between this scan and that write.
   const session = await withHandoffClaim(handoff.sessionId, () => {
-    refuseSecondStart(handoff.sessionId);
+    refuseSecondStart(handoff.sessionId, true);
     return new Session({
       connection,
       cwd,
@@ -433,6 +447,7 @@ export async function startFromHandoff(
       },
     });
   });
+  noteSuccessor(handoff.sessionId, session.record.sessionId, session.record.path);
   options.beforeFirstTurn?.(session);
   return { session, firstTurn: session.turn(text) };
 }
