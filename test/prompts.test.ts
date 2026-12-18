@@ -98,7 +98,7 @@ test("default requests include the persona, operating rules and current environm
   const instructionFiles: string[] = start(events).instructionFiles;
   const instructions = instructionsFor(instructionFiles);
   const persona = readFileSync(join(import.meta.dir, "../prompts/PERSONA.md"), "utf8").trim().replaceAll("\r\n", "\n");
-  const expected = [`${persona}\n\nYou are an autonomous coding agent. Read files before editing; prefer targeted edits over full rewrites. Solve the root problem end-to-end without scope creep. Verify changes with builds or tests using quiet flags. Ask before destructive commands. Honor all explicit approval requirements.\n\nOS: ${version()} (${release()}) | Shell: PowerShell | Date: ${localDate()}\nRepo: ${box.work}`, instructions].filter(Boolean).join("\n");
+  const expected = [`You are an autonomous coding agent. Read files before editing; prefer targeted edits over full rewrites. Solve the root problem end-to-end without scope creep. Verify changes with builds or tests using quiet flags. Ask before destructive commands. Honor all explicit approval requirements.\n\nOS: ${version()} (${release()}) | Shell: PowerShell | Date: ${localDate()}\nRepo: ${box.work}\n\n${persona}`, instructions].filter(Boolean).join("\n");
   expect(systemOf(request!)).toBe(expected);
 
   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
@@ -361,9 +361,12 @@ test("a continued session sends its recorded system fragments and tool descripti
   const id = String(beginning.sessionId);
   const role = "Project role as started. 🧰 {{cwd}}";
   expect(beginning.prompts["PERSONA.md"]).toBe(projectPrompt("PERSONA.md"));
-  expect(beginning.systemPrompt).toStartWith(`${role}\n`);
+  // The persona follows the built-in role, rules and environment; its span starts at the blank line before it.
+  const at = beginning.systemPrompt.indexOf(`\n\n${role}\n`) + 2;
+  expect(beginning.systemPrompt).toStartWith("You are an autonomous coding agent.");
+  expect(at).toBeGreaterThan(2);
   expect(beginning.systemPrompt).toContain("Rules as started.");
-  expect(beginning.promptProvenance.system[0]).toEqual({ start: 0, end: role.length, kind: "persona", source: projectPrompt("PERSONA.md") });
+  expect(beginning.promptProvenance.system[1]).toEqual({ start: at - 2, end: at + role.length, kind: "persona", source: projectPrompt("PERSONA.md") });
 
   write(projectPrompt("SYSTEM.md"), "System changed.");
   write(projectPrompt("PERSONA.md"), "Role changed.");

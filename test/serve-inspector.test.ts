@@ -142,7 +142,7 @@ test("a request is split into its parts, each with its category and marked new, 
     ["tool_result", "new"],
   ]);
   const [system, tools, user, reply, result] = second.parts;
-  expect(system.text).toContain("You are a pragmatic, senior software engineer");
+  expect(system.text).toContain("Work as a pragmatic, senior software engineer");
   expect(tools.text).toContain('"name": "read"');
   expect(user.text).toBe("read the notes");
   expect(reply.text).toContain("Reading.");

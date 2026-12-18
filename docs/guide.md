@@ -363,7 +363,7 @@ The installer installs for the current user (no administrator rights), under `%L
 
 ## System prompt and memory
 
-New chats combine persona, environment, skills, instructions, memory, then user and project `APPEND_SYSTEM.md`. The first nonempty global file wins: `~/.agents/AGENTS.md`, `~/.github/AGENTS.md`, then `~/.quartermaster/AGENTS.md` (or `CLAUDE.md`). Folder instructions follow from root to project. A lone local file shows its name; the record keeps its path. Continued chats reuse the recorded prompt.
+New chats combine the role and rules with the environment, then persona, skills, instructions, memory, then user and project `APPEND_SYSTEM.md`. The first nonempty global file wins: `~/.agents/AGENTS.md`, `~/.github/AGENTS.md`, then `~/.quartermaster/AGENTS.md` (or `CLAUDE.md`). Folder instructions follow from root to project. A lone local file shows its name; the record keeps its path. Continued chats reuse the recorded prompt.
 
 Override `PERSONA.md` or `SKILLS-HEADING.md` in user or project `.quartermaster/prompts/`. A custom `SYSTEM.md` replaces the complete built-in composition, so include `{{skills}}`, `{{instructions}}`, or `{{memory}}` where you want those fragments. Appends can use the same placeholders. `PERSONA.md` is only used by the built-in composition; `{{persona}}` stays literal in custom files. Settings → Prompts shows the assembled text for a new session.
 
