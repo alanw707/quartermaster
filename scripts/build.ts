@@ -35,9 +35,10 @@ export const unusedProviders: BunPlugin = {
       if (!/[\\/]@mariozechner[\\/]pi-ai[\\/]dist[\\/]providers[\\/]/.test(importer)) return undefined;
       return { path, namespace: "unused-pi-provider" };
     });
+    // The module's name comes from the list above, never from the resolved path, so the code is built from constants only.
     build.onLoad({ filter: /.*/, namespace: "unused-pi-provider" }, ({ path }) => ({
       loader: "js",
-      contents: `const missing = () => { throw new Error(${JSON.stringify(`Pi's provider ${path.slice(2)} is not built into qm`)}); };
+      contents: `const missing = () => { throw new Error(${JSON.stringify(`Pi's provider ${UNUSED_PROVIDERS.find((file) => path === `./${file}`) ?? "module"} is not built into qm`)}); };
 export { missing as streamGoogle, missing as streamSimpleGoogle, missing as streamGoogleVertex, missing as streamSimpleGoogleVertex, missing as streamMistral, missing as streamSimpleMistral };`,
     }));
   },
