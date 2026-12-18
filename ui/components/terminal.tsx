@@ -115,7 +115,7 @@ export function TerminalPanel({id}: {id: string}) {
       </>}
     </div>
     {shell?.stopError && <p role="alert" class="error">{shell.stopError} · {active ? "Exit not confirmed. Retry End terminal." : "Retry Restart terminal."}</p>}
-    {confirm && active && !shell?.stopping && <div class="tool-row" role="alert">End this shell and its running work?
+    {confirm && active && !shell?.stopping && <div class="tool-row" role="alert">End this shell and its running work? This does not stop the model turn.
       <button onClick={() => setConfirm(false)}>Cancel</button>
       <button onClick={() => { setConfirm(false); void release(id); }}>End</button>
     </div>}

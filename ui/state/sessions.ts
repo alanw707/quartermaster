@@ -82,13 +82,13 @@ export type ModelSwitch =
 
 function decodeLiveEvent(value: unknown): LiveWireEvent {
   if (!value || typeof value !== "object" || !("type" in value) || typeof value.type !== "string") {
-    throw new Error("the core sent an invalid live event");
+    throw new SyntaxError("the core sent an invalid live event");
   }
   if (value.type === "stream_opened" && (
     !("exchange" in value) || !Array.isArray(value.exchange) ||
     !("session" in value) || !value.session || typeof value.session !== "object" ||
     !("busy" in value.session) || typeof value.session.busy !== "boolean"
-  )) throw new Error("the core sent an invalid session snapshot");
+  )) throw new SyntaxError("the core sent an invalid session snapshot");
   return value as LiveWireEvent;
 }
 
@@ -267,7 +267,7 @@ export class LiveSession {
     }).catch(async (error) => {
       if (this.stop.signal.aborted) return;
       // Restore subscriptions, never replay messages or interruption requests.
-      const transient = !(error instanceof ApiProblem) || error.status === 409 || error.status >= 500;
+      const transient = error instanceof ApiProblem ? error.status === 409 || error.status >= 500 : !(error instanceof SyntaxError);
       if (this.running && transient) {
         const delay = 250 * 2 ** Math.min(retries, 5);
         this.awaitingSnapshot.value = true;
