@@ -8,7 +8,7 @@
  * worktree of (milestone eight, ticket 08, read by the core). A chief's workers nest under it (milestone ten,
  * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { post } from "../api.ts";
 import type { trashPreview as previewStorage } from "../../src/serve/trash-preview.ts";
 import { localTime, messageOf } from "../format.ts";
@@ -24,7 +24,7 @@ import {
   needsAttention,
   listKnown,
   statusWords,
-  conversations,
+  conversationList,
   sessionName,
   treeByFolder,
   workersWords,
@@ -43,34 +43,39 @@ export function Sidebar() {
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const [attention, setAttention] = useState(false);
-  const all = conversations(listed.value);
+  const all = conversationList.value;
   const prefs = sidebar.value;
   const waiting = needsAttention;
-  const needs = all.filter(waiting).length;
   const filtering = !!query || attention;
-  const cutoff = Date.now() - (prefs.archiveDays ?? 0) * 86400000;
-  const protectedIds = new Set(all.flatMap(e => [e.from, e.autoFrom, e.brief?.chief].filter(Boolean)));
-  const entries = filtering || !prefs.archiveDays ? all : all.filter(e =>
-    e.status !== "ended" || e.brief || e.from || e.autoFrom || waiting(e) || protectedIds.has(e.id) ||
-    openSessions.value.has(e.id) || e.id === currentSessionId.value || prefs.pins.includes(conversationKey(e)) ||
-    !e.endedAt || !(Date.parse(e.endedAt) < cutoff));
-  const matches = (entry: ListEntry) => (!attention || waiting(entry)) && [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
-    .some(value => value?.toLowerCase().includes(query));
-  // Keep workers with their parent even when the title filter hides other projects.
-  const direct = new Set(filtering ? entries.filter(matches).map(e => e.id) : []);
-  const ids = new Set(direct);
-  if (filtering) {
-    const parents = new Map(entries.map(e => [e.id, e.brief?.chief]));
-    for (const id of ids) {
-      const parent = parents.get(id);
-      if (parent) ids.add(parent);
-    }
-  }
-  const groups = treeByFolder(filtering ? entries.filter(e => ids.has(e.id)) : entries);
-  const labels = folderLabels(groups.map((group) => group.folder));
+  const open = openSessions.value;
   const current = currentSessionId.value;
-  const byKey = new Map(entries.filter(e => !filtering || direct.has(e.id)).map(e => [conversationKey(e), e]));
-  const pinned = prefs.pins.map(key => byKey.get(key)).filter((e): e is ListEntry => !!e);
+  // Grouped again only when the list, the preferences, the search or the open tabs change, not on every redraw.
+  const { needs, entries, direct, groups, labels, pinned } = useMemo(() => {
+    const needs = all.filter(waiting).length;
+    const cutoff = Date.now() - (prefs.archiveDays ?? 0) * 86400000;
+    const protectedIds = new Set(all.flatMap(e => [e.from, e.autoFrom, e.brief?.chief].filter(Boolean)));
+    const entries = filtering || !prefs.archiveDays ? all : all.filter(e =>
+      e.status !== "ended" || e.brief || e.from || e.autoFrom || waiting(e) || protectedIds.has(e.id) ||
+      open.has(e.id) || e.id === current || prefs.pins.includes(conversationKey(e)) ||
+      !e.endedAt || !(Date.parse(e.endedAt) < cutoff));
+    const matches = (entry: ListEntry) => (!attention || waiting(entry)) && [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
+      .some(value => value?.toLowerCase().includes(query));
+    // Keep workers with their parent even when the title filter hides other projects.
+    const direct = new Set(filtering ? entries.filter(matches).map(e => e.id) : []);
+    const ids = new Set(direct);
+    if (filtering) {
+      const parents = new Map(entries.map(e => [e.id, e.brief?.chief]));
+      for (const id of ids) {
+        const parent = parents.get(id);
+        if (parent) ids.add(parent);
+      }
+    }
+    const groups = treeByFolder(filtering ? entries.filter(e => ids.has(e.id)) : entries);
+    const labels = folderLabels(groups.map((group) => group.folder));
+    const byKey = new Map(entries.filter(e => !filtering || direct.has(e.id)).map(e => [conversationKey(e), e]));
+    const pinned = prefs.pins.map(key => byKey.get(key)).filter((e): e is ListEntry => !!e);
+    return { needs, entries, direct, groups, labels, pinned };
+  }, [all, prefs, query, attention, open, current]);
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
       <div class="sidebar-brand-row">
