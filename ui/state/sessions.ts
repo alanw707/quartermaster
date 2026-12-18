@@ -201,8 +201,6 @@ export class LiveSession {
   readonly lastTurnMs = signal<number | undefined>(undefined);
   /** Where the Exchange was scrolled when its tab was last shown; undefined until it has been shown. */
   scrollTop: number | undefined;
-  /** Each finished turn's height when last drawn, by its key, so an Exchange shown again lays out as it was (views/live.tsx). */
-  readonly turnHeights = new Map<string, number>();
   followLatest = true;
 
   private readonly stop = new AbortController();

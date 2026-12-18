@@ -48,6 +48,10 @@ test("qm serve sends the font from its own path, as woff2 cached for good, and a
     const bytes = Buffer.from(await response.arrayBuffer());
     expect(bytes.equals(readFileSync(join(import.meta.dir, "..", "ui", "fonts", "CascadiaMono.woff2")))).toBe(true);
     expect((await fetch(`${core.address}/fonts/CascadiaMono.woff2`)).status).toBe(404);
+    // The page asks for it beside the stylesheet, so code text is not first drawn in a fallback and then swapped.
+    const page = await (await fetch(core.open)).text();
+    expect(page).toContain(`<link rel="preload" href="${path}" as="font" type="font/woff2" crossorigin />`);
+    expect(page.indexOf(path!)).toBeLessThan(page.indexOf("</head>"));
   } finally {
     await core.stop();
     box.cleanup();
