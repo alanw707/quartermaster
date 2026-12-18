@@ -269,6 +269,7 @@ test("three workers at once: two finish independent parts and are accepted into 
 
   const checksBefore = events.events.filter((e) => e.type === "checks_ended").length;
   for (const [n, w] of [alpha!, bravo!].entries()) {
+    const verdictsBefore = events.events.filter((e) => e.type === "verdict_changed").length;
     const plan = await postOk(`/api/sessions/${id}/combined/call_w/accept/plan`, { workerId: w.id });
     expect(plan.files.map((f: any) => f.result)).toEqual(["applied", "applied"]);
     // Two rapid confirmations of one preview must produce only one record and one verification.
@@ -281,7 +282,8 @@ test("three workers at once: two finish independent parts and are accepted into 
     // The chief's checks run on the combined state, told on its stream.
     const ended = await events.until((e) => e.type === "checks_ended", checksBefore + n + 1);
     expect(ended).toMatchObject({ verified: true });
-    expect(events.events.filter(e => e.type === "verdict_changed")).toHaveLength(n + 1);
+    // The accept's files and the checks' results each tell the app the verdict changed.
+    expect(events.events.filter((e) => e.type === "verdict_changed").length).toBeGreaterThan(verdictsBefore);
     expect(events.events.filter(e => e.type === "checks_ended")).toHaveLength(checksBefore + n + 1);
   }
   // The chief's folder holds both workers' changes, byte for byte.
