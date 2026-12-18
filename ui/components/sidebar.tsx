@@ -1,6 +1,6 @@
 /**
  * The sessions sidebar: every session, grouped by folder, each with where it
- * stands (running, idle, waiting for permission, ended, interrupted), kept
+ * stands (including background work between turns), kept
  * live from the session list's stream (state/session-list.ts). A session
  * this core runs opens in its tab; any other opens its past-session view,
  * and can be deleted from its item (its record goes to the trash). A folder's
@@ -257,8 +257,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
   const stamp = localTime(entry.started);
   const compact = stamp.startsWith(localTime(new Date().toISOString()).slice(0, 10))
     ? stamp.slice(11) : stamp.slice(0, 4) === String(new Date().getFullYear()) ? stamp.slice(5, 10) : stamp.split(" ")[0];
-  const state = entry.live ? (entry.live.status === "waiting" ? "waiting" : entry.live.busy ? "busy" : "idle") : entry.status;
-  /** Why the last delete was refused, shown in the item until the next try. */
+  const state = entry.live ? (entry.live.status === "waiting" ? "waiting" : entry.live.busy || entry.live.background ? "busy" : "idle") : entry.status;
   const [problem, setProblem] = useState<string | undefined>(undefined);
   return (
     <li

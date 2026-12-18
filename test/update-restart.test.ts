@@ -133,6 +133,7 @@ function updater(retryMs = 20) {
     updates,
     quits,
     busy: (id: string) => listener!({ type: "status", live: { id }, status: "running", busy: true }),
+    background: (count: number) => listener!({ type: "status", live: { id: "s1" }, status: "running", busy: false, background: count }),
     end: (id: string) => listener!({ type: "ended", live: { id }, reason: "closed" }),
   };
 }
@@ -179,6 +180,21 @@ test("a version whose tarball has gone since the last check is not restarted for
     expect(quits).toHaveLength(0);
     expect(answer.details).toMatchObject({ reason: "not-ready" });
     expect(updates.get()).toMatchObject({ applying: null, available: false, refused: { version: "0.3.0" } });
+  } finally {
+    updates.stop();
+  }
+});
+
+test("restart when idle waits for the last background command even between turns", async () => {
+  const { updates, quits, background } = updater();
+  try {
+    await updates.check();
+    background(2);
+    expect(await tryApply(updates, "idle")).toEqual({ outcome: "waiting" });
+    background(1);
+    expect(updates.get().applying?.state).toBe("waiting");
+    background(0);
+    await waitFor(() => quits.length === 1);
   } finally {
     updates.stop();
   }

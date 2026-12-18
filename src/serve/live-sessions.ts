@@ -160,17 +160,9 @@ export class NoBudgetQuestion extends Error {}
 /** A Handoff on its way in a running session: being drafted, or failed and waiting for the developer's choice. */
 export type PendingHandoff = { state: "drafting"; automatic?: true } | { state: "failed"; reason: "failed"; error: string } | { state: "failed"; reason: "no_text" };
 
-/**
- * Where a running session stands, for the app's session list (ticket 08):
- * `waiting` while a permission prompt or a dialog waits for the developer, else
- * `running`; `busy` while a turn (or a drafting turn) runs. `writing` (milestone eight,
- * ticket 08): the current turn, or the last one until the next starts, has a
- * `file_changed` event; left out otherwise.
- */
-export type LiveStatus = { status: "running" | "waiting"; busy: boolean; waitingFor?: WaitingFor; writing?: true };
+/** Background commands count as activity but do not prevent a new turn. */
+export type LiveStatus = { status: "running" | "waiting"; busy: boolean; background?: number; waitingFor?: WaitingFor; writing?: true };
 
-/** What a waiting session waits for (ticket 11): a permission prompt, or an extension's dialog, naming the extension. */
-/** `gate` (milestone thirteen, ticket 04): a workflow stage waits for the developer's approval. */
 export type WaitingFor = { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string } | { kind: "gate"; workflow: string; stage: string };
 
 /** What the session list says a session waits for, read from the runner's phase (`Session.phase`). */
@@ -190,11 +182,13 @@ export function waitingFor(phase: SessionPhase): WaitingFor | undefined {
 }
 
 /** Where a running session stands: its phase, as the runner owns it, and `busy` from its turn and its running workers. */
-export function liveStatus(live: Pick<LiveSession, "phase" | "busy" | "writing">): LiveStatus {
+export function liveStatus(live: Pick<LiveSession, "phase" | "busy" | "writing" | "background">): LiveStatus {
   const waiting = waitingFor(live.phase);
-  const writing = live.writing ? { writing: true as const } : {};
-  const busy = live.busy;
-  return waiting ? { status: "waiting", busy, waitingFor: waiting, ...writing } : { status: "running", busy, ...writing };
+  const status: LiveStatus = { status: waiting ? "waiting" : "running", busy: live.busy };
+  if (waiting) status.waitingFor = waiting;
+  if (live.writing) status.writing = true;
+  if (live.background) status.background = live.background;
+  return status;
 }
 
 /** A change to the set of running sessions or to where one stands (`LiveSessions.watch`). */
@@ -430,6 +424,13 @@ export class LiveSession {
           this.budgetAsk = asked;
         }
         if (event.type === "budget_decided") this.budgetAsk = undefined;
+        if (event.type === "background_jobs") {
+          const count = event.jobs.filter(job => job.endedAt === undefined).length;
+          if (count !== this.background) {
+            this.background = count;
+            this.owner.changed(this);
+          }
+        }
         if (event.type === "worker_started" || event.type === "worker_ended") {
           let group = this.workerProgress.get(event.toolCallId);
           if (!group) this.workerProgress.set(event.toolCallId, group = new Map());
@@ -983,7 +984,8 @@ export class LiveSession {
     return this.session.interrupt(byUser);
   }
 
-  /** The workers this session's `delegate` call is running now (milestone ten, ticket 05). */
+  /** Only count changes belong on the session list, not streamed output. */
+  background?: number;
   get backgroundJobs() { return this.session.backgroundJobs; }
 
   get workers(): RunningWorker[] {
@@ -1120,7 +1122,7 @@ export class LiveSessions {
     return live;
   }
 
-  /** Called by a live session when its turn starts or ends, or a prompt is asked or decided. */
+  /** Only publish changes to the session summary. */
   changed(live: LiveSession): void {
     if (this.sessions.get(live.id) !== live) return;
     const status = liveStatus(live);
