@@ -39,7 +39,8 @@ const ordered = (tests: readonly {name: string; passed: boolean}[] | undefined) 
 
 let fake: FakeProvider;
 let box: Sandbox;
-const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME, base: process.env.QM_ANTHROPIC_BASE_URL };
+// Bun prints only failing tests when CLAUDECODE is set (run from Claude Code): the suite reads passing tests too.
+const saved = { home: process.env.QM_HOME, agents: process.env.QM_AGENTS_HOME, base: process.env.QM_ANTHROPIC_BASE_URL, claude: process.env.CLAUDECODE };
 
 function git(cwd: string, ...args: string[]): string {
   const run = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -86,13 +87,14 @@ beforeEach(() => {
   process.env.QM_HOME = box.home;
   process.env.QM_AGENTS_HOME = box.agents;
   process.env.QM_ANTHROPIC_BASE_URL = fake.url;
+  delete process.env.CLAUDECODE;
   setCredential("anthropic", { kind: "api-key", key: KEY });
 });
 
 afterEach(async () => {
   fake.release();
   await fake.stop();
-  for (const [name, value] of [["QM_HOME", saved.home], ["QM_AGENTS_HOME", saved.agents], ["QM_ANTHROPIC_BASE_URL", saved.base]] as const) {
+  for (const [name, value] of [["QM_HOME", saved.home], ["QM_AGENTS_HOME", saved.agents], ["QM_ANTHROPIC_BASE_URL", saved.base], ["CLAUDECODE", saved.claude]] as const) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }

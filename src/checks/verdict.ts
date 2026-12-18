@@ -68,6 +68,8 @@ export type VerdictOptions = {
   knownFailures?: readonly string[];
   /** HEAD now; by default the last the record knows of (`lastKnownHead`). */
   head?: string | null;
+  /** The file state now, when the caller already has it (`CheckLedger`); by default `fileStateOf` the events and `head`. */
+  fileState?: string;
 };
 
 /** Continuations record their effective checks. Old continuations lack that snapshot. */
@@ -155,7 +157,7 @@ export function verdict(events: readonly SessionEvent[], options: VerdictOptions
   const configured = options.checks ?? recorded.list;
   const known = new Set(options.knownFailures ?? recorded.knownFailures);
   const head = options.head !== undefined ? options.head : lastKnownHead(events);
-  const fileState = fileStateOf(events, head);
+  const fileState = options.fileState ?? fileStateOf(events, head);
   const runs = events.filter(isCheckRun);
   const legacy = events.some(event => event.type === "session_resumed") ? [] : recorded.list;
   const checks = configured.map((check): CheckVerdict => {

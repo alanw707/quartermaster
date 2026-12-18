@@ -1,11 +1,23 @@
 import { isUtf8 } from "node:buffer";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, type BigIntStats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { FileChange } from "./change.ts";
-import { regularPath } from "./shell-journal.ts";
-import { git, statusPaths, type GitRepo } from "./git.ts";
+import { regularPath, regularStat } from "./shell-journal.ts";
+import { git, gitAsync, statusPaths, type GitRepo } from "./git.ts";
 import type { CheckpointStore, Kept } from "./store.ts";
+
+/** Past this many untracked files listed, the rest are left unscanned (`Snapshot.unscanned`), not all hashed. */
+export const UNTRACKED_CAP = 2_000;
+/** How long an async snapshot hashes before it lets the event loop run. */
+const SLICE_MS = 8;
+/** A file modified this recently before it is read is hashed again next time, whatever its lstat says. */
+const RACY_MS = 2_000;
+/** A remembered hash is kept in the store again after this long, well within the checkpoints' grace (`BLOB_GRACE_MS`). */
+const REVERIFY_MS = 10 * 60 * 1000;
+
+/** What a file's lstat says of its content: unchanged while all of these are. */
+const statKey = (stat: BigIntStats) => [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
 
 /**
  * Changes made by shell commands (milestone eight, ticket 02; ADR-0021): in a
@@ -33,7 +45,13 @@ import type { CheckpointStore, Kept } from "./store.ts";
  * - a change made during the command by someone else (another session, the
  *   developer) is attributed to the command;
  * - what a process the command left running changes after the command ends,
- *   unless it is a job (below).
+ *   unless it is a job (below);
+ * - in a folder with more than `UNTRACKED_CAP` untracked files, a change to an
+ *   untracked file past the cap: those are listed as unscanned, not hashed.
+ *
+ * A snapshot runs git in the background and reads only the files whose lstat
+ * changed since the scan before (`ShellScan.hashed`), so on a large checkout it
+ * neither stalls the other sessions of `qm serve` nor reads every dirty file twice a call.
  *
  * Jobs (milestone seven): a command that runs on as a job keeps writing after
  * its shell call returns. While the session has a job running, the scan keeps
@@ -60,7 +78,15 @@ export type Snapshot = {
   head: string | null;
   branch?: string;
   files: Map<string, Listed>;
+  /** Every listed file is in `files`: none unreadable, none left unscanned. */
   complete?: boolean;
+  /** Every listed file is in `files` or `unscanned`: none was unreadable. */
+  listed?: boolean;
+  /**
+   * Untracked files listed past `UNTRACKED_CAP`, neither read nor hashed: the
+   * snapshot is not complete, and a change to one of them is not reported.
+   */
+  unscanned?: Set<string>;
   sizes?: Map<string, number> | undefined;
   /** Ignore matches are local to the running scan. Never put them in the journal. */
   ignored?: Set<string>;
@@ -85,6 +111,8 @@ const hashOf = (listed: Listed) => (listed === null ? null : listed.sha256);
 export function diffSnapshots(before: Snapshot, after: Snapshot): Candidate[] {
   const candidates: Candidate[] = [];
   for (const [path, was] of before.files) {
+    // Not scanned on one side: nothing is known of its content there.
+    if (after.unscanned?.has(path)) continue;
     if (!after.files.has(path)) {
       candidates.push({ path, before: was });
       continue;
@@ -93,7 +121,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): Candidate[] {
     if (hashOf(was) !== hashOf(now)) candidates.push({ path, before: was, after: now });
   }
   for (const [path, now] of after.files) {
-    if (!before.files.has(path)) candidates.push({ path, after: now });
+    if (!before.files.has(path) && !before.unscanned?.has(path)) candidates.push({ path, after: now });
   }
   return candidates;
 }
@@ -164,11 +192,35 @@ export class ShellScan {
       if (!found.ok) return;
       this.indexPath = resolve(this.repo.top, found.stdout.trim());
     }
-    const stat = statSync(this.indexPath, { throwIfNoEntry: false, bigint: true });
-    if (!stat) return;
-    const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
+    const stamp = this.indexStamp();
+    if (stamp === undefined) return;
     if (stamp === this.sizes?.stamp) return this.sizes.byPath;
-    const result = git(this.repo.top, ["--literal-pathspecs", "ls-files", "--debug", "-z", "--", relative(this.repo.top, this.cwd).split(sep).join("/") || "."]);
+    return this.parseSizes(stamp, git(this.repo.top, this.lsFilesArgs()));
+  }
+
+  /** `checkoutSizes` without blocking the event loop while git runs. */
+  private async checkoutSizesAsync(): Promise<Map<string, number> | undefined> {
+    if (!this.indexPath) {
+      const found = await gitAsync(this.repo.top, ["rev-parse", "--git-path", "index"]);
+      if (!found.ok) return;
+      this.indexPath = resolve(this.repo.top, found.stdout.trim());
+    }
+    const stamp = this.indexStamp();
+    if (stamp === undefined) return;
+    if (stamp === this.sizes?.stamp) return this.sizes.byPath;
+    return this.parseSizes(stamp, await gitAsync(this.repo.top, this.lsFilesArgs()));
+  }
+
+  private indexStamp(): string | undefined {
+    const stat = statSync(this.indexPath!, { throwIfNoEntry: false, bigint: true });
+    return stat && [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
+  }
+
+  private lsFilesArgs(): string[] {
+    return ["--literal-pathspecs", "ls-files", "--debug", "-z", "--", relative(this.repo.top, this.cwd).split(sep).join("/") || "."];
+  }
+
+  private parseSizes(stamp: string, result: { ok: boolean; stdout: string }): Map<string, number> | undefined {
     if (!result.ok) return;
     const byPath = new Map<string, number>();
     const entry = /([^\0]+)\0  ctime:[^\n]*\n  mtime:[^\n]*\n  dev:[^\n]*\n  uid:[^\n]*\n  size: (\d+)\s+flags:[^\n]*\n/gy;
@@ -188,39 +240,117 @@ export class ShellScan {
     private readonly repo: GitRepo,
     private readonly store: CheckpointStore,
     private readonly journal?: (id: string, snapshot?: Snapshot) => void,
+    /** How many untracked files a snapshot hashes (`UNTRACKED_CAP`). */
+    private readonly untrackedCap = UNTRACKED_CAP,
   ) {
     this.cwd = resolve(cwd);
+  }
+
+  private statusArgs(): string[] {
+    // Run from the top with the folder as pathspec, as `workspaceState` does, so only the folder's files are listed.
+    const pathspec = relative(this.repo.top, this.cwd).split(sep).join("/") || ".";
+    return ["--literal-pathspecs", "status", "--ignored=matching", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--", pathspec];
   }
 
   /**
    * What git lists in the folder now, each listed file hashed and its content
    * stored, so a change found after the command has its before-image in the store.
-   * Undefined when git cannot say (the status failed).
+   * Undefined when git cannot say (the status failed). Blocks while git runs:
+   * for the session's end and recovery. Calls use `snapshotAsync`.
    */
   snapshot(): Snapshot | undefined {
-    // Run from the top with the folder as pathspec, as `workspaceState` does, so only the folder's files are listed.
-    const pathspec = relative(this.repo.top, this.cwd).split(sep).join("/") || ".";
-    const status = git(this.repo.top, ["--literal-pathspecs", "status", "--ignored=matching", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--", pathspec]);
+    const status = git(this.repo.top, this.statusArgs());
     if (!status.ok) return undefined;
-    const files = new Map<string, Listed>();
-    let complete = true;
-    const head = /^# branch\.oid ([a-f0-9]{40,64})\0/.exec(status.stdout)?.[1] ?? null;
-    const branch = /\0# branch\.head ([^\0]+)\0/.exec(status.stdout)?.[1] ?? "";
-    const ignored = new Set<string>();
-    for (const path of statusPaths(status.stdout, ignored)) {
-      const full = join(this.repo.top, path);
-      if (!inside(this.cwd, full)) continue;
-      const shown = relative(this.cwd, full).split(sep).join("/");
-      if (files.has(shown)) continue;
-      if (!regularPath(this.cwd, shown)) { complete = false; continue; }
-      const bytes = readOrNull(full);
-      if (bytes === undefined) { complete = false; continue; }
-      files.set(shown, bytes === null ? null : this.store.keep(bytes));
+    const listing = this.listing(status.stdout);
+    for (const _ of listing.steps) { /* all at once */ }
+    return { ...listing.snapshot, sizes: this.checkoutSizes() };
+  }
+
+  /** `snapshot` without blocking the event loop: git runs in the background, and the files are hashed in slices. */
+  async snapshotAsync(): Promise<Snapshot | undefined> {
+    const status = await gitAsync(this.repo.top, this.statusArgs());
+    if (!status.ok) return undefined;
+    const listing = this.listing(status.stdout);
+    let slice = performance.now();
+    for (const _ of listing.steps) {
+      if (performance.now() - slice < SLICE_MS) continue;
+      await new Promise((resolve) => setImmediate(resolve));
+      slice = performance.now();
     }
-    return {
-      head, branch, complete, files, sizes: this.checkoutSizes(),
+    return { ...listing.snapshot, sizes: await this.checkoutSizesAsync() };
+  }
+
+  /**
+   * Each file's content as last hashed, by its full path, with the lstat it had then
+   * (`statKey`). A file whose lstat is unchanged is not read again. One modified
+   * within `RACY_MS` of being read is never kept: a second write in the same clock
+   * tick could leave its lstat unchanged (git's "racily clean" files).
+   */
+  private readonly hashed = new Map<string, { stat: string; kept: Listed; at: number }>();
+
+  /** The snapshot of a status's output, filled in as `steps` is run through, one file a step. */
+  private listing(stdout: string): { snapshot: Omit<Snapshot, "sizes">; steps: Generator<void> } {
+    const files = new Map<string, Listed>();
+    const head = /^# branch\.oid ([a-f0-9]{40,64})\0/.exec(stdout)?.[1] ?? null;
+    const branch = /\0# branch\.head ([^\0]+)\0/.exec(stdout)?.[1] ?? "";
+    const ignored = new Set<string>();
+    const untracked = new Set<string>();
+    const paths = statusPaths(stdout, ignored, untracked);
+    const snapshot: Omit<Snapshot, "sizes"> = {
+      head, branch, complete: true, files,
       ignored: process.platform === "win32" ? new Set([...ignored].map(indexKey)) : ignored,
     };
+    const folders = new Map<string, boolean>();
+    const scan = this;
+    const visited = new Set<string>();
+    function* steps(): Generator<void> {
+      let untrackedSeen = 0;
+      let unreadable = false;
+      for (const path of paths) {
+        visited.add(join(scan.repo.top, path));
+        const full = join(scan.repo.top, path);
+        if (!inside(scan.cwd, full)) continue;
+        const shown = relative(scan.cwd, full).split(sep).join("/");
+        if (files.has(shown) || snapshot.unscanned?.has(shown)) continue;
+        // Past the cap, untracked files are listed as not scanned rather than all read and hashed.
+        if (untracked.has(path) && ++untrackedSeen > scan.untrackedCap) {
+          (snapshot.unscanned ??= new Set()).add(shown);
+          continue;
+        }
+        const listed = scan.hashOf(full, shown, folders);
+        if (listed === undefined) unreadable = true;
+        else files.set(shown, listed);
+        yield;
+      }
+      snapshot.complete = !unreadable && !snapshot.unscanned;
+      if (!unreadable) snapshot.listed = true;
+      // A file no longer listed is clean (or gone): its hash is read again if it is ever listed again.
+      for (const full of scan.hashed.keys()) if (!visited.has(full)) scan.hashed.delete(full);
+    }
+    return { snapshot, steps: steps() };
+  }
+
+  /** A listed file as a snapshot holds it: hashed and stored, null when gone, undefined when it cannot be read as a regular file here. */
+  private hashOf(full: string, shown: string, folders: Map<string, boolean>): Listed | undefined {
+    const stat = regularStat(this.cwd, shown, folders);
+    if (stat === false) return undefined;
+    if (stat === undefined) {
+      this.hashed.delete(full);
+      return null;
+    }
+    if (!stat.isFile()) return undefined;
+    const key = statKey(stat);
+    const now = Date.now();
+    const known = this.hashed.get(full);
+    // A blob older than the checkpoints' grace could have been collected: kept again, not trusted.
+    if (known && known.stat === key && now - known.at < REVERIFY_MS) return known.kept;
+    const bytes = readOrNull(full);
+    if (bytes === undefined) return undefined;
+    if (bytes === null) return null;
+    const kept = this.store.keep(bytes);
+    if (now - Number(stat.mtimeMs) > RACY_MS) this.hashed.set(full, { stat: key, kept, at: now });
+    else this.hashed.delete(full);
+    return kept;
   }
 
   /** Null means absent. An unverified checkout must never be undone as a creation. */
@@ -230,7 +360,8 @@ export class ShellScan {
     const size = before.sizes.get(indexKey(fromTop));
     // A staged deletion would already be in the dirty snapshot. For a complete
     // listing a path absent from both maps is new. Avoid two Git calls per file.
-    if (size === undefined) return before.complete ? null : undefined;
+    // Files left unscanned are skipped by `diffSnapshots`, so a listing with only those missing still proves it.
+    if (size === undefined) return before.complete || before.listed ? null : undefined;
     const object = before.head + ":" + fromTop;
     const bytes = gitBytes(this.repo.top, ["cat-file", "--filters", object]);
     if (!bytes) return;
@@ -307,12 +438,12 @@ export class ShellScan {
     const scanned: UndescribedTool<any>["execute"] = async (id, args, signal, onUpdate) => {
       const since = this.since;
       // A job call starts from the last snapshot, so what a job wrote since is this call's to report.
-      const before = by === "job" && since ? since : this.snapshot();
+      const before = by === "job" && since ? since : await this.snapshotAsync();
       if (by === "shell") this.journal?.(id, before);
       // A shell call while a job runs: what changed since the last snapshot was the job's.
       const between = by === "shell" && since && before ? this.changes(since, before, "job") : [];
-      const changesNow = () => {
-        const now = this.snapshot();
+      const changesNow = async () => {
+        const now = await this.snapshotAsync();
         if (now && this.since !== undefined) this.since = now;
         return [...between, ...(before && now ? this.changes(before, now, by) : [])];
       };
@@ -320,7 +451,7 @@ export class ShellScan {
       try {
         result = await execute(id, args, signal, onUpdate);
       } catch (error) {
-        const changes = changesNow();
+        const changes = await changesNow();
         if (changes.length > 0) this.failed.set(id, changes);
         throw error;
       }
@@ -332,7 +463,7 @@ export class ShellScan {
       }
       // Kept while a job runs (taken now by `changesNow`), dropped once none does.
       if (this.running.size > 0 && this.since === undefined) this.since = before ?? since;
-      const changes = changesNow();
+      const changes = await changesNow();
       if (this.running.size === 0) this.since = undefined;
       if (changes.length === 0) return result;
       return { ...result, details: { ...details, changes } };

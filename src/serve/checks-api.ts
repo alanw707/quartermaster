@@ -21,10 +21,11 @@ import { openRecord } from "./sessions-api.ts";
  */
 export function addCheckRoutes(router: Router, live: LiveSessions): void {
   router.get("/api/sessions/:id/verdict", async ({ params }) => {
+    // A session running here is judged from its ledger: its record, which may be tens of megabytes, is not read.
+    const running = live.get(params.id!);
+    if (running) return json(running.verdictView() satisfies VerdictView);
     const record = await openRecord(params.id!, live, "history");
-    const running = live.get(record.session.id);
-    const view = running ? verdictView(record.events, {}, running.verdict()) : verdictView(record.events);
-    return json(view satisfies VerdictView);
+    return json(verdictView(record.events) satisfies VerdictView);
   });
 
   router.get("/api/sessions/:id/screenshot/:ref", async ({ params }) => {
