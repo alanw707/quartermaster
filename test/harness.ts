@@ -60,6 +60,49 @@ export function eventuallyShows(read: () => string, wanted: string, timeout = 15
 }
 
 /**
+ * Kill a process the way a crash does: it first, alone, so it cannot record
+ * anything its children do as they die, then everything it started, so no
+ * child (a shell, a warm spare PowerShell) outlives the test and holds its
+ * folder. `taskkill /T` kills a tree in no fixed order, which let qm record
+ * the result of a shell killed a moment before it. On Windows the children
+ * are found after the kill by the parent id they keep, counting only those
+ * started after their parent (a stale parent id can name a reused pid).
+ */
+export async function crashProcess(child: { pid: number; exited: Promise<number> }): Promise<void> {
+  if (process.platform !== "win32") {
+    try {
+      process.kill(child.pid, "SIGKILL");
+    } catch {}
+    await child.exited;
+    return;
+  }
+  const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+$root = ${child.pid}
+$born = @{}
+$self = Get-CimInstance Win32_Process -Filter "ProcessId = $root" -Property ProcessId,CreationDate
+if (-not $self) { exit 0 }
+$born[[int]$root] = $self.CreationDate
+Stop-Process -Id $root -Force
+Wait-Process -Id $root -Timeout 10
+do {
+  $added = 0
+  foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate) {
+    $id = [int]$p.ProcessId; $parent = [int]$p.ParentProcessId
+    if (-not $born.ContainsKey($id) -and $born.ContainsKey($parent) -and $p.CreationDate -ge $born[$parent]) { $born[$id] = $p.CreationDate; $added++ }
+  }
+} while ($added)
+$rest = @($born.Keys | Where-Object { $_ -ne $root })
+if ($rest.Count) { Stop-Process -Id $rest -Force; Wait-Process -Id $rest -Timeout 10 }
+exit 0
+`;
+  const killer = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 30_000 });
+  const [code, error] = await Promise.all([killer.exited, new Response(killer.stderr).text()]);
+  if (code !== 0) throw new Error(`could not kill process ${child.pid} (exit ${code}): ${error}`);
+  await child.exited;
+}
+
+/**
  * The built-in Handoff drafting instruction as records name it: its source
  * and the expected SHA-256 of its text. Update this pin when intentionally
  * editing `prompts/HANDOFF.md`.

@@ -2,11 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { crashProcess, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { rebuildRequest, requestEvents } from "../src/requests.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
-import { killProcessTree } from "../src/tools/shell.ts";
 
 /**
  * Recovering a session qm stopped without ending (a crash, a kill, a power
@@ -48,8 +47,7 @@ async function crashWhen(env: Record<string, string>, ready: (events: SessionEve
   for (const end = Date.now() + 20_000; !ready(box.records()[0] ?? []); await Bun.sleep(20)) {
     if (Date.now() > end) throw new Error("the session never got that far");
   }
-  await killProcessTree(child.pid);
-  await child.exited;
+  await crashProcess(child);
   const events = box.records()[0]!;
   expect(ofType(events, "session_end")).toHaveLength(0);
   return String(events[0]!.sessionId);
