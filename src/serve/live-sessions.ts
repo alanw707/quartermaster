@@ -136,9 +136,12 @@ function hasGoalBudget(run: Progress) {
 function boundHandoffTurn(session: Session, run: Progress) {
   const finishGoal = session.beginGoalTurn(run.id);
   const started = Date.now(), elapsed = run.elapsed;
-  const account = () => {
+  // Each request and turn records the counters alone (`desktop_request`, which `recoverRun` reads);
+  // the whole run is recorded once, when the bound turn is done.
+  const account = (snapshot = false) => {
     run.elapsed = Math.max(run.elapsed, elapsed + Date.now() - started);
-    session.record.append("desktop_run", { progress: run });
+    if (snapshot) session.record.append("desktop_run", { progress: run });
+    else session.record.append("desktop_request", { id: run.id, used: run.used, elapsed: run.elapsed });
   };
   // No time limit, but a stuck drafting turn or first reply is interrupted.
   const idle = idleWatch(() => session.interrupt());
@@ -164,7 +167,7 @@ function boundHandoffTurn(session: Session, run: Progress) {
     idle.stop();
     ungate();
     unwatch();
-    if (!session.ended) account();
+    if (!session.ended) account(true);
   };
 }
 
