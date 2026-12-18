@@ -2,13 +2,14 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir, sweepStaleProfiles } from "../src/browser/session-browser.ts";
+import { BrowserClosed, BrowserCrashed, SessionBrowser, browserProfilesDir, sharedEdges, sweepStaleProfiles } from "../src/browser/session-browser.ts";
 import { eventually } from "./harness.ts";
 
 /**
  * A session's own browser (milestone fourteen, ticket 01; ADR-0029): the installed Edge through
- * Playwright, started on first use, a fresh profile per session, closed with its profile deleted,
- * and a crash reported, then started again.
+ * Playwright, started on first use, one Edge per process with a context of its own per session
+ * (nothing shared between sessions, nothing on disk), closed with the last session, and a crash
+ * reported, then started again.
  */
 
 let home: string;
@@ -112,7 +113,7 @@ const failure = (promise: Promise<unknown>) => promise.then(() => undefined, (er
 
 const profiles = () => (existsSync(browserProfilesDir()) ? readdirSync(browserProfilesDir()) : []);
 
-test("nothing starts until the first use; then it opens a local page in its profile under QM_HOME", async () => {
+test("nothing starts until the first use; then it opens a local page in a context of its own, writing no profile folder", async () => {
   const browser = session("lazy");
   expect(browser.started).toBe(false);
   expect(profiles()).toEqual([]);
@@ -120,20 +121,23 @@ test("nothing starts until the first use; then it opens a local page in its prof
   const shown = await browser.open(`${origin}/page`);
   expect(shown).toEqual({ url: `${origin}/page`, status: 200, title: "Fixture" });
   expect(browser.started).toBe(true);
-  expect(browser.profileDir!.startsWith(join(home, "browser-profiles", "lazy-"))).toBe(true);
-  expect(existsSync(browser.profileDir!)).toBe(true);
+  expect(sharedEdges()).toEqual({ headless: 1 });
+  expect(profiles()).toEqual([]);
   expect(browser.lastStartMs).toBeGreaterThan(0);
   console.log(`Edge started in ${browser.lastStartMs} ms`);
 
   // One page: a second use is the same page, and a popup it opens is closed.
   const page = await browser.page();
   expect(await browser.page()).toBe(page);
+  const before = page.context().pages().length;
+  const popup = page.context().waitForEvent("page");
   await page.evaluate("void window.open('about:blank')");
-  await Bun.sleep(300);
+  await popup;
+  await eventually("the popup to be closed", () => page.context().pages().length === before);
   expect(page.context().pages()).toEqual([page]);
 });
 
-test("each session has a fresh profile: a cookie and localStorage set in one are absent in the other", async () => {
+test("sessions share one Edge, each in its own context: a cookie and localStorage set in one are absent in the other", async () => {
   const first = session("first");
   await first.open(`${origin}/set`);
   expect(await said(first)).toBe("cookie=mark=one;stored=null");
@@ -144,17 +148,33 @@ test("each session has a fresh profile: a cookie and localStorage set in one are
   const second = session("second");
   await second.open(`${origin}/page`);
   expect(await said(second)).toBe("cookie=;stored=null");
-  expect(second.profileDir).not.toBe(first.profileDir);
+  const one = (await first.page()).context();
+  const two = (await second.page()).context();
+  expect(two).not.toBe(one);
+  const edge = one.browser()!;
+  expect(two.browser()).toBe(edge);
+  expect(edge.contexts()).toHaveLength(2);
+  expect(sharedEdges()).toEqual({ headless: 2 });
+
+  // Closing one session leaves the other's page and the shared Edge; closing the last shuts it.
+  await first.close();
+  expect(edge.isConnected()).toBe(true);
+  expect(sharedEdges()).toEqual({ headless: 1 });
+  expect(await said(second)).toBe("cookie=;stored=null");
+  await second.close();
+  expect(edge.isConnected()).toBe(false);
+  expect(sharedEdges()).toEqual({});
 });
 
-test("closing it shuts Edge and deletes the profile folder; it cannot be used after", async () => {
+test("closing the only session shuts Edge; it cannot be used after", async () => {
   const browser = session("closing");
   await browser.open(`${origin}/page`);
-  const dir = browser.profileDir!;
   const context = (await browser.page()).context();
+  const edge = context.browser()!;
   await browser.close();
   expect(browser.started).toBe(false);
-  expect(existsSync(dir)).toBe(false);
+  expect(edge.isConnected()).toBe(false);
+  expect(sharedEdges()).toEqual({});
   expect(context.pages()).toEqual([]);
   expect(await failure(browser.page())).toBeInstanceOf(BrowserClosed);
   // Closing again, or one never used, is harmless.
@@ -166,13 +186,12 @@ test("closing it shuts Edge and deletes the profile folder; it cannot be used af
 test("an interrupted check and its final cleanup both wait for the same browser shutdown", async () => {
   const browser = session("interrupted");
   const page = await browser.page();
-  const dir = browser.profileDir!;
   // Cancellation starts closing Edge. The check's finally block arrives before Edge exits.
   const interrupted = browser.close();
   try {
     await browser.close();
     expect(page.isClosed()).toBe(true);
-    expect(existsSync(dir)).toBe(false);
+    expect(sharedEdges()).toEqual({});
   } finally {
     await interrupted;
   }
@@ -182,18 +201,13 @@ test("another process sweeping abandoned profiles leaves a running visual check 
   // Visual checks use a disposable browser and have no session running mark.
   const browser = session("check");
   await browser.open(`${origin}/page`);
-  const dir = browser.profileDir!;
-  const file = join(dir, "check-in-progress.txt");
-  await Bun.write(file, "keep");
   const sweep = Bun.spawn([process.execPath, "-e", `
     import { sweepStaleProfiles } from "./src/browser/session-browser.ts";
     await sweepStaleProfiles();
   `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, QM_HOME: home }, stderr: "inherit" });
   expect(await sweep.exited).toBe(0);
-  expect(existsSync(file)).toBe(true);
   expect(await said(browser)).toContain("cookie=");
   await browser.close();
-  expect(existsSync(dir)).toBe(false);
 });
 
 test("the sweep reclaims a dead owner's profile and respects older session marks", async () => {
@@ -220,19 +234,20 @@ test("a navigation past its timeout fails", async () => {
   expect((await browser.open(`${origin}/page`)).status).toBe(200);
 });
 
-test("a crashed browser is reported, then starts again in a new profile", async () => {
+test("a crashed Edge is reported to every session on it, then starts again with nothing kept", async () => {
   const crashes: string[] = [];
   const browser = session("crashing", { onCrash: (message) => crashes.push(message) });
+  const otherCrashes: string[] = [];
+  const other = session("crashing-too", { onCrash: (message) => otherCrashes.push(message) });
   await browser.open(`${origin}/set`);
-  const dir = browser.profileDir!;
+  await other.open(`${origin}/page`);
 
   // Ask this isolated browser directly. A system-wide process scan can stall
   // or race the Windows process list. Verify ownership before simulating a crash.
   const context = (await browser.page()).context();
   const instance = context.browser()!;
-  expect(instance.contexts()).toHaveLength(1);
-  expect(instance.contexts()[0]).toBe(context);
-  expect(dir.endsWith(`.pid${process.pid}`)).toBe(true);
+  expect(instance.contexts()).toHaveLength(2);
+  expect(instance.contexts()).toContain(context);
   const cdp = await instance.newBrowserCDPSession();
   const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
   const hosts = processInfo.filter(p => p.type === "browser");
@@ -240,19 +255,20 @@ test("a crashed browser is reported, then starts again in a new profile", async 
   const pid = hosts[0]!.id;
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid browser PID");
   process.kill(pid, "SIGKILL");
-  await eventually("the browser to be marked closed", () => !browser.started, { timeout: 10_000, interval: 100 });
+  await eventually("the browsers to be marked closed", () => !browser.started && !other.started, { timeout: 10_000, interval: 100 });
   expect(crashes).toHaveLength(1);
   expect(crashes[0]).toContain("The browser closed unexpectedly");
-  // Its profile folder goes too, once Edge's helper processes have let go of it.
-  await eventually("the profile folder to go", () => !existsSync(dir), { timeout: 10_000, interval: 100 });
+  expect(otherCrashes).toHaveLength(1);
+  expect(sharedEdges()).toEqual({});
 
   // Reported to the next call, once.
   expect(await failure(browser.open(`${origin}/page`))).toBeInstanceOf(BrowserCrashed);
 
-  // Then started again: a new profile, so the cookie the crashed one had is gone.
+  // Then started again: a new Edge and a new context, so the cookie the crashed one had is gone.
   await browser.open(`${origin}/page`);
   expect(browser.started).toBe(true);
-  expect(browser.profileDir).not.toBe(dir);
+  expect((await browser.page()).context().browser()).not.toBe(instance);
+  expect(sharedEdges()).toEqual({ headless: 1 });
   expect(await said(browser)).toBe("cookie=;stored=null");
 });
 

@@ -268,6 +268,18 @@ if (command === undefined) console.log(USAGE);
 else {
   const chosen = COMMANDS.get(command);
   if (!chosen) fail(`unknown command "${command}".\n\n${USAGE}`);
-  await chosen(rest);
+  // `qm <command> --help` is the usage, as `qm --help` is: no command reads either flag itself.
+  if (rest.includes("--help") || rest.includes("-h")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  try {
+    await chosen(rest);
+  } catch (error) {
+    // A flag the command does not take, or a missing value: said in one line, never as a stack trace.
+    const code = (error as { code?: unknown } | undefined)?.code;
+    if (typeof code === "string" && code.startsWith("ERR_PARSE_ARGS")) fail(`${(error as Error).message}. See qm --help.`);
+    throw error;
+  }
 }
 process.exit(0);

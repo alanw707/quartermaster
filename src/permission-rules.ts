@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
-import type { RuleBook } from "./permissions.ts";
+import type { PermissionRule, RuleBook, RuleSource, SourcedRule } from "./permission-types.ts";
+export type { PermissionRule, RuleSource, SourcedRule } from "./permission-types.ts";
 import { ConfigError, PROJECT_FOLDER, projectFileName } from "./settings.ts";
 
 /**
@@ -31,10 +32,6 @@ import { ConfigError, PROJECT_FOLDER, projectFileName } from "./settings.ts";
  * and is asked about.
  */
 
-export type PermissionRule = { tool: string; prefix?: string };
-export type RuleSource = "user" | "project";
-/** A rule with the file it came from. */
-export type SourcedRule = { rule: PermissionRule; source: RuleSource; file: string };
 
 /** The user's rule file: `<Quartermaster home>/permissions.json`. */
 export function userRulesPath(): string {

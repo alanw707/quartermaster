@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 import { localDay, memoryFilesIn, parseMemory, projectMemoryDir, readMemoryFile, userMemoryDir, withFrontmatter } from "./memory/files.ts";
 import { fileKey, memoryFiles } from "./memory/provenance.ts";
-import type { Proposal } from "./proposals.ts";
+import type { Proposal } from "./proposal-types.ts";
 import { sha256 } from "./requests.ts";
 
 export function canVerify(proposal: Proposal): boolean {

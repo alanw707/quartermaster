@@ -233,7 +233,6 @@ if (import.meta.main) {
   } finally {
     fake.release();
     await fake.stop();
-    await Bun.sleep(200);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }

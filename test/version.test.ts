@@ -23,3 +23,14 @@ test("qm --version prints the version and the commit it was built from", async (
   // A compiled executable must not claim to be running from source, and the reverse.
   expect(stdout.includes("running from source")).toBe(!process.env.QM_CLI);
 });
+
+test("qm <command> --help prints the usage, and a flag a command does not take is one line, not a stack trace", async () => {
+  for (const args of [["serve", "--help"], ["run", "-h"]]) {
+    const { code, stdout } = await box.run(args);
+    expect(code).toBe(0);
+    expect(stdout).toContain("qm, the Quartermaster command line");
+  }
+  const bad = await box.run(["serve", "--bogus"]);
+  expect(bad.code).toBe(1);
+  expect(bad.stderr.trim()).toBe("qm: Unknown option '--bogus'. See qm --help.");
+});

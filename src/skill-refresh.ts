@@ -1,7 +1,9 @@
-import type { SessionPrompts } from "./prompts.ts";
 import { validSystemSpans, type SystemSpan } from "./prompt-provenance.ts";
 import type { SessionEvent } from "./record.ts";
-import { skillsText } from "./skills.ts";
+import { skillsText, type Skill } from "./skills.ts";
+
+/** Renders the system prompt for a skill list (`SessionPrompts.renderSystem` in prompts.ts). */
+export type SystemRenderer = (skills: readonly Skill[]) => { systemPrompt: string; systemSpans: SystemSpan[] };
 
 export function promptBuilder() {
   let systemPrompt = "";
@@ -27,7 +29,7 @@ type Part = Pick<SystemSpan, "kind" | "source"> & (
   { text: string } | { start: number; end: number } | { trimCatalogue: boolean }
 );
 export type SkillLayout = { sharePaths: boolean; empty: Part[]; listed: Part[] };
-type Rendered = ReturnType<SessionPrompts["renderSystem"]>;
+type Rendered = ReturnType<SystemRenderer>;
 
 /** Empty placeholders can remove entire lines. Capture both layouts while the
  * templates are available, referencing unchanged text in the recorded prompt.
@@ -44,7 +46,7 @@ export function captureSkillLayout(original: string, render: (catalogue: string)
   return { sharePaths, empty: parts(render("")), listed: parts(render("\nskill\n")) };
 }
 
-export function recordedSkillRenderer(start: SessionEvent): SessionPrompts["renderSystem"] {
+export function recordedSkillRenderer(start: SessionEvent): SystemRenderer {
   const original = String(start.systemPrompt);
   const layout = start.skillLayout as SkillLayout | undefined;
   return skills => {

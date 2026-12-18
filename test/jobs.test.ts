@@ -215,13 +215,15 @@ test("steering releases both waits and preserves the original process and its ou
   const jobs = new Jobs();
   const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
   const job = jobTool(jobs);
+  // A steer releases the waits open when it comes.
+  const waits = () => (jobs as unknown as { wake: Set<unknown> }).wake.size;
   const shellResult = run.execute("call", { command: "Start-Sleep 3; 'still here'", timeout: 30 }, undefined);
-  await Bun.sleep(150);
+  await eventually("the shell to wait on its command", () => waits() > 0);
   jobs.steer(true);
   expect((await shellResult).details).toEqual({ job: 1 });
   jobs.steer(false);
   const waiting = job.execute("wait", { id: 1, wait: 30 }, undefined);
-  await Bun.sleep(100);
+  await eventually("the job wait to start", () => waits() > 0);
   jobs.steer(true);
   expect((await waiting).details).toEqual({ job: 1, running: true, quietPoll: true });
   jobs.steer(false);

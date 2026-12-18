@@ -11,6 +11,10 @@ import type { UsageMeter } from "./cost.ts";
 import type { Connection } from "./gateway.ts";
 import type { SessionEvent, SessionRecord } from "./record.ts";
 import type { Settings } from "./settings.ts";
+import type { ReadAnswer } from "./session-phase.ts";
+
+/** Budget questions asked in this process, so each has its own id. */
+let budgetQuestions = 0;
 
 /** Work that limits a session's model requests from outside it, such as a goal
  * run's token budget. Installed with `addRequestGate`; every part is optional. */
@@ -35,7 +39,7 @@ export type AdmissionContext = {
   /** A worker's: latched by its chief across worker setup, baseline and generation. */
   workerCancelled?: () => boolean;
   /** Reads the developer's answer to a reached budget's question; without it, a reached budget stops. */
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: ReadAnswer;
 };
 
 export class RequestAdmission {
@@ -184,9 +188,10 @@ export class RequestAdmission {
    */
   private async askBudget(state: ScopeState, sessionId: string, signal?: AbortSignal): Promise<BudgetDecision> {
     const reached = reachedFields(state, sessionId);
-    this.ctx.emit({ type: "budget_asked", text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
+    const questionId = `budget-${++budgetQuestions}-${sessionId}`;
+    this.ctx.emit({ type: "budget_asked", questionId, text: budgetQuestion(state), suggested: suggestedRaise(state), ...reached });
     const read = this.ctx.readAnswer;
-    const answer = read ? await read(signal) : undefined;
+    const answer = read ? await read(signal, questionId) : undefined;
     // A hard ceiling can be raised only by entering an explicit amount.
     const parsed = parseBudgetAnswer(answer === "" && !state.budget.hard ? String(suggestedRaise(state)) : answer);
     const decision: BudgetDecision = parsed.decision === "raise" && (!Number.isFinite(state.limit + parsed.by) ||

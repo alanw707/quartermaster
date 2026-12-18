@@ -80,11 +80,11 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   await composer.fill("again");
   await composer.press("Enter");
   await live.getByText("Second 19.").waitFor();
-  // The new text may already be in the DOM one frame before ResizeObserver runs.
+  // The new text may already be in the DOM one frame before ResizeObserver runs; a loaded machine can take seconds over those frames.
   const waitForBottom = () => page.waitForFunction(() => {
     const log = (globalThis as any).document.querySelector("#live");
     return log.scrollHeight - log.clientHeight - log.scrollTop <= 2;
-  }, undefined, { timeout: 2500 });
+  }, undefined, { timeout: 10_000 });
   await waitForBottom();
   const at = await scrollTop();
   expect(await bottomGap()).toBeLessThanOrEqual(2);

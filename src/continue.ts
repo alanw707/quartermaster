@@ -63,7 +63,7 @@ export type ContinueOptions = {
   /** Hears the continued session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   onWorker?: SessionOptions["onWorker"];
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
   /** Whether the client is running this session itself (`qm serve`'s live sessions), so it is refused as running. */

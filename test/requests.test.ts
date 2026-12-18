@@ -84,8 +84,11 @@ test("the record captures the system prompt, model and settings, and stores each
     expect(blocks.filter((b) => JSON.stringify(b.value).includes(JSON.stringify(turn).slice(1, -1)))).toHaveLength(1);
   }
   // The last request refers to seven messages (four questions, three replies) and holds none of their text.
+  // Written by default as a continuation of the request before (ADR-0030, on from 0.5.15): its list resolved.
+  const list = (request: any): unknown[] => Array.isArray(request.body.messages) ? request.body.messages
+    : [...list(requests.find((r) => r.index === request.body.messages.$prev)).slice(0, request.body.messages.keep), ...request.body.messages.add];
   const last = requests.at(-1);
-  expect(last.body.messages).toHaveLength(7);
+  expect(list(last)).toHaveLength(7);
   expect(JSON.stringify(last)).not.toContain("first question");
   // A request is written before its reply.
   expect(events.findIndex((e) => e.type === "request")).toBeLessThan(events.findIndex((e) => e.type === "assistant_message"));

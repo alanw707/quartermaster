@@ -7,7 +7,9 @@ import { firstLines, isHandoffRequest, readEvents, type SessionEvent } from "./r
 import { findRecord } from "./reprint.ts";
 import { handoffSuccessor, noteSuccessor, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
-import { Session, type SessionOptions, type HandoffStart } from "./runner.ts";
+import { Session } from "./runner.ts";
+import type { HandoffStart, SessionOptions, WrittenByQuartermaster } from "./session-options.ts";
+export type { WrittenByQuartermaster } from "./session-options.ts";
 import { loadExtensions } from "./extensions.ts";
 import { newSessionId } from "./record.ts";
 import { loadSettings, type ThinkingSetting } from "./settings.ts";
@@ -15,7 +17,8 @@ import { modelInEffect, withStartChoice } from "./model-switch.ts";
 import { BUILTIN_PROMPTS, fillPlaceholders, normalizeText, type PromptText } from "./prompts.ts";
 import { sha256 } from "./requests.ts";
 import { asOp } from "./tools/file-op.ts";
-import { recoverRun, type Progress } from "./studio.ts";
+import type { Progress } from "./studio.ts";
+import { recoverRecordedRun } from "./run-record.ts";
 import { carried, workflowHandoffSection, type CarriedWorkflow } from "./workflows/state.ts";
 
 /**
@@ -42,21 +45,6 @@ export function promptRef(prompt: Pick<PromptText, "source" | "text">): { source
   return { source: prompt.source, hash: sha256(prompt.text) };
 }
 
-/**
- * Added to the `user_message` event of a message Quartermaster wrote in the
- * developer's place: the Handoff drafting instruction, with its source and
- * hash. Recorded only; never sent to the provider.
- */
-export type WrittenByQuartermaster = {
-  writtenBy: "quartermaster";
-  purpose: "handoff";
-  instruction: { source: string; hash: string };
-  /**
-   * What extensions added to the instruction (ticket 10: the retrospective's `RETRO.md`), in order,
-   * each after a blank line: the extension, and the prompt file its text came from.
-   */
-  added?: { by: string; prompt?: { name: string; source: string; hash: string } }[];
-};
 
 /** The instruction a recorded event (`user_message` or `handoff`) names, old records' version included; undefined when none. */
 export function instructionOf(event: SessionEvent): InstructionRef | undefined {
@@ -273,7 +261,7 @@ export function handoffOf(events: readonly SessionEvent[]): Handoff | undefined 
   const handoff = events.findLast((event) => event.type === "handoff");
   if (!start || !handoff) return undefined;
   // A Handoff carries on with the model the session ended on (ADR-0018).
-  const run = recoverRun(events);
+  const run = recoverRecordedRun(events);
   const inEffect = modelInEffect(events);
   const provider = String(inEffect.provider);
   const permissionLevel = String(start.permissionLevel);
@@ -371,7 +359,7 @@ export type StartFromHandoff = {
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   onWorker?: SessionOptions["onWorker"];
-  readAnswer?: (signal?: AbortSignal) => Promise<string | undefined>;
+  readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
   /** The text to start from, when the developer edited the Handoff (ticket 04). */

@@ -135,10 +135,38 @@ export function goalTaskCount(event: import("./record.ts").SessionEvent): number
 
 export const HANDOFF_PAUSE = "Context limit approaching. Hand off before continuing.";
 
-/** Recover the last reservation too, even if the app exited during a request. */
-export function recoverRun(events: readonly import("./record.ts").SessionEvent[]): Progress | undefined {
+/** Reads a stored text (the Output Store's, by SHA-256): undefined when it is not there. */
+export type ReadStored = (sha256: string) => string | undefined;
+
+/**
+ * The run a `desktop_run` event records (#14). An older record's event holds the whole run (`progress`). A newer
+ * one holds the run without its plan and its workers' report: the plan is the `desktop_plan` recorded when it
+ * last changed (`plans`, by `planSha256`), the report is in the Output Store (`reportRef`, read by `read`).
+ * Undefined when the event holds no run, or names a plan not recorded.
+ */
+export function runOf(event: import("./record.ts").SessionEvent, plans: (sha256: string) => Plan | undefined, read?: ReadStored): Progress | undefined {
+  const progress = event.progress as Progress | undefined;
+  if (!progress || typeof progress !== "object") return undefined;
+  const planSha = typeof event.planSha256 === "string" ? event.planSha256 : undefined;
+  const plan = progress.plan ?? (planSha ? plans(planSha) : undefined);
+  if (!plan) return undefined;
+  const ref = event.reportRef as { sha256?: unknown } | undefined;
+  const report = progress.report ?? (typeof ref?.sha256 === "string" ? read?.(ref.sha256) : undefined);
+  return { ...progress, plan, ...(report !== undefined ? { report } : {}) };
+}
+
+/** The plans a record's `desktop_plan` events hold, by SHA-256: what `runOf` looks a run's plan up in. */
+export function recordedPlans(events: readonly import("./record.ts").SessionEvent[]): (sha256: string) => Plan | undefined {
+  return (sha256) => events.findLast((event) => event.type === "desktop_plan" && event.sha256 === sha256)?.plan as Plan | undefined;
+}
+
+/**
+ * Recover the last reservation too, even if the app exited during a request. `read` reads the workers' report
+ * from the Output Store of the record's session; without it a newer record's run comes back without its report.
+ */
+export function recoverRun(events: readonly import("./record.ts").SessionEvent[], read?: ReadStored): Progress | undefined {
   const snapshot = events.findLast((event) => event.type === "desktop_run");
-  const state = snapshot?.progress as Progress | undefined;
+  const state = snapshot ? runOf(snapshot, recordedPlans(events), read) : undefined;
   if (!state) return;
   const recovered = { ...state };
   // Also recover usage while an automatic Handoff had the goal paused.

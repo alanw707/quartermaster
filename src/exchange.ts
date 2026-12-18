@@ -1,4 +1,5 @@
-import { teamUpdate, type Progress } from "./studio.ts";
+import { recordedPlans, runOf, teamUpdate, type Progress } from "./studio.ts";
+import { sessionOf, storedOf } from "./run-record.ts";
 import type { Tokens, TurnUsage } from "./cost.ts";
 import { readReason, type SwitchReason } from "./model-roles.ts";
 import { isHandoffRequest, type SessionEvent } from "./record.ts";
@@ -215,12 +216,17 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
     }
   }
   const handoff = handoffMessage(events);
+  const plans = recordedPlans(events);
+  let read: ReturnType<typeof storedOf> | undefined;
   for (const event of events) {
     const time = event.time;
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
       case "desktop_run": {
-        const summary = teamUpdate(event.progress as Progress);
+        // Only a workers' run that ended has a team update, so only its plan and report are looked up (#14).
+        const status = (event.progress as Progress | undefined)?.status;
+        if (status !== "complete" && status !== "blocked") break;
+        const summary = teamUpdate(runOf(event, plans, read ??= storedOf(sessionOf(events))));
         if (summary) items.push({ ...summary, time });
         break;
       }

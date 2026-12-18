@@ -14,7 +14,9 @@ import { Session } from "../runner.ts";
 import { isSettingKey, loadSettings, settingProblem, SETTING_KEYS, type LoadedSettings, type SettingKey, type Settings } from "../settings.ts";
 import { chooseShell } from "../tools/shell.ts";
 import { buildCommit } from "../version.ts";
-import { earlierRuns, estimate, estimateWords, type Estimate } from "./estimate.ts";
+import { earlierRuns, estimate, estimateWords } from "./estimate.ts";
+import type { Estimate, RunFile, SettingOverrides, Trial, TrialCheck } from "./types.ts";
+export type { RunFile, SettingOverrides, Trial, TrialCheck } from "./types.ts";
 import { addSplit, addTokens, classify, figuresCostWords, noTokens, TRIAL_OUTCOMES, usageFigures, type CostSplit, type TrialOutcome } from "./outcome.ts";
 import { loadSuite, type EvalTask } from "./task.ts";
 import { addTrialWorktree, removeTrialWorktree, taskRepo } from "./worktree.ts";
@@ -28,78 +30,6 @@ import { addTrialWorktree, removeTrialWorktree, taskRepo } from "./worktree.ts";
  * trial's session has its own record, named by its session id.
  */
 
-/** What a check came to at the end of a trial, from the verdict. */
-export type TrialCheck = { name: string; required: boolean; outcome: CheckOutcome; baseline?: "pass" | "fail" | "timeout" };
-
-export type Trial = {
-  task: string;
-  /** The `task.json` the trial ran, by SHA-256. */
-  taskHash: string;
-  /** From 1. */
-  trial: number;
-  outcome: TrialOutcome;
-  /** The outcome's reason in words. */
-  why: string;
-  /** The session's id and record; absent when no session started. */
-  sessionId?: string;
-  record?: string;
-  /** The worktree's folder, and whether it was kept (`--keep`). */
-  worktree?: string;
-  kept: boolean;
-  /** The setup command's result, when the task has one. */
-  setup?: { exitCode?: number; timedOut?: true; durationMs: number; tail: string; outputRef: string };
-  /** The verdict after the session; absent when the checks never ran. */
-  verified?: boolean;
-  whyNot?: string[];
-  checks?: TrialCheck[];
-  /** Distinct files the session changed. */
-  filesChanged: number;
-  /** Developer interventions: none in a headless run. */
-  interventions: number;
-  startedAt: string;
-  /** The whole trial, worktree to removal; and the session alone (its turn, baseline checks included). */
-  durationMs: number;
-  sessionMs?: number;
-  requests: number;
-  tokens: Tokens;
-  /** The cost split into input, output, cache reads and cache writes, per provider and unit, notional apart from billed. */
-  cost: CostSplit[];
-  /** Providers of turns with no price: the cost is then only part of the whole. */
-  unpriced: string[];
-  /** How many turns had no price (ticket 04); absent in runs before it. */
-  unknownTurns?: number;
-  /** Includes the chief and all started workers. Absent on old chief-only captures. */
-  accounting?: { revision: string | null; models: string[]; complete: boolean; workers: number; retries: number };
-  /** The settings the session ran on, as its `session_start` recorded them. */
-  settings?: Settings;
-};
-
-export type RunFile = {
-  /** The run.json format. */
-  format: 1;
-  id: string;
-  label?: string;
-  suite: string;
-  provider: string;
-  model: string;
-  /** The harness that ran it: Quartermaster's version and commit. */
-  harness: { version: string; commit: string };
-  /**
-   * The run's own settings; each trial's session settings are in its trial. `overrides`: the settings `--set` put
-   * over every trial's (milestone eleven, ticket 05), by dotted key: `{ "code.enabled": false }` for a run without the code tools.
-   */
-  settings: { trials: number; permissionLevel: "yolo"; keep: boolean; overrides?: SettingOverrides };
-  /** True when the provider is not on this machine, so the run costs money. */
-  paid: boolean;
-  /** The estimate given before a paid run; absent for a free run. */
-  estimate?: Estimate;
-  tasks: { name: string; hash: string; folder: string; repo: string; revision: string; checks: "task" | "project"; timeoutMinutes: number }[];
-  startedAt: string;
-  endedAt?: string;
-  durationMs?: number;
-  trials: Trial[];
-  totals: { trials: number; outcomes: Record<TrialOutcome, number>; durationMs: number; requests: number; tokens: Tokens; cost: CostSplit[]; unpriced: string[]; unknownTurns?: number };
-};
 
 export type EvalRunOptions = {
   /** The suite: a folder of task folders, or one task folder. */
@@ -127,8 +57,6 @@ export type EvalRunOptions = {
   paid?: boolean;
 };
 
-/** Settings by dotted key (`code.enabled`), each put over every trial's session settings. */
-export type SettingOverrides = Partial<Record<SettingKey, unknown>>;
 
 /** A setting override that is not a setting, or not a value it takes. */
 export class OverrideError extends Error {}
