@@ -58,6 +58,7 @@ function eventOf(change: LiveChange, sessions: LiveSessions): SessionListEvent {
         id: change.live.id,
         status: change.status,
         busy: change.busy,
+        ...(change.background ? { background: change.background } : {}),
         ...(change.waitingFor ? { waitingFor: change.waitingFor } : {}),
         ...(change.writing ? { writing: true as const } : {}),
       };

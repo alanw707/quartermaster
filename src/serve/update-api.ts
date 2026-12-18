@@ -151,7 +151,6 @@ export class Updates {
   private retry: ReturnType<typeof setTimeout> | undefined;
   /** The version named but not yet served whole, and how many retries it has had. */
   private unready: { version: string; retries: number } | undefined;
-  /** Each running session's status, followed from `LiveSessions.watch`. */
   private readonly running = new Map<string, LiveStatus>();
   private stopWatching = () => {};
   /** The restart in flight until its helper starts: the registry asked again, then the helper. It answers why it did not go ahead, or null. */
@@ -199,7 +198,7 @@ export class Updates {
     }
     this.stopWatching = sessions.watch((change) => {
       if (change.type === "ended") this.running.delete(change.live.id);
-      else this.running.set(change.live.id, change.type === "status" ? { status: change.status, busy: change.busy } : liveStatus(change.live));
+      else this.running.set(change.live.id, change.type === "status" ? { status: change.status, busy: change.busy, background: change.background } : liveStatus(change.live));
       this.onSessionsChanged();
     });
   }
@@ -300,9 +299,9 @@ export class Updates {
     });
   }
 
-  /** Sessions with a turn running, or a question waiting for the developer. */
+  /** Do not restart over a background command between turns. */
   private busyCount(): number {
-    return [...this.running.values()].filter((s) => s.busy || s.status === "waiting").length;
+    return [...this.running.values()].filter((s) => s.busy || s.background || s.status === "waiting").length;
   }
 
   async apply(when: "idle" | "now" | undefined): Promise<{ outcome: "restarting" | "waiting" }> {
