@@ -1,6 +1,6 @@
 # Spec: Chief and workers (milestone ten)
 
-Tickets 01–08 implemented, including the combined test in `test/workers.test.ts`. Ticket 09 used real workers on a translation fixture. A live change to the harness itself remains open. See the [roadmap](../roadmap.md) for current acceptance criteria.
+Tickets 01–09 done. The combined test is in `test/workers.test.ts`. Ticket 09 ran real workers on a translation fixture and then on a live two-part change to this repository, with a matched single-session comparison (2026-12-18). See the [roadmap](../roadmap.md) for current acceptance criteria.
 
 Labels: ready-for-agent
 

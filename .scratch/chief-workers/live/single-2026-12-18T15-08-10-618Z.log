@@ -1,0 +1,27 @@
+mode single, base 6c548bc89d01fdd75a30e812c4b866f9d0e4735d, folder C:\Users\alanw\AppData\Local\Temp\qm-live-09-single-2026-12-18T15-08-10-618Z
+chief folder install 0 in 25153 ms
+session 20261218-150838-db0d25
+  working… 2026-12-18T15:09:10.986Z
+  working… 2026-12-18T15:10:11.149Z
+  working… 2026-12-18T15:11:11.454Z
+  working… 2026-12-18T15:12:11.651Z
+turn ended after 214880 ms
+{
+  "mode": "single",
+  "base": "6c548bc89d01fdd75a30e812c4b866f9d0e4735d",
+  "folder": "C:\\Users\\alanw\\AppData\\Local\\Temp\\qm-live-09-single-2026-12-18T15-08-10-618Z",
+  "session": "20261218-150838-db0d25",
+  "turnMs": 214880,
+  "verify": {
+    "typecheck": 0,
+    "tests": [
+      "test/sessions.test.ts",
+      "test/worktrees-cli.test.ts"
+    ],
+    "test": 0,
+    "testTail": "bun test v1.4.5 (a7733435c)\n\n 9 pass\n 0 fail\n 96 expect() calls\nRan 9 tests across 2 files. [11.60s]"
+  },
+  "diffStat": "src/cli.ts            | 17 +++++++++++------\n src/sessions.ts       | 15 ++++++++++-----\n src/worktrees-cli.ts  | 53 +++++++++++++++++++++++++++++++++++----------------\n test/sessions.test.ts | 21 ++++++++++++++++++++\n 4 files changed, 79 insertions(+), 27 deletions(-)",
+  "untracked": "test/worktrees-cli.test.ts",
+  "cost": "Session 20261218-150838-db0d25 (codex, gpt-6.3-astra) started 2026-12-18 15:08 UTC in C:\\Users\\alanw\\AppData\\Local\\Temp\\qm-live-09-single-2026-12-18T15-08-10-618Z\n\n turn   input  output  cached-read  cache-write  cost\n    1  23,300   3,592      248,159            0  $0.429344 (codex, USD, notional)\ntotal  23,300   3,592      248,159            0  $0.429344 (codex, USD, notional)\nqm: note: the record has no session_end: the session was interrupted or is still running."
+}

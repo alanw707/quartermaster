@@ -4,6 +4,31 @@
 
 **Decision — ready for a supervised desktop trial.** The [roadmap](roadmap.md) still requires a 30-minute developer walkthrough, real multi-provider scenarios and a week of daily work. There was no Copilot call or live subscription use beyond the approved trials. The local npm installation now runs 0.4.8 at 7056e37.
 
+## Live chief and workers on this repository · 6c548bc
+
+18 December 2026. Ticket 09's live trial: one feature request on Quartermaster itself, run once as a chief with two writing workers and once as a single session, each in a fresh detached worktree of 6c548bc with `bun install` done. The request asked for two independent CLI options: `qm sessions --limit <n>` and `qm worktrees --json`, each with tests and help text. Driver: `.scratch/chief-workers/live/run.ts`. It starts `qm serve` on the developer's QM_HOME, accepts every reported worker through the review API (as Accept does), then runs the same verification in both folders: `bun run typecheck` and the two test files. Permission level was yolo and the provider was Codex on a subscription. Costs are API-equivalent and notional.
+
+| | Chief and two workers | Single session |
+| --- | --- | --- |
+| Sessions | chief `20261218-150209-fc2992` (gpt-6.3-astra); workers `…-2426b9` (gpt-6.2-sol, option 1) and `…-b489b3` (gpt-6-luna, option 2) | `20261218-150838-db0d25` (gpt-6.3-astra), workers disabled |
+| Time to a verified result | 302 s: 288 s for the turn, then 14 s for two accepts and the chief's checks | 215 s |
+| Requests | 29 (2 + 11 + 16) | 21 |
+| Input / output / cached read | 48,207 / 5,719 / 319,160 | 23,300 / 3,592 / 248,159 |
+| Notional cost | $0.178 ($0.088 + $0.085 + $0.005) | $0.429 |
+| Verification | typecheck passed; 10/10 tests | typecheck passed; 9/9 tests |
+| Diff | 5 files, +110 −20 | 5 files, +79 −27 |
+
+- **Integration worked as designed.** Both workers edited separate hunks of `src/cli.ts`. The Combined view reported no conflicts, both plans applied every file, and the chief's typecheck passed after each accept (`check_run` exit 0, twice). The chief made no edits of its own. It sent one `delegate` call and one closing summary.
+- **The single session was faster here.** On this task the two workers' parallel turns did not beat one session on the stronger model. The chief tree cost less because the workers used cheaper models. One pair is not enough to establish either difference. Luna's $0.0049 for about 213k tokens looks low and the price table should be rechecked before relying on it.
+- **Quality.** Both met the spec. The gpt-6.2-sol worker summarises every record and then slices for `--limit`. The single session slices the record paths first, so it reads fewer files. The chief did not review the workers' code. Review was left to the developer, as the spec intends.
+- **Every request rebuilds.** `qm request` verified the last request of each of the four sessions byte for byte. The chief's `qm replay` verified fully.
+
+**Frictions found.**
+1. **Worker worktrees start without dependencies.** Each worker's baseline check ran on creation, before `node_modules` existed, and recorded typecheck as failed (exit 1 in 0.2 s and 1.2 s). Both workers then ran `bun install --frozen-lockfile` because the brief said to. A brief without that line would have spent a turn discovering it. The broken baseline also means "existing failure" cannot be told apart from a missing setup. A worktree setup command (like eval's `setup`) run before the baseline would fix both.
+2. **`qm replay` reports unreproduced `read` results.** Replay reports that the recorded rules do not reproduce 3, 3 and 8 tool results in the workers and the single session, every one a whole read of a large source file (rule `whole`). The ten recent sessions checked, from 17 December, show the same message, so the trials did not cause it. Requests still rebuild byte for byte. The replay check, or the `whole` rule's determinism, needs a diagnosis.
+3. **`qm serve` exits when stdin closes.** A script must keep a stdin pipe open, as the app does. This is intended, but the usage line is the only place it is stated.
+4. The driver stops the server after verification, so the chief's record has no `session_end` and `qm cost --tree` lists it as interrupted. This is an artifact of the driver.
+
 ## Native desktop performance · 7056e37
 
 All seven long-session cases passed on each of five fresh WebView2 launches with the installed Windows binaries. This was the 1,133 × 756 desktop viewport at device pixel ratio 1.06 with Smooth streaming and WebView2 158.0.4370.61. The app ran against a local provider in isolated profiles. All timings are rounded milliseconds. Frame, typing and readback columns show the slowest observed event in each run.
