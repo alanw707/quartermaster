@@ -85,7 +85,8 @@ const textParts = (content: unknown): { type: string; text?: string }[] => (Arra
  * the same messages request after request and an item is a pure function of its message and its call's
  * arguments, so the diagnostic scan of a result's text runs once, not on every request.
  */
-const itemsOf = new WeakMap<object, { args: unknown; protectFailures: boolean; content: unknown; details: unknown; isError: unknown; item: MaskItem }>();
+const itemsOf = { protected: new WeakMap<object, CachedItem>(), plain: new WeakMap<object, CachedItem>() };
+type CachedItem = { args: unknown; content: unknown; details: unknown; isError: unknown; item: MaskItem };
 
 /** Every tool result among `messages` (Pi's: `assistant` replies carry the calls, `toolResult` the results), with the line that would mask it. */
 export function maskItems(messages: readonly unknown[], protectFailures = false): MaskItem[] {
@@ -96,8 +97,9 @@ export function maskItems(messages: readonly unknown[], protectFailures = false)
       for (const part of textParts(message.content) as any[]) if (part?.type === "toolCall") args.set(String(part.id), part.arguments);
     } else if (message?.role === "toolResult") {
       const callArgs = args.get(String(message.toolCallId));
-      const known = itemsOf.get(message);
-      if (known && known.args === callArgs && known.protectFailures === protectFailures && known.content === message.content &&
+      const cache = protectFailures ? itemsOf.protected : itemsOf.plain;
+      const known = cache.get(message);
+      if (known && known.args === callArgs && known.content === message.content &&
           known.details === message.details && known.isError === message.isError && known.item.id === String(message.toolCallId)) {
         items.push(known.item);
         continue;
@@ -115,7 +117,7 @@ export function maskItems(messages: readonly unknown[], protectFailures = false)
         chars: parts.reduce((sum, part) => sum + (typeof part?.text === "string" ? part.text.length : 0), 0),
         mask: allText && stored && !(protectFailures && failed) ? maskText(String(message.toolName ?? ""), callArgs, shown) : null,
       };
-      itemsOf.set(message, { args: callArgs, protectFailures, content: message.content, details: message.details, isError: message.isError, item });
+      cache.set(message, { args: callArgs, content: message.content, details: message.details, isError: message.isError, item });
       items.push(item);
     }
   }
@@ -224,9 +226,15 @@ export function masksInForce(events: readonly SessionEvent[], before = Infinity)
       if (event.rule === "repeat") repeats.add(String(id));
     }
   }
+  if (ids.size === 0) return new Map<string, string>();
+  const messages = events.filter((event) => event.type === "assistant_message" || event.type === "tool_result").map((event) => event.message);
+  return maskLines(maskItems(messages), ids, repeats);
+}
+
+/** The masks in force given every tool result's item (`maskItems` of the record's messages) and the ids masked so far, those masked as repeats among them. */
+export function maskLines(items: readonly MaskItem[], ids: ReadonlySet<string>, repeats: ReadonlySet<string>): Map<string, string> {
   const masks = new Map<string, string>();
   if (ids.size === 0) return masks;
-  const messages = events.filter((event) => event.type === "assistant_message" || event.type === "tool_result").map((event) => event.message);
-  for (const item of maskItems(messages)) if (ids.has(item.id) && item.mask !== null) masks.set(item.id, repeats.has(item.id) ? repeatLine(item.mask) : item.mask);
+  for (const item of items) if (ids.has(item.id) && item.mask !== null) masks.set(item.id, repeats.has(item.id) ? repeatLine(item.mask) : item.mask);
   return masks;
 }

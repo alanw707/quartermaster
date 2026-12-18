@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
-import { rebuildRequest, RequestLog, sha256 as requestSha256 } from "../src/requests.ts";
+import { rebuildRequest, RequestLog, RequestRebuilder, sha256 as requestSha256 } from "../src/requests.ts";
 import { readContinuationRecord } from "../src/record.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
@@ -225,4 +225,31 @@ test("a request log reusing the request before it writes exactly what one workin
     }
   }
   expect(events.filter((e) => e.type === "request").map((e) => e.encoding)).toEqual(["refs", "refs", "refs", "refs", "refs", "raw", "refs", "raw", "refs", "refs", "refs", "refs"]);
+});
+
+test("rebuilding a record's requests in one walk gives what rebuilding each from the whole record gives", () => {
+  const events: any[] = [];
+  const record = { append(type: string, fields: Record<string, unknown>) { events.push({ seq: events.length, type, ...fields }); } } as any;
+  const log = new RequestLog(record);
+  const mark = { type: "ephemeral" };
+  const turns = (n: number) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: `turn ${i}`, ...(i === n - 1 ? { cache_control: mark } : {}) }] }));
+  for (const n of [1, 3, 5, 7]) {
+    log.write({ method: "POST", url: "https://example.test/v1", headers: {}, bytes: new TextEncoder().encode(JSON.stringify({ model: "m", messages: turns(n), system: "s", tools: [{ name: "t" }] })) });
+  }
+  // A request whose hash no longer matches is left to rebuildRequest, which says why.
+  const last = events.findLast((e) => e.type === "request");
+  events.push({ ...last, seq: events.length, index: 5, hash: "sha256:" + "0".repeat(64) });
+  const rebuilder = new RequestRebuilder();
+  let walked = 0;
+  for (const request of events.filter((e) => e.type === "request")) {
+    while (events[walked].seq < request.seq) rebuilder.add(events[walked++]);
+    const one = rebuildRequest(events, request.index);
+    const fast = rebuilder.rebuild(request);
+    if (!one.ok) {
+      expect(fast).toBeUndefined();
+      continue;
+    }
+    expect(fast?.hash).toBe(one.hash);
+    expect(fast?.body).toEqual(JSON.parse(new TextDecoder().decode(one.bytes)));
+  }
 });

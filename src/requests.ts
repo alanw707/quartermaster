@@ -430,3 +430,100 @@ export function rebuildRequest(events: SessionEvent[], index: number): Rebuilt {
   }
   return { ok: true, bytes, hash: actual };
 }
+
+/**
+ * `rebuildRequest` for every request of a record, in order: blocks are added as
+ * the record is walked, so each request is built from the blocks written before
+ * it without scanning the record again, and a block's text (with the cache
+ * marker a reference puts back) is worked out once however many requests
+ * repeat it. The same resolved value is returned for the same reference each
+ * time, so whoever sizes the bodies can size each message once.
+ */
+export class RequestRebuilder {
+  private readonly blocks = new Map<string, Json>();
+  /** By the reference's JSON: the block value it was resolved from, the value resolved and its JSON. */
+  private readonly resolved = new Map<string, { block: Json; value: Json; json: string }>();
+  /**
+   * The previous request's text, as the parts it was hashed in, each with the hash state after it.
+   * SHA-256 reads its input from the start, so a request that starts with the same parts (the same
+   * conversation, one message longer) resumes from the state after them: only the rest is hashed.
+   */
+  private chain: { part: string; state: Bun.CryptoHasher }[] = [];
+
+  /** The next event of the record, in record order. */
+  add(event: SessionEvent): void {
+    if (event.type === "block" && typeof event.id === "string") this.blocks.set(event.id, event.value);
+  }
+
+  /**
+   * Request `request` (a `request` event) rebuilt from the blocks added so far,
+   * when it is stored as refs and matches its hash: its hash and its body as
+   * parsed from the rebuilt bytes. Undefined when it is not, so the caller
+   * learns why from `rebuildRequest`.
+   */
+  rebuild(request: SessionEvent): { hash: string; body: Record<string, Json> } | undefined {
+    const stored = request.body;
+    if (request.encoding !== "refs" || typeof request.hash !== "string" || !isObject(stored)) return undefined;
+    // The rebuilt text, as JSON.stringify(expand(stored)) writes it, in parts.
+    const parts: string[] = [];
+    const out: Record<string, Json> = {};
+    const resolve = (ref: Json): { value: Json; json: string } | undefined => {
+      if (!isObject(ref) || typeof ref.$block !== "string" || !this.blocks.has(ref.$block)) return undefined;
+      const block = this.blocks.get(ref.$block);
+      const key = JSON.stringify(ref);
+      const known = this.resolved.get(key);
+      if (known && known.block === block) return known;
+      const value = restoreCacheMarks(block, ref);
+      const json = JSON.stringify(value);
+      if (json === undefined) return undefined;
+      const entry = { block, value, json };
+      this.resolved.set(key, entry);
+      return entry;
+    };
+    parts.push("{");
+    let first = true;
+    for (const [key, value] of Object.entries(stored)) {
+      if (key === "__proto__") return undefined;
+      parts.push((first ? "" : ",") + JSON.stringify(key) + ":");
+      first = false;
+      // As `expand` reads the stored body.
+      const inline = (key === "input" && Array.isArray(value) && value.every(item => !isObject(item) || !("$block" in item))) ||
+        (key === "instructions" && (!isObject(value) || !("$block" in value)));
+      if (!inline && (key === "messages" || key === "input") && Array.isArray(value)) {
+        const items: Json[] = [];
+        parts.push("[");
+        for (const [i, ref] of value.entries()) {
+          const piece = resolve(ref);
+          if (!piece) return undefined;
+          if (i) parts.push(",");
+          parts.push(piece.json);
+          items.push(piece.value);
+        }
+        parts.push("]");
+        out[key] = items;
+      } else if (!inline && (key === "system" || key === "instructions" || key === "tools")) {
+        const piece = resolve(value);
+        if (!piece) return undefined;
+        parts.push(piece.json);
+        out[key] = piece.value;
+      } else {
+        const json = JSON.stringify(value);
+        if (json === undefined) return undefined;
+        parts.push(json);
+        out[key] = value;
+      }
+    }
+    parts.push("}");
+    let same = 0;
+    while (same < parts.length && same < this.chain.length && this.chain[same]!.part === parts[same]) same++;
+    const hasher = same ? this.chain[same - 1]!.state.copy() : new Bun.CryptoHasher("sha256");
+    const chain = this.chain.slice(0, same);
+    for (let i = same; i < parts.length; i++) {
+      hasher.update(parts[i]!);
+      chain.push({ part: parts[i]!, state: hasher.copy() });
+    }
+    this.chain = chain;
+    const actual = "sha256:" + hasher.digest("hex");
+    return actual === request.hash ? { hash: actual, body: out } : undefined;
+  }
+}
