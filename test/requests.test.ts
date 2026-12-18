@@ -182,3 +182,47 @@ test("neither the API key nor the auth header value is anywhere in the session r
   const request = box.records()[0]!.find((e) => e.type === "request") as any;
   expect(request.headers["anthropic-version"]).toBe(sent["anthropic-version"]);
 });
+
+test("a request log reusing the request before it writes exactly what one working from the text alone writes", () => {
+  const events: any[] = [];
+  const record = { append(type: string, fields: Record<string, unknown>) { events.push({ seq: events.length, type, ...fields }); } } as any;
+  const log = new RequestLog(record);
+  const mark = { type: "ephemeral" };
+  const message = (i: number, marked = false) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: `message ${i} é ✓`, ...(marked ? { cache_control: mark } : {}) }] });
+  const conversation = (n: number, changed?: number) => Array.from({ length: n }, (_, i) => i === changed ? { role: "user", content: "changed" } : message(i, i === n - 1));
+  const anthropic = (messages: unknown[], system = "You are a test.") =>
+    JSON.stringify({ model: "claude-test", messages, max_tokens: 1000, stream: true, system: [{ type: "text", text: system }], tools: [{ name: "read", input_schema: { type: "object" } }] });
+  const bodies = [
+    anthropic(conversation(1)),
+    anthropic(conversation(3)),
+    anthropic(conversation(5)),
+    // An earlier message changed: everything after it is at a new place.
+    anthropic(conversation(6, 1)),
+    anthropic(conversation(7, 1), "A new system prompt."),
+    // Not as JSON.stringify writes it: kept raw, and the next one starts over.
+    anthropic(conversation(8, 1)).replace('"stream":true', '"stream": true'),
+    anthropic(conversation(9, 1)),
+    "not json",
+    JSON.stringify({ model: "gpt-test", instructions: "Be brief.", input: conversation(2), tools: [] }),
+    JSON.stringify({ model: "gpt-test", instructions: "Be brief.", input: conversation(4), tools: [] }),
+    // A number where a block was: never taken for the earlier text it starts with.
+    JSON.stringify({ model: "gpt-test", instructions: 5, input: conversation(4), tools: [] }),
+    JSON.stringify({ model: "gpt-test", instructions: 55, input: conversation(4), tools: [] }),
+  ];
+  for (const [i, text] of bodies.entries()) {
+    const before = events.length;
+    const parsed = log.write({ method: "POST", url: "https://example.test/v1", headers: {}, bytes: new TextEncoder().encode(text) });
+    // A log reopened on the record so far knows the same blocks but nothing of the request before.
+    const alone: any[] = [];
+    const fresh = new RequestLog({ append(type: string, fields: Record<string, unknown>) { alone.push({ seq: before + alone.length, type, ...fields }); } } as any, events.slice(0, before));
+    const parsedAlone = fresh.write({ method: "POST", url: "https://example.test/v1", headers: {}, bytes: new TextEncoder().encode(text) });
+    expect(JSON.stringify(events.slice(before))).toBe(JSON.stringify(alone));
+    expect(parsed).toEqual(parsedAlone);
+    const request = events.at(-1);
+    if (request.encoding === "refs") {
+      const rebuilt = rebuildRequest(events, i + 1);
+      expect(rebuilt.ok && new TextDecoder().decode(rebuilt.bytes)).toBe(text);
+    }
+  }
+  expect(events.filter((e) => e.type === "request").map((e) => e.encoding)).toEqual(["refs", "refs", "refs", "refs", "refs", "raw", "refs", "raw", "refs", "refs", "refs", "refs"]);
+});
