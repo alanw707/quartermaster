@@ -122,3 +122,53 @@ test("Stop goal cancels a delegated worker from the banner", async () => {
   await page.locator(".run-bar, .activity-card").first().waitFor({ state: "detached", timeout: 8000 });
   expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun.status).toBe("stopped");
 }, 30000);
+
+test("Enter answers the goal question and resumes without Retry", async () => {
+  fake.script({ chunks: ["BLOCKED: Which phases?"] }, { chunks: ["Implemented."] },
+    { chunks: [JSON.stringify({ verdict: "met", evidence: ["All phases checked."] })] });
+  const id = await openLive();
+  await enter("goal: implement next phase");
+  await page.locator('.run-bar[data-status="blocked"]').waitFor();
+  await composer().fill("All three phases");
+  await page.getByRole("button", { name: "Answer & resume" }).waitFor();
+  await composer().press("Enter");
+  await page.locator('.run-bar[data-status="complete"]').waitFor();
+  expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun).toMatchObject({ attempt: 1, used: 3 });
+  expect(fake.requests).toHaveLength(3);
+}, 30000);
+
+test("Retry can be queued during a side reply to a blocked goal", async () => {
+  fake.script({ chunks: ["BLOCKED: External service offline."] }, { chunks: ["Side reply", " done"], holdLast: true },
+    { chunks: ["Completed."] }, { chunks: [JSON.stringify({ verdict: "met", evidence: ["All checked."] })] });
+  const id = await openLive();
+  await enter("goal: implement next phase");
+  const bar = page.locator('.run-bar[data-status="blocked"]');
+  await bar.waitFor();
+  await enter("Check service status");
+  await page.getByText("Side reply", { exact: false }).first().waitFor({ timeout: 4000 });
+  await bar.getByRole("button", { name: "Progress" }).click();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  expect(await retry.isEnabled()).toBe(true);
+  await retry.click();
+  await page.getByRole("button", { name: "Cancel resume" }).waitFor({ timeout: 3000 });
+  expect(fake.requests).toHaveLength(2);
+  fake.release();
+  await page.locator('.run-bar[data-status="complete"]').waitFor({ state: "attached", timeout: 5000 });
+  expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun).toMatchObject({ used: 3, attempt: 2 });
+  expect(fake.requests).toHaveLength(4);
+}, 30000);
+
+test("a slash-prefixed path is labelled as an answer, not a command or a side message", async () => {
+  fake.script({ chunks: ["BLOCKED: Please choose a path."] }, { chunks: ["Implemented."] },
+    { chunks: [JSON.stringify({ verdict: "met", evidence: ["Checked."] })] });
+  await openLive();
+  await enter("goal: choose the path");
+  await page.locator('.run-bar[data-status="blocked"]').waitFor();
+  await composer().fill("/verify");
+  expect(await page.locator("#composer button[type=submit]").innerText()).toBe("Send");
+  await composer().fill("/usr/bin is gone");
+  await page.getByRole("button", { name: "Answer & resume" }).waitFor();
+  await composer().press("Enter");
+  await page.locator('.run-bar[data-status="complete"]').waitFor();
+  expect(fake.requests).toHaveLength(3);
+}, 30000);

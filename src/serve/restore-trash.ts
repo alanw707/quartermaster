@@ -16,7 +16,7 @@ function directory(path: string) {
 
 /** Only use names from directory listings for paths. Follow links in both directions,
  * including through a retained live session. Never open the recorded working folder. */
-function plan(home: string, root: string) {
+function plan(home: string, root: string, holdingRestoreLock = false) {
   const live = join(home, "sessions"), trash = join(home, "trash", "sessions");
   if (!validRestoreId(root) || !directory(join(home, "trash")) || !directory(trash)) throw Error("No such session in Trash.");
   const records = new Map<string, { trashed: boolean; interrupted: boolean; worker: boolean; unavailable: number; checks: number }>();
@@ -65,6 +65,11 @@ function plan(home: string, root: string) {
     files.push(name);
   }
   const liveNames = directory(live) ? readdirSync(live) : [];
+  // Inspect only: even an old lock may belong to a paused process. Never
+  // remove a lock, stage or conflicting destination on the user's behalf.
+  const locked = !holdingRestoreLock && !!stat(join(home, "restore-trash.lock"));
+  const stages = liveNames.filter(name => /^\.restore-[a-z0-9]+$/i.test(name));
+  const draftLocks = ids.filter(id => liveNames.includes(id + ".draft.txt.lock"));
   for (const id of ids) {
     if (liveNames.some(name => name.toLowerCase().startsWith(id.toLowerCase() + "."))) conflicts.push(id);
     const record = records.get(id)!;
@@ -84,7 +89,8 @@ function plan(home: string, root: string) {
   // Publish records last: a reader must never see a record before its evidence.
   for (const id of ids) file(id + ".jsonl");
   const summary = { ids, retained, missing, conflicts, bytes, outputs, drafts, unknown,
-    blocked: !!(unknown || missing.length || conflicts.length || ids.length > 256),
+    locked, stages, draftLocks,
+    blocked: !!(locked || unknown || missing.length || conflicts.length || ids.length > 256),
     unavailable: ids.reduce((n, id) => n + records.get(id)!.unavailable, 0),
     checks: ids.reduce((n, id) => n + records.get(id)!.checks, 0),
     interrupted: ids.filter(id => records.get(id)!.interrupted).length,
@@ -112,7 +118,7 @@ function digest(path: string) {
 /** Publish independent copies exclusively. A stopped process can leave duplicates,
  * but a live writer can never modify an original via a link back into Trash. */
 function restore(home: string, root: string, revision: string, publish: typeof linkSync) {
-  const { live, trash, folders, files, preview } = plan(home, root);
+  const { live, trash, folders, files, preview } = plan(home, root, true);
   if (preview.revision !== revision) throw Error("The selection changed. Preview again before restoring.");
   if (preview.blocked) throw Error("Resolve conflicts or unreadable records and preview again. Nothing moved.");
 

@@ -119,3 +119,25 @@ test("missing ancestors and damaged history fail closed; read-only preview never
     } finally { await core.stop(); }
   } finally { box.cleanup(); }
 });
+
+test("interrupted linked restore reports locks and staging without clearing either", () => {
+  const { box, live, record, recover } = fixture();
+  try {
+    record("chief");
+    record("worker", { kind: "brief", chief: "chief" });
+    const lock = join(box.home, "restore-trash.lock"), draft = join(live, "worker.draft.txt.lock");
+    const stage = join(live, ".restore-ABC123");
+    mkdirSync(stage);
+    writeFileSync(lock, "owner");
+    writeFileSync(draft, "writer");
+    expect(recover()).toMatchObject({ preview: { blocked: true, locked: true, stages: [".restore-ABC123"], draftLocks: ["worker"] } });
+    expect(readFileSync(lock, "utf8")).toBe("owner");
+    expect(readFileSync(draft, "utf8")).toBe("writer");
+    rmSync(lock); rmSync(draft);
+    const result = recover();
+    if (!("preview" in result) || !result.preview) throw Error(JSON.stringify(result));
+    const plan = result.preview;
+    expect(recover(plan.revision)).toMatchObject({ restored: 2 });
+    expect(existsSync(stage)).toBe(true);
+  } finally { box.cleanup(); }
+});

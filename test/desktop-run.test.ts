@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
-import { blankPlan, recoverRun, templates, type Plan, type Progress } from "../src/studio.ts";
+import { answerableDecisionKey, blankPlan, recoverRun, templates, type Plan, type Progress } from "../src/studio.ts";
 
 let fake: FakeProvider, box: Sandbox, app: Served, base: string;
 const post = (path: string, data: unknown) =>
@@ -393,3 +393,69 @@ for (const fails of [false, true]) {
     expect(fake.requests).toHaveLength(3);
   }, 15000);
 }
+
+test("answering a blocked question continues the same round within the original limits", async () => {
+  fake.script({ chunks: ["BLOCKED: Which phases should I implement?"] }, { chunks: ["Done."] }, met);
+  await run({ ...goal(), requests: 4, rounds: 1 });
+  const r = await wait("blocked");
+  const answer = { text: "All three phases", answerGoal: answerableDecisionKey(r) };
+  expect((await post(base + "/messages", answer)).status).toBe(202);
+  const result = await wait("complete");
+  expect(result).toMatchObject({ id: r.id, plan: r.plan, attempt: 1, used: 3 });
+  expect(fake.requests).toHaveLength(3);
+  expect(JSON.stringify(fake.requests[1]!.json.messages).split(answer.text)).toHaveLength(2);
+  expect((await post(base + "/messages", answer)).ok).toBe(false);
+}, 15000);
+
+for (const action of ["cancelResume", "interrupt"]) {
+  test(`a queued blocked-goal Retry is discarded on ${action}`, async () => {
+    fake.script({ chunks: ["BLOCKED: Need input."] }, { chunks: ["Side", " reply"], holdLast: true });
+    await run(goal());
+    const blocked = await wait("blocked");
+    await post(base + "/messages", { text: "Side question" });
+    for (let n = 0; n < 100 && fake.requests.length < 2; n++) await Bun.sleep(20);
+    expect((await control(blocked.id, "resume")).ok).toBe(true);
+    expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBe(true);
+    if (action === "interrupt") expect((await post(base + "/interrupt", {})).ok).toBe(true);
+    else expect((await control(blocked.id, action)).ok).toBe(true);
+    fake.release();
+    expect(await wait("blocked")).toEqual(blocked);
+    expect(fake.requests).toHaveLength(2);
+  }, 15000);
+}
+
+test("exhausted rounds reject immediate and queued Retry, even with higher request limits", async () => {
+  fake.script({ chunks: ["First pass"] }, { chunks: ['{"verdict":"retry","reason":"not done"}'] },
+    { chunks: ["Side", " reply"], holdLast: true });
+  await run({ ...goal(), rounds: 1, requests: 10 });
+  const r = await wait("blocked");
+  expect(r.blockReason).toBe("rounds");
+  expect((await control(r.id, "resume")).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 20 } })).ok).toBe(false);
+  await post(base + "/messages", { text: "Side task" });
+  for (let n = 0; n < 100 && fake.requests.length < 3; n++) await Bun.sleep(20);
+  expect((await control(r.id, "resume")).ok).toBe(false);
+  expect((await app.json(base + "/run")).desktopRun.resumeQueued).toBeUndefined();
+  fake.release();
+  expect(await wait("blocked")).toEqual(r);
+  expect(fake.requests).toHaveLength(3);
+}, 15000);
+
+test("a delayed answer cannot resolve the next decision of the same goal", async () => {
+  fake.script({ chunks: ["BLOCKED: Please choose a folder."] }, { chunks: ["BLOCKED: DECISION: Branch name needed."] },
+    { chunks: ["Done."] }, met);
+  await run({ ...goal(), rounds: 1 });
+  const r = await wait("blocked");
+  const answer = { text: "Folder A", answerGoal: answerableDecisionKey(r) };
+  expect(answer.answerGoal).toBeDefined();
+  expect((await post(base + "/messages", answer)).ok).toBe(true);
+  const next = await wait("blocked");
+  expect(next.id).toBe(r.id);
+  expect(answerableDecisionKey(next)).not.toBe(answer.answerGoal);
+  expect((await post(base + "/messages", answer)).ok).toBe(false);
+  expect((await post(base + "/messages", { ...answer, answerGoal: r.id })).ok).toBe(false);
+  expect(await wait("blocked")).toEqual(next);
+  expect(fake.requests).toHaveLength(2);
+  expect((await post(base + "/messages", { text: "main", answerGoal: answerableDecisionKey(next) })).ok).toBe(true);
+  expect(await wait("complete")).toMatchObject({ id: r.id, attempt: 1, used: 4 });
+}, 15000);
