@@ -200,6 +200,59 @@ function pathKey(file: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+/** A lease on a shared language server: its client, and the way to let go of it. */
+type Lease = { client: LspClient; release(): Promise<void> };
+
+/** The servers running in this process, by root and command line, with how many adapters hold each. */
+const shared = new Map<string, { client: Promise<LspClient>; users: number }>();
+
+/**
+ * A language server shared by every adapter in this process over the same root and the same command line: a
+ * session and its workers in one folder share one `tsc --lsp` (each is a few hundred MB). The first lease starts
+ * it, the last release stops it. One that crashed or stopped is started afresh for whoever asks next, while the
+ * leases on it let go of it as their adapters notice. Each adapter still keeps its own inventory and syncs files
+ * before its requests; the server's copy of an open file is the disk's, whoever opened it.
+ */
+async function leaseServer(options: LspStartOptions): Promise<Lease> {
+  const key = [pathKey(options.root), ...options.command].join("\0");
+  for (let attempt = 0; ; attempt++) {
+    let entry = shared.get(key);
+    if (!entry) {
+      const fresh = { client: LspClient.start(options), users: 0 };
+      fresh.client.catch(() => {
+        if (shared.get(key) === fresh) shared.delete(key);
+      });
+      shared.set(key, (entry = fresh));
+    }
+    const held = entry;
+    held.users++;
+    let client: LspClient;
+    try {
+      client = await held.client;
+    } catch (error) {
+      held.users--;
+      throw error;
+    }
+    if (client.status !== "running" && attempt === 0) {
+      // Gone since: the next attempt starts another, and this lease is let go of at once.
+      if (shared.get(key) === held) shared.delete(key);
+      if (--held.users === 0) await client.stop();
+      continue;
+    }
+    let released = false;
+    return {
+      client,
+      release: async () => {
+        if (released) return;
+        released = true;
+        if (--held.users > 0) return;
+        if (shared.get(key) === held) shared.delete(key);
+        await client.stop();
+      },
+    };
+  }
+}
+
 /** The `LanguageAdapter` over one language server, started on the first call and again after a crash. */
 export class LspAdapter implements LanguageAdapter {
   readonly language: string;
@@ -218,6 +271,9 @@ export class LspAdapter implements LanguageAdapter {
   /** Diagnostics a server pushed, by path key, with the client's send clock when they came; for servers that do not answer pulls. */
   private readonly pushed = new Map<string, { diagnostics: LspDiagnostic[]; at: number }>();
   private readonly pushWaiters = new Set<() => void>();
+  /** This adapter's hold on its server, shared with others over the same root (`leaseServer`), and its push listener. */
+  private lease: Lease | null = null;
+  private unlisten: (() => void) | null = null;
 
   constructor(private readonly lang: LspLanguage) {
     this.language = lang.language;
@@ -246,17 +302,25 @@ export class LspAdapter implements LanguageAdapter {
       throw this.lastStartError;
     }
     try {
-      const client = await LspClient.start(options);
+      // A server started again after a crash: the hold on the one that crashed goes first.
+      this.unlisten?.();
+      this.unlisten = null;
+      await this.lease?.release();
+      this.lease = null;
+      const lease = (this.lease = await leaseServer(options));
+      const client = lease.client;
       this.startupMs = client.startupMs;
       this.live = client;
       this.pushed.clear();
-      client.onNotification("textDocument/publishDiagnostics", (params) => {
+      this.unlisten = client.onNotification("textDocument/publishDiagnostics", (params) => {
         const p = params as { uri: string; diagnostics: LspDiagnostic[] };
         this.pushed.set(pathKey(uriToPath(p.uri)), { diagnostics: p.diagnostics, at: client.sendClock });
         for (const wake of this.pushWaiters) wake();
       });
       if (this.ended) {
-        await client.stop();
+        this.unlisten();
+        this.lease = null;
+        await lease.release();
         throw new CodeIntelligenceError(`The ${this.language} language server was stopped with the session.`, "stopped");
       }
       return client;
@@ -534,12 +598,17 @@ export class LspAdapter implements LanguageAdapter {
     else void this.current.then(tell).catch(() => {});
   }
 
+  /** Lets go of the server: it stops once no other adapter in this process holds it. */
   async stop(): Promise<void> {
     this.ended = true;
-    const client = await this.current?.catch(() => null);
+    await this.current?.catch(() => null);
     this.current = null;
     this.live = null;
-    await client?.stop();
+    this.unlisten?.();
+    this.unlisten = null;
+    const lease = this.lease;
+    this.lease = null;
+    await lease?.release();
   }
 }
 
