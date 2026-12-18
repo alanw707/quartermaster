@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { readEvents, type SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
  * Milestone ten's done-when test (ticket 08; every story; ADR-0023), end to end through `qm serve` as the app
@@ -90,18 +90,10 @@ async function stream(id: string) {
   return {
     events,
     /** The `n`th event (from 1) that fits, waiting for it. */
-    async until(fits: (event: any) => boolean, n = 1, ms = 60_000): Promise<any> {
-      for (const deadline = Date.now() + ms; Date.now() < deadline; await Bun.sleep(10)) {
-        const found = events.filter(fits);
-        if (found.length >= n) return found[n - 1];
-      }
-      throw new Error(`no such event; got ${JSON.stringify(events.map((e) => e.type))}`);
+    until(fits: (event: any) => boolean, n = 1, ms = 60_000): Promise<any> {
+      return eventually(`event ${n} that fits`, () => events.filter(fits)[n - 1], { timeout: ms, state: () => events.map((e) => e.type) });
     },
   };
-}
-
-async function until(what: string, ok: () => boolean, ms = 60_000) {
-  for (const deadline = Date.now() + ms; !ok(); await Bun.sleep(10)) if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
 }
 
 const recordOf = (id: string) => readEvents(join(box.home, "sessions", `${id}.jsonl`));
@@ -170,7 +162,7 @@ test("three workers at once: two finish independent parts and are accepted into 
   const endedA = await events.until((e) => e.type === "worker_ended" && e.workerId === alpha!.id);
   const endedB = await events.until((e) => e.type === "worker_ended" && e.workerId === bravo!.id);
   expect([endedA.outcome, endedB.outcome]).toEqual(["reported", "reported"]);
-  await until("the third worker's second request", () => fake.requests.filter((r) => new TextDecoder().decode(r.bytes).includes("JOB-CHARLIE")).length >= 2);
+  await eventually("the third worker's second request", () => fake.requests.filter((r) => new TextDecoder().decode(r.bytes).includes("JOB-CHARLIE")).length >= 2, { timeout: 60_000 });
   expect(events.events.some((e) => e.type === "worker_ended" && e.workerId === charlie!.id)).toBe(false);
   // While the call runs the Combined view says so.
   expect(await core.json(`/api/sessions/${id}/combined/call_w`)).toMatchObject({ pending: true, workers: [] });

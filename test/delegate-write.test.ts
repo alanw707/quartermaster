@@ -12,7 +12,7 @@ import { loadSettings } from "../src/settings.ts";
 import { reportText, splitOpenQuestions } from "../src/workers/jobs.ts";
 import { promptGate } from "../src/workers/delegate.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { checkRecords } from "./harness.ts";
+import { checkRecords, eventually } from "./harness.ts";
 
 // Chief and workers (milestone ten, tickets 03 to 05): writing workers in worktrees, prompts routed to the
 // chief, reports with evidence, limits, and cancelling. A real git repository; the fake provider.
@@ -93,13 +93,6 @@ const delegateDetails = (s: Session) => {
   const result = readEvents(s.record.path).find((e) => e.type === "tool_result" && (e.message as any).toolName === "delegate")!;
   return (result.message as any).details.workers as any[];
 };
-async function until(what: string, ok: () => boolean) {
-  const deadline = Date.now() + 10_000;
-  while (!ok()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(10);
-  }
-}
 
 test("a write job runs in its own worktree from the chief's HEAD; the chief's folder is untouched; the report carries its reply, open questions, checks and diff", async () => {
   mkdirSync(join(work, ".quartermaster"), { recursive: true });
@@ -251,7 +244,7 @@ test("a time limit stops a worker at the next turn boundary", async () => {
   );
   const { s, events } = await chief();
   const turn = s.turn("go");
-  await until("the worker's request", () => fake.requests.length >= 2);
+  await eventually("the worker's request", () => fake.requests.length >= 2);
   // Past its 120 ms limit while its reply is held.
   await Bun.sleep(300);
   fake.release();
@@ -288,7 +281,7 @@ test("cancelling a worker stops it; its worktree and record are kept, and the ch
   );
   const { s, events } = await chief({ permissionLevel: "yolo" });
   const turn = s.turn("go");
-  await until("the worker's second request", () => fake.requests.length >= 3);
+  await eventually("the worker's second request", () => fake.requests.length >= 3);
   const [running] = s.workers.list();
   expect(running).toMatchObject({ toolCallId: "call_dx", job: 1, access: "write", cancelling: false });
   expect(s.workers.cancel(running!.workerId)).toBe("cancelled");
@@ -368,7 +361,7 @@ test("cancelling during a writer baseline stops before its first generation or w
   );
   const {s} = await chief({permissionLevel: "yolo"});
   const turn = s.turn("go");
-  await until("the worker baseline", () => existsSync(ready));
+  await eventually("the worker baseline", () => existsSync(ready));
   const [running] = s.workers.list();
   expect(s.workers.cancel(running!.workerId)).toBe("cancelled");
   await turn;

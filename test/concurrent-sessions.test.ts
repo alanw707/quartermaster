@@ -7,7 +7,7 @@ import { rebuildRequest, requestEvents } from "../src/requests.ts";
 import { Session } from "../src/runner.ts";
 import { failure, startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { eventually, sandbox, type Sandbox } from "./harness.ts";
 
 /**
  * Two sessions in one process on the same provider (ticket 01). The command
@@ -57,11 +57,6 @@ function sentTexts(s: Session): string[] {
   });
 }
 
-async function until(condition: () => boolean) {
-  for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10);
-  if (!condition()) throw new Error("timed out waiting");
-}
-
 test("two sessions on one provider with overlapping turns each record only their own requests and retries", async () => {
   fake = startFakeProvider();
   process.env.QM_ANTHROPIC_BASE_URL = fake.url;
@@ -73,7 +68,7 @@ test("two sessions on one provider with overlapping turns each record only their
   // Alpha's reply is held open while bravo's whole turn runs, a failed attempt and its retry included.
   fake.script({ chunks: ["Alpha ", "reply."], holdLast: true });
   const alphaTurn = alpha.turn("alpha question");
-  await until(() => fake!.requests.length === 1);
+  await eventually("the first request", () => fake!.requests.length === 1, { timeout: 5_000, state: () => fake!.requests.length });
   fake.script(failure({ status: 500 }), { chunks: ["Bravo reply."] });
   expect(await bravo.turn("bravo question")).toBe(true);
   fake.release();
@@ -120,7 +115,7 @@ test("response usage and a credential renewal are reported to the session that m
   // Alpha's response says nothing about cached tokens; bravo's does. Alpha's is held open across bravo's turn.
   copilot.chat.script({ chunks: ["Alpha ", "reply."], holdLast: true, noCachedCounts: true });
   const alphaTurn = alpha.turn("alpha question");
-  await until(() => copilot!.chat.requests.length === 1);
+  await eventually("the first request", () => copilot!.chat.requests.length === 1, { timeout: 5_000, state: () => copilot!.chat.requests.length });
   copilot.chat.script({ chunks: ["Bravo reply."] });
   expect(await bravo.turn("bravo question")).toBe(true);
   copilot.chat.release();

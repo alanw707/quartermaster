@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { configHash } from "../src/mcp/config.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { startFixtureHttpServer } from "./fixtures/mcp/http-server.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { eventually, sandbox, type Sandbox } from "./harness.ts";
 
 /**
  * The MCP bridge in a session (milestone five, ticket 08; ADR-0014): lazy
@@ -163,16 +163,15 @@ test("use_tool starts the server once: both tools ask even when a server claims 
   expect(started).toHaveLength(1);
   // Stopped when the session ended.
   const pid = Number(started[0]!.split(" ")[1]);
-  let alive = true;
-  for (let i = 0; i < 50 && alive; i++) {
+  const gone = () => {
     try {
       process.kill(pid, 0);
-      await Bun.sleep(100);
+      return false;
     } catch {
-      alive = false;
+      return true;
     }
-  }
-  expect(alive).toBe(false);
+  };
+  await eventually("the MCP server's process to exit", gone, { timeout: 5_000, interval: 100 });
 }, 30_000);
 
 test("a recorded mask moves only the replaced MCP result into generic tool results", async () => {
