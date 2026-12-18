@@ -11,6 +11,7 @@ const parameters = Type.Object({
 export function findTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "find",
+    readOnly: true,
     label: "Find",
     parameters,
     async execute(_id, { pattern, path }, signal) {

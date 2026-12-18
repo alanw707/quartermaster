@@ -235,6 +235,27 @@ test("the allow-edits level lets a rename through; one with nothing to rename is
   expect(recorded.filter((e) => e.type === "file_changed").map((e) => e.toolCallId)).toEqual(["n1"]);
 }, 60_000);
 
+test("under ask, definition, references and diagnostics are decided as read-only and never prompt", async () => {
+  typescriptFolder();
+  fake.script(
+    call("d1", "definition", { path: "src/main.ts", symbol: "areaOf", line: 4 }),
+    call("r1", "references", { path: "src/shapes.ts", line: 5, column: 17 }),
+    call("g1", "diagnostics", { path: "src/broken.ts" }),
+    { chunks: ["OK."] },
+  );
+  const { s, events, record } = await session("ask");
+  expect(await s.turn("look around")).toBe(true);
+  s.end("user_exit");
+  expect(events.filter((e) => e.type === "permission_asked")).toEqual([]);
+  const recorded = record();
+  expect(recorded.filter((e) => e.type === "permission").map((e) => [e.toolCallId, e.decision, e.how])).toEqual([
+    ["d1", "allowed", "read_only"],
+    ["r1", "allowed", "read_only"],
+    ["g1", "allowed", "read_only"],
+  ]);
+  for (const id of ["d1", "r1", "g1"]) expect(resultText(recorded, id).isError).toBe(false);
+}, 60_000);
+
 test("a folder without TypeScript gets no code tools", async () => {
   writeFileSync(join(work, "notes.txt"), "plain\n");
   fake.script({ chunks: ["Hi."] });

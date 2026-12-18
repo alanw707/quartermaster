@@ -25,6 +25,7 @@ function shorten(line: string): string {
 export function grepTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "grep",
+    readOnly: true,
     label: "Grep",
     parameters,
     async execute(_id, { pattern, path, glob, ignoreCase, context: around = 0 }, signal) {

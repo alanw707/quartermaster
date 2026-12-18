@@ -296,6 +296,7 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
   const unit = timing.waitUnitMs ?? 1000;
   return {
     name: "job",
+    readOnly: true,
     label: "Job",
     parameters,
     async execute(_id, { id, wait, stop }, signal) {

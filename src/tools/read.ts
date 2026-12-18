@@ -26,6 +26,7 @@ export function linesOf(text: string, offset: number | undefined, limit: number 
 export function readTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "read",
+    readOnly: true,
     label: "Read",
     parameters,
     async execute(_id, { path, offset, limit }) {

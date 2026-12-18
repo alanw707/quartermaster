@@ -210,8 +210,9 @@ export function createLookup(
     return { name: tool.name, arguments: checked };
   };
 
-  const toolSearch: AgentTool<any> = {
+  const toolSearch: AgentTool<any> & { readOnly: true } = {
     name: TOOL_SEARCH,
+    readOnly: true,
     label: "Tool search",
     description: descriptions.toolSearch,
     parameters: Type.Object({ query: Type.String({ description: "A few words for what the tool should do, or its name." }) }),

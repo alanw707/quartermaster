@@ -21,6 +21,7 @@ export type StageClaim = (summary: string) => string;
 export function stageDoneTool(claim: () => StageClaim): UndescribedTool<typeof STAGE_DONE_PARAMETERS> {
   return {
     name: STAGE_DONE,
+    readOnly: true,
     label: "Stage done",
     parameters: STAGE_DONE_PARAMETERS,
     async execute(_toolCallId, args) {

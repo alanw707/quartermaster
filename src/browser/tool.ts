@@ -31,6 +31,9 @@ export const BROWSER = "browser";
 export const BROWSER_ACTIONS = ["open", "click", "type", "snapshot", "screenshot", "console"] as const;
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
+/** The actions that change nothing on the page: decided as read-only, never asked about. A screenshot is stored in the session's outputs only. */
+export const READ_ONLY_ACTIONS: ReadonlySet<BrowserAction> = new Set(["snapshot", "console", "screenshot"]);
+
 /** Parameter descriptions stay in code (ADR-0012); the tool's own description is `prompts/tools/browser.md`. */
 export const BROWSER_PARAMETERS = Type.Object({
   action: Type.Union(BROWSER_ACTIONS.map((action) => Type.Literal(action))),
@@ -104,6 +107,7 @@ const errorsIn = (entries: readonly ConsoleEntry[]) => entries.filter((entry) =>
 export function browserTool(host: () => BrowserHost): UndescribedTool<typeof BROWSER_PARAMETERS> {
   return {
     name: BROWSER,
+    readOnly: (args) => READ_ONLY_ACTIONS.has((args as { action?: unknown } | undefined)?.action as BrowserAction),
     label: "Browser",
     parameters: BROWSER_PARAMETERS,
     async execute(toolCallId, args) {

@@ -167,6 +167,7 @@ export class CodeTools {
   private definitionTool(): UndescribedTool<typeof POSITION_PARAMETERS> {
     return {
       name: DEFINITION,
+      readOnly: true,
       label: "Definition",
       parameters: POSITION_PARAMETERS,
       execute: async (_id, args) => {
@@ -186,6 +187,7 @@ export class CodeTools {
   private referencesTool(): UndescribedTool<typeof POSITION_PARAMETERS> {
     return {
       name: REFERENCES,
+      readOnly: true,
       label: "References",
       parameters: POSITION_PARAMETERS,
       execute: async (_id, args) => {
@@ -207,6 +209,7 @@ export class CodeTools {
   private diagnosticsTool(): UndescribedTool<typeof DIAGNOSTICS_PARAMETERS> {
     return {
       name: DIAGNOSTICS,
+      readOnly: true,
       label: "Diagnostics",
       parameters: DIAGNOSTICS_PARAMETERS,
       execute: async (_id, args) => {

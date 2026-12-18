@@ -48,6 +48,7 @@ export function lineRange(range: string): { first: number; last: number } | unde
 export function resultSearchTool(context: ToolContext, store: () => OutputStore, parent?: string): UndescribedTool<typeof parameters> {
   return {
     name: "result_search",
+    readOnly: true,
     label: "Result search",
     parameters,
     async execute(_id, { sha256: ref, pattern, lines: range, queries, previous }, signal) {

@@ -11,6 +11,7 @@ const parameters = Type.Object({
 export function lsTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "ls",
+    readOnly: true,
     label: "List",
     parameters,
     async execute(_id, { path }, signal) {
