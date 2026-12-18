@@ -93,7 +93,8 @@ jobs:
       - run: bun run build
 
       # Git and Bun can disagree about RUNNER~1 vs runneradmin in the default temp path.
-      - run: bun test --timeout 30000 --shard=${{ matrix.shard }}/6 --timings=.github/test-timings.json
+      # Three files at once per runner; each file still runs its tests in order.
+      - run: bun test --timeout 30000 --parallel=3 --shard=${{ matrix.shard }}/6 --timings=.github/test-timings.json
         env:
           QM_CLI: dist/qm.exe
           TEMP: ${{ runner.temp }}
