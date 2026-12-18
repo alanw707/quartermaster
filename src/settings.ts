@@ -4,7 +4,7 @@ import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } f
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
 import { DEFAULT_HISTORY_SETTINGS, type HistorySettings } from "./context/summary.ts";
 import { AVAILABLE_SUMMARISERS, SUMMARISER_NAMES, evidenceRule } from "./context/summarisers.ts";
-import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
+import { isProvider, PROVIDERS, type ProviderName } from "./providers.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";

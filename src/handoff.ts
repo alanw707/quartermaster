@@ -3,7 +3,7 @@ import type { RunnerEventListener } from "./events.ts";
 import { textOf } from "./message-text.ts";
 import { connect, isProvider, type ProviderName } from "./gateway.ts";
 import { isPermissionLevel, type PermissionLevel } from "./permissions.ts";
-import { firstLines, readEvents, type SessionEvent } from "./record.ts";
+import { firstLines, isHandoffRequest, readEvents, type SessionEvent } from "./record.ts";
 import { findRecord } from "./reprint.ts";
 import { cachedStart, recordRevision, recordPaths } from "./sessions.ts";
 import { withHandoffClaim } from "./handoff-claim.ts";
@@ -66,10 +66,8 @@ export function instructionOf(event: SessionEvent): InstructionRef | undefined {
   return undefined;
 }
 
-/** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
-export function isHandoffRequest(event: SessionEvent): boolean {
-  return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
-}
+/** Whether a record event is the drafting message of a Handoff (it lives in `record.ts`, so readers of records need not load this module). */
+export { isHandoffRequest };
 
 /** How a Handoff's text was made: drafted by the session's model, or built from the record by fixed rules (ticket 05). */
 export type Drafted = "model" | "rules";

@@ -1,7 +1,5 @@
 import { getCredential } from "./credentials.ts";
-import { CODEX } from "./codex.ts";
-import { COPILOT } from "./copilot.ts";
-import { isProvider, PROVIDERS, type ProviderName } from "./gateway.ts";
+import { CODEX, COPILOT, isProvider, PROVIDERS, type ProviderName } from "./providers.ts";
 
 /**
  * Model routing (milestone twelve, ADR-0026): roles, a pinned model and fallbacks, all

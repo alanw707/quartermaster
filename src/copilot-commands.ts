@@ -3,7 +3,7 @@ import { COPILOT, CopilotError, formatCopilotModels, listCopilotModels, loginCop
 import { CODEX, logoutCodex } from "./codex.ts";
 import { codexModels } from "./codex-commands.ts";
 import { removeCredential } from "./credentials.ts";
-import { API_KEY_PROVIDERS, isApiKeyProvider } from "./gateway.ts";
+import { API_KEY_PROVIDERS, isApiKeyProvider } from "./providers.ts";
 
 /** The command line's Copilot commands (login, model listing), and logout and `qm models` for every provider. */
 

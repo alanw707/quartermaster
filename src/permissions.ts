@@ -2,7 +2,7 @@ import { relative, resolve, sep } from "node:path";
 import type { PermissionRule, SourcedRule } from "./permission-rules.ts";
 import { realOrNearest } from "./tools/context.ts";
 import { asOp } from "./tools/file-op.ts";
-import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell.ts";
+import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell-limits.ts";
 
 /**
  * Permission levels. A level is chosen when the session starts and holds for

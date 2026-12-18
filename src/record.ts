@@ -204,6 +204,11 @@ export function lastEnd(events: readonly SessionEvent[]): SessionEvent | undefin
   return last?.type === "session_end" ? last : undefined;
 }
 
+/** Whether a record event is the drafting message of a Handoff, written by Quartermaster. */
+export function isHandoffRequest(event: SessionEvent): boolean {
+  return event.type === "user_message" && event.writtenBy === "quartermaster" && event.purpose === "handoff";
+}
+
 /** How many times a session was continued after it ended: its `session_resumed` events. */
 export function timesContinued(events: readonly SessionEvent[]): number {
   return events.filter((event) => event.type === "session_resumed").length;

@@ -1,5 +1,8 @@
 import { getCredential, removeCredential, setCredential, type Credential } from "./credentials.ts";
 import { networkFetch } from "./network-log.ts";
+import { COPILOT } from "./providers.ts";
+
+export { COPILOT };
 
 /**
  * GitHub Copilot through the endpoint route (ADR-0004): device-flow login,
@@ -11,7 +14,6 @@ import { networkFetch } from "./network-log.ts";
  * uses. Pi's helpers are not called because they fix the addresses, and every
  * address here must be replaceable so tests never contact GitHub.
  */
-export const COPILOT = "copilot";
 
 type CopilotCredential = Extract<Credential, { kind: "copilot" }>;
 

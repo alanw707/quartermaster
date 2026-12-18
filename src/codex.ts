@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { getCredential, removeCredential, setCredential, type Credential } from "./credentials.ts";
 import { networkFetch } from "./network-log.ts";
+import { CODEX } from "./providers.ts";
+
+export { CODEX };
 
 /**
  * OpenAI's Codex models through a ChatGPT sign-in (ADR-0007): the browser
@@ -14,7 +17,6 @@ import { networkFetch } from "./network-log.ts";
  * not called because they fix the addresses, and every address here must be
  * replaceable so tests never contact OpenAI.
  */
-export const CODEX = "codex";
 
 type CodexCredential = Extract<Credential, { kind: "codex" }>;
 

@@ -5,6 +5,9 @@ import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
 import { shellInvocation } from "../shell-invocation.ts";
+import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./shell-limits.ts";
+
+export { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT };
 
 /**
  * The shell the shell tool runs commands in, chosen once when the session
@@ -62,10 +65,6 @@ export function killProcessTree(pid: number): boolean {
   }
 }
 
-/** Seconds a command may run when the call names no timeout. */
-export const DEFAULT_SHELL_TIMEOUT = 120;
-/** The longest timeout a call may ask for, in seconds. */
-export const MAX_SHELL_TIMEOUT = 3600;
 /**
  * How long the output may stay silent, once the shell has exited, before the
  * tool stops waiting for it. A process the command left running (a server, a
