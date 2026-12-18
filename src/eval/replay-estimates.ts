@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FileOutputStore, sha256Of, type OutputStore } from "../context/output-store.ts";
 import { textOf } from "../context/preview.ts";
-import { recordedRules, replay, shownWith, type Replay } from "../context/replay.ts";
+import { recordedCompact, recordedRules, replay, shownWith, type Replay } from "../context/replay.ts";
 import { withSummarisers } from "../context/summarisers.ts";
 import { readRecord, type SessionEvent } from "../record.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
@@ -89,6 +89,7 @@ export function lostEvidence(events: readonly SessionEvent[], store: OutputStore
   const cap = typeof start?.toolOutputCap === "number" ? start.toolOutputCap : DEFAULT_TOOL_OUTPUT_CAP;
   const argsOf = new Map<string, unknown>();
   for (const event of events) if (event.type === "tool_call") argsOf.set(String(event.toolCallId), event.arguments);
+  const compact = recordedCompact(events);
   const lost: LostEvidence[] = [];
   for (const event of events) {
     if (event.type !== "tool_result") continue;
@@ -97,7 +98,7 @@ export function lostEvidence(events: readonly SessionEvent[], store: OutputStore
     const recorded = textOf(message.content);
     const items = evidenceIn(recorded);
     if (items.length === 0) continue;
-    const replayed = shownWith(event, argsOf.get(id), cap, store, rules);
+    const replayed = shownWith(event, argsOf.get(id), cap, store, rules, compact);
     if (!replayed) continue;
     const text = textOf(replayed);
     for (const item of items) if (!stillShown(item, text)) lost.push({ toolCallId: id, item });

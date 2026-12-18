@@ -1,4 +1,4 @@
-import { CompactCalls, compactDefinition } from "./tools/compact.ts";
+import { CompactCalls, compactDefinition, snapshotRead } from "./tools/compact.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { ContextPlanner, contextPolicy } from "./context/planner.ts";
@@ -1467,15 +1467,14 @@ export class Session {
           const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
           const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
           if (this.compact && !changed && !full.isError) {
-            const details = result.details as { fileSha256?: string; items?: { content: string }[] } | undefined;
+            const details = result.details as { items?: { content: string }[] } | undefined;
             if (toolCall.name === "tasks" && details?.items) this.compact.rememberTasks(details.items);
-            const read = args as { path: string; offset?: number; limit?: number };
-            if (toolCall.name === "read" && details?.fileSha256 && (read.offset || read.limit)) {
-              const text = textOf(shown.content);
-              if (text === textOf(full.content) && text.length + 30 <= this.toolOutputCap) {
-                const tagged = this.compact.rememberRead(read.path, details.fileSha256, text);
-                return { ...shown, content: [{ type: "text", text: tagged }], isError: false };
-              }
+            // `qm replay` adds the same footer from the record (context/replay.ts).
+            const snapshot = snapshotRead({ toolName: toolCall.name, args, details: result.details, isError: false, changed: false,
+              shown: textOf(shown.content), full: textOf(full.content), cap: this.toolOutputCap });
+            if (snapshot) {
+              this.compact.rememberRead((args as { path: string }).path, snapshot);
+              return { ...shown, content: [{ type: "text", text: snapshot.text }], isError: false };
             }
           }
           return { ...shown, isError: full.isError };
