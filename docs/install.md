@@ -68,6 +68,8 @@ Open **App menu → Settings → Providers** and log in. GitHub Copilot shows a 
 
 Credentials, sessions and settings go in `%USERPROFILE%\.quartermaster`; set `QM_HOME` to put them elsewhere. Nothing is shared with any other machine.
 
+The Windows app and `qm.exe` use Windows certificate trust for HTTPS. Run as a standard user. For certificate errors on a managed network, ask IT to verify the proxy’s root certificate. Do not disable TLS verification.
+
 If the network needs a proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`) in your user environment before starting the app. `~/.quartermaster/network.jsonl` lists every request Quartermaster made, which helps if a sign-in is being blocked.
 
 ## Update

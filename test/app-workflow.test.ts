@@ -4,6 +4,11 @@ import { readFileSync } from "node:fs";
 const { jobs } = Bun.YAML.parse(readFileSync(new URL("../.github/workflows/app.yml", import.meta.url), "utf8")) as any;
 const steps = (job: any) => JSON.stringify(job.steps);
 
+test("Windows CLI and desktop sidecar start with system certificate trust", () => {
+  const build = readFileSync(new URL("../scripts/build.ts", import.meta.url), "utf8");
+  expect(build).toMatch(/compile:\s*\{[^}]*execArgv:[^}]*"--use-system-ca"/);
+});
+
 test("failed smoke and publish jobs can reuse the exact successful Windows build", () => {
   expect(steps(jobs.build)).toContain("bun run build:app");
   expect(steps(jobs.build)).not.toContain("check-desktop-studio");
