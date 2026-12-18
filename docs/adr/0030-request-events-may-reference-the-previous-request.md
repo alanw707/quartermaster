@@ -1,5 +1,7 @@
 # Request events may reference the previous request
 
+Status: accepted. Readers shipped in 0.5.14; the writer is on by default from 0.5.15.
+
 ADR-0003 stores each message once, as a `block`, and each `request` event as its body with every message replaced by
 a reference, `{ "$block": id }`. That stops the record repeating message text, but not references: request n holds n
 of them, about 29 bytes each, so the record still grows with the square of the requests. On real records request
@@ -31,12 +33,16 @@ events were 45–68% of large records (30.6 MB of a 45 MB one); the average requ
   release turns the writer on by default, once versions that read the form are what people run; that release
   changes only the default.
 
-## Why not on now
+## Why it was not on at first
 
 An older version given a record with continuations writes each continuation object back out where the list was,
 so the body it rebuilds does not match the hash: it reports nearly every request as `VERIFICATION FAILED`, and
 `qm request`, the Inspector, replay and evals would fail on records that are fine. Records are shared and kept, so the version that
 reads one is often not the version that wrote it. Readers ship first; the default changes when they are deployed.
+
+**Turned on in 0.5.15.** 0.5.14 shipped every reader, so 0.5.15 writes continuations by default. That release
+changes only the default: `record.requestDeltas: false` (or `QM_RECORD_DELTA=0`) still writes records byte for byte
+as before, for a record that must be read by a version older than 0.5.14.
 
 ## Considered Options
 
@@ -51,6 +57,9 @@ reads one is often not the version that wrote it. Readers ship first; the defaul
 ## Consequences
 
 - **New record form:** a `request` body's `messages`/`input` may be a continuation; nothing else changes.
-- **New setting:** `record.requestDeltas`, off by default; `QM_RECORD_DELTA` overrides it.
+- **New setting:** `record.requestDeltas`, off by default in 0.5.14 and on by default from 0.5.15;
+  `QM_RECORD_DELTA` overrides it.
+- **Records written by default need qm 0.5.14 or later to read** from 0.5.15 on. An older version reports their
+  requests as `VERIFICATION FAILED`; set `record.requestDeltas` to `false` to write records it can read.
 - **A body that sends a `messages` or `input` object with a `$prev` key is kept raw**, so it can never be read
   back as a continuation.

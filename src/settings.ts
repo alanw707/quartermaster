@@ -106,8 +106,8 @@ export type Settings = {
   updates: { check: boolean };
   /**
    * The session record's format (ADR-0003). `requestDeltas`: write a request's messages as a continuation of the
-   * request before (ADR-0030), so a long session's record grows with its messages, not their square. Off by default
-   * in this release, so records stay readable by older versions; every version from it on reads both forms.
+   * request before (ADR-0030), so a long session's record grows with its messages, not their square. On by default
+   * from 0.5.15: every version from 0.5.14 reads both forms, and `false` writes records an older version reads.
    */
   record: { requestDeltas: boolean };
   /** Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`. */
@@ -183,7 +183,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // The built-in example extension is off until a config's list leaves it out.
   extensions: { off: ["example"] },
   updates: { check: true },
-  record: { requestDeltas: false },
+  record: { requestDeltas: true },
   skills: { off: [] },
   mcp: { off: [] },
   retro: { auto: "end", minTurns: 5, autoApply: false },

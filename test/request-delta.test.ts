@@ -10,8 +10,8 @@ import { DEFAULT_SETTINGS } from "../src/settings.ts";
 
 /**
  * Requests that continue the one before (ADR-0030): every reader rebuilds them,
- * the writer uses the form only when asked, and a record written by default is
- * byte for byte what it was before the form existed.
+ * a session writes the form by default (from 0.5.15), and a record written with
+ * `record.requestDeltas: false` is byte for byte what it was before the form existed.
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
@@ -57,13 +57,14 @@ function spans(events: SessionEvent[]): Map<number, number> {
   return out;
 }
 
-test("by default a request log writes exactly what it wrote before continuations existed", () => {
+test("with requestDeltas false a request log writes exactly what it wrote before continuations existed", () => {
   const golden = readFileSync(GOLDEN, "utf8");
   expect(write(mixedSession()).text).toBe(golden);
   expect(write(mixedSession(), { delta: false }).text).toBe(golden);
   process.env.QM_RECORD_DELTA = "0";
   expect(write(mixedSession(), { delta: true }).text).toBe(golden);
-  expect(DEFAULT_SETTINGS.record.requestDeltas).toBe(false);
+  // A session's default is on from 0.5.15 (ADR-0030); the log itself writes continuations only when told to.
+  expect(DEFAULT_SETTINGS.record.requestDeltas).toBe(true);
   expect(golden).not.toContain("$prev");
 });
 
@@ -162,14 +163,15 @@ test("reading a record to continue keeps the bodies the newest request's chain n
   }
 });
 
-test("a continued record of a real session passes the rebuild check, `qm request` verifies it, and damage fails loudly", async () => {
+test("a real session writes continuations by default: the rebuild check passes, `qm request` verifies it, and damage fails loudly", async () => {
   const fake: FakeProvider = startFakeProvider();
   const box = sandbox();
   try {
     const turns = ["first question", "second question", "third question", "fourth question"];
     await box.run(["login", "anthropic"], KEY + "\n");
     fake.script(...turns.map((_, i) => ({ chunks: [`Reply ${i + 1}.`] })));
-    const env = { QM_ANTHROPIC_BASE_URL: fake.url, QM_RECORD_DELTA: "1" };
+    // No setting and no QM_RECORD_DELTA: the default (on from 0.5.15).
+    const env = { QM_ANTHROPIC_BASE_URL: fake.url };
     expect((await box.run(RUN, turns.join("\n") + "\n", env)).code).toBe(0);
     const file = box.recordFiles()[0]!;
     const session = basename(file, ".jsonl");
@@ -200,6 +202,26 @@ test("a continued record of a real session passes the rebuild check, `qm request
     expect(broken.stdout).toBe("");
     expect(broken.stderr).toContain("VERIFICATION FAILED");
     expect((await box.run(["request", session, "1"])).stderr).toContain("Verified");
+  } finally {
+    await fake.stop();
+    box.cleanup();
+  }
+});
+
+test("a session with record.requestDeltas false writes every list whole, as before continuations existed", async () => {
+  const fake: FakeProvider = startFakeProvider();
+  const box = sandbox();
+  try {
+    await box.run(["login", "anthropic"], KEY + "\n");
+    writeFileSync(join(box.home, "config.json"), JSON.stringify({ record: { requestDeltas: false } }));
+    fake.script({ chunks: ["Reply 1."] }, { chunks: ["Reply 2."] }, { chunks: ["Reply 3."] });
+    expect((await box.run(RUN, "one\ntwo\nthree\n", { QM_ANTHROPIC_BASE_URL: fake.url })).code).toBe(0);
+    const file = box.recordFiles()[0]!;
+    const requests = requestEvents(readEvents(file));
+    expect(requests.length).toBe(3);
+    expect(requests.some((e) => continuesEarlier(e.body))).toBe(false);
+    expect(readFileSync(file, "utf8")).not.toContain('"$prev"');
+    checkRecords([file]);
   } finally {
     await fake.stop();
     box.cleanup();

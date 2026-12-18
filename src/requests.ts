@@ -30,8 +30,9 @@ import { BudgetRefused, type Fetch } from "./request-routing.ts";
  * request (ADR-0030): `{ "$prev": n, "keep": k, "add": [refs…] }` stands for
  * the first `k` references of request `n`'s list (itself resolved the same
  * way), followed by `add`. A chain of continuations reaches a full list within
- * `REQUEST_CHAIN_LIMIT` requests. Every reader understands the form; the writer
- * uses it only when asked (`record.requestDeltas`, or `QM_RECORD_DELTA=1`).
+ * `REQUEST_CHAIN_LIMIT` requests. Every reader understands the form (from 0.5.14);
+ * a session writes it by default from 0.5.15 (`record.requestDeltas`, on unless
+ * set false; `QM_RECORD_DELTA=1` or `=0` forces it either way).
  */
 
 /**
@@ -303,8 +304,8 @@ export class RequestLog {
    * Its blocks are known, so they are not written again, and its requests are
    * counted, so the next request's number follows on from them.
    * `options.delta`: write a request's messages as a continuation of the
-   * request before (ADR-0030). Off unless set; `QM_RECORD_DELTA=1` turns it on
-   * and `QM_RECORD_DELTA=0` off, whatever the setting.
+   * request before (ADR-0030). Off unless set (a session sets it from `record.requestDeltas`,
+   * on by default); `QM_RECORD_DELTA=1` turns it on and `QM_RECORD_DELTA=0` off, whatever the setting.
    */
   constructor(private readonly record: RecordAppender, earlier: readonly SessionEvent[] = [], options: { delta?: boolean } = {}) {
     const env = process.env.QM_RECORD_DELTA;
