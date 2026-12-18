@@ -8,7 +8,7 @@ import { readJobs } from "../workers/jobs.ts";
 import { sha256 } from "../requests.ts";
 import { discoverWorkflows } from "../workflows/file.ts";
 import { stageMessage } from "../workflows/state.ts";
-import { goalQuestion, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
+import { answerableDecisionKey, asksForDecision, awaitingDecision, roundsExhausted, blockReason, HANDOFF_PAUSE, goalTaskCount, blankPlan, type Plan, type Progress } from "../studio.ts";
 
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -179,6 +179,7 @@ export class DesktopRun {
   resumeLimits(limits?: unknown) {
     const r = this.state;
     requireValue(r && active(r), "No active run.");
+    requireValue(!roundsExhausted(r), "Round limit reached. Stop this goal before starting a new one.");
     requireValue(blockReason(r) !== "unconfirmedExit", "Confirm command exit and retry removal before resuming.");
     requireValue((r.status === "paused" || r.status === "blocked") && !this.abort && !this.session.pendingGate,
       "Wait for the current action or approval.");
@@ -204,9 +205,9 @@ export class DesktopRun {
     if (action === "resume") {
       const { requests, minutes } = this.resumeLimits(limits);
       const budgetBlocked = blockReason(r) === "limit";
-      if (goalQuestion(r)) r.continueAttempt = true;
+      if (awaitingDecision(r)) r.continueAttempt = true;
       else if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
-        r.attempt = 0;
+        if (r.plan.kind !== "goal") r.attempt = 0;
         r.review = false;
         delete r.continueAttempt;
       }
@@ -241,9 +242,9 @@ export class DesktopRun {
     }
     return this.run();
   }
-  answer(id: string, text: string) {
+  answer(decision: string, text: string) {
     const r = this.state;
-    requireValue(r && goalQuestion(r) === id && !this.session.handoffDue, "The goal is no longer waiting for this answer.");
+    requireValue(r && answerableDecisionKey(r) === decision && !this.session.handoffDue, "The goal is no longer waiting for this answer.");
     this.resumeLimits();
     r.continueAttempt = true;
     return this.run(text);
@@ -351,18 +352,20 @@ export class DesktopRun {
           this.update("running", "Reviewing evidence · round " + r.attempt);
         } else {
           if (!r.continueAttempt) {
-            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before retrying."), "rounds");
+            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before starting another goal."), "rounds");
             r.attempt++;
             r.evidence = undefined;
           }
           prompt =
-            "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: and explain.\n" +
+            "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: DECISION: and explain what you need. For other blockers use BLOCKED: alone followed by the reason.\n" +
             objective +
             evidence;
           this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
         }
         this.reviewInterrupted = false;
-        const ok = await session.desktopTurn(prompt, p.kind === "goal" ? r.id : undefined, answer);
+        const ok = await session.desktopTurn(answer === undefined
+          ? { kind: "continuation", text: prompt, goalId: p.kind === "goal" ? r.id : undefined }
+          : { kind: "answer", text: answer, goalId: r.id });
         answer = undefined;
         if (!alive()) {
           if (!r.review && (exhausted || (p.kind === "goal" && !this.stopping))) r.continueAttempt = true;
@@ -373,7 +376,7 @@ export class DesktopRun {
           return this.update("blocked", "Turn interrupted or provider unavailable. Check the session.", "interrupted");
         const reply = session.lastReply()?.trim() ?? "";
         if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400),
-          p.kind === "goal" && !r.review && /[?？]/.test(reply) ? "decision" : "other");
+          p.kind === "goal" && !r.review && asksForDecision(reply) ? "decision" : "other");
         if (flow) continue;
         // A side reply requires a fresh audit, not another round.
         if (this.reviewInterrupted) r.review = false;

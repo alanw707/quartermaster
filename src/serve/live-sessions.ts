@@ -736,9 +736,9 @@ export class LiveSession {
   }
 
   /** Start a turn with the developer's message; refused while one runs. Returns once the turn has started, not ended. */
-  answerGoal(id: string, text: string) {
+  answerGoal(decision: string, text: string) {
     this.refuseUnlessIdle();
-    try { this.trackPlan(this.studio.answer(id, text)); }
+    try { this.trackPlan(this.studio.answer(decision, text)); }
     catch (error) { throw new SwitchRefused((error as Error).message); }
   }
 

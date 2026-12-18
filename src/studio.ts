@@ -59,22 +59,39 @@ export function blockReason(r: Progress): Progress["blockReason"] {
   if (r.note.startsWith("Could not confirm command exit.")) return "unconfirmedExit";
 }
 
+/** New prompts request an explicit marker. Older replies may be questions
+ * or imperatives; plain status reports are not invitations to resume. */
+export function asksForDecision(reply: string): boolean {
+  return /^BLOCKED:\s*(?:DECISION:|(?:please\s+)?(?:choose|select|specify|clarify|confirm|provide|pick|decide)\b|need (?:your )?(?:input|decision|clarification)\b|.*[?？])/is.test(reply);
+}
+
+export function awaitingDecision(r: Progress): boolean {
+  return r.plan.kind === "goal" && r.status === "blocked" && !r.review &&
+    (r.blockReason === "decision" || ((!r.blockReason || r.blockReason === "other") && asksForDecision(r.note)));
+}
+
+/** A paused turn, decision or pending audit can finish the current round. */
+export function roundsExhausted(r: Progress): boolean {
+  return r.plan.kind === "goal" && r.attempt >= r.plan.rounds && !r.continueAttempt && !awaitingDecision(r) &&
+    !(r.review && (r.status === "paused" || blockReason(r) === "limit"));
+}
+
 /** Explicit Retry and Resume may wait behind a side reply. The core still
  * validates limits and approvals both when queued and when consumed. */
 export function canQueueResume(r: Progress): boolean {
-  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit";
+  return r.plan.kind === "goal" && (r.status === "paused" || r.status === "blocked") && blockReason(r) !== "unconfirmedExit" && !roundsExhausted(r);
 }
 
-/** Only a decision requested by the working goal can be answered in place. */
-export function goalQuestion(r?: Progress): string | undefined {
-  if (!r || r.plan.kind !== "goal" || r.status !== "blocked" || r.review || r.resumeQueued ||
-      r.used >= r.plan.requests || r.elapsed >= r.plan.minutes * 60000 || r.limitReached) return;
-  if (r.blockReason === "decision" || ((!r.blockReason || r.blockReason === "other") && /^BLOCKED:.*[?？]/is.test(r.note))) return r.id;
+/** Each new decision follows a new reserved request, including after restart. */
+export function answerableDecisionKey(r?: Progress): string | undefined {
+  if (!r || !awaitingDecision(r) || r.resumeQueued || r.used >= r.plan.requests ||
+      r.elapsed >= r.plan.minutes * 60000 || r.limitReached) return;
+  return r.id + ":" + r.used;
 }
 
 export function runStatus(r: Progress): string {
   if (r.resumeQueued) return "Resume queued";
-  if (goalQuestion(r)) return "Awaiting your answer";
+  if (answerableDecisionKey(r)) return "Awaiting your answer";
   if (r.plan.kind === "goal" && r.status === "blocked") {
     const reason = blockReason(r);
     if (reason === "limit") {

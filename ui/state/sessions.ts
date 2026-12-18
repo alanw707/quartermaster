@@ -14,7 +14,7 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
  * it streams, tool calls and their results, permission prompts and decisions,
  * the usage lines, warnings and failure lines in the command line's words.
  */
-import { goalQuestion, goalRequest, quickGoal, teamUpdate } from "../../src/studio.ts";
+import { answerableDecisionKey, goalRequest, quickGoal, teamUpdate } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, ApiProblem, post } from "../api.ts";
@@ -912,7 +912,7 @@ export class LiveSession {
       return this.runCommand(command, typed.argument);
     }
     if (this.busy.value) return this.enqueue(followUp ? "followUp" : "steer");
-    return this.send(undefined, undefined, followUp ? undefined : goalQuestion(this.run.peek()));
+    return this.send(undefined, undefined, followUp ? undefined : answerableDecisionKey(this.run.peek()));
   }
 
   // Detach a submitted draft before the first network wait. The next

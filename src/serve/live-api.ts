@@ -414,7 +414,7 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     const prompt = typeof text === "string" ? text.trim() : "";
     try {
       if ("answerGoal" in rest) {
-        if (typeof rest.answerGoal !== "string" || !rest.answerGoal || attachments.length) throw new ApiError(400, "Expected a goal id and a text answer.");
+        if (typeof rest.answerGoal !== "string" || !rest.answerGoal || attachments.length) throw new ApiError(400, "Expected a decision key and a text answer.");
         live.answerGoal(rest.answerGoal, prompt);
         return json({ turn: "started" }, 202);
       }

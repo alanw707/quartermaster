@@ -2244,12 +2244,13 @@ export class Session {
     };
   }
 
-  /** A continuation requested by the desktop, never a simulated developer message. */
-  async desktopTurn(text: string, goalId?: string, answer?: string): Promise<boolean> {
+  /** Keep real developer answers distinct from synthetic desktop prompts. */
+  async desktopTurn(input: { kind: "continuation"; text: string; goalId?: string } | { kind: "answer"; text: string; goalId: string }): Promise<boolean> {
+    const { text, goalId } = input;
     this.stageDue = false;
     const finish = goalId ? this.beginGoalTurn(goalId) : undefined;
     try {
-      if (answer) return await this.turn(answer);
+      if (input.kind === "answer") return await this.turn(text);
       return await this.run([...this.takeWaiting(), { text, fields: { by: "quartermaster", notice: "workflow" } }]);
     } finally { finish?.(); }
   }
