@@ -116,7 +116,7 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
     turns: turns.map((turn, n) => {
       const next = turns[n + 1];
       // An earlier turn is judged on the HEAD the record knew then; the last, as now.
-      const { head: _head, ...rest } = options;
+      const { head: _head, fileState: _now, ...rest } = options;
       const then = next ? unchecked ?? verdict(events.slice(0, next.first), rest) : now;
       return { toolCallIds: turn.toolCallIds, verified: then.verified, whyNot: then.whyNot };
     }),

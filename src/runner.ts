@@ -62,8 +62,10 @@ import { shellJournal, reviewInterruptedShell } from "./checkpoints/shell-journa
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
-import { fileStateOf, type CheckRun } from "./checks/events.ts";
-import { verdict, type Verdict } from "./checks/verdict.ts";
+import { type CheckRun } from "./checks/events.ts";
+import { type Verdict } from "./checks/verdict.ts";
+import { CheckLedger } from "./checks/ledger.ts";
+import type { VerdictView } from "./checks/view.ts";
 import { checksNoticeText, reportDueIn, reportedVerdict, type ReportedVerdict } from "./checks/notice.ts";
 import { DELEGATE, delegateTool, promptGate } from "./workers/delegate.ts";
 import { RunningWorkers } from "./workers/running.ts";
@@ -237,6 +239,8 @@ export type RequestGate = {
 export class Session {
   readonly chatOnly: boolean;
   readonly record: SessionRecord;
+  /** What the verdict reads of the record, kept as it is appended (`CheckLedger`), so judging never reads the record again. */
+  readonly ledger: CheckLedger;
   private readonly messages: AgentMessage[] = [];
   /** The provider and model the next request goes to: the connection's at start, another after `switchModel` (ADR-0018). */
   private connection: Connection;
@@ -1049,6 +1053,8 @@ export class Session {
       // Reopened, never rewritten (ADR-0003): the conversation, the turns and
       // the requests so far are read back from the record, and it is appended to.
       this.record = new SessionRecord(recorded.sessionId, (earlier.at(-1)?.seq ?? -1) + 1);
+      this.ledger = new CheckLedger(earlier);
+      this.ledger.follow(this.record);
       this.messages.push(...recorded.messages);
       for (const [id, text] of masksInForce(earlier)) this.masks.set(id, text);
       this.summary = summaryInForce(earlier);
@@ -1069,6 +1075,8 @@ export class Session {
       markRunning(recorded.sessionId);
     } else {
       this.record = new SessionRecord(options.extensions.sessionId);
+      this.ledger = new CheckLedger();
+      this.ledger.follow(this.record);
       markRunning(this.record.sessionId);
       const startupMemory = this.prompts?.systemSpans.some(span => span.kind === "startup_memory")
         ? memoryStart!.recorded : { index: [], pinned: [] };
@@ -2360,7 +2368,7 @@ export class Session {
     const names = stageCheckNames(state.definition.stages[state.stage]!, configured);
     // Run on the files as they are at the claim: a check already run since (auto-verify, after this turn) is not run again.
     // The others run even when the verdict thinks them fresh, as a change outside git may be unseen.
-    const events = readRecord(this.record.path, () => {});
+    const events = this.ledger.events;
     const claimedAt = events.findLast((event) => event.type === "workflow_stage" && event.status === "claimed")?.seq ?? -1;
     const ranSince = new Set(events.filter((event) => event.type === "check_run" && event.seq > claimedAt).map((event) => String(event.name)));
     const due = names.filter((name) => configured.includes(name) && !ranSince.has(name));
@@ -2519,7 +2527,12 @@ export class Session {
   /** The verdict on the record as it stands (ticket 02), judged on this session's checks and known failures. */
   verdict(): Verdict {
     const { list, knownFailures } = this.settings.settings.checks;
-    return verdict(readRecord(this.record.path, () => {}), { checks: list, knownFailures, head: this.repo ? headOf(this.cwd) : null });
+    return this.ledger.verdict({ checks: list, knownFailures, head: this.repo ? headOf(this.cwd) : null });
+  }
+
+  /** The verdict as the app shows it (`verdictView`), from the ledger: the record is not read. */
+  verdictView(): VerdictView {
+    return this.ledger.view({}, this.verdict());
   }
 
   /**
@@ -2621,7 +2634,7 @@ export class Session {
     }
     const head = this.repo ? headOf(this.cwd) : null;
     // The state it runs on, read as it starts: nothing else changes files between turns but the developer.
-    const fileState = fileStateOf(readRecord(this.record.path, () => {}), head);
+    const fileState = this.ledger.fileState(head);
     const dir = outputsDir(this.record.sessionId);
     this.outputStore ??= new FileOutputStore(dir);
     const concurrentJob = this.backgroundJobs.some(job => job.endedAt === undefined);
