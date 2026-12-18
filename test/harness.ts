@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { readEvents, readRecord, type SessionEvent } from "../src/record.ts";
@@ -57,6 +57,76 @@ export async function eventually<T>(what: string, check: () => T | Promise<T>, o
 /** Wait until the text `read` gives (a child's output so far) includes `wanted`; the timeout reports the text. */
 export function eventuallyShows(read: () => string, wanted: string, timeout = 15_000): Promise<boolean> {
   return eventually(JSON.stringify(wanted), () => read().includes(wanted), { timeout, state: read });
+}
+
+/**
+ * Wait until the clock is in a later second than now: for ids and times kept
+ * to the second (an eval run's id), so the next one sorts after the last.
+ */
+export async function nextSecond(): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  await eventually("the next second", () => Math.floor(Date.now() / 1000) > now, { timeout: 2_000, interval: 10 });
+}
+
+/**
+ * Date the running marks under `home` back a minute, as a qm that ran a while
+ * leaves them. A test's qm lives a few seconds before it is killed, and the
+ * mark allows 10 s for the gap between a process's start and the start it
+ * reads for itself: once the dead qm's pid is handed to a new process (soon,
+ * on a busy machine), that process started within those 10 s and reads as
+ * the qm still running, so the session is not offered for recovery.
+ */
+export function ageRunningMarks(home: string, byMs = 60_000): void {
+  const dir = join(home, "sessions");
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir).filter((f) => f.endsWith(".running"))) {
+    const path = join(dir, name);
+    const mark = JSON.parse(readFileSync(path, "utf8"));
+    if (typeof mark.startedAt === "number") writeFileSync(path, JSON.stringify({ ...mark, startedAt: mark.startedAt - byMs }) + "\n");
+  }
+}
+
+/**
+ * Kill a process the way a crash does: it first, alone, so it cannot record
+ * anything its children do as they die, then everything it started, so no
+ * child (a shell, a warm spare PowerShell) outlives the test and holds its
+ * folder. `taskkill /T` kills a tree in no fixed order, which let qm record
+ * the result of a shell killed a moment before it. On Windows the children
+ * are found after the kill by the parent id they keep, counting only those
+ * started after their parent (a stale parent id can name a reused pid).
+ */
+export async function crashProcess(child: { pid: number; exited: Promise<number> }): Promise<void> {
+  if (process.platform !== "win32") {
+    try {
+      process.kill(child.pid, "SIGKILL");
+    } catch {}
+    await child.exited;
+    return;
+  }
+  const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+$root = ${child.pid}
+$born = @{}
+$self = Get-CimInstance Win32_Process -Filter "ProcessId = $root" -Property ProcessId,CreationDate
+if (-not $self) { exit 0 }
+$born[[int]$root] = $self.CreationDate
+Stop-Process -Id $root -Force
+Wait-Process -Id $root -Timeout 10
+do {
+  $added = 0
+  foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate) {
+    $id = [int]$p.ProcessId; $parent = [int]$p.ParentProcessId
+    if (-not $born.ContainsKey($id) -and $born.ContainsKey($parent) -and $p.CreationDate -ge $born[$parent]) { $born[$id] = $p.CreationDate; $added++ }
+  }
+} while ($added)
+$rest = @($born.Keys | Where-Object { $_ -ne $root })
+if ($rest.Count) { Stop-Process -Id $rest -Force; Wait-Process -Id $rest -Timeout 10 }
+exit 0
+`;
+  const killer = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 30_000 });
+  const [code, error] = await Promise.all([killer.exited, new Response(killer.stderr).text()]);
+  if (code !== 0) throw new Error(`could not kill process ${child.pid} (exit ${code}): ${error}`);
+  await child.exited;
 }
 
 /**

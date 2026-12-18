@@ -9,7 +9,7 @@ import { loadSuite } from "../src/eval/task.ts";
 import { readRecord } from "../src/record.ts";
 import { makeRepo, REVISIONS, SUITE } from "../evals/code-intelligence/make-repo.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { checkRecords } from "./harness.ts";
+import { checkRecords, nextSecond } from "./harness.ts";
 
 /**
  * The code-intelligence evaluation (milestone eleven, ticket 05) over the fake provider: the suite in
@@ -53,8 +53,7 @@ afterAll(async () => {
     const sessions = join(home, "sessions");
     checkRecords(existsSync(sessions) ? readdirSync(sessions).filter((f) => f.endsWith(".jsonl")).map((f) => join(sessions, f)) : []);
   } finally {
-    await Bun.sleep(200);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -124,7 +123,7 @@ test("the rename task with the code tools and without them: both verified, each 
   );
   const without = fake.requests.length;
   const said: string[] = [];
-  await Bun.sleep(1100); // run ids carry the start second
+  await nextSecond(); // run ids carry the start second
   const code = await evalCommand(["run", suite, "--model", `anthropic/${MODEL}`, "--set", "code.enabled=false", "--label", "without"], { say: (l) => said.push(l), ask });
   expect(code).toBe(0);
   expect(toolNames(fake.requests[without]!.json).filter((name) => CODE.includes(name))).toEqual([]);

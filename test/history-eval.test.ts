@@ -9,7 +9,7 @@ import { loadSuite } from "../src/eval/task.ts";
 import { readRecord, type SessionEvent } from "../src/record.ts";
 import { makeRepo, REVISIONS, SUITE } from "../evals/token-efficiency/history/make-repo.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { checkRecords } from "./harness.ts";
+import { checkRecords, nextSecond } from "./harness.ts";
 
 /**
  * The history-strategy evaluation (milestone 7B, ticket 05) over the fake provider: the suite in
@@ -52,8 +52,7 @@ afterAll(async () => {
     const sessions = join(home, "sessions");
     checkRecords(existsSync(sessions) ? readdirSync(sessions).filter((f) => f.endsWith(".jsonl")).map((f) => join(sessions, f)) : []);
   } finally {
-    await Bun.sleep(200);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -104,7 +103,7 @@ test("the exports task under each arm: verified, the run.json saying how it ran,
       { chunks: ["Wrote docs/EXPORTS.md."], usage: { input: 40_000, output: 10 } },
     );
     const said: string[] = [];
-    await Bun.sleep(1100); // run ids carry the start second
+    await nextSecond(); // run ids carry the start second
     const code = await evalCommand(["run", suite, "--model", `anthropic/${MODEL}`, ...sets, "--label", label], { say: (l) => said.push(l), ask: async () => "n" });
     expect(code).toBe(0);
     const path = said.find((l) => l.startsWith("qm: written "))!.slice("qm: written ".length);

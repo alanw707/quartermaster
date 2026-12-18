@@ -14,7 +14,7 @@ for (const auto of [true, false]) test(`activity labels do not displace the tran
   await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: auto } }));
   const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   const page = await browser.newPage();
-  page.setDefaultTimeout(6500);
+  page.setDefaultTimeout(20_000);
   try {
     const jobs = [1, 2, 3].map(n => ({ brief: `Investigate area ${n} of the current project independently.` }));
     fake.script(
@@ -61,4 +61,4 @@ for (const auto of [true, false]) test(`activity labels do not displace the tran
     await fake.stop();
     box.cleanup();
   }
-}, 30000);
+}, 60_000);

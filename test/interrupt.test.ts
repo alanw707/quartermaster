@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { eventually, sandbox, type Sandbox } from "./harness.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
@@ -277,7 +277,7 @@ test("a line entered between two presses at the prompt starts over: the second p
   await out.until("Reply.");
   await err.until("turn 1 cost");
   await interrupt();
-  await Bun.sleep(100);
+  await eventually("the third hint", () => err.text.split("Press Ctrl+C again").length === 3, { state: () => err.text });
   child.stdin.end();
 
   expect(await child.exited).toBe(0);

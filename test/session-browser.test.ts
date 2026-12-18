@@ -129,8 +129,11 @@ test("nothing starts until the first use; then it opens a local page in a contex
   // One page: a second use is the same page, and a popup it opens is closed.
   const page = await browser.page();
   expect(await browser.page()).toBe(page);
+  const before = page.context().pages().length;
+  const popup = page.context().waitForEvent("page");
   await page.evaluate("void window.open('about:blank')");
-  await Bun.sleep(300);
+  await popup;
+  await eventually("the popup to be closed", () => page.context().pages().length === before);
   expect(page.context().pages()).toEqual([page]);
 });
 
