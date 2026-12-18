@@ -309,15 +309,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const element = scroller.current;
     const inner = content.current;
     if (!element || !inner) return;
-    // Finished turns are laid out only near the view (`content-visibility`, style.css); till then
-    // each takes the height it had when last drawn, kept by the session, so a tab shown again
-    // returns to the same text at the same scroll position.
     const turns = () => inner.querySelectorAll<HTMLElement>(":scope > .turn[data-turn]");
-    const sized = (turn: HTMLElement) => {
-      const height = session.turnHeights.get(turn.dataset.turn!);
-      if (height !== undefined) turn.style.containIntrinsicSize = `auto ${height}px`;
-    };
-    turns().forEach(sized);
     if (!session.followLatest) position(element, session.scrollTop ?? 0);
     const remaining = () => element.scrollHeight - element.clientHeight - element.scrollTop;
     let quietUntil = 0;
@@ -333,7 +325,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
       quietUntil = now + GESTURE_MS;
     };
     /**
-     * A turn above the view drawn for the first time changes height as the reader scrolls up to it.
+     * A turn above the view that changes height (its work opened or closed, a late mark) would move the text in view.
      * The page's own scroll anchoring is off (style.css), so the text in view is kept in place here.
      */
     const anchor = (records: readonly ResizeObserverEntry[]) => {
@@ -345,10 +337,6 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
         const height = record.borderBoxSize?.[0]?.blockSize ?? turn.getBoundingClientRect().height;
         const was = heights.get(turn);
         heights.set(turn, height);
-        session.turnHeights.set(turn.dataset.turn, height);
-        // A turn just finished is skipped for a frame before the page sees it in view: it must keep
-        // its height meanwhile, or the Exchange shrinks under the reader and the view jumps.
-        turn.style.containIntrinsicSize = `auto ${height}px`;
         if (was === undefined || was === height || session.followLatest) continue;
         if (turn.getBoundingClientRect().bottom - (height - was) <= top + 0.5) shift += height - was;
       }
@@ -375,7 +363,6 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     const added = new MutationObserver(records => {
       for (const record of records) for (const node of record.addedNodes) {
         if (node instanceof HTMLElement && node.matches(".turn[data-turn]")) {
-          sized(node);
           observer.observe(node);
         }
       }

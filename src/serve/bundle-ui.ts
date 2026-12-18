@@ -25,6 +25,16 @@ export type BundledUi = { html: string; js: string; css: string; chunks: Record<
  * itself), so the bundler is run as `bun build` in a child process.
  */
 /**
+ * The page with each font asked for in its head, beside the stylesheet. Text in
+ * a font that arrives after the first paint is drawn again in it (`font-display:
+ * swap`), and the desktop's server has a new port, so an empty cache, each launch.
+ */
+export function preloadFonts(html: string, fonts: Record<string, string>): string {
+  const links = Object.keys(fonts).map((path) => `<link rel="preload" href="/${path}" as="font" type="font/woff2" crossorigin />`);
+  return links.length ? html.replace("</head>", `  ${links.join("\n    ")}\n  </head>`) : html;
+}
+
+/**
  * The stylesheet with each `url("fonts/<name>.woff2")` pointing at the font's own path, named by its content
  * (`/fonts/<name>-<hash>.woff2`), and the fonts by that path (base64), so `qm serve` serves each once with a
  * long-lived immutable cache rather than inside every load of the stylesheet. They are built into the
@@ -109,7 +119,7 @@ export function bundleUi(): BundledUi {
     }
     const { css, fonts } = hashFonts(readFileSync(join(ui, "style.css"), "utf8"), ui);
     return {
-      html: readFileSync(join(ui, "index.html"), "utf8"),
+      html: preloadFonts(readFileSync(join(ui, "index.html"), "utf8"), fonts),
       js: readFileSync(join(out, "app.js"), "utf8"),
       css: minifyCss(readFileSync(join(ui, "..", "node_modules", "@xterm", "xterm", "css", "xterm.css"), "utf8") + "\n" + css),
       chunks,
