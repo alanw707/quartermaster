@@ -412,6 +412,27 @@ async function enableOutages() {
   }`);
 }
 
+test("disconnect during a steered reply restores the draft without repeating delivery", async () => {
+  await enableOutages();
+  fake.script({ chunks: ["First ", "obsolete."], holdLast: true }, { chunks: ["Steered ", "reply."], holdLast: true });
+  await openLive();
+  await enter("start");
+  await page.locator("#live").getByText("First").waitFor();
+  await enter("look in lib");
+  await page.locator("#live").getByText("Steered", { exact: true }).waitFor();
+  await composer().fill("next draft");
+  await page.evaluate("window.pauseReconnect = new Promise(resolve => window.resumeStream = resolve); window.dropLiveStream()");
+  const notice = page.getByText(/Reconnecting… Activity/).first();
+  await notice.waitFor();
+  await page.evaluate("window.resumeStream()");
+  await notice.waitFor({ state: "hidden" });
+  fake.release();
+  await page.locator("#live").getByText("Steered reply.", { exact: true }).waitFor();
+  expect(fake.requests).toHaveLength(2);
+  expect(lastUserText(1)).toBe("look in lib");
+  expect(await composer().inputValue()).toBe("next draft");
+}, 30000);
+
 test("separate stream outages recover more than three times without resending the turn", async () => {
   await enableOutages();
   fake.script({chunks:["Still working", " and done."], holdLast:true});
