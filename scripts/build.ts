@@ -26,6 +26,10 @@ if (git("status", "--porcelain")) commit += "-dirty";
 /** Pi's provider modules left out of the executable, by file under its `dist/providers`. */
 export const UNUSED_PROVIDERS = ["google.js", "google-vertex.js", "mistral.js"];
 
+/** What each unused provider module becomes: one constant source, so nothing resolved at build time reaches the code. */
+const UNUSED_PROVIDER_STUB = `const missing = () => { throw new Error("This provider of Pi's is not built into qm: only Anthropic, Copilot and Codex models connect."); };
+export { missing as streamGoogle, missing as streamSimpleGoogle, missing as streamGoogleVertex, missing as streamSimpleGoogleVertex, missing as streamMistral, missing as streamSimpleMistral };`;
+
 /** Each unused provider module is replaced by one whose streams fail with a plain reason, should one ever be asked for. */
 export const unusedProviders: BunPlugin = {
   name: "unused-pi-providers",
@@ -35,12 +39,7 @@ export const unusedProviders: BunPlugin = {
       if (!/[\\/]@mariozechner[\\/]pi-ai[\\/]dist[\\/]providers[\\/]/.test(importer)) return undefined;
       return { path, namespace: "unused-pi-provider" };
     });
-    // The module's name comes from the list above, never from the resolved path, so the code is built from constants only.
-    build.onLoad({ filter: /.*/, namespace: "unused-pi-provider" }, ({ path }) => ({
-      loader: "js",
-      contents: `const missing = () => { throw new Error(${JSON.stringify(`Pi's provider ${UNUSED_PROVIDERS.find((file) => path === `./${file}`) ?? "module"} is not built into qm`)}); };
-export { missing as streamGoogle, missing as streamSimpleGoogle, missing as streamGoogleVertex, missing as streamSimpleGoogleVertex, missing as streamMistral, missing as streamSimpleMistral };`,
-    }));
+    build.onLoad({ filter: /.*/, namespace: "unused-pi-provider" }, () => ({ loader: "js", contents: UNUSED_PROVIDER_STUB }));
   },
 };
 
