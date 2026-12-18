@@ -1,7 +1,7 @@
 /*
  * The page's look. One system, in tokens below (UI review, .scratch/ui-polish/review.md):
  * - type: Segoe UI Variable for the interface (native on Windows 11), Cascadia Mono
- *   (bundled, ui/fonts/, inlined by src/serve/bundle-ui.ts) for code, paths, IDs and
+ *   (bundled, ui/fonts/, served from a content-hashed path by src/serve/bundle-ui.ts) for code, paths, IDs and
  *   diffs, as Windows Terminal shows them; five rem sizes, nothing under 14px;
  * - spacing: a 4px scale;
  * - colour: one accent ("Quartermaster ink") for primary actions, selection and focus;
