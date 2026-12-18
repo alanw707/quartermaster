@@ -7,7 +7,7 @@ import { recordRun } from "./run-record.ts";
 import { stageMessage } from "./workflows/state.ts";
 import { discoverWorkflows } from "./workflows/file.ts";
 import { WorkflowError } from "./runner.ts";
-import { canQueueResume, templates, sameFailure, GOAL_REPEAT_LIMIT, type RoundFailure, goalBudget, limitReached, answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, goalTaskCount, type Plan, type Progress } from "./studio.ts";
+import { canQueueResume, templates, sameFailure, GOAL_REPEAT_LIMIT, type RoundFailure, goalBudget, limitReached, answerableDecisionKey, asksForDecision, awaitingDecision, blockReason, HANDOFF_PAUSE, EXTERNAL_TASK_PREFIX, goalTaskCount, type Plan, type Progress } from "./studio.ts";
 
 /**
  * The goal and workflow engine (a Plan Run): one explicit run of a plan in a session, its limits, its record
@@ -525,7 +525,7 @@ export class PlanRun {
             r.evidence = undefined;
           }
           prompt =
-            "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: DECISION: and explain what you need. For other blockers use BLOCKED: alone followed by the reason.\n" +
+            "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Keep unrelated carried-over tasks pending with the prefix '" + EXTERNAL_TASK_PREFIX + "' in their content so they stay tracked without blocking this goal. Remove that prefix for any work required by this goal, even if waiting on others. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: DECISION: and explain what you need. For other blockers use BLOCKED: alone followed by the reason.\n" +
             objective +
             (r.failure ? "\nThe last round did not pass " + (r.failure.kind === "checks" ? "the project checks: " : "review: ") + r.failure.detail.slice(0, 2000) : "") +
             evidence;
