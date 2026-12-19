@@ -244,8 +244,12 @@ export type RestoreFileAction = "undo" | "finish" | "keep";
  * and must never remove a copy that differs from the original (someone may have written to it since).
  */
 export function settleFile(state: RestoreFileState): RestoreFileAction {
-  // TODO(human)
-  return "keep";
+  // Only a copy identical to its original, with that original still in Trash, may lose either side.
+  if (state.live !== "same" || !state.inTrash) return "keep";
+  // Publishing had not finished, so every original is still in Trash: undoing returns to before the
+  // restore, which a fresh preview can then retry whole. Finishing here would leave half a chain restored.
+  // Cleanup had begun, so some originals may already be gone: only going forward keeps the chain whole.
+  return state.phase === "publish" ? "undo" : "finish";
 }
 
 /** Move a lock its owner left aside, only while it still names a process that is gone. */
@@ -303,7 +307,9 @@ export function recoverRestore(home: string) {
       const action = settleFile(state);
       if (action === "undo" && state.live === "same" && state.inTrash) { unlinkSync(copy); undone++; }
       else if (action === "finish" && state.live === "same" && state.inTrash) { unlinkSync(original); finished++; }
-      else if (state.live === "different" || (state.live === "absent" && !state.inTrash)) kept++;
+      // Left for review: a copy that differs from its original, or a file found in neither place.
+      // A copy whose original is already gone from Trash was finished before the stop.
+      else if ((state.live === "different" && state.inTrash) || (state.live === "absent" && !state.inTrash)) kept++;
     }
     for (const name of journal.folders) {
       const folder = journal.phase === "publish" ? join(live, name) : join(trash, name);

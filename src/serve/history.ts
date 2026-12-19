@@ -84,12 +84,12 @@ async function prepare() {
 }
 
 const maintenance = lane();
-export function recoverTrash(work: Extract<HistoryWork, { mode: "trash-recovery" | "empty-trash" }>) {
+export function recoverTrash(work: Extract<HistoryWork, { mode: "trash-recovery" | "restore-recovery" | "empty-trash" }>) {
   return maintenance(work);
 }
 
 const reads = new Map<string, Promise<HistoryResult>>();
-export function historyRead(work: Exclude<HistoryWork, {mode: "warm" | "index" | "trash-recovery" | "empty-trash"}>) {
+export function historyRead(work: Exclude<HistoryWork, {mode: "warm" | "index" | "trash-recovery" | "restore-recovery" | "empty-trash"}>) {
   const key = JSON.stringify(work);
   const pending = reads.get(key);
   if (pending) return pending;

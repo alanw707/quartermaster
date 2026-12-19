@@ -58,3 +58,47 @@ test("restore from Storage, restart offline, replay and inspect changes sharing 
     expect(fake.requests).toHaveLength(4);
   } finally { await browser.close(); await core?.stop(); await fake.stop(); project.cleanup(); box.cleanup(); }
 }, 60000);
+
+test("an interrupted restore is undone from Storage once its process is gone, then restores (#104)", async () => {
+  const box = sandbox();
+  const browser = await chromium.launch({channel:"msedge"});
+  let core: Served | undefined;
+  try {
+    const trash = join(box.home, "trash", "sessions");
+    mkdirSync(trash, { recursive: true });
+    mkdirSync(join(box.home, "sessions"), { recursive: true });
+    const write = (id: string, link?: object) => {
+      const text = [{ type: "session_start", sessionId: id, cwd: box.work }, ...(link ? [{ type: "started_from", ...link }] : []), { type: "session_end" }]
+        .map((e, seq) => JSON.stringify({ ...e, seq, time: "2026-01-01T12:00:00Z" })).join("\n") + "\n";
+      writeFileSync(join(trash, id + ".jsonl"), text);
+      return text;
+    };
+    const chief = write("chief");
+    write("worker", { kind: "brief", chief: "chief" });
+    // A qm that stops for good right after placing the chief's copy.
+    const stopped = Bun.spawnSync([process.execPath, "-e", `
+      import { trashRecovery } from "./src/serve/restore-trash.ts";
+      import { linkSync } from "node:fs";
+      const home = process.env.QM_FIXTURE;
+      const { preview } = trashRecovery(home, "chief");
+      trashRecovery(home, "chief", preview.revision, (source, dest) => { linkSync(source, dest); if (dest.endsWith("chief.jsonl")) process.exit(73); });
+    `], { env: { ...process.env, QM_FIXTURE: box.home } });
+    expect(stopped.exitCode).toBe(73);
+    core = await serve(box);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(core.open);
+    const button = (name:string) => page.getByRole("button", {name,exact:true});
+    await button("App menu").click();
+    await page.locator("#app-menu").getByRole("link", {name:"Storage & maintenance"}).click();
+    await page.locator("li", { hasText: "chief" }).getByRole("button", { name: "Preview restore" }).click();
+    await page.getByText("A restore stopped while placing copies. Every original is still in Trash.").first().waitFor();
+    expect(await button("Restore linked sessions").first().isDisabled()).toBe(true);
+    await button("Undo interrupted restore").first().click();
+    await page.getByText(/Undid an interrupted restore: 1 copies removed, originals kept in Trash\./).waitFor();
+    await page.locator("li", { hasText: "chief" }).getByRole("button", { name: "Preview restore" }).click();
+    await button("Restore linked sessions").click();
+    await page.getByText(/Restored 2 sessions/).waitFor();
+    expect(readFileSync(join(box.home, "sessions", "chief.jsonl"), "utf8")).toBe(chief);
+  } finally { await browser.close(); await core?.stop(); box.cleanup(); }
+}, 60000);

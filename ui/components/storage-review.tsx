@@ -75,6 +75,18 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
     } catch (e) { setError(messageOf(e)); }
     finally { setBusy(false); }
   }
+  async function settle() {
+    if (busy) return;
+    setBusy(true); setError(""); setReview(undefined);
+    try {
+      const result = await post("/api/maintenance/restore/recover", {});
+      followSessionList();
+      const done = result.phase === "publish" ? `Undid an interrupted restore: ${result.undone} copies removed, originals kept in Trash.`
+        : `Finished an interrupted restore: ${result.finished} originals cleared from Trash.`;
+      refresh(done + (result.kept ? ` ${result.kept} entries were left for review: a copy changed since, or a file was in neither place.` : ""));
+    } catch (e) { setError(messageOf(e) + " Preview again to see where it stands."); }
+    finally { setBusy(false); }
+  }
   const plan = review?.plan;
   return <section style={{overflowWrap:"anywhere"}}>
     <h3>Session sizes and recovery</h3>
@@ -108,8 +120,14 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
             {plan.ids.length > 256 && <p role="alert">More than 256 sessions cannot be locked safely.</p>}
             <p>{plan.ids.join(", ")}</p>
             <p>{plan.retained.length} linked sessions stay in history. Project files and checkpoints are unchanged.</p>
-            {plan.locked && <p role="alert">Storage is locked. Wait for the current operation. If it was interrupted, close all Quartermaster processes and back up both folders before inspecting restore-trash.lock. Never clear a lock while its owner may be active.</p>}
-            {plan.stages.length > 0 && <p role="alert">Possible unfinished restores in sessions: {plan.stages.join(", ")}. Preserve these staging folders until you verify the live and Trash copies.</p>}
+            {plan.interruptedRestore && <div role="alert">
+              <p>{plan.interruptedRestore.phase === "cleanup" ? "A restore placed every copy, then stopped while clearing Trash." : plan.interruptedRestore.phase === "publish" ? "A restore stopped while placing copies. Every original is still in Trash." : "A restore journal could not be read. Back up both session folders and inspect restore-trash.journal."}</p>
+              {plan.interruptedRestore.recoverable
+                ? <button disabled={busy} onClick={() => void settle()}>{plan.interruptedRestore.phase === "cleanup" ? "Finish interrupted restore" : "Undo interrupted restore"}</button>
+                : plan.interruptedRestore.phase && <p>Its Quartermaster may still be running. Close other Quartermaster windows, then check again.</p>}
+            </div>}
+            {plan.locked && !plan.interruptedRestore && <p role="alert">Storage is locked. Wait for the current operation. If it was interrupted, close all Quartermaster processes and back up both folders before inspecting restore-trash.lock. Never clear a lock while its owner may be active.</p>}
+            {plan.stages.length > 0 && !plan.interruptedRestore && <p role="alert">Possible unfinished restores in sessions: {plan.stages.join(", ")}. Preserve these staging folders until you verify the live and Trash copies.</p>}
             {plan.draftLocks.length > 0 && <p role="alert">Draft locks: {plan.draftLocks.join(", ")}. Check for active writers before retrying.</p>}
             {plan.conflicts.length > 0 && <p role="alert">Destination conflicts: {plan.conflicts.join(", ")}. Back up both locations and preserve conflicting live files separately before retrying. Nothing will be overwritten.</p>}
             {plan.blocked && <button disabled={busy} onClick={() => void recover(row.id)}>Check again</button>}

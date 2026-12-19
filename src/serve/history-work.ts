@@ -1,5 +1,5 @@
 import { emptyTrash } from "./empty-trash.ts";
-import { trashRecovery } from "./restore-trash.ts";
+import { recoverRestore, trashRecovery } from "./restore-trash.ts";
 import { worktreeUsage } from "./worktree-usage.ts";
 import { trashPreview } from "./trash-preview.ts";
 import { DamagedRecordError } from "../record.ts";
@@ -28,6 +28,7 @@ export type ReportMode = typeof reportModes[number];
 export type HistoryWork = { mode: "warm" } | { mode: "index"; paths: string[] } |
   { mode: "empty-trash"; home: string; revision?: string } |
   { mode: "trash-recovery"; home: string; id: string; revision?: string } |
+  { mode: "restore-recovery"; home: string } |
   { mode: "worktree-usage"; home: string } |
   { mode: "trash-preview"; home: string; ids: string[] } |
   { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number; contextMode?: ContextMode };
@@ -39,6 +40,7 @@ export function executeHistory(work: HistoryWork) {
   }
   if (work.mode === "empty-trash") return emptyTrash(work.home, work.revision);
   if (work.mode === "trash-recovery") return trashRecovery(work.home, work.id, work.revision);
+  if (work.mode === "restore-recovery") return recoverRestore(work.home);
   if (work.mode === "worktree-usage") return worktreeUsage(work.home);
   if (work.mode === "trash-preview") return trashPreview(work.home, work.ids);
   if (work.mode === "index") {
