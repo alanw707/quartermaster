@@ -42,3 +42,15 @@ test("a lock's owner is gone only when provably so", () => {
     expect(lockOwnerGone(lock, () => JSON.parse(ownMark()).startedAt)).toBe(true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a start inherited through the environment is never taken: a reused process id would make a live lock look gone (#104)", () => {
+  // The main thread never puts its start where its children inherit it.
+  expect(process.env.QM_PROCESS_STARTED).toBeUndefined();
+  const child = Bun.spawnSync([process.execPath, "-e", `
+    import { ownMark } from "./src/running-mark.ts";
+    console.log(JSON.stringify({ mark: JSON.parse(ownMark()), env: process.env.QM_PROCESS_STARTED ?? null }));
+  `], { env: { ...process.env, QM_PROCESS_STARTED: "1:1000" } });
+  const { mark, env } = JSON.parse(child.stdout.toString());
+  expect(env).toBeNull();
+  expect(mark.startedAt).toBeGreaterThan(Date.now() - 60_000);
+});

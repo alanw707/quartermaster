@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, linkSync, mkdirSync, truncateSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, serve } from "./harness.ts";
-import { recoverRestore, trashRecovery } from "../src/serve/restore-trash.ts";
+import { recoverRestore, restoreStatus, trashRecovery } from "../src/serve/restore-trash.ts";
+import { emptyTrash } from "../src/serve/empty-trash.ts";
 import { worktreeUsage } from "../src/serve/worktree-usage.ts";
 import { storageInventory } from "../src/serve/storage.ts";
 
@@ -285,8 +286,14 @@ test("a restore stopped while still checking its selection leaves a journal, and
   try {
     const chief = record("chief");
     writeFileSync(join(box.home, "restore-trash.journal"), JSON.stringify({ phase: "prepare", stage: "", ids: ["chief"], files: [], folders: [] }));
+    // While its owner lives, it is a restore in progress: never offered to settle, and Trash waits for it.
+    writeFileSync(join(box.home, "restore-trash.lock"), JSON.stringify({ pid: process.pid, startedAt: Date.now() - Math.round(process.uptime() * 1000) }));
+    expect(restoreStatus(box.home)).toEqual({ phase: "prepare", recoverable: false });
+    expect(emptyTrash(box.home)).toMatchObject({ problem: expect.stringContaining("stopped part way") });
     writeFileSync(join(box.home, "restore-trash.lock"), deadOwner());
     writeFileSync(join(live, "chief.draft.txt.lock"), deadOwner());
+    // Every lock it left is now provably abandoned.
+    expect(restoreStatus(box.home)).toEqual({ phase: "prepare", recoverable: true });
     expect(recover()).toMatchObject({ preview: { blocked: true, interruptedRestore: { phase: "prepare", recoverable: true } } });
     expect(recoverRestore(box.home)).toMatchObject({ phase: "prepare", undone: 0, finished: 0, kept: 0 });
     expect(readdirSync(live)).toEqual([]);

@@ -8,6 +8,7 @@ import { journalPending, validRestoreId } from "./restore-trash.ts";
 
 const stat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 const changed = "Trash changed or contains unsafe entries. Review storage before trying again.";
+const waiting = "An earlier restore stopped part way. Settle it in Storage before emptying Trash.";
 function directory(path: string) {
   const info = stat(path);
   if (!info) return false;
@@ -68,18 +69,19 @@ export type EmptyPreview = ReturnType<typeof inventory>["preview"];
 
 export function emptyTrash(home: string, revision?: string): { preview?: EmptyPreview; deleted?: number; problem?: string } {
   try {
+    if (journalPending(home)) return { problem: waiting };
     if (revision === undefined) return { preview: inventory(home).preview };
     return withFileLock(join(home, "restore-trash"), () =>
       pinTrashEntry(join(home, "trash"), true, false, () =>
         pinTrashEntry(join(home, "trash", "sessions"), true, false, () => commit(home, revision))));
-  } catch { return { problem: changed }; }
+  } catch (error) { return { problem: error instanceof Error && error.message === waiting ? waiting : changed }; }
 }
 
 function commit(home: string, revision: string) {
   const { trash, files, folders, preview } = inventory(home);
   if (!preview.ids.length || revision !== preview.revision) throw Error(changed);
   // Under the restore lock: an unsettled restore may need these originals (#104).
-  if (journalPending(home)) throw Error(changed);
+  if (journalPending(home)) throw Error(waiting);
   let deleted = 0;
   try {
     for (const [name, expected] of files) {

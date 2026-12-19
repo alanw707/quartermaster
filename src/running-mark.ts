@@ -43,18 +43,19 @@ export function processIsAlive(pid: number): boolean {
 /**
  * When this process started, in ms since the epoch, as the system would give it to within a second.
  * A Worker's `process.uptime()` counts from the Worker's own start (#104), so only the main thread
- * works it out, and shares it through the environment the Workers it starts are given. The value is
- * paired with the process id, so a child process that inherits the environment never takes its
- * parent's start for its own. A Worker that was given none knows no start: its marks then name the id
- * alone, which is never called gone while that id is alive (the safe side).
+ * works it out, and passes it to each Worker it starts, in that Worker's own environment (history.ts).
+ * It is never put in this process's environment, which every child inherits: a later process given
+ * the same id (ids are reused) must never take an old start for its own. A main thread ignores and
+ * drops any it inherited. A Worker given none knows no start, and its locks name the id alone: such a
+ * lock is never called gone at all, so it is the safe side.
  */
 const OWN_START: number | undefined = (() => {
+  if (isMainThread) {
+    delete process.env.QM_PROCESS_STARTED;
+    return Math.round(Date.now() - process.uptime() * 1000);
+  }
   const [pid, start] = (process.env.QM_PROCESS_STARTED ?? "").split(":").map(Number);
-  if (pid === process.pid && Number.isFinite(start) && start! > 0) return start;
-  if (!isMainThread) return undefined;
-  const own = Math.round(Date.now() - process.uptime() * 1000);
-  process.env.QM_PROCESS_STARTED = process.pid + ":" + own;
-  return own;
+  return pid === process.pid && Number.isFinite(start) && start! > 0 ? start : undefined;
 })();
 
 /** When this process started, for a Worker's environment: call it before starting the Worker. */

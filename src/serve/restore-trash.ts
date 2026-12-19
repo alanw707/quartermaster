@@ -23,6 +23,20 @@ class Unsettled extends Error {}
 export function journalPending(home: string) {
   return !!stat(journalPath(home));
 }
+
+/**
+ * An interrupted restore, if a journal names one: its phase (none when the journal is damaged) and
+ * whether it can be settled now, which needs every lock it left to name a process that is gone.
+ * A restore still running in another window has a journal too, and is never recoverable.
+ */
+export function restoreStatus(home: string): { phase?: RestoreJournal["phase"]; recoverable: boolean } | undefined {
+  let journal: RestoreJournal | undefined;
+  try { journal = readJournal(home); } catch { return { recoverable: false }; }
+  if (!journal) return undefined;
+  const live = join(home, "sessions");
+  const free = (lock: string) => !stat(lock) || lockOwnerGone(lock);
+  return { phase: journal.phase, recoverable: free(join(home, "restore-trash.lock")) && journal.ids.every(id => free(join(live, id + ".draft.txt.lock"))) };
+}
 const journalPath = (home: string) => join(home, "restore-trash.journal");
 /** Names only from this restore's own listing: a journal is never trusted to name a path elsewhere. */
 const journalFile = (name: string) => /^[a-zA-Z0-9_-]+(\.jsonl|\.draft\.txt|\.outputs[\\/](?!\.\.?$)[^\\/]+)$/.test(name);
@@ -105,13 +119,7 @@ function plan(home: string, root: string, holdingRestoreLock = false) {
   const stages = liveNames.filter(name => /^\.restore-[a-z0-9]+$/i.test(name));
   const draftLocks = ids.filter(id => liveNames.includes(id + ".draft.txt.lock"));
   // A journal names an interrupted restore. It can be settled only once every lock it left names a process that is gone.
-  let journal: RestoreJournal | undefined, journalDamaged = false;
-  try { journal = holdingRestoreLock ? undefined : readJournal(home); } catch { journalDamaged = true; }
-  const interruptedRestore = journal || journalDamaged ? {
-    phase: journal?.phase,
-    recoverable: !!journal && (!locked || lockOwnerGone(join(home, "restore-trash.lock"))) &&
-      journal.ids.every(id => !liveNames.includes(id + ".draft.txt.lock") || lockOwnerGone(join(live, id + ".draft.txt.lock"))),
-  } : undefined;
+  const interruptedRestore = holdingRestoreLock ? undefined : restoreStatus(home);
   for (const id of ids) {
     if (liveNames.some(name => name.toLowerCase().startsWith(id.toLowerCase() + "."))) conflicts.push(id);
     const record = records.get(id)!;
@@ -338,7 +346,9 @@ export function recoverRestore(home: string) {
       };
       const action = journal.phase === "prepare" ? "keep" : settleFile(state as RestoreFileState);
       // Remove only the very file that was compared: unchanged since its digest was taken.
-      const still = (path: string, before: typeof a) => { const now = stat(path); return !!now && !!before && now.ino === before.ino && now.size === before.size && now.mtimeNs === before.mtimeNs; };
+      // A session resumed during settling never takes the restore lock: check it again at the last moment.
+      const id = name.split(/[./\\]/)[0]!;
+      const still = (path: string, before: typeof a) => { const now = stat(path); return !!now && !!before && now.ino === before.ino && now.size === before.size && now.mtimeNs === before.mtimeNs && runningAt(join(live, id + ".running")) === undefined; };
       if (action === "undo" && state.live === "same" && state.inTrash) { if (still(copy, b)) { unlinkSync(copy); undone++; } else kept++; }
       else if (action === "finish" && state.live === "same" && state.inTrash) { if (still(original, a)) { unlinkSync(original); finished++; } else kept++; }
       // Left for review: a copy that differs from its original, or a file found in neither place.
