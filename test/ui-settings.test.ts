@@ -66,6 +66,8 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
   await page.locator("h2", { hasText: "Settings" }).waitFor();
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
+  // Load checks the folder first (#109): pick a section once it is in effect.
+  await page.locator(".settings-folder [role=status]", { hasText: "Project loaded" }).waitFor();
   await page.locator(".settings-sections").getByRole("button", { name: section }).click();
 }
 

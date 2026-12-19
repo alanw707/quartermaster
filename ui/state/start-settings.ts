@@ -16,6 +16,12 @@ export type WorkIn = "folder" | "worktree";
 /** What `GET /api/work-in` says of a folder: its git facts (null outside git), the default place to work and why. */
 export type WorkInOffer = { git: { root: string; branch: string | null; head: string | null; worktreeOf?: string } | null; workIn: WorkIn; reason: string; writers: string[] };
 
+/**
+ * A folder's check before Start (`GET /api/work-in`): under way, done (`offer`), not there or not a full path
+ * (`missing`, with the `problem` to show), or not answered (`unchecked`: the core checks it again at Start).
+ */
+export type FolderCheck = { folder: string; state: "checking" | "ready" | "missing" | "unchecked"; offer?: WorkInOffer; problem?: string };
+
 /** A line for problems: undefined when there is none. */
 export type Problem = Signal<string | undefined>;
 
@@ -69,10 +75,23 @@ export class StartForm {
   });
   /** Where the session works; offered only for a git folder (`workInOffer`), by the new-session form. */
   readonly workIn = signal<WorkIn>("folder");
-  /** What the core says of the folder typed: undefined until asked (the Handoff panel never asks). */
-  readonly workInOffer = signal<WorkInOffer | undefined>(undefined);
-  /** The folder `workInOffer` is for. */
-  private workInFor: string | undefined;
+  /** The last folder check asked for (`loadWorkIn`), named by the folder it is for. The Handoff panel never asks. */
+  readonly folderCheck = signal<FolderCheck | undefined>(undefined);
+  /**
+   * The check of the folder in the field now: one for another folder, or still under way, is "checking",
+   * so an answer for the folder typed before is never shown or sent for this one (a slow drive).
+   */
+  readonly place = computed<FolderCheck | undefined>(() => {
+    const folder = this.cwd.value.trim();
+    if (!folder) return undefined;
+    const check = this.folderCheck.value;
+    return check?.folder === folder ? check : { folder, state: "checking" };
+  });
+  /** What the core says of the folder in the field, when it is a git folder and its check is done. */
+  readonly workInOffer = computed(() => {
+    const place = this.place.value;
+    return place?.state === "ready" && place.offer?.git ? place.offer : undefined;
+  });
   /** The folders sessions were last started in, most recent first (`GET /api/folders/recent`). */
   readonly recentFolders = signal<string[]>([]);
   /**
@@ -124,17 +143,24 @@ export class StartForm {
    */
   async loadWorkIn(cwd: string): Promise<void> {
     const folder = cwd.trim();
-    if (folder === this.workInFor) return;
-    this.workInFor = folder;
-    let offer: WorkInOffer | undefined;
+    const last = this.folderCheck.peek();
+    // Asked already, unless it was missing then: it may be there now.
+    if (last?.folder === folder && last.state !== "missing") return;
+    if (!folder) { this.folderCheck.value = undefined; return; }
+    const asked: FolderCheck = { folder, state: "checking" };
+    this.folderCheck.value = asked;
+    let next: FolderCheck;
     try {
-      offer = folder ? await api(`/api/work-in?cwd=${encodeURIComponent(folder)}`) : undefined;
-    } catch {
-      offer = undefined;
+      const offer = await api<WorkInOffer & { exists?: boolean; problem?: string }>(`/api/work-in?cwd=${encodeURIComponent(folder)}`);
+      next = offer.exists === false ? { folder, state: "missing", problem: offer.problem ?? `The folder ${folder} does not exist.` } : { folder, state: "ready", offer };
+    } catch (error) {
+      // The core will check again at Start: say so rather than guess.
+      next = { folder, state: "unchecked", problem: messageOf(error) };
     }
     // Another folder was typed meanwhile: its answer wins.
-    if (this.workInFor !== folder) return;
-    this.workInOffer.value = offer?.git ? offer : undefined;
+    if (this.folderCheck.peek() !== asked) return;
+    this.folderCheck.value = next;
+    const offer = next.offer;
     if (!offer?.git) this.workIn.value = "folder";
     else if (!this.touched.workIn) this.workIn.value = offer.workIn;
   }
@@ -186,7 +212,7 @@ export class StartForm {
       ...(thinking !== undefined ? { thinking } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       // Recheck an untouched folder at launch; never downgrade a promised worktree.
-      ...(this.workInFor === this.cwd.value.trim() && this.workInOffer.value && (this.touched.workIn || this.workIn.value === "worktree") ? { workIn: this.workIn.value } : {}),
+      ...(this.workInOffer.value && (this.touched.workIn || this.workIn.value === "worktree") ? { workIn: this.workIn.value } : {}),
     };
   }
 }
