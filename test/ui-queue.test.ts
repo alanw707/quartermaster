@@ -554,6 +554,11 @@ test("progress written before a steer stays visible, in order, while the redirec
   await enter("and the docs");
   await live.getByText("Again").waitFor({ timeout: 5000 });
   expect(await Promise.all(["Starting checks.", "Watching checks.", "Redirected"].map(text => live.getByText(text).first().isVisible()))).toEqual([true, true, true]);
+  // Once the redirected work finishes, the interrupted turns fold as any finished turn does.
   await Bun.write(`${box.work}/finish.txt`, "done");
   fake.release();
+  await live.getByText("Again redirected.").waitFor({ timeout: 5000 });
+  for (const deadline = Date.now() + 5000; await live.getByText("Starting checks.").first().isVisible(); await Bun.sleep(50))
+    if (Date.now() > deadline) throw new Error("Starting checks. stayed open after the work finished");
+  expect(await live.getByText("Again redirected.").isVisible()).toBe(true);
 }, 30000);
