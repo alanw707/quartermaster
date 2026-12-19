@@ -110,8 +110,13 @@ export type Settings = {
    * from 0.5.15: every version from 0.5.14 reads both forms, and `false` writes records an older version reads.
    */
   record: { requestDeltas: boolean };
-  /** Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`. */
-  skills: { off: string[] };
+  /**
+   * Skills (ticket 06). `off`: names of skills, of any folder, to leave out (ticket 11). Replaced whole, like `extensions.off`.
+   * `alwaysOn` (issue #101): names of the user's own skills whose bodies a new session (and a Handoff's) loads into its
+   * system prompt, in this order; a project may only narrow the user's list. `catalogue`: how `{{skills}}` advertises the
+   * others, `paths` (each `SKILL.md` path) or `names` (name and a short description, read as `skill:<name>`).
+   */
+  skills: { off: string[]; alwaysOn: string[]; catalogue: "paths" | "names" };
   /** MCP servers (ticket 08). `off`: names of `mcp.json` servers to leave out (ticket 11). Replaced whole. */
   mcp: { off: string[] };
   /**
@@ -190,7 +195,7 @@ export const DEFAULT_SETTINGS: Settings = {
   extensions: { off: ["example"] },
   updates: { check: true },
   record: { requestDeltas: true },
-  skills: { off: [] },
+  skills: { off: [], alwaysOn: [], catalogue: "paths" },
   mcp: { off: [] },
   retro: { auto: "end", minTurns: 5, autoApply: false },
   checks: DEFAULT_CHECK_SETTINGS,
@@ -287,6 +292,8 @@ const SCHEMA = {
   },
   skills: {
     off: names("skill names", '["review"]'),
+    alwaysOn: names("skill names", '["ponytail"]'),
+    catalogue: (v) => (v === "paths" || v === "names" ? undefined : 'is not "paths" or "names"'),
   },
   mcp: {
     off: names("MCP server names", '["github"]'),
@@ -436,6 +443,11 @@ export function projectSettingProblem(user: Settings, key: SettingKey, value: un
   // Required checks run under this level; Improvements can rewrite user-level files.
   if (key === "permissionLevel" && PERMISSION_LEVELS.indexOf(value as PermissionLevel) > PERMISSION_LEVELS.indexOf(user.permissionLevel))
     return `Kept permissionLevel ${user.permissionLevel}. The project asks for ${value as string}; choose it in your user settings or with --permissions.`;
+  // A project may narrow the skills the user loads automatically, never add one (issue #101).
+  if (key === "skills.alwaysOn") {
+    const added = projectAlwaysOn(user, value).ignored;
+    if (added.length) return `Ignored project skills.alwaysOn names: ${added.join(", ")}. Only your user settings load skills automatically.`;
+  }
   if (key === "retro.autoApply" && value === true && !user.retro.autoApply)
     return "Ignored project retro.autoApply. Choose automatic Improvements in your user settings.";
   if (key.startsWith("budgets.")) {
@@ -446,6 +458,12 @@ export function projectSettingProblem(user: Settings, key: SettingKey, value: un
       return `Kept your hard limit for ${key}. The project setting would weaken or replace it.`;
   }
   return undefined;
+}
+
+/** A project's `skills.alwaysOn` against the user's: the names it may keep, in the project's order, and those it may not add. */
+export function projectAlwaysOn(user: Settings, value: unknown): { kept: string[]; ignored: string[] } {
+  const names = Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+  return { kept: names.filter((name) => user.skills.alwaysOn.includes(name)), ignored: names.filter((name) => !user.skills.alwaysOn.includes(name)) };
 }
 
 /**
@@ -490,6 +508,14 @@ export function loadSettings(cwd?: string): LoadedSettings {
           if (source !== "project" || !USER_ONLY.has(path)) {
             const wrong = node(value);
             if (wrong) throw new ConfigError(file, `has a "${path}" that ${wrong}`);
+          }
+          if (source === "project" && path === "skills.alwaysOn") {
+            // Narrowed, not ignored: the names the user chose stay as the project lists them.
+            const ignored = projectSettingProblem(settings, path, value);
+            if (ignored) notices.push(ignored);
+            target[key] = projectAlwaysOn(settings, value).kept;
+            sources[path] = source;
+            continue;
           }
           if (source === "project") {
             const ignored = projectSettingProblem(settings, path as SettingKey, value);

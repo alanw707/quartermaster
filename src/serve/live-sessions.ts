@@ -533,6 +533,11 @@ export class LiveSession {
     };
   }
 
+  /** The skills whose bodies this session's system prompt holds (`Session.alwaysOn`, issue #101). */
+  get alwaysOn(): readonly { name: string; path: string }[] {
+    return this.session.alwaysOn;
+  }
+
   /** The skills that are commands in this session (`Session.skills`). */
   get skills(): readonly Skill[] {
     return this.session.skills;

@@ -11,7 +11,7 @@ import type { RunnerEvent } from "./events.ts";
 import type { SessionRecord } from "./record.ts";
 import type { ChatImage } from "./chat-image.ts";
 import type { QueuedMessage, QueueKind } from "./queue.ts";
-import { matchSkillRead, type Skill } from "./skills.ts";
+import { matchSkillRead, readSkillName, SKILL_FILE, type Skill } from "./skills.ts";
 import { USE_TOOL } from "./lookup.ts";
 import { asOp } from "./tools/file-op.ts";
 import { previousContent, type PreviousContent } from "./tools/previous.ts";
@@ -163,8 +163,13 @@ export class TurnRecorder {
       const previous = content === undefined ? {} : { previous: content };
       // Only a full read of a discovered skill, never a shell command or a file merely called SKILL.md.
       const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
-      const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(ctx.cwd, read.path) : undefined;
-      const skillName = path && matchSkillRead(ctx.skills(), path)?.name;
+      const whole = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? read.path : undefined;
+      // By name (`skill:<name>`, issue #101) or by its file's path.
+      const byName = whole === undefined ? undefined : readSkillName(whole);
+      const path = whole !== undefined && !byName ? resolve(ctx.cwd, whole) : undefined;
+      const skillName = byName
+        ? byName.file === SKILL_FILE ? ctx.skills().find((skill) => skill.name === byName.name && !skill.commandOnly)?.name : undefined
+        : path && matchSkillRead(ctx.skills(), path)?.name;
       let displayArgs = event.args;
       if (ctx.compact) {
         try { displayArgs = ctx.compact.expand(event.toolName, event.args); }

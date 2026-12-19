@@ -121,11 +121,13 @@ const BUILTIN: Command[] = [
  * skill's body expanded, as sending a message does. It takes arguments
  * whether or not it gives an `argument-hint`.
  */
-function skillCommand(skill: Skill): Command {
+function skillCommand(skill: Skill, alwaysOn: boolean): Command {
   return {
     name: skill.name,
     description: skill.description,
     argument: skill.argumentHint ?? "",
+    // Its body is already in the session's system prompt (issue #101); the command still runs it as a message.
+    ...(alwaysOn ? { alwaysOn: true as const } : {}),
     startsTurn: true,
     whileBusy: false,
     sendsMessage: true,
@@ -163,7 +165,8 @@ function commandsOf(live: LiveSession): Command[] {
       return json(output === undefined ? {} : { output });
     },
   }));
-  return [...BUILTIN, ...extensionCommands, ...live.skills.map(skillCommand)];
+  const loaded = (skill: Skill) => live.alwaysOn.some((s) => s.name === skill.name && s.path === skill.path);
+  return [...BUILTIN, ...extensionCommands, ...live.skills.map((skill) => skillCommand(skill, loaded(skill)))];
 }
 
 /** The slash commands offered in a session, without how they run. */

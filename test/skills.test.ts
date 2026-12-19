@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  alwaysOnSkills,
   discoverSkills,
+  readSkillName,
   expandArguments,
   parseArguments,
   parseFrontmatter,
@@ -11,6 +13,7 @@ import {
   skillPrompt,
   skillRoots,
   skillsText,
+  type Skill,
 } from "../src/skills.ts";
 
 test("shared skill paths preserve order, descriptions, exceptions and command-only privacy", () => {
@@ -274,4 +277,52 @@ test("discovery accepts skill aliases and project overrides without hiding same-
   expect(found.notices).toEqual([
     `warning: the skill example in ${conflict} is skipped: ${join(winner, "SKILL.md")} has the same name`,
   ]);
+});
+
+// ------------------------------------------------------------ always-on (issue #101)
+
+const found = (name: string, extra: Partial<Skill> = {}): Skill => ({
+  name, description: `Use ${name}`, commandOnly: false, path: join(tmpdir(), name, "SKILL.md"), folder: join(tmpdir(), name),
+  layer: "user" as const, body: `${name} body`, hash: `sha256:${name}`, ...extra,
+});
+
+test("always-on: the names in the order the setting gives, each once", () => {
+  const skills = [found("ponytail"), found("tidy"), found("explain")];
+  const chosen = alwaysOnSkills(skills, ["tidy", "ponytail", "tidy"]);
+  expect(chosen.skills.map((s) => s.name)).toEqual(["tidy", "ponytail"]);
+  expect(chosen.notices).toEqual([]);
+  expect(alwaysOnSkills(skills, []).skills).toEqual([]);
+});
+
+test("always-on: a missing, turned-off, command-only or project skill is warned about and not loaded", () => {
+  const skills = [found("commit", { commandOnly: true }), found("review", { layer: "project" }), found("tidy")];
+  const chosen = alwaysOnSkills(skills, ["ghost", "off-one", "commit", "review", "tidy"], ["off-one"]);
+  expect(chosen.skills.map((s) => s.name)).toEqual(["tidy"]);
+  expect(chosen.notices).toEqual([
+    "warning: skills.alwaysOn names ghost, but no skill folder has it: it is not loaded",
+    "warning: skills.alwaysOn names off-one, which skills.off turns off: it is not loaded",
+    `warning: skills.alwaysOn names commit, a command-only skill (${skills[0]!.path}): it is not loaded; run it as /commit`,
+    `warning: skills.alwaysOn names review, but the project's skill ${skills[1]!.path} has that name: only your own skills load automatically, so it is not loaded`,
+  ]);
+});
+
+test("{{skills}} never lists a skill whose body is already loaded", () => {
+  const skills = [found("ponytail"), found("tidy")];
+  expect(skillsText(skills, false, { loaded: ["ponytail"] })).toBe(`\n- tidy: Use tidy (${skills[1]!.path})\n`);
+  expect(skillsText(skills, false, { loaded: ["ponytail", "tidy"] })).toBe("");
+});
+
+test("{{skills}} by name only: no paths, and a long description cut to a short trigger", () => {
+  const long = found("long", { description: "Use when the change touches the parser. " + "More words follow here. ".repeat(20) });
+  const text = skillsText([found("tidy"), long], false, { names: true });
+  expect(text).toStartWith("\n- tidy: Use tidy\n- long: Use when the change touches the parser.");
+  expect(text).not.toContain(tmpdir());
+  expect(text.split("\n")[2]!.length).toBeLessThanOrEqual(170);
+});
+
+test("read by skill name: `skill:<name>` and `skill:<name>/<file>`, otherwise nothing", () => {
+  expect(readSkillName("skill:ponytail")).toEqual({ name: "ponytail", file: "SKILL.md" });
+  expect(readSkillName("skill:ponytail/style/notes.md")).toEqual({ name: "ponytail", file: "style/notes.md" });
+  expect(readSkillName("skills/ponytail/SKILL.md")).toBeUndefined();
+  expect(readSkillName("skill:Bad Name")).toBeUndefined();
 });

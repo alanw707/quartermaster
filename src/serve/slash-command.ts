@@ -18,4 +18,6 @@ export type SlashCommand = {
   whileBusy: boolean;
   /** Running it sends the developer's message, as a skill does (ticket 06): the page shows what was typed, as Send does. */
   sendsMessage?: boolean;
+  /** A skill whose body the session's system prompt already holds (`skills.alwaysOn`, issue #101). */
+  alwaysOn?: true;
 };

@@ -2,6 +2,8 @@ import { Type } from "@mariozechner/pi-ai";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { readSkillName } from "../skills.ts";
 import { resolveForRead, type ToolContext, type UndescribedTool } from "./context.ts";
 import { sha256 } from "../checkpoints/store.ts";
 
@@ -138,6 +140,18 @@ async function decodedSha256(full: string): Promise<string> {
   return hash.digest("hex");
 }
 
+/**
+ * The file a `skill:<name>[/<file>]` path stands for, in the folder of the session's skill of that name; any other
+ * path as given. A command-only skill is not the model's to read, so it is not found.
+ */
+function skillTarget(context: ToolContext, path: string): string {
+  const named = readSkillName(path);
+  if (!named) return path;
+  const skill = context.skills?.().find((s) => s.name === named.name && !s.commandOnly);
+  if (!skill) throw new Error(`No skill named ${named.name} in this session: use a name the skills list gives`);
+  return join(skill.folder, named.file);
+}
+
 export function readTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "read",
@@ -145,8 +159,8 @@ export function readTool(context: ToolContext): UndescribedTool<typeof parameter
     label: "Read",
     parameters,
     async execute(_id, { path, offset, limit }) {
-      // Inside the session's folder, or inside a skill's folder (ticket 06).
-      const full = resolveForRead(context, path);
+      // Inside the session's folder, or inside a skill's folder (ticket 06), which `skill:<name>` names (issue #101).
+      const full = resolveForRead(context, skillTarget(context, path));
       let size: number;
       try {
         const stats = statSync(full);

@@ -79,3 +79,31 @@ test("a project cannot replace a pin over Auto or widen a hard budget", () => {
   writeProject({ budgets: { session: { ...limit, amount: 9 } } });
   expect(loadSettings(work).settings.budgets.session?.amount).toBe(9);
 });
+
+// Always-on skills (issue #101): only the user's settings load a skill automatically. A project may narrow
+// the user's list, never add to it, so a cloned repository cannot put a trusted user skill's body (or its own)
+// into every session.
+test("skills.alwaysOn defaults to none, and the catalogue keeps its paths", () => {
+  const loaded = loadSettings(work);
+  expect(loaded.settings.skills.alwaysOn).toEqual([]);
+  expect(loaded.settings.skills.catalogue).toBe("paths");
+});
+
+test("a project can narrow skills.alwaysOn to names the user chose, never add one", () => {
+  writeUser({ skills: { alwaysOn: ["ponytail", "tidy"] } });
+  writeProject({ skills: { alwaysOn: ["tidy", "explain"] } });
+  const narrowed = loadSettings(work);
+  expect(narrowed.settings.skills.alwaysOn).toEqual(["tidy"]);
+  expect(narrowed.sources["skills.alwaysOn"]).toBe("project");
+  expect(narrowed.notices.join("\n")).toContain("Ignored project skills.alwaysOn names: explain.");
+
+  writeProject({ skills: { alwaysOn: [] } });
+  expect(loadSettings(work).settings.skills.alwaysOn).toEqual([]);
+});
+
+test("a project cannot turn on skills.alwaysOn when the user has none", () => {
+  writeProject({ skills: { alwaysOn: ["ponytail"] } });
+  const loaded = loadSettings(work);
+  expect(loaded.settings.skills.alwaysOn).toEqual([]);
+  expect(loaded.notices.join("\n")).toContain("Ignored project skills.alwaysOn names: ponytail.");
+});
