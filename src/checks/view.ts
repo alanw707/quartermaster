@@ -2,7 +2,7 @@ import type { SessionEvent } from "../record.ts";
 import { changeTurns } from "../checkpoints/restore.ts";
 import { checkRunWords, type CheckRunEvent } from "./events.ts";
 import { resultWords, took } from "./words.ts";
-import { outcomeWords, recordedChecks, verdict, type CheckOutcome, type Verdict, type VerdictOptions } from "./verdict.ts";
+import { outcomeWords, recordedChecks, verdict, type CheckOutcome, type CheckVerdict, type Verdict, type VerdictOptions } from "./verdict.ts";
 
 /**
  * The verdict as the app and `qm verify` show it (milestone nine, ticket 05):
@@ -37,6 +37,13 @@ export type CheckView = {
   outcomeWords: string;
   latest?: CheckRunView;
   baseline?: CheckRunView;
+  /**
+   * The turn whose file changes a non-passing result is about (#110), as the Changes tab and the Inspector number
+   * turns: for a stale result, the first turn to change files after it ran; for a new failure or a timeout, the last
+   * before it ran, unless a restore since undid it. Absent for a current pass, a check never run, a failure already
+   * there at start or known, a command not found, or a result no recorded turn's changes bear on.
+   */
+  changesTurn?: number;
 };
 
 /** The verdict at the end of one turn that changed files: the turn's calls that changed them, to find its reply by. */
@@ -73,15 +80,16 @@ function runView(run: CheckRunEvent): CheckRunView {
  * The record's `file_changed` events in turns, as `qm changes` counts them: a change belongs to
  * the turn after the last `turn_usage` before it (`changeTurns`: one found at the session's end, its last call's). Each with the index of its first change.
  */
-function changedTurns(events: readonly SessionEvent[]): { first: number; toolCallIds: string[] }[] {
-  const turns: { turn: number; first: number; toolCallIds: string[] }[] = [];
+function changedTurns(events: readonly SessionEvent[]): { turn: number; first: number; last: number; toolCallIds: string[] }[] {
+  const turns: { turn: number; first: number; last: number; toolCallIds: string[] }[] = [];
   const turnOf = changeTurns();
   events.forEach((event, index) => {
     const at = turnOf(event);
     if (!at) return;
     const { turn, toolCallId: id } = at;
     let current = turns.at(-1);
-    if (current?.turn !== turn) turns.push((current = { turn, first: index, toolCallIds: [] }));
+    if (current?.turn !== turn) turns.push((current = { turn, first: index, last: index, toolCallIds: [] }));
+    current.last = index;
     if (!current.toolCallIds.includes(id)) current.toolCallIds.push(id);
   });
   return turns;
@@ -110,6 +118,7 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
       outcomeWords: check.reused ? "previous pass reused" : outcomeWords(check.outcome),
       ...(check.latest ? { latest: runView(check.latest) } : {}),
       ...(check.baseline ? { baseline: runView(check.baseline) } : {}),
+      ...changesTurnOf(events, turns, check),
     })),
     ...browserEvidence(events),
     changed: turns.length > 0,
@@ -122,6 +131,27 @@ export function verdictView(events: readonly SessionEvent[], options: VerdictOpt
     }),
   };
 }
+
+/** `CheckView.changesTurn`: where in the record a non-passing result's evidence is. */
+function changesTurnOf(events: readonly SessionEvent[], turns: ReturnType<typeof changedTurns>, check: CheckVerdict): { changesTurn?: number } {
+  // A failure already there at start, known, or a command not found is not this session's doing: no turn is blamed.
+  if (!check.latest || check.reused || !BLAMABLE.has(check.outcome)) return {};
+  // The same event object when judged on these events; else found by its number in the record.
+  const latest = check.latest;
+  const at = events.includes(latest) ? events.indexOf(latest) : events.findIndex((event) => event.type === "check_run" && event.seq === latest.seq);
+  if (at < 0) return {};
+  if (check.outcome === "stale") {
+    const found = turns.find((turn) => turn.last > at);
+    return found ? { changesTurn: found.turn } : {};
+  }
+  const found = turns.findLast((turn) => turn.first < at);
+  // A restore between the turn's changes and the run undid some or all of them: its diff is no longer what ran.
+  if (!found || events.slice(found.last + 1, at).some((event) => event.type === "restored")) return {};
+  return { changesTurn: found.turn };
+}
+
+/** The outcomes a turn's changes can have caused, so the Checks tab names that turn. */
+const BLAMABLE = new Set<CheckOutcome>(["fail-new", "timeout", "stale"]);
 
 /** The verdict in one sentence, as `qm verify` and `qm run` end with it: "Verified." or "Not verified: tests failed (new)." */
 export function verdictSentence(found: Pick<Verdict, "verified" | "whyNot">): string {

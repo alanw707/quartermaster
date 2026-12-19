@@ -11,7 +11,7 @@ import { LoadVersion } from "./common.tsx";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { resultWords, took } from "../../src/checks/words.ts";
-import { drawerOpen, drawerTab } from "../state/drawer.ts";
+import { drawerOpen, drawerTab, showTurn } from "../state/drawer.ts";
 import { openSessions, type LiveSession } from "../state/sessions.ts";
 import { notVerifiedWords, unverifiedByCall, verificationLine, type CheckRunView, type CheckView, type VerdictView } from "../state/verification.ts";
 import type { TurnMark } from "./turns.tsx";
@@ -128,7 +128,9 @@ export function ChecksPanel({ id }: { id: string }) {
 }
 
 function CheckRow({ id, check, changed }: { id: string; check: CheckView; changed: boolean }) {
-  const { latest, baseline } = check;
+  const { latest, baseline, changesTurn: turn } = check;
+  // A stale result ran on earlier files: told as such, never as the files' result now (#110).
+  const stale = check.outcome === "stale";
   return (
     <li class={`check-row ${check.outcome}`} data-check={check.name}>
       <div class="check-head">
@@ -139,14 +141,32 @@ function CheckRow({ id, check, changed }: { id: string; check: CheckView; change
       </div>
       <code class="check-command">{check.command}</code>
       <p class="check-baseline muted">{baseline ? `Baseline: ${resultWords(baseline)}${baseline === latest || sameRun(baseline, latest) ? " (the latest run)" : ""}` : "No baseline"}</p>
+      {stale && latest && (
+        <p class="check-stale">
+          {`Last run on earlier files: ${resultWords(latest)}. ${turn !== undefined ? `Turn ${turn} changed files since` : "The files or HEAD changed since"}; run the checks again for a current result.`}
+        </p>
+      )}
       {check.outcome !== "pass" && <div class="review-outcome" role="group" aria-label={`Evidence for ${check.name}`}>
-        {changed && <button type="button" class="link" onClick={() => drawerTab.value = "changes"}>
+        {turn !== undefined ? (
+          <>
+            <button type="button" class="link" title={`The files turn ${turn} changed`} onClick={() => showTurn({ tab: "changes", turn })}>
+              Diff of turn {turn}
+            </button>
+            <button type="button" class="link" title={`What restoring turn ${turn} would write; nothing is written until you confirm`}
+              onClick={() => showTurn({ tab: "changes", turn, restore: true })}>
+              Restore preview of turn {turn}
+            </button>
+            <button type="button" class="link" title={`The provider requests of turn ${turn}, with their tokens`} onClick={() => showTurn({ tab: "inspector", turn })}>
+              Requests of turn {turn}
+            </button>
+          </>
+        ) : changed && <button type="button" class="link" onClick={() => drawerTab.value = "changes"}>
           Session diffs and restore previews
         </button>}
         <button type="button" class="link" onClick={() => drawerTab.value = "usage"}>Session cost and usage</button>
       </div>}
       {latest?.visual && <CheckEvidence id={id} visual={latest.visual} />}
-      {latest?.outputRef && <FoldedOutput id={id} run={latest} label="Output" />}
+      {latest?.outputRef && <FoldedOutput id={id} run={latest} label={stale ? "Output from earlier files" : "Output"} />}
       {baseline?.outputRef && !sameRun(baseline, latest) && <FoldedOutput id={id} run={baseline} label="Baseline output" />}
     </li>
   );
