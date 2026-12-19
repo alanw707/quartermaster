@@ -527,3 +527,38 @@ test("Live activity persists through idle replies and a worker without moving th
   expect(await composer().inputValue()).toBe("keep this draft");
   expect(fake.requests).toHaveLength(7);
 }, 30000);
+
+test("progress written before a steer stays visible, in order, while the redirected reply streams (#121)", async () => {
+  fake.script(
+    { chunks: ["Starting checks."], toolUse: { id: "start", name: "shell", input: {
+      command: "while (-not (Test-Path 'finish.txt')) { Start-Sleep -Milliseconds 500 }", timeout: 1,
+    } } },
+    { chunks: ["Watching checks."], toolUse: { id: "poll", name: "job", input: { id: 1, wait: 240 } } },
+    { chunks: ["Redirected ", "reply."], holdLast: true },
+    { chunks: ["Again ", "redirected."], holdLast: true },
+  );
+  await openLive("yolo");
+  await enter("run checks");
+  const live = page.locator("#live");
+  await live.getByText("Watching checks.").waitFor();
+  await page.locator(".activity-card").filter({ hasText: /Waiting for command #1/ }).waitFor({ timeout: 5000 });
+  await enter("focus on lint first");
+  await live.getByText("Redirected").waitFor({ timeout: 5000 });
+  // Visible: on screen in the chat, not only in the record or folded inside a closed Worked.
+  const shown = async () => Promise.all(["Starting checks.", "Watching checks.", "Redirected"].map(text => live.getByText(text).first().isVisible()));
+  expect(await shown()).toEqual([true, true, true]);
+  const order = await live.evaluate(root => ["Starting checks.", "Watching checks.", "focus on lint first", "Redirected"]
+    .map(text => root.textContent!.indexOf(text)));
+  expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true);
+  // A second steer keeps all of it readable too.
+  await enter("and the docs");
+  await live.getByText("Again").waitFor({ timeout: 5000 });
+  expect(await Promise.all(["Starting checks.", "Watching checks.", "Redirected"].map(text => live.getByText(text).first().isVisible()))).toEqual([true, true, true]);
+  // Once the redirected work finishes, the interrupted turns fold as any finished turn does.
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  fake.release();
+  await live.getByText("Again redirected.").waitFor({ timeout: 5000 });
+  for (const deadline = Date.now() + 5000; await live.getByText("Starting checks.").first().isVisible(); await Bun.sleep(50))
+    if (Date.now() > deadline) throw new Error("Starting checks. stayed open after the work finished");
+  expect(await live.getByText("Again redirected.").isVisible()).toBe(true);
+}, 30000);
