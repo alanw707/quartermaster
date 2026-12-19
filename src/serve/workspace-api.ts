@@ -1,5 +1,5 @@
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { readEvents, type SessionEvent } from "../record.ts";
 import { asOp } from "../tools/file-op.ts";
 import {
@@ -20,6 +20,7 @@ import {
 import type { LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
+import { folderProblem } from "./start-api.ts";
 
 /**
  * Where a session works: its folder, or a new worktree of it (milestone eight, ticket 07; `src/workspace.ts`).
@@ -40,20 +41,10 @@ import { openRecord } from "./sessions-api.ts";
  *
  * POST /api/sessions takes `workIn: "folder" | "worktree"` (live-api.ts, `prepareWorkIn`).
  */
-/** Whether `path` is a folder this process can see; one that cannot be read counts as missing. */
-function isFolder(path: string): boolean {
-  try {
-    return existsSync(path) && statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void {
   router.get("/api/work-in", async ({ url }) => {
     const cwd = url.searchParams.get("cwd") ?? "";
-    const problem = !cwd || !isAbsolute(cwd) ? "Name the project folder by its full path."
-      : !isFolder(cwd) ? `The folder ${cwd} does not exist or cannot be opened.` : undefined;
+    const problem = folderProblem(cwd);
     if (problem) return json({ git: null, workIn: "folder", reason: "", writers: [], exists: false, problem });
     return json({ ...(await workInDefault(cwd, sessions)), exists: true });
   });

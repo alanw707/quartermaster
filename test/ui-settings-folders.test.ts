@@ -60,7 +60,7 @@ function git(cwd: string, ...args: string[]): string {
 async function slowFolderChecks(target: Page) {
   let held: Route[] = [];
   let slow = false;
-  await target.route("**/api/work-in?**", (route) => {
+  await target.route(/\/api\/(work-in|folders\/check)\?/, (route) => {
     if (slow) held.push(route);
     else void route.continue();
   });

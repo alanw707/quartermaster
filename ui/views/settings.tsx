@@ -78,7 +78,7 @@ export function SettingsView() {
     setLoading(true);
     let problem: string | undefined;
     try {
-      const check = await api<{ exists?: boolean; problem?: string }>(`/api/work-in?cwd=${encodeURIComponent(folder)}`);
+      const check = await api<{ exists?: boolean; problem?: string }>(`/api/folders/check?cwd=${encodeURIComponent(folder)}`);
       if (check.exists === false) problem = check.problem ?? `The folder ${folder} does not exist.`;
     } catch (error) {
       problem = messageOf(error);
