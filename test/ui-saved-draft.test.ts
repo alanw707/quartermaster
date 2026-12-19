@@ -134,8 +134,8 @@ test("a long Saved draft beside the Tools panel keeps Interrupt and Send reachab
       const row = (await page.locator("#composer .composer-row").boundingBox())!;
       expect(panel.x + panel.width).toBeLessThanOrEqual(composer.x + composer.width + 1);
       expect(panel.y + panel.height).toBeLessThanOrEqual(message.y);
-      // The message keeps at least two lines and never runs under the controls.
-      expect(message.height).toBeGreaterThanOrEqual(40);
+      // The message keeps at least its chosen height (one line by default) and never runs under the controls.
+      expect(message.height).toBeGreaterThanOrEqual(30);
       expect(message.y + message.height).toBeLessThanOrEqual(row.y + 1);
       expect({ width, stop: await reachable("#composer .stop-turn") }).toEqual({ width, stop: "ok" });
       expect({ width, send: await reachable('#composer button[type="submit"]') }).toEqual({ width, send: "ok" });

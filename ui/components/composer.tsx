@@ -278,6 +278,8 @@ export function Composer({ session }: { session: LiveSession }) {
       )}
       {/* One box: what is written, then what it goes with and the buttons that send it. */}
       <div class="composer-box" data-effort={choice && displayedEffort(choice)}
+        // Also here, so a squeezed live foot keeps the message at the height chosen (style.css, #108).
+        style={{ "--composer-lines": composerLines.value }}
         onDragOver={(event) => {
           if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
         }}
