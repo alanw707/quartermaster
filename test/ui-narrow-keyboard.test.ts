@@ -214,6 +214,8 @@ test("Escape closes Session details and the End session question, giving the foc
   await end.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("group", { name: "End session?" }).waitFor();
+  // The focus follows the question at once, so an Escape pressed right away reaches it.
+  expect(await page.getByRole("button", { name: "Yes" }).evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
   await page.keyboard.press("Escape");
   await page.getByRole("group", { name: "End session?" }).waitFor({ state: "detached" });
   expect(await end.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);

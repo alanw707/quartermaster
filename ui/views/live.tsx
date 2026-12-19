@@ -190,7 +190,8 @@ function EndSession({ session }: { session: LiveSession }) {
   const button = useRef<HTMLButtonElement>(null);
   const yes = useRef<HTMLButtonElement>(null);
   const pressed = useRef(false);
-  useEffect(() => {
+  // Before the next paint, so a key pressed right after the question appears already reaches it (#111).
+  useLayoutEffect(() => {
     if (pressed.current) (asking ? yes : button).current?.focus();
   }, [asking]);
   const ask = (now: boolean) => {
