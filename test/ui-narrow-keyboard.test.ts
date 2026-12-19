@@ -218,20 +218,22 @@ test("Escape closes Session details and the End session question, giving the foc
   expect(await summary.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
 
   const end = page.getByRole("button", { name: "End session" });
-  // The focus is on Yes as soon as the question is drawn, before the next frame (a layout effect, not an
-  // effect after paint), so an Escape pressed straight away reaches the question. Measured in the page:
-  // press, let the render run (a task), and look before any animation frame has come.
-  const early = await end.evaluate(async el => {
-    const window = el.ownerDocument.defaultView!;
-    let framed = false;
-    window.requestAnimationFrame(() => { framed = true; });
+  // The focus is on Yes as soon as the question is drawn (a layout effect, not an effect after paint), so an
+  // Escape pressed straight away reaches the question. Looked at in a mutation observer: it runs as a microtask
+  // right after the render that draws the question, before any frame or task, where an effect after paint has not run.
+  const early = await end.evaluate(el => new Promise<{ focus?: string; inQuestion: boolean }>(resolve => {
+    const doc = el.ownerDocument;
+    const head = el.closest(".session-head")!;
+    const watch = new doc.defaultView!.MutationObserver(() => {
+      if (!head.querySelector(".end-confirm")) return;
+      watch.disconnect();
+      const now = doc.activeElement;
+      resolve({ focus: now?.textContent?.trim(), inQuestion: !!now?.closest(".end-confirm") });
+    });
+    watch.observe(head, { childList: true, subtree: true });
     (el as unknown as { click(): void }).click();
-    await new Promise(resolve => window.setTimeout(resolve, 0));
-    const now = el.ownerDocument.activeElement;
-    return { framed, focus: now?.textContent?.trim(), inQuestion: !!now?.closest(".end-confirm") };
-  });
-  // A frame between the press and the look would make this prove nothing.
-  expect(early).toEqual({ framed: false, focus: "Yes", inQuestion: true });
+  }));
+  expect(early).toEqual({ focus: "Yes", inQuestion: true });
   await page.keyboard.press("Escape");
   await page.getByRole("group", { name: "End session?" }).waitFor({ state: "detached" });
   expect(await end.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
