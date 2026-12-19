@@ -109,8 +109,8 @@ function JumpLatest({ jump }: { jump: Signal<(() => void) | undefined> }) {
   const go = jump.value;
   // Keep the footer height stable so showing the button cannot move the bottom.
   return (
-    <button type="button" class="jump-latest" aria-hidden={go ? undefined : true} style={go ? undefined : { visibility: "hidden" }} onClick={go}>
-      <span aria-hidden="true">↓ </span>Jump to latest
+    <button type="button" class="jump-latest" title="Jump to latest" aria-hidden={go ? undefined : true} style={go ? undefined : { visibility: "hidden" }} onClick={go}>
+      <span aria-hidden="true">↓ </span><span class="jump-words">Jump to latest</span>
     </button>
   );
 }
@@ -145,7 +145,15 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
         </span>
         {yolo && <span class="yolo-badge" title="Actions can run without asking for permission">yolo</span>}
         {session.start && (
-          <details class="head-details">
+          <details class="head-details" onKeyDown={(event) => {
+            // Escape closes Session details and gives the focus back to its summary (#111).
+            const details = event.currentTarget;
+            if (event.key !== "Escape" || !details.open) return;
+            event.preventDefault();
+            event.stopPropagation();
+            details.open = false;
+            details.querySelector("summary")?.focus();
+          }}>
             {/* Not "Details": the tab bar's Details opens the drawer, a different thing. */}
             <summary title="Model, project and access settings">Session details</summary>
             <div class="head-details-body">
@@ -182,7 +190,8 @@ function EndSession({ session }: { session: LiveSession }) {
   const button = useRef<HTMLButtonElement>(null);
   const yes = useRef<HTMLButtonElement>(null);
   const pressed = useRef(false);
-  useEffect(() => {
+  // Before the next paint, so a key pressed right after the question appears already reaches it (#111).
+  useLayoutEffect(() => {
     if (pressed.current) (asking ? yes : button).current?.focus();
   }, [asking]);
   const ask = (now: boolean) => {
@@ -197,7 +206,13 @@ function EndSession({ session }: { session: LiveSession }) {
     );
   }
   return (
-    <span class="end-confirm" role="group" aria-label="End session?" onKeyDown={(event) => event.key === "Escape" && ask(false)}>
+    <span class="end-confirm" role="group" aria-label="End session?" onKeyDown={(event) => {
+      if (event.key !== "Escape") return;
+      // Not also the composer's or a panel's Escape: this one only takes back the question (#111).
+      event.preventDefault();
+      event.stopPropagation();
+      ask(false);
+    }}>
       End session?
       <button
         ref={yes}
@@ -461,7 +476,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
 
   return (
     <div class="exchange-pane" ref={pane}>
-      <div id="live" ref={scroller}>
+      <div id="live" ref={scroller} role="region" aria-label="Conversation">
         <div class="exchange-content" ref={content}>
           {session.running && !busy && !entries.length && !session.start?.chatOnly && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
           <EarlierMessages from={session.session.autoFrom}/>
