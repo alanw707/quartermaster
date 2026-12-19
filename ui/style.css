@@ -2013,8 +2013,9 @@ button.open-external:hover {background:var(--accent-soft)}
 @container workspace (max-width: 50rem) {
   .session-head .head-line { flex-basis: 11rem; }
 }
-/* Jump to latest is held in the footer while hidden, so there it is an arrow beside the working line, not a line of its own. */
-@container live-chat (max-width: 36rem) {
+/* Jump to latest is held in the footer while hidden, so there it is an arrow beside the working line, not a line of its own.
+   The same container and width as the rule that gives the working line its own row (above), so the two never disagree. */
+@container turn-status (max-width: 36rem) {
   .live-foot .foot-line .working-line { flex: 1 1 12rem; }
   .foot-line .jump-latest { padding-inline: var(--s-2); }
   .foot-line .jump-latest .jump-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -201,6 +201,13 @@ test("the message is two keys from the top of the page, and every stop is named,
 test("Escape closes Session details and the End session question, giving the focus back to what opened them", async () => {
   await open(1024, 640);
   await conversation(1);
+  // An ancestor that hears any Escape these two let through (the composer's Interrupt, a panel's close).
+  await page.locator("html").evaluate(root => {
+    const window = root.ownerDocument.defaultView! as unknown as { leaked: number; addEventListener: (type: string, f: (e: { key: string }) => void) => void };
+    window.leaked = 0;
+    window.addEventListener("keydown", e => { if (e.key === "Escape") window.leaked++; });
+  });
+  const leaked = () => page.locator("html").evaluate(root => (root.ownerDocument.defaultView as unknown as { leaked: number }).leaked);
   const details = page.locator(".session-head details");
   const summary = details.locator("summary");
   await summary.focus();
@@ -211,14 +218,24 @@ test("Escape closes Session details and the End session question, giving the foc
   expect(await summary.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
 
   const end = page.getByRole("button", { name: "End session" });
-  await end.focus();
-  await page.keyboard.press("Enter");
-  await page.getByRole("group", { name: "End session?" }).waitFor();
-  // The focus follows the question at once, so an Escape pressed right away reaches it.
-  expect(await page.getByRole("button", { name: "Yes" }).evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  // The focus is on Yes as soon as the question is drawn, before the next frame (a layout effect, not an
+  // effect after paint), so an Escape pressed straight away reaches the question. Measured in the page:
+  // press, let the render run (a task), and look before any animation frame has come.
+  const early = await end.evaluate(async el => {
+    const window = el.ownerDocument.defaultView!;
+    let framed = false;
+    window.requestAnimationFrame(() => { framed = true; });
+    (el as unknown as { click(): void }).click();
+    await new Promise(resolve => window.setTimeout(resolve, 0));
+    const now = el.ownerDocument.activeElement;
+    return { framed, focus: now?.textContent?.trim(), inQuestion: !!now?.closest(".end-confirm") };
+  });
+  // A frame between the press and the look would make this prove nothing.
+  expect(early).toEqual({ framed: false, focus: "Yes", inQuestion: true });
   await page.keyboard.press("Escape");
   await page.getByRole("group", { name: "End session?" }).waitFor({ state: "detached" });
   expect(await end.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  expect(await leaked()).toBe(0);
 
   // The Tools panel already closes on Escape and returns the focus to its toggle; kept so.
   const toggle = page.getByRole("button", { name: "Tools panel" });
@@ -229,3 +246,57 @@ test("Escape closes Session details and the End session question, giving the foc
   expect(await toggle.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
   expect(fake.requests).toHaveLength(1);
 }, 30_000);
+
+/** The keys a stop leads to: `Tab` from the top of the page, collecting each stop's class or tag. */
+async function firstStops(count: number) {
+  await top();
+  const stops: string[] = [];
+  for (let n = 0; n < count; n++) {
+    await page.keyboard.press("Tab");
+    stops.push(await page.locator("html").evaluate(root => { const el = root.ownerDocument.activeElement!; return el.className ? String(el.className).split(" ")[0]! : el.tagName.toLowerCase(); }));
+  }
+  return stops;
+}
+
+test("the skip link is no stop while the Tools panel covers the chat, and leads to the message once it is closed", async () => {
+  await open(1024, 640, 1.25);
+  await conversation(1);
+  const toggle = page.getByRole("button", { name: "Tools panel" });
+  await toggle.click();
+  await page.locator("#drawer").waitFor();
+  await settle();
+  // The chat is inert under the panel: so is the link that would lead into it.
+  expect(await page.locator("#main").evaluate(el => (el as unknown as { inert: boolean }).inert)).toBe(true);
+  expect(await page.locator(".skip-link").evaluate(el => (el as unknown as { inert: boolean }).inert)).toBe(true);
+  expect(await firstStops(3)).not.toContain("skip-link");
+  await page.keyboard.press("Escape");
+  await page.locator("#drawer").waitFor({ state: "detached" });
+  expect(await firstStops(1)).toEqual(["skip-link"]);
+  await page.keyboard.press("Enter");
+  expect(await page.getByRole("textbox", { name: "Message" }).evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+}, 30_000);
+
+test("an ended session has no message to skip to: the link says main content and leads there", async () => {
+  await open(1024, 640);
+  await conversation(1);
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("button", { name: "Yes" }).click();
+  await page.locator("#composer").waitFor({ state: "detached" });
+  expect(await firstStops(1)).toEqual(["skip-link"]);
+  expect(await page.locator(".skip-link").innerText()).toBe("Skip to main content");
+  await page.keyboard.press("Enter");
+  expect(await page.locator("#view").evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+}, 30_000);
+
+test("Jump to latest shares the working line at every narrow width, the in-between ones too", async () => {
+  await open(1024, 640);
+  await conversation(4);
+  const lines: Record<number, number> = {};
+  for (const width of [520, 560, 584, 600, 620, 640, 700]) {
+    await page.setViewportSize({ width, height: 640 });
+    await settle();
+    lines[width] = await page.locator(".live-foot .foot-line").evaluate(el => Math.round(el.getBoundingClientRect().height));
+  }
+  // One line of the footer is about 36px; a line of its own for the button made it about 64px.
+  expect(Object.entries(lines).filter(([, height]) => height > 44)).toEqual([]);
+}, 40_000);
