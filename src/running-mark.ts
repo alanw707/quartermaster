@@ -21,7 +21,7 @@ export function runningMarkPath(sessionId: string): string {
 
 export function markRunning(sessionId: string): void {
   mkdirSync(sessionsDir(), { recursive: true });
-  writeFileSync(runningMarkPath(sessionId), JSON.stringify({ pid: process.pid, startedAt: OWN_START }) + "\n");
+  writeFileSync(runningMarkPath(sessionId), ownMark());
 }
 
 export function unmarkRunning(sessionId: string): void {
@@ -95,6 +95,33 @@ export function runningIn(sessionId: string, ask: (pid: number) => number | unde
   } catch {
     return undefined;
   }
+  return markedProcess(mark, ask);
+}
+
+/** This process, as a mark names it: its id and when it started. */
+export function ownMark(): string {
+  return JSON.stringify({ pid: process.pid, startedAt: OWN_START }) + "\n";
+}
+
+/**
+ * Whether the process a lock file names is provably gone (#104): its id is not alive, or (on Windows) a live
+ * process with that id started at another time. A lock that names no process (an older qm, an empty or
+ * damaged file) is never called gone: its owner cannot be told, and may only be paused.
+ */
+export function lockOwnerGone(lock: string, ask: (pid: number) => number | undefined = systemStartOf): boolean {
+  let mark: { pid?: unknown; startedAt?: unknown } | undefined;
+  try {
+    mark = JSON.parse(readFileSync(lock, "utf8"));
+  } catch {
+    return false;
+  }
+  const pid = mark?.pid;
+  if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0) || typeof mark?.startedAt !== "number") return false;
+  return markedProcess(mark, ask) === undefined;
+}
+
+/** The live process a mark names, or undefined when it is gone. See runningIn. */
+function markedProcess(mark: { pid?: unknown; startedAt?: unknown } | undefined, ask: (pid: number) => number | undefined): number | undefined {
   const pid = mark?.pid;
   if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0 && processIsAlive(pid))) return undefined;
   if (typeof mark?.startedAt !== "number") return pid;

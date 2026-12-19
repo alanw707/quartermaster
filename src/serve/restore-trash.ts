@@ -1,11 +1,37 @@
 import { evidence } from "./storage-evidence.ts";
 import { createHash } from "node:crypto";
-import { closeSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
-import { withFileLock } from "../file-update.ts";
+import { closeSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { basename, join } from "node:path";
+import { replaceFile, withFileLock } from "../file-update.ts";
+import { lockOwnerGone } from "../running-mark.ts";
 import { firstLines, lastEnd, readContinuationRecord, type SessionEvent } from "../record.ts";
 
 export const validRestoreId = (name: string) => /^[a-zA-Z0-9_-]+$/.test(name);
+
+/**
+ * What a restore in progress has promised to put back (#104), kept beside the lock until it finishes.
+ * `publish`: copies are being placed in sessions; every original is still in Trash.
+ * `cleanup`: every copy was placed and verified; originals in Trash are being removed.
+ * A journal left behind names an interrupted restore, which recoverRestore can settle.
+ */
+export type RestoreJournal = { phase: "publish" | "cleanup"; stage: string; ids: string[]; files: string[]; folders: string[] };
+const journalPath = (home: string) => join(home, "restore-trash.journal");
+/** Names only from this restore's own listing: a journal is never trusted to name a path elsewhere. */
+const journalFile = (name: string) => /^[a-zA-Z0-9_-]+(\.jsonl|\.draft\.txt|\.outputs[\\/](?!\.\.?$)[^\\/]+)$/.test(name);
+function readJournal(home: string): RestoreJournal | undefined {
+  let text: string;
+  try { text = readFileSync(journalPath(home), "utf8"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+  const journal = JSON.parse(text) as RestoreJournal;
+  if (!(journal.phase === "publish" || journal.phase === "cleanup") || !/^\.restore-[a-zA-Z0-9]+$/.test(journal.stage) ||
+    !Array.isArray(journal.ids) || !journal.ids.every(id => typeof id === "string" && validRestoreId(id)) ||
+    !Array.isArray(journal.files) || !journal.files.every(name => typeof name === "string" && journalFile(name)) ||
+    !Array.isArray(journal.folders) || !journal.folders.every(name => typeof name === "string" && /^[a-zA-Z0-9_-]+\.outputs$/.test(name))) {
+    throw Error("The restore journal is damaged. Back up both session folders and inspect restore-trash.journal.");
+  }
+  return journal;
+}
 const stat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 function directory(path: string) {
   const info = stat(path);
@@ -70,6 +96,14 @@ function plan(home: string, root: string, holdingRestoreLock = false) {
   const locked = !holdingRestoreLock && !!stat(join(home, "restore-trash.lock"));
   const stages = liveNames.filter(name => /^\.restore-[a-z0-9]+$/i.test(name));
   const draftLocks = ids.filter(id => liveNames.includes(id + ".draft.txt.lock"));
+  // A journal names an interrupted restore. It can be settled only once every lock it left names a process that is gone.
+  let journal: RestoreJournal | undefined, journalDamaged = false;
+  try { journal = holdingRestoreLock ? undefined : readJournal(home); } catch { journalDamaged = true; }
+  const interruptedRestore = journal || journalDamaged ? {
+    phase: journal?.phase,
+    recoverable: !!journal && (!locked || lockOwnerGone(join(home, "restore-trash.lock"))) &&
+      journal.ids.every(id => !liveNames.includes(id + ".draft.txt.lock") || lockOwnerGone(join(live, id + ".draft.txt.lock"))),
+  } : undefined;
   for (const id of ids) {
     if (liveNames.some(name => name.toLowerCase().startsWith(id.toLowerCase() + "."))) conflicts.push(id);
     const record = records.get(id)!;
@@ -92,8 +126,8 @@ function plan(home: string, root: string, holdingRestoreLock = false) {
   // Publish records last: a reader must never see a record before its evidence.
   for (const id of ids) file(id + ".jsonl");
   const summary = { ids, retained, missing, conflicts, bytes, outputs, drafts, unknown,
-    locked, stages, draftLocks, missingCheckpoints, missingOutputs,
-    blocked: !!(locked || unknown || missing.length || conflicts.length || ids.length > 256),
+    locked, stages, draftLocks, missingCheckpoints, missingOutputs, interruptedRestore,
+    blocked: !!(locked || interruptedRestore || unknown || missing.length || conflicts.length || ids.length > 256),
     unavailable: ids.reduce((n, id) => n + records.get(id)!.unavailable, 0),
     checks: ids.reduce((n, id) => n + records.get(id)!.checks, 0),
     interrupted: ids.filter(id => records.get(id)!.interrupted).length,
@@ -127,6 +161,13 @@ function restore(home: string, root: string, revision: string, publish: typeof l
 
   function commit() {
     const stage = mkdtempSync(join(live, ".restore-"));
+    const journal: RestoreJournal = { phase: "publish", stage: basename(stage), ids: preview.ids, files, folders };
+    try { replaceFile(journalPath(home), JSON.stringify(journal)); }
+    catch (error) { rmdirSync(stage); throw error; }
+    try { return settle(stage, journal); }
+    finally { rmSync(journalPath(home), { force: true }); }
+  }
+  function settle(stage: string, journal: RestoreJournal) {
     const copies = new Map<string, string>();
     const created: string[] = [], linked: string[] = [];
     let remaining = 0;
@@ -160,6 +201,7 @@ function restore(home: string, root: string, revision: string, publish: typeof l
       try { rmdirSync(stage); } catch { remaining++; }
     }
     // All live copies exist. A cleanup error must not cause a second publication.
+    replaceFile(journalPath(home), JSON.stringify({ ...journal, phase: "cleanup" }));
     for (const name of files) {
       try {
         const source = join(trash, name), destination = join(live, name);
@@ -183,5 +225,99 @@ export function trashRecovery(home: string, id: string, revision?: string, publi
     return withFileLock(join(home, "restore-trash"), () => restore(home, id, revision, publish));
   } catch (error) {
     return { problem: error instanceof Error && !("code" in error) ? error.message : "Could not verify storage. Check access and refresh before retrying." };
+  }
+}
+
+/** One file of an interrupted restore, as it is found: its original in Trash, and the copy in sessions. */
+export type RestoreFileState = {
+  phase: RestoreJournal["phase"];
+  /** Whether the original is still in Trash. */
+  inTrash: boolean;
+  /** The copy in sessions: absent, byte-for-byte the Trash original (`same`), or anything else (`different`; or no original to compare). */
+  live: "absent" | "same" | "different";
+};
+/** `undo`: remove the copy from sessions. `finish`: remove the original from Trash. `keep`: touch neither. */
+export type RestoreFileAction = "undo" | "finish" | "keep";
+
+/**
+ * What to do with one file of an interrupted restore. Its answer must never lose the only copy of a file,
+ * and must never remove a copy that differs from the original (someone may have written to it since).
+ */
+export function settleFile(state: RestoreFileState): RestoreFileAction {
+  // TODO(human)
+  return "keep";
+}
+
+/** Move a lock its owner left aside, only while it still names a process that is gone. */
+function takeOver(lock: string) {
+  if (!stat(lock)) return;
+  if (!lockOwnerGone(lock)) throw Error("A restore or draft is still in use. Wait for it to finish, then check again.");
+  const aside = lock + ".stale-" + randomBytes(4).toString("hex");
+  try { renameSync(lock, aside); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+  if (!lockOwnerGone(aside)) {
+    // Another process took the lock between the check and the move: give it back, never replacing a newer one.
+    try { linkSync(aside, lock); } catch {}
+    rmSync(aside, { force: true });
+    throw Error("A restore or draft is still in use. Wait for it to finish, then check again.");
+  }
+  rmSync(aside, { force: true });
+}
+
+/**
+ * Settle a restore that stopped part way (#104), after its process is provably gone. Each file is
+ * compared byte for byte with its original before anything is removed, and nothing is overwritten.
+ */
+export function recoverRestore(home: string) {
+  try {
+    const live = join(home, "sessions"), trash = join(home, "trash", "sessions");
+    const found = readJournal(home);
+    if (!found) throw Error("No interrupted restore was found. Preview again.");
+    takeOver(join(home, "restore-trash.lock"));
+    for (const id of found.ids) takeOver(join(live, id + ".draft.txt.lock"));
+    return withFileLock(join(home, "restore-trash"), () => {
+      const journal = readJournal(home);
+      if (!journal || JSON.stringify(journal) !== JSON.stringify(found)) throw Error("The restore journal changed. Check again.");
+      const hold = (i: number): { phase: RestoreJournal["phase"]; undone: number; finished: number; kept: number } => {
+        const id = journal.ids[i];
+        return id ? withFileLock(join(live, id + ".draft.txt"), () => hold(i + 1)) : settleAll(journal);
+      };
+      return hold(0);
+    });
+  } catch (error) {
+    return { problem: error instanceof Error && !("code" in error) ? error.message : "Could not verify storage. Check access and check again." };
+  }
+
+  function settleAll(journal: RestoreJournal) {
+    const live = join(home, "sessions"), trash = join(home, "trash", "sessions");
+    let undone = 0, finished = 0, kept = 0;
+    // Undo in the reverse of publication: records first, so no record is seen without its evidence.
+    const order = journal.phase === "publish" ? [...journal.files].reverse() : journal.files;
+    for (const name of order) {
+      const original = join(trash, name), copy = join(live, name);
+      const a = stat(original), b = stat(copy);
+      if ((a && !a.isFile()) || (b && !b.isFile())) { kept++; continue; }
+      const state: RestoreFileState = {
+        phase: journal.phase, inTrash: !!a,
+        live: !b ? "absent" : a && digest(original) === digest(copy) ? "same" : "different",
+      };
+      const action = settleFile(state);
+      if (action === "undo" && state.live === "same" && state.inTrash) { unlinkSync(copy); undone++; }
+      else if (action === "finish" && state.live === "same" && state.inTrash) { unlinkSync(original); finished++; }
+      else if (state.live === "different" || (state.live === "absent" && !state.inTrash)) kept++;
+    }
+    for (const name of journal.folders) {
+      const folder = journal.phase === "publish" ? join(live, name) : join(trash, name);
+      try { if (stat(folder)?.isDirectory()) rmdirSync(folder); } catch { kept++; }
+    }
+    // The stage holds only this restore's own numbered copies.
+    const stage = join(live, journal.stage);
+    if (directory(stage)) {
+      for (const name of readdirSync(stage)) {
+        if (/^\d+$/.test(name) && stat(join(stage, name))?.isFile()) unlinkSync(join(stage, name)); else kept++;
+      }
+      try { rmdirSync(stage); } catch { kept++; }
+    }
+    rmSync(journalPath(home), { force: true });
+    return { phase: journal.phase, undone, finished, kept };
   }
 }
