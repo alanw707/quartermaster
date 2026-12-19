@@ -304,6 +304,15 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 /* A flex column would shrink each part to its content with auto margins: each takes the whole column. */
 .live-foot > * { flex: none; width: 100%; box-sizing: border-box; }
 .live-foot > #handoff { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+/* An open Saved draft gives way first: it scrolls, so it never pushes Send and Stop out of the foot (#108). */
+.live-foot > #composer { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.live-foot > #composer > * { flex: none; width: 100%; box-sizing: border-box; }
+.live-foot > #composer > .saved-draft { flex: 0 1000 auto; min-height: 3rem; }
+/* Then the message itself (it scrolls, down to the height chosen: one line by default), so the controls stay in view. */
+.live-foot > #composer > .composer-box { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.live-foot > #composer > .composer-box > * { flex: none; }
+.live-foot > #composer > .composer-box > .field { flex: 0 1 auto; min-height: min(calc(var(--composer-lines, 1) * 1lh + var(--s-3) + var(--s-1)), 28vh); display: flex; flex-direction: column; }
+.live-foot > #composer > .composer-box > .field > textarea { flex: 1 1 auto; min-height: 0; }
 .live-foot > * { margin-inline: auto; }
 .working-line { padding-top: var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* The past session's exchange, and the live log, read as one conversation. */
