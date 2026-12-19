@@ -14,8 +14,22 @@ export function evidence(home: string, dir: string, id: string, events: SessionE
   const folder = git?.worktreeOf ?? git?.root ?? cwd;
   const project = typeof folder === "string" && isAbsolute(folder) ? resolve(folder) : undefined;
   const key = project && sha256(process.platform === "win32" ? project.toLowerCase() : project);
-  const refs = blobReferences(events, () => { unknown++; return undefined; });
   let budget = 64 * 1024 * 1024;
+  // A command still outstanding when the session stopped names a manifest of before-images that
+  // may be the only copies (#103). Read it from this project's store; anything unverifiable is unknown.
+  const manifest = (hash: string) => {
+    try {
+      const file = join(home, "checkpoints", key || "", "blobs", hash);
+      const info = lstatSync(file);
+      if (!key || !info.isFile() || info.size > MAX_STORED_BYTES || (budget -= info.size) < 0) throw Error("unverifiable");
+      const text = readFileSync(file, "utf8");
+      if (sha256(text) !== hash || !Array.isArray(JSON.parse(text)?.files)) throw Error("unverifiable");
+      return text;
+    } catch { unknown++; return undefined; }
+  };
+  let refs: Set<string>;
+  try { refs = blobReferences(events, manifest); }
+  catch { unknown++; refs = blobReferences(events); }
   function verify(root: string, parts: string[], name: string, hash: string) {
     try {
       for (const part of parts) {

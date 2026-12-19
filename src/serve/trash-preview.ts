@@ -6,11 +6,12 @@ import { readContinuationRecord } from "../record.ts";
 
 /** Read-only inventory, on a worker. Never interpret a path from a record.
  * Hash overlap is conservative: two projects may store separate copies. */
-export function trashPreview(home: string, ids: string[]) {
+export function trashPreview(home: string, ids: string[], running: string[] = []) {
   const revision = selectionRevision(home, ids);
   const selected = new Set(ids);
   const inside = new Set<string>(), outside = new Set<string>();
-  const totals = { records: 0, drafts: 0, outputs: 0, checks: 0, bytes: 0, unknown: 0, missingCheckpoints: 0, missingOutputs: 0 };
+  /** `interrupted`: selected records with no session_end that are not running now (#103). */
+  const totals = { records: 0, interrupted: 0, drafts: 0, outputs: 0, checks: 0, bytes: 0, unknown: 0, missingCheckpoints: 0, missingOutputs: 0 };
   let budget = 256 * 1024 * 1024;
   function directory(path: string) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -54,6 +55,7 @@ export function trashPreview(home: string, ids: string[]) {
         if (start?.sessionId !== name.slice(0, -6)) totals.unknown++;
         if (include) {
           totals.checks += events.filter(e => e.type === "check_run").length;
+          if (!events.some(e => e.type === "session_end") && !running.includes(name.slice(0, -6))) totals.interrupted++;
           const proof = evidence(home, dir, name.slice(0, -6), events);
           totals.unknown += proof.unknown;
           totals.missingCheckpoints += proof.missingCheckpoints;
