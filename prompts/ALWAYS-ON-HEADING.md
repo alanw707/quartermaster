@@ -1,0 +1,1 @@
+Always-on skills (loaded for you: follow each one now, without reading its SKILL.md; a file it names is in its folder):

@@ -11,7 +11,7 @@ import { SessionMemory } from "./memory/session.ts";
 import type { SystemSpan } from "./prompt-provenance.ts";
 import { pinsOnly, BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
 import { ConfigError, loadSettings } from "./settings.ts";
-import { discoverSkills } from "./skills.ts";
+import { alwaysOnSkills, discoverSkills } from "./skills.ts";
 import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, GIT_BASH_NOT_FOUND, toolDefinitions, undescribedTools } from "./tools/index.ts";
 import { discoverWorkflows } from "./workflows/file.ts";
 import { STAGE_DONE, STAGE_DONE_PARAMETERS } from "./workflows/tool.ts";
@@ -49,8 +49,11 @@ export type PromptPreview = {
   skillsHeading: PreviewSource | null;
   appendSystem: PreviewSource[];
   instructions: { path: string; layer: "user" | "folder" }[];
-  /** Discovered skills in clash order; `sent` marks entries in the system catalogue. */
-  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean; sent: boolean }[];
+  /**
+   * Discovered skills in clash order; `sent` marks entries in the system catalogue, `alwaysOn` those whose
+   * bodies the system prompt holds instead (issue #101).
+   */
+  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean; sent: boolean; alwaysOn: boolean }[];
   /** Startup memory, if sent (text of a single inclusion, even if repeated). */
   memory: { text: string; index: PreviewMemory[]; pinned: PreviewMemory[] };
   /**
@@ -126,6 +129,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     );
     const memoryStart = memory.selectStartup(now, pinsOnly(cwd, settings.memory));
     const found = discoverSkills(cwd, settings.skills.off);
+    const loading = alwaysOnSkills(found.skills, settings.skills.alwaysOn, settings.skills.off);
     // The tool set as the Session constructor makes it: extension tools after the built-ins, behind the
     // lookup unless `tools.core` names them, and `tool_search` and `use_tool` when anything is behind it.
     const extensionTools = extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
@@ -157,6 +161,8 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       tools: [...available.map((tool) => tool.name), ...lookupNames, ...codeNames, ...browserNames, ...delegateNames, ...stageNames],
       catalogue,
       skills: found,
+      alwaysOn: loading.skills,
+      skillCatalogue: settings.skills.catalogue,
       memory: memoryStart.text,
       evidence,
       codexPrefixTools: evidence && (selected?.provider ?? settings.provider) === "codex" ? [...split.sent, ...extra] : undefined,
@@ -198,7 +204,10 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       skillsHeading: prompts.skillsHeading ? sourceOf(prompts.skillsHeading) : null,
       appendSystem: prompts.appendSystem.map(sourceOf),
       instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
-      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly, sent: hasSkills && !commandOnly })),
+      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => {
+        const alwaysOn = prompts.alwaysOn.some((skill) => skill.path === path);
+        return { name, path, layer, commandOnly, sent: hasSkills && !commandOnly && !alwaysOn, alwaysOn };
+      }),
       memory: hasSpan("startup_memory")
         ? { text: memoryStart.text.trimEnd(), index: memoryRefs(memoryStart.recorded.index), pinned: memoryRefs(memoryStart.recorded.pinned) }
         : { text: "", index: [], pinned: [] },
@@ -208,7 +217,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       toolSources: { ...Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])), ...extensionToolSources },
       files: promptFiles(cwd),
       projectFiles: [...loaded.projectFiles, ...prompts.projectFiles, ...extensions.projectFiles],
-      notices: [...loaded.notices, ...prompts.notices, ...memory.notices, ...(hasMemory ? [] : [NO_MEMORY_NOTICE])],
+      notices: [...loaded.notices, ...prompts.notices, ...loading.notices, ...memory.notices, ...(hasMemory ? [] : [NO_MEMORY_NOTICE])],
     };
   } finally {
     extensions.close();

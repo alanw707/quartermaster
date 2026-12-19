@@ -138,6 +138,29 @@ test("Skills: each with its source and use; the switch writes skills.off", async
   await page.locator(".facts", { hasText: "skills.off" }).locator(".source", { hasText: "user" }).waitFor();
 }, 30_000);
 
+test("Skills: each shows manual, discoverable or always on; the always-on switch writes skills.alwaysOn, for your own skills only", async () => {
+  cpSync(join(FIXTURES, "skills", "project-agents"), join(box.work, ".agents", "skills"), { recursive: true });
+  cpSync(join(FIXTURES, "skills", "user-quartermaster"), join(box.home, "skills"), { recursive: true });
+  write(join(box.home, "skills", "ponytail", "SKILL.md"), "---\nname: ponytail\ndescription: Summarise every answer\n---\nSummarise.\n");
+  await openSettings("Skills");
+
+  const ponytail = page.locator('#skills-table tr[data-skill="ponytail"]');
+  await ponytail.waitFor();
+  expect(await ponytail.locator(".skill-use").textContent()).toBe("Available to model");
+  expect(await page.locator('tr[data-skill="commit"] .skill-use').textContent()).toBe("Command only");
+  // A project skill, or a command-only one, cannot load automatically.
+  expect(await page.getByRole("switch", { name: "Load skill review in every new session" }).count()).toBe(0);
+  expect(await page.getByRole("switch", { name: "Load skill commit in every new session" }).count()).toBe(0);
+
+  await page.getByRole("switch", { name: "Load skill ponytail in every new session" }).click();
+  await fileHolds(userConfig(), handEdit({ skills: { alwaysOn: ["ponytail"] } }));
+  await page.locator('[role="switch"][aria-label="Load skill ponytail in every new session"][aria-checked="true"]').waitFor();
+  expect(await ponytail.locator(".skill-use").textContent()).toBe("Always on: loaded in new sessions");
+  await page.locator(".facts", { hasText: "skills.alwaysOn" }).locator(".source", { hasText: "user" }).waitFor();
+  await expectSettingsFit(page);
+}, 30_000);
+
+
 test("Skills: toggling deep in the list keeps the switch in place", async () => {
   for (let i = 10; i < 40; i++) {
     write(join(box.home, "skills", `example-${i}`, "SKILL.md"), `---\nname: example-${i}\ndescription: Sample skill\n---\nInstructions.\n`);

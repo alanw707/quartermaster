@@ -1,6 +1,6 @@
 import { validSystemSpans, type SystemSpan } from "./prompt-provenance.ts";
 import type { SessionEvent } from "./record.ts";
-import { skillsText, type Skill } from "./skills.ts";
+import { skillsText, type CatalogueOptions, type Skill } from "./skills.ts";
 
 /** Renders the system prompt for a skill list (`SessionPrompts.renderSystem` in prompts.ts). */
 export type SystemRenderer = (skills: readonly Skill[]) => { systemPrompt: string; systemSpans: SystemSpan[] };
@@ -28,13 +28,14 @@ export function promptBuilder() {
 type Part = Pick<SystemSpan, "kind" | "source"> & (
   { text: string } | { start: number; end: number } | { trimCatalogue: boolean }
 );
-export type SkillLayout = { sharePaths: boolean; empty: Part[]; listed: Part[] };
+/** `loaded` and `names` (issue #101): absent in older records, which had neither. */
+export type SkillLayout = { sharePaths: boolean; empty: Part[]; listed: Part[]; loaded?: string[]; names?: boolean };
 type Rendered = ReturnType<SystemRenderer>;
 
 /** Empty placeholders can remove entire lines. Capture both layouts while the
  * templates are available, referencing unchanged text in the recorded prompt.
  * The sample is located by span, never by searching for a magic string. */
-export function captureSkillLayout(original: string, render: (catalogue: string) => Rendered, sharePaths: boolean): SkillLayout {
+export function captureSkillLayout(original: string, render: (catalogue: string) => Rendered, sharePaths: boolean, options: CatalogueOptions = {}): SkillLayout {
   function parts({ systemPrompt, systemSpans }: Rendered): Part[] {
     return systemSpans.map(({ kind, source, start, end }) => {
       const text = systemPrompt.slice(start, end);
@@ -43,14 +44,16 @@ export function captureSkillLayout(original: string, render: (catalogue: string)
       return offset < 0 ? { kind, source, text } : { kind, source, start: offset, end: offset + text.length };
     });
   }
-  return { sharePaths, empty: parts(render("")), listed: parts(render("\nskill\n")) };
+  // What the catalogue leaves out and how it is written, so a continued session's refresh writes it the same way.
+  const catalogue = { ...(options.loaded?.length ? { loaded: [...options.loaded] } : {}), ...(options.names ? { names: true } : {}) };
+  return { sharePaths, empty: parts(render("")), listed: parts(render("\nskill\n")), ...catalogue };
 }
 
 export function recordedSkillRenderer(start: SessionEvent): SystemRenderer {
   const original = String(start.systemPrompt);
   const layout = start.skillLayout as SkillLayout | undefined;
   return skills => {
-    const catalogue = skillsText(skills, layout?.sharePaths);
+    const catalogue = skillsText(skills, layout?.sharePaths, { ...(layout?.loaded ? { loaded: layout.loaded } : {}), ...(layout?.names ? { names: true } : {}) });
     let parts: Part[];
     if (layout) parts = catalogue ? layout.listed : layout.empty;
     else {

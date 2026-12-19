@@ -47,7 +47,7 @@ import { cappedLimit, handoffTrigger, type HandoffSettings, type HandoffTrigger 
 import { loadSettings, projectFileName, type LoadedSettings } from "./settings.ts";
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage } from "./queue.ts";
-import { BUILTIN_COMMANDS, discoverSkills, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
+import { alwaysOnOf, alwaysOnSkills, BUILTIN_COMMANDS, discoverSkills, recordedAlwaysOn, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, compactSearch, createLookup, evidencePlacement, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
@@ -242,6 +242,11 @@ export class Session {
   private disabledSkills: string[] = [];
   private commandSkillList: Skill[];
   get skills(): readonly Skill[] { return this.commandSkillList; }
+  /**
+   * The skills whose bodies this session's system prompt holds (`skills.alwaysOn`, issue #101), by name and path:
+   * a new session's as chosen at start, a continued one's as its `session_start` recorded them.
+   */
+  readonly alwaysOn: readonly { name: string; path: string; folder: string }[] = [];
   private readonly skillReadRoots: string[];
   private readonly outputRoot: string;
   /** Warning lines about skills that are not commands because a built-in command has their name (and, continued, skills skipped). */
@@ -651,13 +656,17 @@ export class Session {
       this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
       this.disabledSkills = settings.skills.off;
       const found = discoverSkills(this.cwd, this.disabledSkills);
+      // A new session loads the user's always-on skills; a continued one keeps the prompt it recorded (ADR-0006).
+      const loading = recorded ? undefined : alwaysOnSkills(found.skills, settings.skills.alwaysOn, this.disabledSkills);
+      const recordedAlwaysOnSkills = earlier ? alwaysOnOf(earlier) : [];
+      this.alwaysOn = loading ? loading.skills.map(({ name, path, folder }) => ({ name, path, folder })) : recordedAlwaysOnSkills;
       this.outputRoot = outputsDir(recorded?.sessionId ?? options.extensions.sessionId);
-      const readRoots = this.skillReadRoots = [...new Set([this.outputRoot, ...(recorded?.skillFolders ?? []), ...found.skills.map(skill => skill.folder)])];
+      const readRoots = this.skillReadRoots = [...new Set([this.outputRoot, ...(recorded?.skillFolders ?? []), ...found.skills.map(skill => skill.folder), ...this.alwaysOnFolders()])];
       this.discoveredSkills = found.skills;
       const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
       this.commandSkillList = commands.skills;
       // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
-      this.skillNotices = [...(recorded ? found.notices : []), ...commands.notices];
+      this.skillNotices = [...(recorded ? found.notices : []), ...(loading?.notices ?? []), ...commands.notices];
       // Which tool families the session has (tools/registry.ts): a continued session's exactly as its record
       // has them, a new one's by its settings and folder (ADR-0006). A worker (ADR-0023) is started from a brief,
       // or continued from a record that was; a read-only job's calls are decided at the read-only level (`checkPermission`).
@@ -697,7 +706,7 @@ export class Session {
         shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
       const available = scanShellTools(
         undescribedTools(
-          { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, checkpoints: { store: this.checkpoints, seen: this.seen } },
+          { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, skills: () => this.discoveredSkills, checkpoints: { store: this.checkpoints, seen: this.seen } },
           { on: recorded ? allOn : settings.tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
         ),
         this.shellScan,
@@ -844,6 +853,8 @@ export class Session {
           tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
           catalogue: catalogueText(sourced(split.hidden), lateNames),
           skills: found,
+          alwaysOn: loading?.skills ?? [],
+          skillCatalogue: settings.skills.catalogue,
           memory: memoryStart!.text,
           evidence,
           codexPrefixTools: evidence && connection.provider === "codex" ? [...split.sent, ...code, ...browser, ...delegate, ...stageTools] : undefined,
@@ -971,6 +982,8 @@ export class Session {
         instructionFiles: this.prompts?.instructions.map((file) => file.path) ?? [],
         // Every skill found, in clash order, with its file's hash (ticket 06); `{{skills}}` listed those not command-only.
         skills: this.prompts?.skills.map(recordedSkill) ?? [],
+        // The skills whose bodies `systemPrompt` holds (issue #101), in order, with each file's hash; absent when none.
+        ...(this.prompts?.alwaysOn.length ? { alwaysOnSkills: this.prompts.alwaysOn.map(recordedAlwaysOn) } : {}),
         // The settings in effect, fixed for the session (story 10), with a thinking level chosen at start (ADR-0018).
         settings: { ...this.settings.settings, thinking: this.thinking },
         // The memories `{{memory}}` listed and those whose bodies it pinned, by path and hash (ADR-0015).
@@ -1797,6 +1810,11 @@ export class Session {
     return recorded;
   }
 
+  /** The folders of the always-on skills, which `read` may read inside for as long as the session lasts. */
+  private alwaysOnFolders(): string[] {
+    return this.alwaysOn.map((skill) => skill.folder);
+  }
+
   /** Refresh between turns, without rewriting the prompt of any earlier request. */
   refreshSkills(): { count: number; notices: string[] } {
     if (!this.renderSystem) return { count: 0, notices: [] };
@@ -1815,7 +1833,8 @@ export class Session {
     this.meter.updatePrompt(systemPrompt);
     this.discoveredSkills = found.skills;
     this.commandSkillList = commands.skills;
-    this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([this.outputRoot, ...found.skills.map(skill => skill.folder)]));
+    // An always-on skill's folder stays readable: its body, in the prompt, may name its files.
+    this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([this.outputRoot, ...found.skills.map(skill => skill.folder), ...this.alwaysOnFolders()]));
     return { count: commands.skills.length, notices: [...found.notices, ...commands.notices] };
   }
 
