@@ -334,6 +334,7 @@ function StorageImpact({ ids, onReview }: { ids: string[]; onReview: (revision: 
       <p>Saved drafts: {report.drafts} · Output files: {report.outputs} · Recorded checks: {report.checks}</p>
       <p>Checkpoint references: {report.checkpoints} · Also referenced elsewhere: {report.shared}</p>
       <p>{report.bytes.toLocaleString()} logical bytes. Moving to Trash does not free this space. Project folder availability is unverified.</p>
+      {report.interrupted > 0 && <p>Interrupted sessions: {report.interrupted} (no clean end). Saved files from an unfinished command count as checkpoint references.</p>}
       {(report.missingCheckpoints > 0 || report.missingOutputs > 0) && <p>Not found at expected paths: {report.missingCheckpoints} checkpoint references · {report.missingOutputs} saved outputs.</p>}
       {report.unknown > 0 && <p class="discard-warning">Incomplete preview: {report.unknown} entries could not be verified.</p>}
     </div>}
