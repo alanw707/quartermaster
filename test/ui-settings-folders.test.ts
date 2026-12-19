@@ -70,8 +70,9 @@ async function slowFolderChecks(target: Page) {
   };
 }
 
+/** The focused element's name and the section it is in. */
 const focused = () => page.evaluate(() => {
-  const el = document.activeElement as HTMLElement | null;
+  const el = (globalThis as any).document.activeElement as { getAttribute(name: string): string | null; textContent: string | null; closest(selector: string): { id: string } | null } | null;
   return el ? { label: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "", inside: el.closest("section")?.id ?? "" } : null;
 });
 
@@ -92,6 +93,7 @@ test("search finds a skill and an MCP server by name, never by a secret, and the
 
   // A secret in a server's command line is never searched, nor shown in General.
   await search.fill(SECRET);
+  await search.press("Enter");
   await page.getByText("No matching settings.", { exact: false }).waitFor();
   expect(await page.getByRole("group", { name: "Matching sections" }).count()).toBe(0);
   expect(await page.locator("#settings").textContent()).not.toContain(SECRET.slice(4));

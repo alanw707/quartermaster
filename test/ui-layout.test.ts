@@ -891,6 +891,8 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   expect(await page.locator("#start-missing").textContent()).toBe("Choose a project folder to start.");
   await page.getByLabel("Project folder").fill(box.work);
+  // Start waits for the folder check (#109), then says where the session runs.
+  await page.locator("#work-place", { hasText: `Runs in ${box.work}` }).waitFor();
   expect(await start.isEnabled()).toBe(true);
   expect(await page.locator("#start-missing").count()).toBe(0);
   // Yolo is offered, never preselected.

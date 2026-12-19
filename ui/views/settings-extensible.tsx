@@ -74,7 +74,7 @@ function ListLine({ name, list }: { name: string; list: { value: string[]; sourc
 // ------------------------------------------------------------- Extensions
 
 export function Extensions({ cwd }: { cwd: string }) {
-  const view = useFresh<any>(`/api/settings/extensions${query(cwd)}`);
+  const view = useFresh<any>(`/api/settings/extensions${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
   if (view.error) return <ErrorLine message={view.error} />;
   if (!view.data) return <p class="muted">Loading…</p>;
@@ -225,7 +225,7 @@ function age(time: string): string {
 }
 
 export function Mcp({ cwd }: { cwd: string }) {
-  const view = useFresh<any>(`/api/settings/mcp${query(cwd)}`);
+  const view = useFresh<any>(`/api/settings/mcp${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
   const [refreshing, setRefreshing] = useState<string>();
   const [results, setResults] = useState<{ name: string; ok: boolean; error?: string }[]>([]);

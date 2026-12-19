@@ -63,18 +63,37 @@ export function SettingsView() {
     return () => observer.disconnect();
   }, [section, jump]);
   const cwd = settingsFolder.value;
+  const [folderProblem, setFolderProblem] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  // Switch only to a folder the core can load: on an error the loaded folder stays, and so does the typed path.
+  async function load(folder: string) {
+    setFolderProblem(undefined);
+    if (!folder) { settingsFolder.value = ""; return; }
+    setLoading(true);
+    try {
+      await api(`/api/config${query(folder)}`);
+      settingsFolder.value = folder;
+    } catch (error) {
+      setFolderProblem(messageOf(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+  const pending = typed.trim() !== cwd;
   return (
     <div id="settings">
       <h2>Settings</h2>
       <form
         class="settings-folder"
+        aria-busy={loading}
         onSubmit={(event) => {
           event.preventDefault();
-          settingsFolder.value = typed.trim();
+          void load(typed.trim());
         }}
       >
         <label for="settings-folder">Project folder</label>{" "}
-        <input id="settings-folder" list="settings-recent-folders" size={60} value={typed} onInput={(event) => setTyped(event.currentTarget.value)} />
+        <input id="settings-folder" list="settings-recent-folders" size={60} value={typed}
+          onInput={(event) => { setTyped(event.currentTarget.value); setFolderProblem(undefined); }} />
         <datalist id="settings-recent-folders">
           {recent.map((folder) => (
             <option value={folder} />
@@ -82,10 +101,11 @@ export function SettingsView() {
         </datalist>{" "}
         {canPickFolder() && <button type="button" onClick={async () => {
           const folder = await pickFolder("Project folder", typed || undefined);
-          if (folder) { setTyped(folder); settingsFolder.value = folder; }
+          if (folder) { setTyped(folder); await load(folder); }
         }}>Browse…</button>}
-        <button type="submit">Load</button>
-        <span class="muted" role="status"> {typed.trim() !== cwd ? "Load to switch folders" : cwd ? "Project loaded" : "User settings only"}</span>
+        <button type="submit" disabled={loading}>Load</button>
+        <span class="muted" role="status"> {loading ? "Loading…" : pending ? (cwd ? `Showing ${cwd}. Load to switch folders` : "Load to switch folders") : cwd ? "Project loaded" : "User settings only"}</span>
+        {folderProblem && <p class="error" role="alert">{folderProblem}</p>}
       </form>
       <p class="facts">
         Values marked <Source layer="project" /> override your settings for new sessions in this folder.
@@ -212,9 +232,43 @@ function settingGroup(key: string) {
   return "Automation";
 }
 
+/** A control inside another section that search goes straight to: its switch, by the item's name. */
+type NestedItem = { label: string; section: Exclude<typeof settingsSection.value, "general">; selector: string };
+
+/** The most nested items one search lists, so a broad word ("skill") stays a short list. */
+const NESTED_LIMIT = 8;
+
+const switchFor = (label: string) => `[role="switch"][aria-label="${label.replace(/["\\]/g, "\\$&")}"]`;
+
+/**
+ * The skills, MCP servers and extensions, by name only, read once a search starts. Never their
+ * descriptions, commands, URLs or arguments: those can hold tokens, and search must not find them.
+ */
+function useNestedItems(cwd: string, active: boolean): NestedItem[] {
+  const [items, setItems] = useState<NestedItem[]>();
+  useEffect(() => {
+    if (!active || items) return;
+    let live = true;
+    const names = (path: string, list: string) => api(path + query(cwd)).then(
+      (view: any) => (view[list] as { name: string }[]).map((entry) => entry.name), () => [] as string[]);
+    void Promise.all([names("/api/settings/skills", "skills"), names("/api/settings/mcp", "servers"), names("/api/settings/extensions", "extensions")])
+      .then(([skills, servers, extensions]) => {
+        if (!live) return;
+        setItems([
+          ...skills.map((name) => ({ label: `skill ${name}`, section: "skills" as const, selector: switchFor(`Skill ${name}`) })),
+          ...servers.map((name) => ({ label: `MCP server ${name}`, section: "mcp" as const, selector: switchFor(`MCP server ${name}`) })),
+          ...extensions.map((name) => ({ label: `extension ${name}`, section: "extensions" as const, selector: switchFor(`Extension ${name}`) })),
+        ]);
+      });
+    return () => { live = false; };
+  }, [active, items, cwd]);
+  return items ?? [];
+}
+
 function General({ cwd, search, setSearch, jump }: { cwd: string; search: string; setSearch: (value:string) => void; jump: (selector:string) => void }) {
   const [group, setGroup] = useState("Everyday");
   const config = useFresh<any>(`/api/config${query(cwd)}`);
+  const nested = useNestedItems(cwd, !!search.trim());
   if (config.error) return <ErrorLine message={config.error} />;
   if (!config.data) return <p class="muted">Loading…</p>;
   const view = config.data;
@@ -248,6 +302,8 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const sections = search.trim() ? SETTINGS_SECTIONS.filter(({id, label}) => id !== "general" &&
     words.every(word => (label.toLowerCase() + " " + keywords[id]).includes(word))) : [];
   const showProviders = search.trim() && words.every(word => "providers login log in accounts api key credentials authentication sign in models".includes(word));
+  const items = search.trim() ? nested.filter(item => words.every(word => item.label.toLowerCase().includes(word))).slice(0, NESTED_LIMIT) : [];
+  const links = sections.length + Number(!!showProviders) + items.length;
   return (
     <section id="settings-general" aria-label="General">
       <details class="config-paths"><summary>Configuration files</summary>
@@ -270,16 +326,23 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
       <div class="settings-search">
         <input type="search" aria-label="Search settings" placeholder="Search all settings" value={search}
           onInput={event => setSearch(event.currentTarget.value)}
-          onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
+          onKeyDown={event => {
+            if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); }
+            // Down to the first result: a link, else the first matching setting's control.
+            if (event.key === "ArrowDown" && search.trim()) {
+              const first = document.querySelector<HTMLElement>('#settings-general [aria-label="Matching sections"] button, #settings-table tr:not([hidden]) .change-value');
+              if (first) { event.preventDefault(); first.focus(); }
+            }
+          }} />
         {search && <button type="button" onClick={() => setSearch("")}>Clear search</button>}
-        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}{sections.length + Number(!!showProviders) > 0 && " · Links: " + (sections.length + Number(!!showProviders))}</span>
+        <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}{links > 0 && " · Links: " + links}</span>
       </div>
       <div role="group" class="setting-groups" aria-label="Filter settings">
         {["Everyday", "Defaults", "Context", "Tools", "Automation", "Limits", "Custom", "All"].map(label =>
           <button type="button" aria-pressed={search.trim() ? label === "All" : group === label}
             onClick={() => { setGroup(label); setSearch(""); }}>{label}</button>)}
       </div>
-      {(sections.length > 0 || showProviders) && <div class="settings-sections" role="group" aria-label="Matching sections">
+      {links > 0 && <div class="settings-sections" role="group" aria-label="Matching sections">
         {showProviders && <button onClick={() => go({ view: "providers" })}>Open Providers</button>}
         {sections.map(({ id, label }) => <button key={id} onClick={() => {
           const refresh = words.some(word => word.startsWith("ref"));
@@ -288,8 +351,9 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
           else if (words.includes("write")) jump("#write-to");
           settingsSection.value = id;
         }}>Open {label}</button>)}
+        {items.map(item => <button key={item.label} onClick={() => { jump(item.selector); settingsSection.value = item.section; }}>Go to {item.label}</button>)}
       </div>}
-      {!showProviders && !sections.length && count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
+      {links === 0 && count === 0 && <p>{search.trim() ? "No matching settings. Try “graphics” or “budget”." : "No custom settings yet. Values you change will appear here."}</p>}
       {showFlags && policy && deep && <SavingsControls key={cwd} policy={policy} deep={deep} cwd={cwd} onSaved={config.set}
         expand={!!search.trim() && matches.has(deep)} />}
       <table id="settings-table" aria-label="General settings" hidden={![...matches].some(row => !savingsKeys.has(row.key))}>

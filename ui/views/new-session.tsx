@@ -97,6 +97,10 @@ export function NewSessionView() {
     ...(chat && form.provider.value && !form.connected.has(form.provider.value) ? ["a connected provider"] : []),
     ...(chat ? (chatDraft.value.trim() ? [] : ["a message"]) : form.cwd.value.trim() ? [] : ["a project folder"]),
   ];
+  // Start waits for the folder in the field to be checked, so what it starts is what the form says.
+  const place = chat ? undefined : form.place.value?.state;
+  const waiting = missing.length > 0 ? `Choose ${missing.join(" and ")} to start.`
+    : place === "checking" ? "Checking the folder…" : place === "missing" ? "Choose a folder that exists to start." : "";
   return (
     <>
       <h2>New session</h2>
@@ -110,7 +114,7 @@ export function NewSessionView() {
         id="new-session-form"
         onSubmit={async (event) => {
           event.preventDefault();
-          if (starting.peek() || created.peek() || missing.length) return;
+          if (starting.peek() || created.peek() || waiting) return;
           starting.value = true;
           problem.value = undefined;
           try {
@@ -134,12 +138,12 @@ export function NewSessionView() {
         <StartFields form={form} workIn chat={chat} />
         {form.provider.value && !form.connected.has(form.provider.value) && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", chat } }); }}>Connect {form.provider.value}</button>}
         <p class="start-row">
-          <button type="submit" aria-busy={starting.value} disabled={starting.value || missing.length > 0} aria-describedby={missing.length > 0 ? "start-missing" : undefined}>
+          <button type="submit" aria-busy={starting.value} disabled={starting.value || !!waiting} aria-describedby={waiting ? "start-missing" : undefined}>
             {starting.value ? "Starting…" : chat ? "Send" : "Start"}
           </button>
-          {missing.length > 0 && (
+          {waiting && (
             <span id="start-missing" class="muted">
-              {`Choose ${missing.join(" and ")} to start.`}
+              {waiting}
             </span>
           )}
         </p>
