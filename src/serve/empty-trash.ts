@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { pinTrashEntry } from "./trash-handle.ts";
 import { withFileLock } from "../file-update.ts";
 import { firstLines } from "../record.ts";
-import { validRestoreId } from "./restore-trash.ts";
+import { journalPending, validRestoreId } from "./restore-trash.ts";
 
 const stat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 const changed = "Trash changed or contains unsafe entries. Review storage before trying again.";
@@ -78,6 +78,8 @@ export function emptyTrash(home: string, revision?: string): { preview?: EmptyPr
 function commit(home: string, revision: string) {
   const { trash, files, folders, preview } = inventory(home);
   if (!preview.ids.length || revision !== preview.revision) throw Error(changed);
+  // Under the restore lock: an unsettled restore may need these originals (#104).
+  if (journalPending(home)) throw Error(changed);
   let deleted = 0;
   try {
     for (const [name, expected] of files) {

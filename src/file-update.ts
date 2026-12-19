@@ -29,7 +29,14 @@ export function withFileLock<T>(path: string, work: () => T): T {
   for (;;) {
     try {
       const fd = openSync(lock, "wx");
-      try { writeSync(fd, ownMark()); } finally { closeSync(fd); }
+      try { writeSync(fd, ownMark()); }
+      catch (failed) {
+        // A lock that names no owner can never be proved abandoned: never leave one behind.
+        closeSync(fd);
+        rmSync(lock, { force: true });
+        throw Object.assign(new Error(`could not lock ${path}: writing ${lock} failed`), { cause: failed });
+      }
+      closeSync(fd);
       break;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";

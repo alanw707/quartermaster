@@ -1,4 +1,4 @@
-import { validRestoreId } from "./restore-trash.ts";
+import { journalPending, validRestoreId } from "./restore-trash.ts";
 import { historyRead, recoverTrash } from "./history.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, parse, resolve } from "node:path";
@@ -169,6 +169,7 @@ export function addProjectRoutes(router: Router) {
       const status = folderState(path);
       return { path, available: status === "Available", status };
     });
-    return json({ ...inventory, folders, worktrees: await worktreesListing() });
+    // Shown at the top of Storage: a restore that stopped after clearing Trash may have no row left (#104).
+    return json({ ...inventory, folders, worktrees: await worktreesListing(), interruptedRestore: journalPending(qmHome()) });
   });
 }

@@ -35,7 +35,7 @@ export function WorktreeSizes() {
 }
 
 type Row = Awaited<ReturnType<typeof storageInventory>>["sessions"][number];
-export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message: string) => void }) {
+export function SessionSizes({ rows, refresh, interrupted = false }: { rows: Row[]; refresh: (message: string) => void; interrupted?: boolean }) {
   const [review, setReview] = useState<{ id: string; plan: RestorePreview }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,8 +81,10 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
     try {
       const result = await post("/api/maintenance/restore/recover", {});
       followSessionList();
-      const done = result.phase === "publish" ? `Undid an interrupted restore: ${result.undone} copies removed, originals kept in Trash.`
-        : `Finished an interrupted restore: ${result.finished} originals cleared from Trash.`;
+      const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+      const done = result.phase === "publish" ? `Undid an interrupted restore: ${plural(result.undone, "copy", "copies")} removed, originals kept in Trash.`
+        : result.phase === "cleanup" ? `Finished an interrupted restore: ${plural(result.finished, "original", "originals")} cleared from Trash.`
+        : "Cleared an interrupted restore that had not placed anything yet.";
       refresh(done + (result.kept ? ` ${result.kept} entries were left for review: a copy changed since, or a file was in neither place.` : ""));
     } catch (e) { setError(messageOf(e) + " Preview again to see where it stands."); }
     finally { setBusy(false); }
@@ -91,6 +93,10 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
   return <section style={{overflowWrap:"anywhere"}}>
     <h3>Session sizes and recovery</h3>
     <p>Archive only hides history. Moving to Trash frees 0 bytes. No automatic removal or purge.</p>
+    {interrupted && <div role="alert" class="interrupted-restore">
+      <p>A restore stopped part way. Restoring and emptying Trash wait until it is settled. Settling compares every file with its original first and never removes one that changed.</p>
+      <button type="button" disabled={busy} onClick={() => void settle()}>Settle interrupted restore</button>
+    </div>}
     {rows.some(row => row.trash) && !empty && <button type="button" disabled={busy} onClick={() => void emptyTrash()}>Empty Trash…</button>}
     {empty && <fieldset>
       <legend>Empty all session Trash?</legend>

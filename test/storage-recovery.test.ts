@@ -234,3 +234,66 @@ test("a restore stopped while clearing Trash is finished, keeping a copy written
     expect(existsSync(join(box.home, "restore-trash.journal"))).toBe(false);
   } finally { box.cleanup(); }
 });
+
+test("cleanup is finished for identical copies; restores and Empty Trash wait for an unsettled journal; running sessions block it (#104)", () => {
+  const { box, live, trash, record } = fixture();
+  try {
+    const chief = record("chief"), worker = record("worker", { kind: "brief", chief: "chief" });
+    record("other");
+    const other = trashRecovery(box.home, "other");
+    if (!("preview" in other) || !other.preview) throw Error(JSON.stringify(other));
+    // Every copy placed and verified; the stop came before any original was cleared.
+    writeFileSync(join(live, "chief.jsonl"), chief);
+    writeFileSync(join(live, "worker.jsonl"), worker);
+    const journal = join(box.home, "restore-trash.journal");
+    writeFileSync(journal, JSON.stringify({ phase: "cleanup", stage: ".restore-done1", ids: ["chief", "worker"], files: ["chief.jsonl", "worker.jsonl"], folders: [] }));
+    writeFileSync(join(box.home, "restore-trash.lock"), deadOwner());
+    // A restore previewed earlier, of an unrelated session, must not run over it and erase its journal.
+    rmSync(join(box.home, "restore-trash.lock"));
+    expect(trashRecovery(box.home, "other", other.preview.revision)).toMatchObject({ problem: expect.stringContaining("stopped part way") });
+    expect(existsSync(journal)).toBe(true);
+    expect(existsSync(join(trash, "other.jsonl"))).toBe(true);
+    // A session from the restore running again blocks settling it.
+    writeFileSync(join(live, "chief.running"), JSON.stringify({ pid: process.pid, startedAt: Date.now() - Math.round(process.uptime() * 1000) }));
+    expect(recoverRestore(box.home)).toMatchObject({ problem: expect.stringContaining("is running") });
+    rmSync(join(live, "chief.running"));
+    expect(recoverRestore(box.home)).toMatchObject({ phase: "cleanup", undone: 0, finished: 2, kept: 0 });
+    expect(readFileSync(join(live, "chief.jsonl"), "utf8")).toBe(chief);
+    expect(existsSync(join(trash, "chief.jsonl"))).toBe(false);
+    expect(existsSync(join(trash, "worker.jsonl"))).toBe(false);
+  } finally { box.cleanup(); }
+});
+
+test("a journal that names a path outside its folders is refused as damaged, and moves nothing (#104)", () => {
+  const { box, live, trash, record } = fixture();
+  try {
+    record("chief");
+    writeFileSync(join(live, "chief.jsonl"), readFileSync(join(trash, "chief.jsonl")));
+    const journal = join(box.home, "restore-trash.journal");
+    for (const bad of [{ files: ["../config.json"] }, { files: ["chief.outputs/.."] }, { stage: "../trash" }, { ids: ["../x"] }, { phase: "later" }]) {
+      writeFileSync(journal, JSON.stringify({ phase: "publish", stage: ".restore-x1", ids: ["chief"], files: ["chief.jsonl"], folders: [], ...bad }));
+      expect(recoverRestore(box.home)).toMatchObject({ problem: expect.stringContaining("damaged") });
+      expect(trashRecovery(box.home, "chief")).toMatchObject({ preview: { blocked: true, interruptedRestore: { recoverable: false } } });
+    }
+    expect(existsSync(join(live, "chief.jsonl"))).toBe(true);
+    expect(existsSync(join(trash, "chief.jsonl"))).toBe(true);
+  } finally { box.cleanup(); }
+});
+
+test("a restore stopped while still checking its selection leaves a journal, and settling it only clears its locks (#104)", () => {
+  const { box, live, trash, record, recover } = fixture();
+  try {
+    const chief = record("chief");
+    writeFileSync(join(box.home, "restore-trash.journal"), JSON.stringify({ phase: "prepare", stage: "", ids: ["chief"], files: [], folders: [] }));
+    writeFileSync(join(box.home, "restore-trash.lock"), deadOwner());
+    writeFileSync(join(live, "chief.draft.txt.lock"), deadOwner());
+    expect(recover()).toMatchObject({ preview: { blocked: true, interruptedRestore: { phase: "prepare", recoverable: true } } });
+    expect(recoverRestore(box.home)).toMatchObject({ phase: "prepare", undone: 0, finished: 0, kept: 0 });
+    expect(readdirSync(live)).toEqual([]);
+    expect(readFileSync(join(trash, "chief.jsonl"), "utf8")).toBe(chief);
+    const again = recover();
+    if (!("preview" in again) || !again.preview) throw Error(JSON.stringify(again));
+    expect(again.preview.blocked).toBe(false);
+    expect(recover(again.preview.revision)).toMatchObject({ restored: 1, remaining: 0 });
+  } finally { box.cleanup(); }
+});

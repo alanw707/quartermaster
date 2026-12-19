@@ -3,6 +3,7 @@ import { LARGE_RECORD_BYTES } from "../session-index.ts";
 import { COMPILED } from "../version.ts";
 import { hasIndex, recordPaths, recordRevision } from "../sessions.ts";
 import { executeHistory, reportModes, type HistoryWork } from "./history-work.ts";
+import { processStarted } from "../running-mark.ts";
 
 type HistoryResult = Awaited<ReturnType<typeof executeHistory>>;
 
@@ -21,7 +22,9 @@ function lane({ smol = false } = {}) {
   return (work: HistoryWork) => {
     const done = tail.then(() => new Promise<HistoryResult>((resolve, reject) => {
       clearTimeout(idle);
-      worker ??= new Worker(new URL(COMPILED ? "./serve/history-worker.ts" : "./history-worker.ts", import.meta.url).href, { smol }) as BackgroundWorker;
+      // Locks the Worker takes must name this process's start, not the Worker's (#104).
+      worker ??= new Worker(new URL(COMPILED ? "./serve/history-worker.ts" : "./history-worker.ts", import.meta.url).href,
+        { smol, env: { ...process.env, QM_PROCESS_STARTED: processStarted() ?? "" } }) as BackgroundWorker;
       worker.ref();
       worker.onmessage = ({ data }) => {
         worker?.unref();

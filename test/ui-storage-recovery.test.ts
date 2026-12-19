@@ -95,7 +95,7 @@ test("an interrupted restore is undone from Storage once its process is gone, th
     await page.getByText("A restore stopped while placing copies. Every original is still in Trash.").first().waitFor();
     expect(await button("Restore linked sessions").first().isDisabled()).toBe(true);
     await button("Undo interrupted restore").first().click();
-    await page.getByText(/Undid an interrupted restore: 1 copies removed, originals kept in Trash\./).waitFor();
+    await page.getByText(/Undid an interrupted restore: 1 copy removed, originals kept in Trash\./).waitFor();
     await page.locator("li", { hasText: "chief" }).getByRole("button", { name: "Preview restore" }).click();
     await button("Restore linked sessions").click();
     await page.getByText(/Restored 2 sessions/).waitFor();
