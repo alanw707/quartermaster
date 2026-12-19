@@ -1994,3 +1994,19 @@ button.open-external:hover {background:var(--accent-soft)}
 @container message-box (max-width: 32rem) {
   .composer-row .controls:has(.draft-toggle):not(:has(.segments)) { flex-wrap:wrap; min-width:0; }
 }
+
+/* #111, everyday use in a narrow pane (beside the Tools panel at 1024 × 640, or zoomed). */
+.skip-link { position: fixed; top: var(--s-2); left: var(--s-2); z-index: 50; padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); color: var(--accent); font-weight: 600; text-decoration: none; box-shadow: var(--shadow-raised); }
+.skip-link:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#view:focus { outline: none; }
+/* The session's title and its actions share one line while both fit; a long title is cut short first. */
+@container workspace (max-width: 50rem) {
+  .session-head .head-line { flex-basis: 11rem; }
+}
+/* Jump to latest is held in the footer while hidden, so there it is an arrow beside the working line, not a line of its own. */
+@container live-chat (max-width: 36rem) {
+  .live-foot .foot-line .working-line { flex: 1 1 12rem; }
+  .foot-line .jump-latest { padding-inline: var(--s-2); }
+  .foot-line .jump-latest .jump-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}

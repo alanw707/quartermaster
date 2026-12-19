@@ -54,6 +54,23 @@ function AppMenu() {
   </>;
 }
 
+/**
+ * The page's first stop (#111): past the sidebar, the tabs and the session's actions, to the message
+ * when a live session is shown, else to the view. Hidden until it has the focus.
+ */
+function SkipLink({ live }: { live: boolean }) {
+  return <a class="skip-link" href="#view" onClick={event => {
+    event.preventDefault();
+    const message = document.querySelector<HTMLElement>("#field-message");
+    if (message) return message.focus();
+    // The view takes the focus only for this jump, so a click in it still leaves the focus where it was.
+    const view = document.getElementById("view")!;
+    view.tabIndex = -1;
+    view.addEventListener("blur", () => view.removeAttribute("tabindex"), { once: true });
+    view.focus();
+  }}>{live ? "Skip to message" : "Skip to main content"}</a>;
+}
+
 function View({ route }: { route: Route }) {
   switch (route.view) {
     case "projects": return <ProjectsView />;
@@ -144,6 +161,7 @@ export function App() {
   }, [nav]);
   return (
     <>
+      <SkipLink live={current.view === "live"} />
       {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
       {(nav || !collapsed.value) && <Sidebar />}
       {!collapsed.value && <Splitter side="left" />}
