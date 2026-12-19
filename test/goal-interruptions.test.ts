@@ -50,6 +50,8 @@ const requests = (count: number) => eventually(`${count} provider requests`, asy
   return fake.requests.length >= count;
 }, { timeout: 10_000, interval: 20, state: () => seen });
 const prompt = (n: number) => JSON.stringify(fake.requests[n - 1]!.json.messages);
+/** Only the newest message of request `n`: what that request itself added, not the history before it. */
+const newest = (n: number) => JSON.stringify(fake.requests[n - 1]!.json.messages.at(-1));
 async function wait(status: Progress["status"]): Promise<Progress> {
   let r: Progress | undefined;
   for (let n = 0; n < 500; n++) {
@@ -116,9 +118,10 @@ test("one goal keeps its criteria and limits through side tasks, approval, deleg
     expect(kept(await progress()).status).toBe("running");
     return asked;
   };
-  /** The goal went back to its open work: the next round's prompt carries the original request and criteria. */
+  /** The goal went back to its open work: the round's own continuation prompt, the newest message, carries the original request and criteria. */
   const backToWork = (n: number, openTasks: boolean) => {
-    const text = prompt(n);
+    const text = newest(n);
+    expect(text).toContain("Pursue this goal");
     expect(text).toContain(original.request);
     expect(text).toContain("result.txt holds the result");
     expect(text).toContain("The fixture check passes");
@@ -133,7 +136,7 @@ test("one goal keeps its criteria and limits through side tasks, approval, deleg
     { chunks: ["Side task one done."] },                                 // 4
   );
   expect((await post(base + "/run", { action: "start", plan })).status).toBe(202);
-  // ── Interruption 2: the first pending approval. The round's project check asks to run its command. ──
+  // ── Interruption 2: the first pending approval. The goal's first turn runs the project check's baseline, which asks to run its command. ──
   const check = await approval("shell");
   expect(check.description).toContain('the check "fixture"');
   expect((await post(base + "/permissions/" + check.toolCallId, { answer: "always" })).ok).toBe(true);
@@ -233,27 +236,34 @@ test("one goal keeps its criteria and limits through side tasks, approval, deleg
   // ── Limit 3: a delegated worker's time limit. It stops the worker at its limit, not the goal's budget. ──
   await Bun.write(flag, "yes");
   fake.script(
-    { chunks: [], toolUse: { id: "d1", name: "delegate", input: { jobs: [{ brief: "JOB-TIME: look.", timeLimitMinutes: 0.002 }] } } }, // 14
+    { chunks: [], toolUse: { id: "d1", name: "delegate", input: { jobs: [{ brief: "JOB-TIME: look.", timeLimitMinutes: 0.02 }] } } },  // 14
     { chunks: ["Looking", ""], toolUse: { id: "m1", name: "ls", input: {} }, match: "JOB-TIME", holdLast: true },                   // 15 worker
     { chunks: ["Verified the result."], usage: { input: 2_000, output: 5 } },                                                       // 16 spends the budget
   );
   expect((await control(repeated.id, "resume")).status).toBe(202);
   await requests(15);
-  await Bun.sleep(300); // Past the worker's 120 ms while its reply is held.
+  await Bun.sleep(1_500); // Past the worker's 1.2 s while its reply is held.
   fake.release();
 
   // ── Limit 4: the goal's token budget. Passing checks after the budget is spent still do not complete it. ──
   const spent = kept(await wait("blocked"));
   expect(fake.requests).toHaveLength(16);
-  expect(prompt(16)).toContain("Stopped at its time limit of 0.002 minutes");
+  expect(prompt(16)).toContain("Stopped at its time limit of 0.02 minutes");
   expect(spent).toMatchObject({ limitReached: true, blockReason: "limit" });
   expect(spent.tokensUsed!).toBeGreaterThanOrEqual(original.tokenLimit!);
   expect(runStatus(spent)).toBe("Token budget reached");
   // The checks pass now, but a goal at its budget is not complete: the audit has not run.
   expect(await verified()).toBe(true);
-  expect((await control(spent.id, "resume")).ok).toBe(false);
-  expect((await control(spent.id, "resume", { tokenLimit: original.tokenLimit })).ok).toBe(false);
-  expect((await control(spent.id, "resume", { tokenLimit: 1 })).ok).toBe(false);
+  // Refused for the budget itself, not for some other reason such as a busy session.
+  const refused = async (limits: unknown, why: string) => {
+    const response = await control(spent.id, "resume", limits);
+    const body = await response.text();
+    expect(response.status).toBe(400);
+    expect(body).toContain(why);
+  };
+  await refused(undefined, "Token budget reached. Raise the total in Progress.");
+  await refused({ tokenLimit: original.tokenLimit }, "Token budget reached. Raise the total in Progress.");
+  await refused({ tokenLimit: 1 }, "at least as large as the current budget");
   await Bun.sleep(300);
   expect(fake.requests).toHaveLength(16);
   expect(kept(await progress())).toMatchObject({ status: "blocked", limitReached: true });
