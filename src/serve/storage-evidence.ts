@@ -17,19 +17,33 @@ export function evidence(home: string, dir: string, id: string, events: SessionE
   let budget = 64 * 1024 * 1024;
   // A command still outstanding when the session stopped names a manifest of before-images that
   // may be the only copies (#103). Read it from this project's store; anything unverifiable is unknown.
+  // A manifest is read once: its own hash is then settled below without a second read or charge.
+  const manifests = new Map<string, true | false | "missing">();
+  /** Files a manifest lists as never stored (binary or too large): no blob was ever meant to exist for them. */
+  const unstored = new Set<string>();
   const manifest = (hash: string) => {
     try {
-      const file = join(home, "checkpoints", key || "", "blobs", hash);
+      if (!key) throw Error("unverifiable");
+      const file = join(home, "checkpoints", key, "blobs", hash);
       const info = lstatSync(file);
-      if (!key || !info.isFile() || info.size > MAX_STORED_BYTES || (budget -= info.size) < 0) throw Error("unverifiable");
+      if (!info.isFile() || info.size > MAX_STORED_BYTES || (budget -= info.size) < 0) throw Error("unverifiable");
       const text = readFileSync(file, "utf8");
-      if (sha256(text) !== hash || !Array.isArray(JSON.parse(text)?.files)) throw Error("unverifiable");
+      const files = sha256(text) === hash ? JSON.parse(text)?.files : undefined;
+      if (!Array.isArray(files)) throw Error("unverifiable");
+      for (const entry of files) if (Array.isArray(entry) && entry[1]?.stored === false && typeof entry[1].sha256 === "string") unstored.add(entry[1].sha256);
+      manifests.set(hash, true);
       return text;
-    } catch { unknown++; return undefined; }
+    } catch (error) {
+      manifests.set(hash, (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : false);
+      return undefined;
+    }
   };
   let refs: Set<string>;
   try { refs = blobReferences(events, manifest); }
   catch { unknown++; refs = blobReferences(events); }
+  // Drop a never-stored file unless something else in the record names the same content.
+  const named = blobReferences(events);
+  for (const hash of unstored) if (!named.has(hash)) refs.delete(hash);
   function verify(root: string, parts: string[], name: string, hash: string) {
     try {
       for (const part of parts) {
@@ -43,7 +57,7 @@ export function evidence(home: string, dir: string, id: string, events: SessionE
     } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : false; }
   }
   for (const hash of refs) {
-    const result = key && verify(home, ["checkpoints", key, "blobs"], hash, hash);
+    const result = manifests.has(hash) ? manifests.get(hash) : key && verify(home, ["checkpoints", key, "blobs"], hash, hash);
     if (result !== true) unknown++;
     if (result === "missing") missingCheckpoints++;
   }

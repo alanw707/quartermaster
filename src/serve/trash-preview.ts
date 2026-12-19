@@ -2,7 +2,7 @@ import { evidence, selectionRevision } from "./storage-evidence.ts";
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { blobReferences } from "../checkpoints/gc.ts";
-import { readContinuationRecord } from "../record.ts";
+import { lastEnd, readContinuationRecord } from "../record.ts";
 
 /** Read-only inventory, on a worker. Never interpret a path from a record.
  * Hash overlap is conservative: two projects may store separate copies. */
@@ -55,7 +55,8 @@ export function trashPreview(home: string, ids: string[], running: string[] = []
         if (start?.sessionId !== name.slice(0, -6)) totals.unknown++;
         if (include) {
           totals.checks += events.filter(e => e.type === "check_run").length;
-          if (!events.some(e => e.type === "session_end") && !running.includes(name.slice(0, -6))) totals.interrupted++;
+          // As the session list reads it: a record continued after its end runs again until its next end.
+          if (!lastEnd(events) && !running.includes(name.slice(0, -6))) totals.interrupted++;
           const proof = evidence(home, dir, name.slice(0, -6), events);
           totals.unknown += proof.unknown;
           totals.missingCheckpoints += proof.missingCheckpoints;
