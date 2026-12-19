@@ -293,3 +293,33 @@ test("each non-passing check names the changed turn its evidence is in: a failur
   r.run("tests", { exitCode: 1 });
   expect(verdictView(r.events).checks.find((c) => c.name === "tests")!.changesTurn).toBe(3);
 });
+
+test("a failure after a restore names no turn: the restored turn's diff is no longer what ran (#110)", () => {
+  const r = record([check("tests")]);
+  r.run("tests", { exitCode: 0, baseline: true });
+  r.add("file_changed", { toolCallId: "one", logicalTurn: 1, path: "a", before: null, after: "1".repeat(64) });
+  r.add("restored", { turn: 1, files: [{ path: "a", result: "applied", after: null }] });
+  r.run("tests", { exitCode: 1 });
+  const tests = verdictView(r.events).checks[0]!;
+  expect(tests.outcome).toBe("fail-new");
+  expect(tests.changesTurn).toBeUndefined();
+  // A turn after the restore is named again.
+  r.add("file_changed", { toolCallId: "two", logicalTurn: 2, path: "b", before: null, after: "2".repeat(64) });
+  r.run("tests", { exitCode: 1 });
+  expect(verdictView(r.events).checks[0]!.changesTurn).toBe(2);
+});
+
+test("a failure already there at start, known, or a missing command names no turn (#110)", () => {
+  const r = record([check("old"), check("known"), check("gone"), check("new")], ["known"]);
+  r.run("old", { exitCode: 1, baseline: true });
+  for (const name of ["known", "new"]) r.run(name, { exitCode: 0, baseline: true });
+  r.add("file_changed", { toolCallId: "one", logicalTurn: 1, path: "unrelated", before: null, after: "1".repeat(64) });
+  r.run("old", { exitCode: 1 });
+  r.run("known", { exitCode: 1 });
+  r.run("gone", { missing: true, exitCode: 1 });
+  r.run("new", { exitCode: 1 });
+  const byName = Object.fromEntries(verdictView(r.events).checks.map((c) => [c.name, c]));
+  expect([byName.old!.outcome, byName.known!.outcome, byName.gone!.outcome, byName.new!.outcome]).toEqual(["fail-preexisting", "fail-known", "missing", "fail-new"]);
+  expect([byName.old!.changesTurn, byName.known!.changesTurn, byName.gone!.changesTurn]).toEqual([undefined, undefined, undefined]);
+  expect(byName.new!.changesTurn).toBe(1);
+});

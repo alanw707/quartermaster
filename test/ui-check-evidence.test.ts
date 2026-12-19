@@ -158,6 +158,8 @@ test("not run, verified, stale and failed read apart; a pass made stale by an ed
   await row.locator(".check-outcome", { hasText: /^stale$/ }).waitFor();
   expect(await row.getAttribute("class")).toContain("stale");
   expect(await row.getAttribute("class")).not.toContain("pass");
+  // The dashed border renders: .check-row has a border to dash.
+  expect(await page.evaluate(`getComputedStyle(document.querySelector('#drawer .check-row[data-check="tests"]')).borderTopStyle`)).toBe("dashed");
   expect(await drawer().locator(".checks-verdict").textContent()).toBe("Not verified: tests stale");
   // The old pass is told as of earlier files, and its output is labelled so.
   expect(await row.locator(".check-stale").textContent()).toBe("Last run on earlier files: passed. Turn 1 changed files since; run the checks again for a current result.");
@@ -185,3 +187,31 @@ test("not run, verified, stale and failed read apart; a pass made stale by an ed
   expect(await row.locator(".check-stale").count()).toBe(0);
   expect(await row.getByRole("group", { name: "Evidence for tests" }).getByRole("button", { name: "Diff of turn 2" }).isVisible()).toBe(true);
 }, 90_000);
+
+test("a failure already there at start blames no turn: the row offers the session's diffs, not a turn's", async () => {
+  configure([{ name: "tests", command: "Write-Output '1 failed'; exit 1" }]);
+  const id = await openLive();
+  await footLine().click();
+  await drawer().getByRole("button", { name: "Run checks" }).click();
+  await footLine().filter({ hasText: "tests failed (already failing at start)" }).waitFor();
+
+  // Turn 1 changes an unrelated file; its auto-verify fails as before.
+  fake.script(
+    { chunks: ["Writing."], toolUse: { id: "toolu_note", name: "write", input: { path: "note.txt", content: "note" } } },
+    { chunks: ["Wrote the note."] },
+  );
+  expect((await post(`/api/sessions/${id}/messages`, { text: "write a note" })).status).toBe(202);
+  await page.locator("#live .turn p.not-verified", { hasText: "Not verified · tests failed (already failing at start)" }).waitFor({ timeout: 15000 });
+
+  await footLine().click();
+  const row = drawer().locator('.check-row[data-check="tests"]');
+  await row.locator(".check-outcome", { hasText: "failed (already failing at start)" }).waitFor();
+  const evidence = row.getByRole("group", { name: "Evidence for tests" });
+  await evidence.getByRole("button", { name: "Session diffs and restore previews" }).waitFor();
+  expect(await evidence.getByRole("button", { name: /of turn/ }).count()).toBe(0);
+  await evidence.getByRole("button", { name: "Session diffs and restore previews" }).click();
+  expect(await view().inputValue()).toBe("changes");
+  const turn = drawer().locator('.changes-turn[data-turn="1"]');
+  await turn.waitFor();
+  expect(await turn.getAttribute("aria-current")).toBeNull();
+}, 60_000);
