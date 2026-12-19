@@ -98,9 +98,10 @@ export function NewSessionView() {
     ...(chat ? (chatDraft.value.trim() ? [] : ["a message"]) : form.cwd.value.trim() ? [] : ["a project folder"]),
   ];
   // Start waits for the folder in the field to be checked, so what it starts is what the form says.
+  // A missing folder leaves Start on: it checks again, as a drive that was offline may be back.
   const place = chat ? undefined : form.place.value?.state;
   const waiting = missing.length > 0 ? `Choose ${missing.join(" and ")} to start.`
-    : place === "checking" ? "Checking the folder…" : place === "missing" ? "Choose a folder that exists to start." : "";
+    : place === "checking" ? "Checking the folder…" : "";
   return (
     <>
       <h2>New session</h2>
@@ -118,6 +119,15 @@ export function NewSessionView() {
           starting.value = true;
           problem.value = undefined;
           try {
+            if (!chat && form.place.peek()?.state === "missing") {
+              await form.loadWorkIn(form.cwd.peek());
+              const again = form.place.peek();
+              if (again?.state === "missing") {
+                problem.value = again.problem;
+                starting.value = false;
+                return;
+              }
+            }
             const { provider, model, thinking, contextWindow } = form.values();
             const started = await post("/api/sessions", chat
               ? { provider, model, thinking, contextWindow, chatOnly: true, firstMessage: chatDraft.value.trim() }

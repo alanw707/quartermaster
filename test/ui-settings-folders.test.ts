@@ -201,7 +201,10 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   const missing = join(box.home, "gone");
   await field.fill(missing);
   await place.locator(".error", { hasText: missing }).waitFor();
-  expect(await start.isDisabled()).toBe(true);
+  // Start checks it again (a drive may be back) and, still missing, refuses without starting anything.
+  await start.click();
+  await page.locator("#new-session-form [role=alert]", { hasText: missing }).waitFor();
+  expect(box.records()).toHaveLength(0);
   expect(await field.inputValue()).toBe(missing);
   expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
 
@@ -226,4 +229,12 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   expect(await field.inputValue()).toBe(doomed);
   expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
   expect(box.records()).toHaveLength(0);
+
+  // A folder reported missing that comes back: Start checks again and starts there, no retyping.
+  await field.fill(missing);
+  await place.locator(".error", { hasText: missing }).waitFor();
+  mkdirSync(missing);
+  await start.click();
+  await page.getByLabel("Message").waitFor();
+  expect(box.records().map((record) => record[0]?.cwd)).toEqual([missing]);
 }, 45_000);
