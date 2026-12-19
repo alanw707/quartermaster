@@ -62,6 +62,7 @@ export function StartFields({ form, workIn = false, chat = false }: { form: Star
         />
       </Field>
       <FolderChoices form={form} />
+      {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
       <Field label="Permissions">
         <select
@@ -195,6 +196,28 @@ function WorkInChoice({ form }: { form: StartForm }) {
   );
 }
 
+/**
+ * Where the session will run, for the folder in the field now, however it got there (typed, Recent or the
+ * dialog): said while its check is under way, when it is not there, and once it is known.
+ */
+function WorkPlace({ form }: { form: StartForm }) {
+  const place = form.place.value;
+  let line = "";
+  if (place?.state === "checking") line = `Checking ${place.folder}…`;
+  else if (place?.state === "unchecked") line = `Could not check ${place.folder} (${place.problem}). Start checks it again.`;
+  else if (place?.state === "ready") {
+    const git = place.offer?.git;
+    line = !git ? `Runs in ${place.folder}.`
+      : form.workIn.value === "worktree" ? `Runs in a new worktree of ${git.root}.`
+      : `Runs in ${place.folder} ${git.branch ? `on ${git.branch}` : "with a detached HEAD"}.`;
+  }
+  return (
+    <p id="work-place" class="field work-place" role="status" aria-live="polite">
+      {place?.state === "missing" ? <span class="error">{place.problem}</span> : line && <span class="muted">{line}</span>}
+    </p>
+  );
+}
+
 /** The system folder dialog's button (in the desktop app only) and the recent folders, each filling the folder field. */
 function FolderChoices({ form }: { form: StartForm }) {
   const recent = form.recentFolders.value;
@@ -221,7 +244,7 @@ function FolderChoices({ form }: { form: StartForm }) {
           <ul>
             {recent.map((folder) => (
               <li>
-                <button type="button" class={folder === form.cwd.value ? "current" : undefined} title={folder} onClick={() => void form.chooseFolder(folder)}>
+                <button type="button" class={folder === form.cwd.value.trim() ? "current" : undefined} title={folder} onClick={() => void form.chooseFolder(folder)}>
                   {folder}
                 </button>
               </li>

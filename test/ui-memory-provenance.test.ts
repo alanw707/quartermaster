@@ -82,6 +82,8 @@ test("the Memory view's columns and flags; an outdated decision traced to its se
   await page.locator("h2", { hasText: "Settings" }).waitFor();
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
+  // Load checks the folder first (#109): pick a section once it is in effect.
+  await page.locator(".settings-folder [role=status]", { hasText: "Project loaded" }).waitFor();
   await page.locator(".settings-sections").getByRole("button", { name: "Memory", exact: true }).click();
 
   const row = (id: string) => page.locator(`#settings-memory [data-memory="${id}"]`);
@@ -152,6 +154,8 @@ test("Memory Integrity requires local review of the displayed revision and allow
   await openSettingsPage(page, "Settings");
   await page.getByLabel("Project folder").fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
+  // Load checks the folder first (#109): pick a section once it is in effect.
+  await page.locator(".settings-folder [role=status]", { hasText: "Project loaded" }).waitFor();
   await page.locator(".settings-sections").getByRole("button", { name: "Memory", exact: true }).click();
   const row = page.locator('[data-memory="fact-222222"]');
   await row.getByText(/Automatic use withheld: .*needs local verification/).waitFor({ timeout: 15_000 });

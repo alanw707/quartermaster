@@ -1,5 +1,5 @@
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { readEvents, type SessionEvent } from "../record.ts";
 import { asOp } from "../tools/file-op.ts";
 import {
@@ -20,6 +20,7 @@ import {
 import type { LiveSessions } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
+import { folderProblem } from "./start-api.ts";
 
 /**
  * Where a session works: its folder, or a new worktree of it (milestone eight, ticket 07; `src/workspace.ts`).
@@ -28,7 +29,9 @@ import { openRecord } from "./sessions-api.ts";
  *                                           (`gitInfo`), null outside git; `workIn` the start's default, "worktree"
  *                                           when another session this core runs in the same checkout has already
  *                                           changed files (`writers`, their ids), "folder" otherwise; `reason` says why.
- *   GET  /api/sessions/:id/worktree         { worktree: null } for a session not started in a worktree; otherwise
+ *                                           `exists` is false, with a `problem` to show, when `cwd` is not a full path
+ *                                           to a folder that can be opened, so the form tells it from a plain folder.
+ *   GET  /api/sessions/:id/worktree        { worktree: null } for a session not started in a worktree; otherwise
  *                                           { worktree: { path, branch, repo, startHead, exists, leftovers, left } }:
  *                                           `leftovers` { commits, uncommitted } (null once the folder is gone),
  *                                           `left` the same said plainly, e.g. "2 commits on qm/a1b2c3".
@@ -41,10 +44,9 @@ import { openRecord } from "./sessions-api.ts";
 export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void {
   router.get("/api/work-in", async ({ url }) => {
     const cwd = url.searchParams.get("cwd") ?? "";
-    if (!cwd || !isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
-      return json({ git: null, workIn: "folder", reason: "", writers: [] });
-    }
-    return json(await workInDefault(cwd, sessions));
+    const problem = folderProblem(cwd);
+    if (problem) return json({ git: null, workIn: "folder", reason: "", writers: [], exists: false, problem });
+    return json({ ...(await workInDefault(cwd, sessions)), exists: true });
   });
 
   router.get("/api/sessions/:id/worktree", async ({ params }) => {

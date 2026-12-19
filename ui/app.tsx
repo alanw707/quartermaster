@@ -6,6 +6,7 @@ import { Drawer } from "./components/drawer.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { TabBar } from "./components/tabs.tsx";
 import { drawerOpen } from "./state/drawer.ts";
+import { openSessions } from "./state/sessions.ts";
 import { go, route, type Route } from "./state/route.ts";
 import { LiveView } from "./views/live.tsx";
 import { NewSessionView } from "./views/new-session.tsx";
@@ -52,6 +53,35 @@ function AppMenu() {
     </button>
     <nav id="app-menu" popover="auto" aria-label="App menu"><PageLinks pages={appPages} /></nav>
   </>;
+}
+
+/**
+ * The page's first stop (#111): past the sidebar, the tabs and the session's actions, to the message
+ * when a running session's composer is shown, else to the view. Hidden until it has the focus.
+ * While #main is inert (the Tools panel over the chat, the drawer maximised, the compact sessions list
+ * open), it is inert too: it would lead nowhere, and it must not be a stop outside what holds the focus.
+ */
+function SkipLink({ message }: { message: boolean }) {
+  const [blocked, setBlocked] = useState(false);
+  useLayoutEffect(() => {
+    const main = document.getElementById("main")!;
+    const sync = () => setBlocked(main.inert);
+    sync();
+    // Panes set `inert` on #main themselves (drawer.tsx, the compact nav below); the attribute reflects it.
+    const watch = new MutationObserver(sync);
+    watch.observe(main, { attributes: true, attributeFilter: ["inert"] });
+    return () => watch.disconnect();
+  }, []);
+  return <a class="skip-link" href="#view" inert={blocked} onClick={event => {
+    event.preventDefault();
+    const message = document.querySelector<HTMLElement>("#field-message");
+    if (message) return message.focus();
+    // The view takes the focus only for this jump, so a click in it still leaves the focus where it was.
+    const view = document.getElementById("view")!;
+    view.tabIndex = -1;
+    view.addEventListener("blur", () => view.removeAttribute("tabindex"), { once: true });
+    view.focus();
+  }}>{message ? "Skip to message" : "Skip to main content"}</a>;
 }
 
 function View({ route }: { route: Route }) {
@@ -144,6 +174,7 @@ export function App() {
   }, [nav]);
   return (
     <>
+      <SkipLink message={current.view === "live" && !!openSessions.value.get(current.id)?.running} />
       {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
       {(nav || !collapsed.value) && <Sidebar />}
       {!collapsed.value && <Splitter side="left" />}
