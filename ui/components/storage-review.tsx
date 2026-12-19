@@ -35,7 +35,13 @@ export function WorktreeSizes() {
 }
 
 type Row = Awaited<ReturnType<typeof storageInventory>>["sessions"][number];
-export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message: string) => void }) {
+type RestoreStatus = { phase?: "prepare" | "publish" | "cleanup"; recoverable: boolean };
+const stopped = (status: RestoreStatus) => status.phase === "cleanup" ? "A restore placed every copy, then stopped while clearing Trash."
+  : status.phase === "publish" ? "A restore stopped while placing copies. Every original is still in Trash."
+  : status.phase === "prepare" ? "A restore stopped before placing anything. Nothing was moved."
+  : "A restore journal could not be read. Back up both session folders and inspect restore-trash.journal.";
+const settleLabel = (status: RestoreStatus) => status.phase === "cleanup" ? "Finish interrupted restore" : status.phase === "publish" ? "Undo interrupted restore" : "Clear interrupted restore";
+export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refresh: (message: string) => void; interrupted?: RestoreStatus }) {
   const [review, setReview] = useState<{ id: string; plan: RestorePreview }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,13 +78,36 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
         followSessionList();
         refresh(`Restored ${result.restored} sessions.` + (result.remaining ? ` ${result.remaining} storage entries need review. Inspect both locations before further changes.` : ""));
       }
-    } catch (e) { setError(messageOf(e)); }
+    } catch (e) {
+      // A restore that stopped with copies left reloads Storage, so its settle prompt shows at once.
+      if (revision !== undefined) refresh(messageOf(e)); else setError(messageOf(e));
+    }
+    finally { setBusy(false); }
+  }
+  async function settle() {
+    if (busy) return;
+    setBusy(true); setError(""); setReview(undefined);
+    try {
+      const result = await post("/api/maintenance/restore/recover", {});
+      followSessionList();
+      const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+      const done = result.phase === "publish" ? `Undid an interrupted restore: ${plural(result.undone, "copy", "copies")} removed, originals kept in Trash.`
+        : result.phase === "cleanup" ? `Finished an interrupted restore: ${plural(result.finished, "original", "originals")} cleared from Trash.`
+        : "Cleared an interrupted restore that had not placed anything yet.";
+      refresh(done + (result.kept ? ` ${result.kept} entries were left for review: a copy changed since, or a file was in neither place.` : ""));
+    } catch (e) { setError(messageOf(e) + " Preview again to see where it stands."); }
     finally { setBusy(false); }
   }
   const plan = review?.plan;
   return <section style={{overflowWrap:"anywhere"}}>
     <h3>Session sizes and recovery</h3>
     <p>Archive only hides history. Moving to Trash frees 0 bytes. No automatic removal or purge.</p>
+    {interrupted && (interrupted.recoverable
+      ? <div role="alert" class="interrupted-restore">
+        <p>{stopped(interrupted)} Restoring and emptying Trash wait until it is settled. Settling compares every file with its original first and never removes one that changed.</p>
+        <button type="button" disabled={busy} onClick={() => void settle()}>{settleLabel(interrupted)}</button>
+      </div>
+      : <p role="status" class="interrupted-restore">{interrupted.phase ? "A restore is in progress, or the Quartermaster running it is still open. Refresh the inventory when it finishes." : stopped(interrupted)}</p>)}
     {rows.some(row => row.trash) && !empty && <button type="button" disabled={busy} onClick={() => void emptyTrash()}>Empty Trash…</button>}
     {empty && <fieldset>
       <legend>Empty all session Trash?</legend>
@@ -108,8 +137,14 @@ export function SessionSizes({ rows, refresh }: { rows: Row[]; refresh: (message
             {plan.ids.length > 256 && <p role="alert">More than 256 sessions cannot be locked safely.</p>}
             <p>{plan.ids.join(", ")}</p>
             <p>{plan.retained.length} linked sessions stay in history. Project files and checkpoints are unchanged.</p>
-            {plan.locked && <p role="alert">Storage is locked. Wait for the current operation. If it was interrupted, close all Quartermaster processes and back up both folders before inspecting restore-trash.lock. Never clear a lock while its owner may be active.</p>}
-            {plan.stages.length > 0 && <p role="alert">Possible unfinished restores in sessions: {plan.stages.join(", ")}. Preserve these staging folders until you verify the live and Trash copies.</p>}
+            {plan.interruptedRestore && <div role="alert">
+              <p>{stopped(plan.interruptedRestore)}</p>
+              {plan.interruptedRestore.recoverable
+                ? <button disabled={busy} onClick={() => void settle()}>{settleLabel(plan.interruptedRestore)}</button>
+                : plan.interruptedRestore.phase && <p>Its Quartermaster may still be running. Close other Quartermaster windows, then check again.</p>}
+            </div>}
+            {plan.locked && !plan.interruptedRestore && <p role="alert">Storage is locked. Wait for the current operation. If it was interrupted, close all Quartermaster processes and back up both folders before inspecting restore-trash.lock. Never clear a lock while its owner may be active.</p>}
+            {plan.stages.length > 0 && !plan.interruptedRestore && <p role="alert">Possible unfinished restores in sessions: {plan.stages.join(", ")}. Preserve these staging folders until you verify the live and Trash copies.</p>}
             {plan.draftLocks.length > 0 && <p role="alert">Draft locks: {plan.draftLocks.join(", ")}. Check for active writers before retrying.</p>}
             {plan.conflicts.length > 0 && <p role="alert">Destination conflicts: {plan.conflicts.join(", ")}. Back up both locations and preserve conflicting live files separately before retrying. Nothing will be overwritten.</p>}
             {plan.blocked && <button disabled={busy} onClick={() => void recover(row.id)}>Check again</button>}

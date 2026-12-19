@@ -140,6 +140,6 @@ function Inventory({ message, refresh }: { message: string; refresh: (message: s
     <pre class="story-text">{inventory.worktrees}</pre>
     <p class="muted">Read-only inventory. Review removal in the original session. Nothing is automatically deleted.</p>
     <button onClick={() => refresh("")}>Refresh inventory</button>
-    <SessionSizes rows={inventory.sessions} refresh={refresh} />
+    <SessionSizes rows={inventory.sessions} refresh={refresh} interrupted={inventory.interruptedRestore} />
   </section>;
 }

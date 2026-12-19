@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, linkSync, mkdirSync, truncateSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sandbox, serve } from "./harness.ts";
-import { trashRecovery } from "../src/serve/restore-trash.ts";
+import { recoverRestore, restoreStatus, trashRecovery } from "../src/serve/restore-trash.ts";
+import { emptyTrash } from "../src/serve/empty-trash.ts";
 import { worktreeUsage } from "../src/serve/worktree-usage.ts";
 import { storageInventory } from "../src/serve/storage.ts";
 
@@ -165,5 +166,141 @@ test("a process exit during linked publication leaves the originals intact and b
     expect(readFileSync(join(trash, "worker.jsonl"), "utf8")).toBe(worker);
     expect(readFileSync(join(trash, "worker.draft.txt"), "utf8")).toBe("draft");
     expect(readFileSync(join(trash, "other.jsonl"), "utf8")).toBe(unrelated);
+  } finally { box.cleanup(); }
+});
+
+/** A lock as a qm that has since exited would have left it. */
+function deadOwner() {
+  const child = Bun.spawnSync([process.execPath, "-e", "console.log(process.pid)"]);
+  return JSON.stringify({ pid: Number(child.stdout.toString().trim()), startedAt: Date.now() - 60_000 }) + "\n";
+}
+
+test("a restore stopped during publication is undone once its process is gone, then restores normally (#104)", () => {
+  const { box, live, trash, record, recover } = fixture();
+  try {
+    const chief = record("chief"), worker = record("worker", { kind: "brief", chief: "chief" });
+    writeFileSync(join(trash, "worker.draft.txt"), "draft");
+    const result = Bun.spawnSync([process.execPath, "-e", `
+      import { trashRecovery } from "./src/serve/restore-trash.ts";
+      import { linkSync } from "node:fs";
+      const home = process.env.QM_FIXTURE;
+      const { preview } = trashRecovery(home, "chief");
+      trashRecovery(home, "chief", preview.revision, (source, dest) => {
+        linkSync(source, dest);
+        if (dest.endsWith("chief.jsonl")) process.exit(73);
+      });
+    `], { env: { ...process.env, QM_FIXTURE: box.home } });
+    expect(result.exitCode).toBe(73);
+    expect(recover()).toMatchObject({ preview: { blocked: true, interruptedRestore: { phase: "publish", recoverable: true } } });
+    // The child stopped after placing the draft and the chief: two copies to undo, the worker never placed.
+    expect(recoverRestore(box.home)).toMatchObject({ phase: "publish", undone: 2, finished: 0, kept: 0 });
+    // Back to before the restore: originals in Trash, no copies, locks, stage or journal left.
+    expect(readdirSync(live)).toEqual([]);
+    expect(readFileSync(join(trash, "chief.jsonl"), "utf8")).toBe(chief);
+    expect(readFileSync(join(trash, "worker.jsonl"), "utf8")).toBe(worker);
+    expect(readFileSync(join(trash, "worker.draft.txt"), "utf8")).toBe("draft");
+    expect(existsSync(join(box.home, "restore-trash.lock"))).toBe(false);
+    expect(existsSync(join(box.home, "restore-trash.journal"))).toBe(false);
+    const again = recover();
+    if (!("preview" in again) || !again.preview) throw Error(JSON.stringify(again));
+    expect(again.preview.blocked).toBe(false);
+    expect(recover(again.preview.revision)).toMatchObject({ restored: 2, remaining: 0 });
+    expect(readFileSync(join(live, "chief.jsonl"), "utf8")).toBe(chief);
+  } finally { box.cleanup(); }
+});
+
+test("a restore stopped while clearing Trash is finished, keeping a copy written to since and never a live owner's lock (#104)", () => {
+  const { box, live, trash, record, recover } = fixture();
+  try {
+    const chief = record("chief"), worker = record("worker", { kind: "brief", chief: "chief" });
+    // Every copy was placed and verified; the chief's original was already cleared from Trash when it stopped.
+    writeFileSync(join(live, "chief.jsonl"), chief);
+    writeFileSync(join(live, "worker.jsonl"), worker + "{\"type\":\"user_message\"}\n");
+    rmSync(join(trash, "chief.jsonl"));
+    writeFileSync(join(box.home, "restore-trash.journal"), JSON.stringify({ phase: "cleanup", stage: ".restore-gone1", ids: ["chief", "worker"], files: ["chief.jsonl", "worker.jsonl"], folders: [] }));
+    // A lock held by a process that is alive (this one) is never taken.
+    writeFileSync(join(box.home, "restore-trash.lock"), JSON.stringify({ pid: process.pid, startedAt: Date.now() - Math.round(process.uptime() * 1000) }) + "\n");
+    // The chief is no longer in Trash, so the worker shows the interrupted restore.
+    expect(trashRecovery(box.home, "worker")).toMatchObject({ preview: { blocked: true, interruptedRestore: { phase: "cleanup", recoverable: false } } });
+    expect(recoverRestore(box.home)).toMatchObject({ problem: expect.stringContaining("still in use") });
+    expect(existsSync(join(box.home, "restore-trash.lock"))).toBe(true);
+    // An older qm's empty lock names no owner: it is never called gone either.
+    writeFileSync(join(box.home, "restore-trash.lock"), "");
+    expect(recoverRestore(box.home)).toMatchObject({ problem: expect.stringContaining("still in use") });
+    writeFileSync(join(box.home, "restore-trash.lock"), deadOwner());
+    expect(recoverRestore(box.home)).toMatchObject({ phase: "cleanup", undone: 0, finished: 0, kept: 1 });
+    // The written-to copy and its original both stay; nothing was lost.
+    expect(readFileSync(join(live, "chief.jsonl"), "utf8")).toBe(chief);
+    expect(readFileSync(join(trash, "worker.jsonl"), "utf8")).toBe(worker);
+    expect(existsSync(join(box.home, "restore-trash.journal"))).toBe(false);
+  } finally { box.cleanup(); }
+});
+
+test("cleanup is finished for identical copies; restores and Empty Trash wait for an unsettled journal; running sessions block it (#104)", () => {
+  const { box, live, trash, record } = fixture();
+  try {
+    const chief = record("chief"), worker = record("worker", { kind: "brief", chief: "chief" });
+    record("other");
+    const other = trashRecovery(box.home, "other");
+    if (!("preview" in other) || !other.preview) throw Error(JSON.stringify(other));
+    // Every copy placed and verified; the stop came before any original was cleared.
+    writeFileSync(join(live, "chief.jsonl"), chief);
+    writeFileSync(join(live, "worker.jsonl"), worker);
+    const journal = join(box.home, "restore-trash.journal");
+    writeFileSync(journal, JSON.stringify({ phase: "cleanup", stage: ".restore-done1", ids: ["chief", "worker"], files: ["chief.jsonl", "worker.jsonl"], folders: [] }));
+    writeFileSync(join(box.home, "restore-trash.lock"), deadOwner());
+    // A restore previewed earlier, of an unrelated session, must not run over it and erase its journal.
+    rmSync(join(box.home, "restore-trash.lock"));
+    expect(trashRecovery(box.home, "other", other.preview.revision)).toMatchObject({ problem: expect.stringContaining("stopped part way") });
+    expect(existsSync(journal)).toBe(true);
+    expect(existsSync(join(trash, "other.jsonl"))).toBe(true);
+    // A session from the restore running again blocks settling it.
+    writeFileSync(join(live, "chief.running"), JSON.stringify({ pid: process.pid, startedAt: Date.now() - Math.round(process.uptime() * 1000) }));
+    expect(recoverRestore(box.home)).toMatchObject({ problem: expect.stringContaining("is running") });
+    rmSync(join(live, "chief.running"));
+    expect(recoverRestore(box.home)).toMatchObject({ phase: "cleanup", undone: 0, finished: 2, kept: 0 });
+    expect(readFileSync(join(live, "chief.jsonl"), "utf8")).toBe(chief);
+    expect(existsSync(join(trash, "chief.jsonl"))).toBe(false);
+    expect(existsSync(join(trash, "worker.jsonl"))).toBe(false);
+  } finally { box.cleanup(); }
+});
+
+test("a journal that names a path outside its folders is refused as damaged, and moves nothing (#104)", () => {
+  const { box, live, trash, record } = fixture();
+  try {
+    record("chief");
+    writeFileSync(join(live, "chief.jsonl"), readFileSync(join(trash, "chief.jsonl")));
+    const journal = join(box.home, "restore-trash.journal");
+    for (const bad of [{ files: ["../config.json"] }, { files: ["chief.outputs/.."] }, { stage: "../trash" }, { ids: ["../x"] }, { phase: "later" }]) {
+      writeFileSync(journal, JSON.stringify({ phase: "publish", stage: ".restore-x1", ids: ["chief"], files: ["chief.jsonl"], folders: [], ...bad }));
+      expect(recoverRestore(box.home)).toMatchObject({ problem: expect.stringContaining("damaged") });
+      expect(trashRecovery(box.home, "chief")).toMatchObject({ preview: { blocked: true, interruptedRestore: { recoverable: false } } });
+    }
+    expect(existsSync(join(live, "chief.jsonl"))).toBe(true);
+    expect(existsSync(join(trash, "chief.jsonl"))).toBe(true);
+  } finally { box.cleanup(); }
+});
+
+test("a restore stopped while still checking its selection leaves a journal, and settling it only clears its locks (#104)", () => {
+  const { box, live, trash, record, recover } = fixture();
+  try {
+    const chief = record("chief");
+    writeFileSync(join(box.home, "restore-trash.journal"), JSON.stringify({ phase: "prepare", stage: "", ids: ["chief"], files: [], folders: [] }));
+    // While its owner lives, it is a restore in progress: never offered to settle, and Trash waits for it.
+    writeFileSync(join(box.home, "restore-trash.lock"), JSON.stringify({ pid: process.pid, startedAt: Date.now() - Math.round(process.uptime() * 1000) }));
+    expect(restoreStatus(box.home)).toEqual({ phase: "prepare", recoverable: false });
+    expect(emptyTrash(box.home)).toMatchObject({ problem: expect.stringContaining("stopped part way") });
+    writeFileSync(join(box.home, "restore-trash.lock"), deadOwner());
+    writeFileSync(join(live, "chief.draft.txt.lock"), deadOwner());
+    // Every lock it left is now provably abandoned.
+    expect(restoreStatus(box.home)).toEqual({ phase: "prepare", recoverable: true });
+    expect(recover()).toMatchObject({ preview: { blocked: true, interruptedRestore: { phase: "prepare", recoverable: true } } });
+    expect(recoverRestore(box.home)).toMatchObject({ phase: "prepare", undone: 0, finished: 0, kept: 0 });
+    expect(readdirSync(live)).toEqual([]);
+    expect(readFileSync(join(trash, "chief.jsonl"), "utf8")).toBe(chief);
+    const again = recover();
+    if (!("preview" in again) || !again.preview) throw Error(JSON.stringify(again));
+    expect(again.preview.blocked).toBe(false);
+    expect(recover(again.preview.revision)).toMatchObject({ restored: 1, remaining: 0 });
   } finally { box.cleanup(); }
 });

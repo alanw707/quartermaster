@@ -3,6 +3,8 @@ import { chromium } from "playwright-core";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 
+type Box = { x: number; y: number; width: number; height: number };
+
 test("Saved draft stays inside the live composer column and clear of the message", async () => {
   const box = sandbox();
   const fake = startFakeProvider();
@@ -128,10 +130,24 @@ test("a long Saved draft beside the Tools panel keeps Interrupt and Send reachab
     for (const width of [1500, 1024, 760]) {
       if (width === 760) await page.getByRole("button", { name: "Tools panel" }).click();
       await page.setViewportSize({ width, height: 640 });
-      const panel = (await page.locator("#composer .saved-draft").boundingBox())!;
-      const composer = (await page.locator("#composer .composer-box").boundingBox())!;
-      const message = (await input.boundingBox())!;
-      const row = (await page.locator("#composer .composer-row").boundingBox())!;
+      // One snapshot of all four boxes, taken once two frames in a row agree: the layout (and the
+      // Tools panel closing at 760) has settled. A lasting overlap still fails below.
+      const boxes = () => page.locator("#composer").evaluate(async (root) => {
+        const frame = () => new Promise(resolve => root.ownerDocument.defaultView!.requestAnimationFrame(resolve));
+        const take = () => JSON.stringify([".saved-draft", ".composer-box", "textarea", ".composer-row"].map(sel => {
+          const r = root.querySelector(sel)!.getBoundingClientRect();
+          return { x: r.x, y: r.y, width: r.width, height: r.height };
+        }));
+        let last = "";
+        for (let i = 0; i < 60; i++) {
+          await frame();
+          const now = take();
+          if (now === last) break;
+          last = now;
+        }
+        return JSON.parse(last) as Box[];
+      });
+      const [panel, composer, message, row] = (await boxes()) as [Box, Box, Box, Box];
       expect(panel.x + panel.width).toBeLessThanOrEqual(composer.x + composer.width + 1);
       expect(panel.y + panel.height).toBeLessThanOrEqual(message.y);
       // The message keeps at least its chosen height (one line by default) and never runs under the controls.

@@ -1,4 +1,5 @@
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { ownMark } from "./running-mark.ts";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 /** Windows refuses a rename over, or a read of, a file another process has open for a moment. */
@@ -18,6 +19,7 @@ export function patiently<T>(work: () => T): T {
 
 // Never remove a lock based on age: its owner may be paused or unusually slow.
 // A lock left by a crashed process requires manual removal after checking its owner.
+// The lock names its owner (running-mark.ts), so a recovery can prove that owner gone (#104).
 const LOCK_WAIT_MS = 10_000;
 
 export function withFileLock<T>(path: string, work: () => T): T {
@@ -26,7 +28,15 @@ export function withFileLock<T>(path: string, work: () => T): T {
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
-      closeSync(openSync(lock, "wx"));
+      const fd = openSync(lock, "wx");
+      try { writeSync(fd, ownMark()); }
+      catch (failed) {
+        // A lock that names no owner can never be proved abandoned: never leave one behind.
+        closeSync(fd);
+        rmSync(lock, { force: true });
+        throw Object.assign(new Error(`could not lock ${path}: writing ${lock} failed`), { cause: failed });
+      }
+      closeSync(fd);
       break;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";

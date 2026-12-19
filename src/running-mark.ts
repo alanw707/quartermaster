@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isMainThread } from "node:worker_threads";
 import { sessionsDir } from "./paths.ts";
 
 /**
@@ -21,7 +22,7 @@ export function runningMarkPath(sessionId: string): string {
 
 export function markRunning(sessionId: string): void {
   mkdirSync(sessionsDir(), { recursive: true });
-  writeFileSync(runningMarkPath(sessionId), JSON.stringify({ pid: process.pid, startedAt: OWN_START }) + "\n");
+  writeFileSync(runningMarkPath(sessionId), ownMark());
 }
 
 export function unmarkRunning(sessionId: string): void {
@@ -39,8 +40,28 @@ export function processIsAlive(pid: number): boolean {
   }
 }
 
-/** When this process started, in ms since the epoch, as the system would give it to within a second. */
-const OWN_START = Math.round(Date.now() - process.uptime() * 1000);
+/**
+ * When this process started, in ms since the epoch, as the system would give it to within a second.
+ * A Worker's `process.uptime()` counts from the Worker's own start (#104), so only the main thread
+ * works it out, and passes it to each Worker it starts, in that Worker's own environment (history.ts).
+ * It is never put in this process's environment, which every child inherits: a later process given
+ * the same id (ids are reused) must never take an old start for its own. A main thread ignores and
+ * drops any it inherited. A Worker given none knows no start, and its locks name the id alone: such a
+ * lock is never called gone at all, so it is the safe side.
+ */
+const OWN_START: number | undefined = (() => {
+  if (isMainThread) {
+    delete process.env.QM_PROCESS_STARTED;
+    return Math.round(Date.now() - process.uptime() * 1000);
+  }
+  const [pid, start] = (process.env.QM_PROCESS_STARTED ?? "").split(":").map(Number);
+  return pid === process.pid && Number.isFinite(start) && start! > 0 ? start : undefined;
+})();
+
+/** When this process started, for a Worker's environment: call it before starting the Worker. */
+export function processStarted(): string | undefined {
+  return OWN_START === undefined ? undefined : process.pid + ":" + OWN_START;
+}
 /** How far two readings of one process's start may lie apart: the runtime's own start-up, and clock rounding. */
 const SAME_START_MS = 10_000;
 /** A start time looked up is kept this long: a session list asks about the same process many times over. */
@@ -57,7 +78,7 @@ const lookups = new Map<number, { at: number; startedAt: number | undefined }>()
  * like another program. There the id alone decides.
  */
 function startOf(pid: number, since: number, ask: (pid: number) => number | undefined): number | undefined {
-  if (pid === process.pid) return OWN_START;
+  if (pid === process.pid && OWN_START !== undefined) return OWN_START;
   const kept = lookups.get(pid);
   if (kept && kept.at > since && Date.now() - kept.at < LOOKUP_KEPT_MS) return kept.startedAt;
   const at = Date.now();
@@ -89,12 +110,44 @@ export function systemStartOf(pid: number): number | undefined {
  * and a reused one reads as alive: the safe side.
  */
 export function runningIn(sessionId: string, ask: (pid: number) => number | undefined = systemStartOf): number | undefined {
+  return runningAt(runningMarkPath(sessionId), ask);
+}
+
+/** As runningIn, for the mark at `path`: a caller given its own home reads marks there. */
+export function runningAt(path: string, ask: (pid: number) => number | undefined = systemStartOf): number | undefined {
   let mark: { pid?: unknown; startedAt?: unknown } | undefined;
   try {
-    mark = JSON.parse(readFileSync(runningMarkPath(sessionId), "utf8"));
+    mark = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     return undefined;
   }
+  return markedProcess(mark, ask);
+}
+
+/** This process, as a mark names it: its id and when it started. */
+export function ownMark(): string {
+  return JSON.stringify({ pid: process.pid, ...(OWN_START === undefined ? {} : { startedAt: OWN_START }) }) + "\n";
+}
+
+/**
+ * Whether the process a lock file names is provably gone (#104): its id is not alive, or (on Windows) a live
+ * process with that id started at another time. A lock that names no process (an older qm, an empty or
+ * damaged file) is never called gone: its owner cannot be told, and may only be paused.
+ */
+export function lockOwnerGone(lock: string, ask: (pid: number) => number | undefined = systemStartOf): boolean {
+  let mark: { pid?: unknown; startedAt?: unknown } | undefined;
+  try {
+    mark = JSON.parse(readFileSync(lock, "utf8"));
+  } catch {
+    return false;
+  }
+  const pid = mark?.pid;
+  if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0) || typeof mark?.startedAt !== "number") return false;
+  return markedProcess(mark, ask) === undefined;
+}
+
+/** The live process a mark names, or undefined when it is gone. See runningIn. */
+function markedProcess(mark: { pid?: unknown; startedAt?: unknown } | undefined, ask: (pid: number) => number | undefined): number | undefined {
   const pid = mark?.pid;
   if (!(typeof pid === "number" && Number.isInteger(pid) && pid > 0 && processIsAlive(pid))) return undefined;
   if (typeof mark?.startedAt !== "number") return pid;

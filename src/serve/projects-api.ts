@@ -1,4 +1,4 @@
-import { validRestoreId } from "./restore-trash.ts";
+import { restoreStatus, validRestoreId } from "./restore-trash.ts";
 import { historyRead, recoverTrash } from "./history.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, parse, resolve } from "node:path";
@@ -150,6 +150,13 @@ export function addProjectRoutes(router: Router) {
     if ("problem" in result && result.problem) throw new ApiError(409, result.problem);
     return json(result);
   });
+  // Settle a restore that stopped part way (#104). Refused unless every lock it left names a process that is gone.
+  router.post("/api/maintenance/restore/recover", async () => {
+    const result = await recoverTrash({ mode: "restore-recovery", home: qmHome() });
+    if (!result || typeof result !== "object") throw new ApiError(503, "Refresh storage to check the result.");
+    if ("problem" in result && result.problem) throw new ApiError(409, result.problem);
+    return json(result);
+  });
   router.get("/api/maintenance/worktrees", async () => {
     const report = await historyRead({ mode: "worktree-usage", home: qmHome() });
     if (!report) throw new ApiError(503, "Could not measure worktrees. Try again.");
@@ -162,6 +169,7 @@ export function addProjectRoutes(router: Router) {
       const status = folderState(path);
       return { path, available: status === "Available", status };
     });
-    return json({ ...inventory, folders, worktrees: await worktreesListing() });
+    // Shown at the top of Storage: a restore that stopped after clearing Trash may have no row left (#104).
+    return json({ ...inventory, folders, worktrees: await worktreesListing(), interruptedRestore: restoreStatus(qmHome()) });
   });
 }
