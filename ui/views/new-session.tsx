@@ -120,10 +120,12 @@ export function NewSessionView() {
           problem.value = undefined;
           try {
             if (!chat && form.place.peek()?.state === "missing") {
-              await form.loadWorkIn(form.cwd.peek());
+              const asked = form.cwd.peek().trim();
+              await form.loadWorkIn(asked);
               const again = form.place.peek();
-              if (again?.state === "missing") {
-                problem.value = again.problem;
+              // Start only the folder just checked: one typed or picked meanwhile waits for its own check.
+              if (again?.folder !== asked || (again.state !== "ready" && again.state !== "unchecked")) {
+                if (again?.folder === asked && again.state === "missing") problem.value = again.problem;
                 starting.value = false;
                 return;
               }

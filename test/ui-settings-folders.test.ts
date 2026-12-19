@@ -67,6 +67,15 @@ async function slowFolderChecks(target: Page) {
   return {
     hold: () => { slow = true; },
     release: () => { slow = false; for (const route of held) void route.continue(); held = []; },
+    /** Answer the newest held check first, and the older ones only after it has been applied. */
+    async releaseNewestFirst() {
+      slow = false;
+      const [newest, ...older] = held.reverse();
+      held = [];
+      await newest?.continue();
+      await target.waitForTimeout(400);
+      for (const route of older) await route.continue();
+    },
   };
 }
 
@@ -150,6 +159,38 @@ test("Settings keeps the loaded folder and the typed path when a folder cannot b
   expect(await field.inputValue()).toBe(other);
   expect(await page.locator(".settings-folder [role=alert]").count()).toBe(0);
   expect(await status.textContent()).toContain("Project loaded");
+
+  // A folder whose config file is broken still loads, so it can be fixed: General says what is wrong.
+  const broken = join(box.home, "broken");
+  write(join(broken, ".quartermaster", "config.json"), "{ not json");
+  await field.fill(broken);
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  await page.locator("#settings > [role=alert], #settings p.error", { hasText: "config.json" }).first().waitFor();
+  expect(await status.textContent()).toContain("Project loaded");
+  expect(await page.locator(".settings-folder [role=alert]").count()).toBe(0);
+
+  // A slow Load overtaken by Browse: the later choice stays, and Browse waits while a Load is under way.
+  const drive = await slowFolderChecks(page);
+  drive.hold();
+  await field.fill(box.work);
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  await page.locator(".settings-folder [role=status]", { hasText: "Loading…" }).waitFor();
+  expect(await page.getByRole("button", { name: "Browse…" }).isDisabled()).toBe(true);
+  drive.release();
+  await page.locator('#settings-table tr[data-key="thinking"] .source.project').waitFor();
+  expect(await status.textContent()).toContain("Project loaded");
+  drive.hold();
+  await field.fill(broken);
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  // Typing again and loading while the first is held: only the newest answer is applied.
+  await field.fill(other);
+  await field.press("Enter");
+  await drive.releaseNewestFirst();
+  await page.locator('#settings-table tr[data-key="thinking"] .source.default').waitFor();
+  await page.waitForTimeout(400);
+  expect(await field.inputValue()).toBe(other);
+  expect(await status.textContent()).toContain("Project loaded");
+  expect(await page.locator("#settings p.error", { hasText: "config.json" }).count()).toBe(0);
 }, 30_000);
 
 test("the folder typed, picked or chosen from Recent agrees with where the session will run, on a slow drive and after an error", async () => {
@@ -207,6 +248,19 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   expect(box.records()).toHaveLength(0);
   expect(await field.inputValue()).toBe(missing);
   expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
+
+  // Another folder typed while Start's recheck is held: Start stops, and nothing starts unchecked.
+  drive.hold();
+  await start.click();
+  await field.fill(plain);
+  await page.waitForTimeout(400);
+  drive.release();
+  await place.getByText(`Runs in ${plain}.`).waitFor();
+  await start.waitFor({ state: "visible" });
+  expect(await start.textContent()).toBe("Start");
+  expect(box.records()).toHaveLength(0);
+  await field.fill(missing);
+  await place.locator(".error", { hasText: missing }).waitFor();
 
   // The dialog's folder replaces it, and the line follows.
   await page.getByRole("button", { name: "Choose folder…" }).click();

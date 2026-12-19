@@ -6,7 +6,7 @@
  * section reads afresh whenever it is shown. Everything that comes from the
  * project is marked as such.
  */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { autoCollapseOutput } from "../state/details.ts";
 import { api, post } from "../api.ts";
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
@@ -65,19 +65,28 @@ export function SettingsView() {
   const cwd = settingsFolder.value;
   const [folderProblem, setFolderProblem] = useState<string>();
   const [loading, setLoading] = useState(false);
-  // Switch only to a folder the core can load: on an error the loaded folder stays, and so does the typed path.
+  const loads = useRef(0);
+  /**
+   * Switch only to a folder that is there: otherwise the loaded folder stays, and so does the typed path.
+   * Only that is checked: a broken config file still loads, so its sections can say what is wrong with it.
+   * The newest Load wins; an older answer, arriving later, is dropped.
+   */
   async function load(folder: string) {
+    const request = ++loads.current;
     setFolderProblem(undefined);
-    if (!folder) { settingsFolder.value = ""; return; }
+    if (!folder) { settingsFolder.value = ""; setLoading(false); return; }
     setLoading(true);
+    let problem: string | undefined;
     try {
-      await api(`/api/config${query(folder)}`);
-      settingsFolder.value = folder;
+      const check = await api<{ exists?: boolean; problem?: string }>(`/api/work-in?cwd=${encodeURIComponent(folder)}`);
+      if (check.exists === false) problem = check.problem ?? `The folder ${folder} does not exist.`;
     } catch (error) {
-      setFolderProblem(messageOf(error));
-    } finally {
-      setLoading(false);
+      problem = messageOf(error);
     }
+    if (request !== loads.current) return;
+    if (problem) setFolderProblem(problem);
+    else settingsFolder.value = folder;
+    setLoading(false);
   }
   const pending = typed.trim() !== cwd;
   return (
@@ -99,11 +108,11 @@ export function SettingsView() {
             <option value={folder} />
           ))}
         </datalist>{" "}
-        {canPickFolder() && <button type="button" onClick={async () => {
+        {canPickFolder() && <button type="button" disabled={loading} onClick={async () => {
           const folder = await pickFolder("Project folder", typed || undefined);
           if (folder) { setTyped(folder); await load(folder); }
         }}>Browse…</button>}
-        <button type="submit" disabled={loading}>Load</button>
+        <button type="submit">Load</button>
         <span class="muted" role="status"> {loading ? "Loading…" : pending ? (cwd ? `Showing ${cwd}. Load to switch folders` : "Load to switch folders") : cwd ? "Project loaded" : "User settings only"}</span>
         {folderProblem && <p class="error" role="alert">{folderProblem}</p>}
       </form>
@@ -250,7 +259,7 @@ function useNestedItems(cwd: string, active: boolean): NestedItem[] {
     if (!active || items) return;
     let live = true;
     const names = (path: string, list: string) => api(path + query(cwd)).then(
-      (view: any) => (view[list] as { name: string }[]).map((entry) => entry.name), () => [] as string[]);
+      (view: any) => ((view?.[list] ?? []) as { name: string }[]).map((entry) => entry.name), () => [] as string[]);
     void Promise.all([names("/api/settings/skills", "skills"), names("/api/settings/mcp", "servers"), names("/api/settings/extensions", "extensions")])
       .then(([skills, servers, extensions]) => {
         if (!live) return;
