@@ -9,6 +9,7 @@ import { DamagedRecordError, type SessionEvent } from "../record.ts";
 import { findRecord, ReprintError } from "../reprint.ts";
 import { historyRead, prepareLibrary } from "./history.ts";
 import { recordRevision, costReport, indexedSummary, listEntry, readSessionAsync, sessionList, type ReadSession, type SessionListEntry } from "../sessions.ts";
+import { runningIn } from "../running-mark.ts";
 import { liveStatus, type LiveSessions, type LiveStatus } from "./live-sessions.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
@@ -75,7 +76,9 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
     if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string" && /^[a-z0-9_-]+$/i.test(id))) {
       throw new ApiError(400, "Choose sessions to preview.");
     }
-    const report = await historyRead({ mode: "trash-preview", home: qmHome(), ids });
+    // A record without session_end is running now or was interrupted: only the latter is reported.
+    const running = ids.filter(id => !!(live?.get(id) || live?.workerRunning(id)) || runningIn(id) !== undefined);
+    const report = await historyRead({ mode: "trash-preview", home: qmHome(), ids, running });
     if (!report) throw new ApiError(503, "Could not verify storage dependencies.");
     return json(report);
   });

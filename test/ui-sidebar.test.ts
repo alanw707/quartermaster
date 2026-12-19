@@ -86,12 +86,12 @@ async function startByApi(cwd = box.work): Promise<string> {
 const banner = () => page.locator("#sidebar .update-banner");
 const group = (folder: string) => page.locator("#sidebar details.folder", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
 
-function seed(id: string, cwd: string, link?: Record<string, unknown>) {
+function seed(id: string, cwd: string, link?: Record<string, unknown>, ended = true) {
   mkdirSync(join(box.home, "sessions"), { recursive: true });
   const rows = [{ type: "session_start", sessionId: id, cwd, model: "test" },
     ...(link ? [{ type: "started_from", ...link }] : []),
     { type: "user_message", message: { content: id } },
-    { type: "session_end", reason: "user_exit" }];
+    ...(ended ? [{ type: "session_end", reason: "user_exit" }] : [])];
   writeFileSync(join(box.home, "sessions", id + ".jsonl"), rows.map((e, seq) => JSON.stringify({ ...e, seq, time: "2026-01-01T12:00:00Z" })).join("\n") + "\n");
 }
 const childOf = (chief: string) => ({ kind: "brief", chief, job: 1, toolCallId: "delegate" });
@@ -144,6 +144,28 @@ test("preview checks selected sidecars and clears stale totals without moving an
   expect(inTrash("parent")).toBe(false);
   expect(existsSync(join(dir, "child.draft.txt"))).toBe(true);
   expect((await post("/api/session-trash/preview", { ids: ["../outside"] })).status).toBe(400);
+}, 30000);
+
+test("a pinned, interrupted Chief warns before Trash and the preview counts it as interrupted, read-only", async () => {
+  seed("halted", box.work, undefined, false);
+  seed("helper", box.work, childOf("halted"));
+  writeFileSync(join(box.home, "sidebar.json"), JSON.stringify({ sessions: {}, folders: {}, pins: ["halted"] }));
+  await open();
+  const item = page.locator('#sidebar [data-session="halted"]').first();
+  await item.hover();
+  await item.locator(".delete-session").click();
+  const modal = page.getByRole("dialog", { name: "Delete session?" });
+  await modal.getByText("Includes a pinned conversation.").waitFor();
+  await modal.getByRole("button", { name: "Preview storage" }).click();
+  await modal.getByText("Interrupted sessions: 1 (no clean end). Saved files from an unfinished command count as checkpoint references.").waitFor({ timeout: 5000 });
+  // With the ended worker included the count stays at one: only the Chief never ended.
+  await modal.getByRole("checkbox").check();
+  await modal.getByRole("button", { name: "Preview storage" }).click();
+  await modal.getByText(/Recorded checks/).waitFor({ timeout: 5000 });
+  expect(await modal.getByText(/Interrupted sessions: 1 /).count()).toBe(1);
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  expect(inTrash("halted")).toBe(false);
+  expect(existsSync(join(box.home, "sessions", "halted.jsonl"))).toBe(true);
 }, 30000);
 
 test("Chief deletion keeps workers by default and offers all nested workers across worktrees", async () => {
