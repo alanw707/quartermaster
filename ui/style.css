@@ -1039,6 +1039,10 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .check-head .check-took { margin-left: auto; font-variant-numeric: tabular-nums; }
 .check-command { display: block; font-size: var(--text-xs); margin-top: var(--s-1); overflow-wrap: anywhere; }
 .check-baseline { font-size: var(--text-xs); margin: var(--s-1) 0 0; }
+/* #110: a stale result ran on earlier files; said so, dashed, never shown as a pass. */
+.check-row.stale { border-style: dashed; }
+.check-stale { font-size: var(--text-xs); margin: var(--s-1) 0 0; color: var(--warn); }
+.changes-turn[aria-current="true"] { outline: 2px solid var(--accent); outline-offset: var(--s-1); border-radius: var(--radius); }
 .check-output { font-size: var(--text-xs); margin-top: var(--s-1); }
 .check-output > summary { cursor: pointer; color: var(--muted); }
 .check-output > pre { font-family: var(--font-mono); white-space: pre-wrap; word-break: break-word; max-height: 20rem; overflow-y: auto; margin: var(--s-1) 0 0; padding: var(--s-1) var(--s-2); background: var(--surface); border-radius: 4px; }

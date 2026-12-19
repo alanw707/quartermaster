@@ -24,7 +24,7 @@ import { expanded } from "./panes.tsx";
 import { useContext, useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { DRAWER_TABS, drawerOpen, drawerTab, shownTab, type DrawerTab } from "../state/drawer.ts";
+import { DRAWER_TABS, drawerOpen, drawerTab, shownTab, takeFocus, type DrawerTab } from "../state/drawer.ts";
 import { readyHandoff } from "../state/handoff.ts";
 import { currentSessionId } from "../state/route.ts";
 import { changesOf } from "../state/session-list.ts";
@@ -155,6 +155,8 @@ function Panel({ id, tab }: { id: string; tab: DrawerTab }) {
 /** The session's requests; one picked is taken apart in the drawer. */
 function InspectorPanel({ id }: { id: string }) {
   const [picked, setPicked] = useState<number>();
+  // A check's evidence (#110): the turn whose requests to open.
+  const [focusTurn] = useState(() => takeFocus("inspector")?.turn);
   const list = useLoad(() => api(requestsPath(id)) as Promise<RequestList>);
   if (!list) return null;
   if (picked !== undefined)
@@ -166,7 +168,7 @@ function InspectorPanel({ id }: { id: string }) {
         <InspectorScreen id={id} n={picked} embedded />
       </>
     );
-  return list.requests.length === 0 ? <p class="muted">No requests yet.</p> : <RequestsSection id={id} list={list} open={setPicked} heading={false} />;
+  return list.requests.length === 0 ? <p class="muted">No requests yet.</p> : <RequestsSection id={id} list={list} open={setPicked} heading={false} focusTurn={focusTurn} />;
 }
 
 /** The session's Handoff: its panel when not yet started, what it started when it has, or none yet. */

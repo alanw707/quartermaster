@@ -268,3 +268,28 @@ test("automatic reuse fails closed across tracking gaps even if the final file h
     expect(verdict(r.events).verified).toBe(false);
   }
 });
+
+test("each non-passing check names the changed turn its evidence is in: a failure the last before it ran, a stale result the first after (#110)", () => {
+  const r = record([check("tests"), check("lint"), check("types"), check("fresh")]);
+  for (const name of ["tests", "lint", "types", "fresh"]) r.run(name, { exitCode: 0, baseline: true });
+  r.add("file_changed", { toolCallId: "one", logicalTurn: 1, path: "a", after: "1".repeat(64) });
+  r.run("tests", { exitCode: 1 });
+  r.run("lint", { exitCode: 0 });
+  r.add("file_changed", { toolCallId: "two", logicalTurn: 2, path: "b", after: "2".repeat(64) });
+  r.add("file_changed", { toolCallId: "three", logicalTurn: 3, path: "c", after: "3".repeat(64) });
+  r.run("fresh", { exitCode: 0 });
+  const byName = Object.fromEntries(verdictView(r.events).checks.map((c) => [c.name, c]));
+  // Failed after turn 1's changes, and stale since turn 2's: the turn its result is about.
+  expect(byName.tests!.outcome).toBe("stale");
+  expect(byName.tests!.changesTurn).toBe(2);
+  expect(byName.lint!.changesTurn).toBe(2);
+  // Its only run is the baseline, before any change: made stale by turn 1.
+  expect(byName.types!.outcome).toBe("stale");
+  expect(byName.types!.changesTurn).toBe(1);
+  // A current pass needs no evidence.
+  expect(byName.fresh!.outcome).toBe("pass");
+  expect(byName.fresh!.changesTurn).toBeUndefined();
+  // A current failure: the last changed turn before it ran.
+  r.run("tests", { exitCode: 1 });
+  expect(verdictView(r.events).checks.find((c) => c.name === "tests")!.changesTurn).toBe(3);
+});

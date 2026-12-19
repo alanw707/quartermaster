@@ -121,7 +121,7 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   await tests.getByRole("button", {name:"Session cost and usage"}).click();
   expect(await drawer.locator("#analysis-view").inputValue()).toBe("usage");
   await footLine().click();
-  await tests.getByRole("button", {name:"Session diffs and restore previews"}).click();
+  await tests.getByRole("button", {name:"Diff of turn 1"}).click();
   await drawer.getByRole("button", { name: "Restore file fixed.txt" }).waitFor({ timeout: 5000 });
   expect(await drawer.locator("#analysis-view").inputValue()).toBe("changes");
   await footLine().click();

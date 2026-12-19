@@ -48,6 +48,30 @@ export const drawerTab = signal<DrawerTab>(DRAWER_TABS.some(([key]) => key === s
 effect(() => store("qm.drawer.open", String(drawerOpen.value)));
 effect(() => store("qm.drawer.tab", drawerTab.value));
 
+/**
+ * A turn to show when the drawer next opens Changes or the Inspector (#110): a check's evidence. Changes
+ * marks the turn and, with `restore`, opens its restore preview; the Inspector opens the turn's requests.
+ * Taken once by the panel it is for, so going back to the tab later shows it as usual.
+ */
+export type DrawerFocus = { tab: "changes" | "inspector"; turn: number; restore?: true };
+
+const drawerFocus = signal<DrawerFocus | undefined>(undefined);
+
+/** Open the drawer at `focus.tab`, showing `focus.turn`. */
+export function showTurn(focus: DrawerFocus): void {
+  drawerFocus.value = focus;
+  drawerTab.value = focus.tab;
+  drawerOpen.value = true;
+}
+
+/** The turn to show for `tab`, if one was asked for; taken, so it is shown once. */
+export function takeFocus(tab: DrawerFocus["tab"]): DrawerFocus | undefined {
+  const focus = drawerFocus.peek();
+  if (focus?.tab !== tab) return undefined;
+  drawerFocus.value = undefined;
+  return focus;
+}
+
 /** The tab the drawer shows: the one picked, or Proposals, the only one that needs no session, when none is shown. */
 export function shownTab(picked: DrawerTab, session: string | undefined): DrawerTab {
   return session === undefined && picked !== "browser" ? "proposals" : picked;

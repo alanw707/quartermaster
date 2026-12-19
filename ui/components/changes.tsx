@@ -22,6 +22,7 @@ import {
   type PlannedFile,
   type PlanView,
 } from "../state/changes.ts";
+import { takeFocus } from "../state/drawer.ts";
 import { openSessions } from "../state/sessions.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 
@@ -36,6 +37,9 @@ export function ChangesPanel({ id }: { id: string }) {
   const version = useContext(LoadVersion);
   const list = useRef<HTMLDivElement>(null);
   const returnTo = useRef<PlanView | undefined>(undefined);
+  // A check's evidence (#110): the turn to mark, and whether to open its restore preview once the list is in.
+  const [focus] = useState(() => takeFocus("changes"));
+  const restoreAsked = useRef(focus?.restore === true);
 
   // The preview replaces the list, so the original button no longer exists.
   useLayoutEffect(() => {
@@ -74,6 +78,17 @@ export function ChangesPanel({ id }: { id: string }) {
       planning.current = false;
     }
   };
+
+  useEffect(() => {
+    if (!view || !focus || !restoreAsked.current) return;
+    restoreAsked.current = false;
+    if (view.turns.some((turn) => turn.turn === focus.turn)) void plan({ turn: focus.turn });
+  }, [view]);
+
+  useLayoutEffect(() => {
+    if (!view || preview || focus === undefined) return;
+    list.current?.querySelector(`.changes-turn[data-turn="${focus.turn}"]`)?.scrollIntoView({ block: "start" });
+  }, [view !== undefined, preview]);
 
   if (problem && !view)
     return (
@@ -114,7 +129,7 @@ export function ChangesPanel({ id }: { id: string }) {
       ))}
       {!view.reviews?.length && view.turns.length === 0 && <p class="muted">No file changes in this session yet.</p>}
       {view.turns.map(({ turn, files }) => (
-        <section class="changes-turn" data-turn={turn} aria-label={`Turn ${turn}`}>
+        <section class="changes-turn" data-turn={turn} aria-label={`Turn ${turn}`} aria-current={focus?.turn === turn ? "true" : undefined}>
           <div class="changes-turn-head">
             <h3>Turn {turn}</h3>
             {files.some(file => !file.beforeUnavailable) && (

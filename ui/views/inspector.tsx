@@ -160,12 +160,14 @@ function Pager({ pages, page, total, go: turnTo }: { pages: any[][]; page: numbe
  * Without `heading` (the drawer, whose Inspector tab names it) no "Requests" heading.
  * What each column counts is on its heading's hover, not in a paragraph before it (inspector#5).
  */
-export function RequestsSection({ id, list, open, heading = true }: { id: string; list: RequestList; open?: (n: number) => void; heading?: boolean }) {
+export function RequestsSection({ id, list, open, heading = true, focusTurn }: { id: string; list: RequestList; open?: (n: number) => void; heading?: boolean; focusTurn?: number }) {
   const { requests, turns } = list;
   const [showTools, setShowTools] = useState(false);
   const pages: any[][] = [];
   for (let i = 0; i < requests.length; i += REQUESTS_PER_PAGE) pages.push(requests.slice(i, i + REQUESTS_PER_PAGE));
-  const [page, setPage] = useState(Math.max(0, pages.length - 1));
+  // `focusTurn` (a check's evidence, #110): start on the page of its first request, with that turn open.
+  const focusAt = focusTurn === undefined ? -1 : requests.findIndex((r) => r.turn === focusTurn);
+  const [page, setPage] = useState(focusAt >= 0 ? Math.floor(focusAt / REQUESTS_PER_PAGE) : Math.max(0, pages.length - 1));
   const shown = pages[Math.min(page, pages.length - 1)] ?? [];
   const limit = list.limit?.tokens ?? null;
   const peak = Math.max(0, ...requests.map((r) => r.tokens?.sent ?? 0));
@@ -186,7 +188,7 @@ export function RequestsSection({ id, list, open, heading = true }: { id: string
           const out = all.reduce((sum, r) => sum + (r.tokens?.output ?? 0), 0);
           const here = rows.length < all.length ? ` (${rows.length} on this page)` : "";
           return (
-            <details class="turn" open={i === numbers.length - 1} key={`${page}-${turn}`}>
+            <details class="turn" open={focusTurn !== undefined && numbers.includes(focusTurn) ? turn === focusTurn : i === numbers.length - 1} key={`${page}-${turn}`}>
               <summary>
                 <span class="turn-number">{`Turn ${turn}`}</span>
                 <span class="turn-message" title={message ?? undefined}>
