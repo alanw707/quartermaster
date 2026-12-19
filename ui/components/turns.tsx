@@ -13,6 +13,7 @@ import { thoughtLine } from "../format.ts";
 import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
 import { autoCollapseOutput } from "../state/details.ts";
+import { firstOpenTurn } from "../state/turn-chain.ts";
 import { useOpen } from "./tool-card.tsx";
 import { memo } from "../memo.ts";
 
@@ -159,14 +160,7 @@ export function Turns({ rows, running, mark, workPosition }: { rows: readonly Ro
     recent--;
     if (!turns[recent]!.apart) count++;
   }
-  // A steer interrupts the turn before it without finishing the work: while the redirected turn runs, each turn it
-  // continues stays open as it was, its earlier progress in sight (#121). The chain folds when the work finishes.
-  let open = turns.length;
-  const last = turns.at(-1);
-  if (running && last && !last.apart && !last.rows.some((row) => row.ends)) {
-    open--;
-    while (open > 0 && !turns[open - 1]!.apart && turns[open]!.rows.find((row) => row.role === "developer")?.steer) open--;
-  }
+  const open = firstOpenTurn(turns, running);
   return (
     <>
       {turns.map((turn, n) => {
