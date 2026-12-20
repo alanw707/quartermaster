@@ -13,6 +13,8 @@ const PART_LABELS: Record<string, string> = {
   instruction_file: "Instruction files",
   skills_heading: "Skills heading",
   skills_catalogue: "Skills catalogue",
+  always_on_heading: "Always-on skills heading",
+  always_on_skill: "Always-on skill (loaded body)",
   invoked_skill: "Invoked skill (sent expansion)",
   mcp_definitions: "MCP tool definitions",
   mcp_call: "MCP calls",

@@ -41,6 +41,11 @@ export type ToolContext = {
    */
   readRoots?: readonly string[];
   /**
+   * The session's skills as they stand (issue #101), for a `read` of `skill:<name>`: the name is resolved to
+   * that skill's folder, and the file read there under the same limits as any path inside a read root.
+   */
+  skills?: () => readonly { name: string; folder: string; commandOnly: boolean }[];
+  /**
    * Where `write` and `edit` checkpoint their changes, and what the stale-file guard
    * remembers (milestone eight). A session always gives it; a tool made without it changes files unchecked.
    */

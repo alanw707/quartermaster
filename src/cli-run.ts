@@ -145,6 +145,8 @@ export async function run(args: string[]) {
     if (session.projectFiles.length > 0) console.error(`Project files: ${session.projectFiles.join(", ")}`);
     const extensions = extensionsLine(session.extensions.sources);
     if (extensions) console.error(extensions);
+    // The skills whose bodies the system prompt holds (issue #101), named once at start.
+    if (session.alwaysOn.length > 0) console.error(`Always-on skills: ${session.alwaysOn.map((skill) => skill.name).join(", ")}`);
     for (const notice of session.settings.notices) console.error(`qm: ${notice}`);
     for (const notice of session.prompts?.notices ?? []) console.error(`qm: ${notice}`);
     for (const notice of session.skillNotices) console.error(`qm: ${notice}`);

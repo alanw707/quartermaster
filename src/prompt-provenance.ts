@@ -1,4 +1,4 @@
-export const SYSTEM_SPAN_KINDS = ["base_instructions", "persona", "instruction_file", "skills_heading", "skills_catalogue", "startup_memory"] as const;
+export const SYSTEM_SPAN_KINDS = ["base_instructions", "persona", "instruction_file", "skills_heading", "skills_catalogue", "startup_memory", "always_on_heading", "always_on_skill"] as const;
 
 /** UTF-16 offsets in session_start.systemPrompt, not offsets in the provider's JSON. */
 export type SystemSpan = {

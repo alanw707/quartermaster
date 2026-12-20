@@ -265,9 +265,17 @@ function scalar(raw: string): string {
  * it can follow its heading on the heading's line. Empty when there are none,
  * so the heading's line is left out.
  */
-export function skillsText(skills: readonly Pick<Skill, "name" | "description" | "path" | "commandOnly">[], sharePaths = false): string {
-  const listed = skills.filter((skill) => !skill.commandOnly);
+export function skillsText(
+  skills: readonly Pick<Skill, "name" | "description" | "path" | "commandOnly">[],
+  sharePaths = false,
+  options: CatalogueOptions = {},
+): string {
+  // A skill whose body the system prompt already holds (always on) is never advertised as well; by path, so a
+  // project skill of the same name a refresh finds later is still listed.
+  const listed = skills.filter((skill) => !skill.commandOnly && !options.loaded?.includes(skill.path));
   if (listed.length === 0) return "";
+  // Lean discovery (`skills.catalogue: "names"`): the name and a short trigger; `read` finds the file by name.
+  if (options.names) return "\n" + listed.map((skill) => `- ${skill.name}: ${shortDescription(skill.description)}\n`).join("");
   // A folded or literal description keeps to its one line.
   const line = (skill: (typeof listed)[number]) => `- ${skill.name}: ${skill.description.replace(/\s*\n\s*/g, " ")} (${skill.path})\n`;
   if (!sharePaths) return "\n" + listed.map(line).join("");
@@ -293,6 +301,78 @@ export function skillsText(skills: readonly Pick<Skill, "name" | "description" |
     i = end;
   }
   return text;
+}
+
+/** How `{{skills}}` is written: `loaded`, paths left out because their bodies are in the prompt; `names`, without paths. */
+export type CatalogueOptions = { loaded?: readonly string[]; names?: boolean };
+
+/** Characters of a description the lean catalogue keeps. */
+const SHORT_DESCRIPTION = 160;
+
+/** A description on one line, cut at a word to `SHORT_DESCRIPTION` characters. */
+function shortDescription(description: string): string {
+  const line = description.replace(/\s+/g, " ").trim();
+  if (line.length <= SHORT_DESCRIPTION) return line;
+  const cut = line.slice(0, SHORT_DESCRIPTION);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > SHORT_DESCRIPTION / 2 ? cut.slice(0, space) : cut).replace(/[\s.,;:]+$/, "")}…`;
+}
+
+// ------------------------------------------------------------ always on
+
+/**
+ * The skills `skills.alwaysOn` loads (issue #101), in the order it names them, each once. Only a
+ * user skill the model may use is loaded: a name no folder has, one `skills.off` turns off, a
+ * command-only skill, or one a project skill of the same name took the place of, is warned about and
+ * left out, so a project can never put a body into the prompt by naming its skill like the user's.
+ */
+export function alwaysOnSkills<S extends Pick<Skill, "name" | "path" | "layer" | "commandOnly"> & { body?: string }>(
+  skills: readonly S[],
+  names: readonly string[],
+  off: readonly string[] = [],
+): { skills: S[]; notices: string[] } {
+  const chosen: S[] = [];
+  const notices: string[] = [];
+  for (const name of new Set(names)) {
+    const skill = skills.find((s) => s.name === name);
+    const why = skill === undefined
+      ? off.includes(name) ? "which skills.off turns off: it is not loaded" : "but no skill folder has it: it is not loaded"
+      : skill.commandOnly ? `a command-only skill (${skill.path}): it is not loaded; run it as /${name}`
+      : skill.layer !== "user" ? `but the project's skill ${skill.path} has that name: only your own skills load automatically, so it is not loaded`
+      : undefined;
+    if (why) notices.push(`warning: skills.alwaysOn names ${name}, ${why}`);
+    else {
+      chosen.push(skill!);
+      // Loaded as written: a body that waits for arguments is never given any.
+      if (skill!.body?.includes("$ARGUMENTS")) notices.push(`warning: skills.alwaysOn loads ${name}, whose body uses $ARGUMENTS: an always-on skill is given none, so it is loaded as written`);
+    }
+  }
+  return { skills: chosen, notices };
+}
+
+/** The always-on skills a record's `session_start` lists, by name, path and folder; none for an older record. */
+export function alwaysOnOf(events: readonly { type: string; [key: string]: unknown }[]): { name: string; path: string; folder: string }[] {
+  const listed = events.find((event) => event.type === "session_start")?.alwaysOnSkills;
+  if (!Array.isArray(listed)) return [];
+  return listed
+    .filter((skill): skill is { name: string; path: string } => typeof skill?.name === "string" && typeof skill?.path === "string")
+    .map(({ name, path }) => ({ name, path, folder: dirname(path) }));
+}
+
+/** A skill as `session_start.alwaysOnSkills` records it: what its body was loaded from. */
+export function recordedAlwaysOn(skill: Skill): { name: string; path: string; hash: string } {
+  return { name: skill.name, path: skill.path, hash: skill.hash };
+}
+
+/**
+ * A `read` path that names a skill rather than a file: `skill:<name>` for its `SKILL.md`, or
+ * `skill:<name>/<file>` for a file beside it. The name is resolved against the session's skills
+ * by the read tool, and the file read as any path inside the skill's folder is.
+ */
+export function readSkillName(path: string): { name: string; file: string } | undefined {
+  const match = /^skill:([a-z0-9]+(?:-[a-z0-9]+)*)(?:[\\/](.+))?$/.exec(path);
+  if (!match) return undefined;
+  return { name: match[1]!, file: match[2] ?? SKILL_FILE };
 }
 
 /** A skill as `session_start.skills` records it. */
