@@ -482,7 +482,9 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const memory = options.memory ?? "";
   const compact = !!options.evidence && !!options.codexPrefixTools;
   // Only the catalogue changes. Keep the original templates, environment, instructions and memory.
-  const byName = options.skillCatalogue === "names";
+  // Only the built-in prompt carries the heading that says how to read `skill:<name>`; a custom SYSTEM.md
+  // keeps each skill's path, so the model can still find it.
+  const byName = builtin && options.skillCatalogue === "names";
   const heading = builtin ? resolvePrompt(byName ? "SKILLS-HEADING-NAMES.md" : "SKILLS-HEADING.md", cwd) : undefined;
   const sharePaths = compact && heading?.layer === "builtin" && !byName;
   // Always-on skills (issue #101): their bodies, fixed at the start, before the catalogue, so a skill refresh

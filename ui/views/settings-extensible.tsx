@@ -211,7 +211,7 @@ export function Skills({ cwd }: { cwd: string }) {
                   {s.layer === "user" && !s.commandOnly && (
                     <div class="skill-always-on">
                       Always on{" "}
-                      <Switch on={s.use === "always-on"} label={`Load skill ${s.name} in every new session`} onChange={(on) => write("skills.alwaysOn", s.name, on)} />
+                      <Switch on={(v.alwaysOn.value as string[]).includes(s.name)} label={`Load skill ${s.name} in every new session`} onChange={(on) => write("skills.alwaysOn", s.name, on)} />
                     </div>
                   )}
                 </td>

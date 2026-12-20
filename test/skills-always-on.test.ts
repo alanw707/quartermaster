@@ -236,6 +236,16 @@ test("skills.catalogue \"names\" advertises names and short descriptions only, r
   expect(system).not.toContain(join(box.home, "skills"));
 });
 
+test("skills.catalogue \"names\" keeps the paths under a custom SYSTEM.md, which has no heading saying how to read by name", async () => {
+  const paths = skills();
+  put(join(box.home, "prompts", "SYSTEM.md"), "Custom rules.\n{{skills}}");
+  userConfig({ skills: { catalogue: "names" } });
+  fake.script({ chunks: ["Hi."] });
+  expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
+  const system = systemOf(fake.requests[0]!);
+  expect(system).toContain(`- ponytail: Summarise every answer (${paths.ponytail})`);
+});
+
 test("Settings shows each skill as manual, discoverable or always on, and switches always-on in the user's file only", async () => {
   skills();
   userConfig({ skills: { alwaysOn: ["ponytail"] } });
@@ -253,6 +263,17 @@ test("Settings shows each skill as manual, discoverable or always on, and switch
   expect(refused.status).toBe(400);
   expect((await post({ key: "skills.alwaysOn", name: "tidy", included: false, layer: "project", cwd: box.work })).ok).toBe(true);
   expect(JSON.parse(readFileSync(join(box.work, ".quartermaster", "config.json"), "utf8")).skills.alwaysOn).toEqual(["ponytail"]);
+});
+
+test("Settings never shows a skill skills.off turns off as always on, though it stays in the list", async () => {
+  skills();
+  userConfig({ skills: { alwaysOn: ["ponytail", "tidy"], off: ["tidy"] } });
+  core = await serve(box, env);
+  const view = await core.json(`/api/settings/skills?cwd=${encodeURIComponent(box.work)}`);
+  const use = Object.fromEntries(view.skills.map((s: any) => [s.name, s.use]));
+  expect(use.ponytail).toBe("always-on");
+  expect(use.tidy).not.toBe("always-on");
+  expect(view.alwaysOn.value).toEqual(["ponytail", "tidy"]);
 });
 
 test("the composer marks an always-on skill's command, and the command still runs", async () => {

@@ -11,7 +11,7 @@ import type { MemoryUse } from "../memory/index.ts";
 import { localDay, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
 import { qmHome } from "../paths.ts";
 import { defaultOf, loadSettings, readConfig, valueAt, writeSetting, type LoadedSettings, type SettingKey } from "../settings.ts";
-import { discoverSkills, skillRoots } from "../skills.ts";
+import { alwaysOnSkills, discoverSkills, skillRoots } from "../skills.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -171,8 +171,9 @@ export async function extensionsView(cwd: string | undefined) {
 export function skillsView(cwd: string | undefined) {
   const loaded = loadSettings(cwd);
   const off = loaded.settings.skills.off;
-  const alwaysOn = loaded.settings.skills.alwaysOn;
   const found = discoverSkills(folder(cwd));
+  // Chosen as a new session chooses them, so a skill skills.off turns off is never shown as loaded.
+  const alwaysOn = new Set(alwaysOnSkills(discoverSkills(folder(cwd), off).skills, loaded.settings.skills.alwaysOn, off).skills.map((skill) => skill.path));
   return {
     cwd: cwd ?? null,
     folders: skillRoots(folder(cwd)).filter((root) => cwd !== undefined || root.layer === "user"),
@@ -188,7 +189,7 @@ export function skillsView(cwd: string | undefined) {
       ...(skill.argumentHint ? { argumentHint: skill.argumentHint } : {}),
       on: !off.includes(skill.name),
       // How a session meets it (issue #101): run only as a command, advertised in the catalogue, or its body loaded.
-      use: skill.commandOnly ? "manual" : skill.layer === "user" && alwaysOn.includes(skill.name) ? "always-on" : "discoverable",
+      use: skill.commandOnly ? "manual" : alwaysOn.has(skill.path) ? "always-on" : "discoverable",
     })),
     notices: found.notices,
   };
