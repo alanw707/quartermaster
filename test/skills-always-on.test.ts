@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SessionEvent } from "../src/record.ts";
+import { skillsText } from "../src/skills.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -244,6 +245,39 @@ test("skills.catalogue \"names\" keeps the paths under a custom SYSTEM.md, which
   expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
   const system = systemOf(fake.requests[0]!);
   expect(system).toContain(`- ponytail: Summarise every answer (${paths.ponytail})`);
+});
+
+test("skills.catalogue \"names\" keeps your own SKILLS-HEADING.md, with paths, and says why", async () => {
+  const paths = skills();
+  put(join(box.home, "prompts", "SKILLS-HEADING.md"), "My own skills heading:\n");
+  userConfig({ skills: { catalogue: "names" } });
+  fake.script({ chunks: ["Hi."] });
+  const result = await box.run(RUN, "hello\n", env);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("kept your SKILLS-HEADING.md, with paths");
+  const system = systemOf(fake.requests[0]!);
+  expect(system).toContain("My own skills heading:");
+  expect(system).toContain(`- ponytail: Summarise every answer (${paths.ponytail})`);
+  expect(system).not.toContain("skill:<name>");
+});
+
+test("an always-on skill whose body uses $ARGUMENTS is loaded as written, with a warning", async () => {
+  skills();
+  put(join(box.home, "skills", "echo", "SKILL.md"), "---\nname: echo\ndescription: Echo back\n---\nSay $ARGUMENTS back.\n");
+  userConfig({ skills: { alwaysOn: ["echo"] } });
+  fake.script({ chunks: ["Hi."] });
+  const result = await box.run(RUN, "hello\n", env);
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain("skills.alwaysOn loads echo, whose body uses $ARGUMENTS");
+  expect(systemOf(fake.requests[0]!)).toContain("Say $ARGUMENTS back.");
+});
+
+test("the catalogue leaves out the loaded skill by path, so a project skill of the same name stays listed", () => {
+  const user = { name: "ponytail", description: "Mine", path: "/home/skills/ponytail/SKILL.md", commandOnly: false };
+  const project = { name: "ponytail", description: "The project's", path: "/work/.agents/skills/ponytail/SKILL.md", commandOnly: false };
+  const text = skillsText([user, project], false, { loaded: [user.path] });
+  expect(text).toContain(`- ponytail: The project's (${project.path})`);
+  expect(text).not.toContain("Mine");
 });
 
 test("Settings shows each skill as manual, discoverable or always on, and switches always-on in the user's file only", async () => {

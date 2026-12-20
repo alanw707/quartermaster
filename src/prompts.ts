@@ -484,7 +484,10 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   // Only the catalogue changes. Keep the original templates, environment, instructions and memory.
   // Only the built-in prompt carries the heading that says how to read `skill:<name>`; a custom SYSTEM.md
   // keeps each skill's path, so the model can still find it.
-  const byName = builtin && options.skillCatalogue === "names";
+  // A SKILLS-HEADING.md of the user's own is kept, with paths, unless they also wrote the names heading.
+  const ownHeading = builtin && options.skillCatalogue === "names"
+    && resolvePrompt("SKILLS-HEADING.md", cwd).layer !== "builtin" && resolvePrompt("SKILLS-HEADING-NAMES.md", cwd).layer === "builtin";
+  const byName = builtin && options.skillCatalogue === "names" && !ownHeading;
   const heading = builtin ? resolvePrompt(byName ? "SKILLS-HEADING-NAMES.md" : "SKILLS-HEADING.md", cwd) : undefined;
   const sharePaths = compact && heading?.layer === "builtin" && !byName;
   // Always-on skills (issue #101): their bodies, fixed at the start, before the catalogue, so a skill refresh
@@ -571,7 +574,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     if (!builtin) addAlwaysOn(add, builder.systemPrompt ? "\n\n" : "");
     return { ...builder.result(), appendSystem, skillsHeading };
   };
-  const catalogueOptions = { loaded: alwaysOn.map((skill) => skill.name), names: byName };
+  const catalogueOptions = { loaded: alwaysOn.map((skill) => skill.path), names: byName };
   const renderSystem = (available: readonly Skill[]) => renderCatalogue(skillsText(available, sharePaths, catalogueOptions));
   const { systemPrompt, systemSpans, appendSystem, skillsHeading } = renderSystem(found.skills);
   const skillLayout = captureSkillLayout(systemPrompt, renderCatalogue, sharePaths, catalogueOptions);
@@ -615,6 +618,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
     ...Object.values(tools).map((prompt) => placeholderNotice(prompt, TOOL_PLACEHOLDERS)),
     ...found.notices,
+    ownHeading ? "skills.catalogue \"names\" kept your SKILLS-HEADING.md, with paths: write a SKILLS-HEADING-NAMES.md to list skills by name." : undefined,
   ].filter((notice): notice is string => notice !== undefined);
 
   return { renderSystem, skillLayout, compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), ...(alwaysOnHeading ? { alwaysOnHeading } : {}), alwaysOn, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };

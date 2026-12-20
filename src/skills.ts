@@ -270,8 +270,9 @@ export function skillsText(
   sharePaths = false,
   options: CatalogueOptions = {},
 ): string {
-  // A skill whose body the system prompt already holds (always on) is never advertised as well.
-  const listed = skills.filter((skill) => !skill.commandOnly && !options.loaded?.includes(skill.name));
+  // A skill whose body the system prompt already holds (always on) is never advertised as well; by path, so a
+  // project skill of the same name a refresh finds later is still listed.
+  const listed = skills.filter((skill) => !skill.commandOnly && !options.loaded?.includes(skill.path));
   if (listed.length === 0) return "";
   // Lean discovery (`skills.catalogue: "names"`): the name and a short trigger; `read` finds the file by name.
   if (options.names) return "\n" + listed.map((skill) => `- ${skill.name}: ${shortDescription(skill.description)}\n`).join("");
@@ -302,7 +303,7 @@ export function skillsText(
   return text;
 }
 
-/** How `{{skills}}` is written: `loaded`, names left out because their bodies are in the prompt; `names`, without paths. */
+/** How `{{skills}}` is written: `loaded`, paths left out because their bodies are in the prompt; `names`, without paths. */
 export type CatalogueOptions = { loaded?: readonly string[]; names?: boolean };
 
 /** Characters of a description the lean catalogue keeps. */
@@ -325,7 +326,7 @@ function shortDescription(description: string): string {
  * command-only skill, or one a project skill of the same name took the place of, is warned about and
  * left out, so a project can never put a body into the prompt by naming its skill like the user's.
  */
-export function alwaysOnSkills<S extends Pick<Skill, "name" | "path" | "layer" | "commandOnly">>(
+export function alwaysOnSkills<S extends Pick<Skill, "name" | "path" | "layer" | "commandOnly"> & { body?: string }>(
   skills: readonly S[],
   names: readonly string[],
   off: readonly string[] = [],
@@ -340,7 +341,11 @@ export function alwaysOnSkills<S extends Pick<Skill, "name" | "path" | "layer" |
       : skill.layer !== "user" ? `but the project's skill ${skill.path} has that name: only your own skills load automatically, so it is not loaded`
       : undefined;
     if (why) notices.push(`warning: skills.alwaysOn names ${name}, ${why}`);
-    else chosen.push(skill!);
+    else {
+      chosen.push(skill!);
+      // Loaded as written: a body that waits for arguments is never given any.
+      if (skill!.body?.includes("$ARGUMENTS")) notices.push(`warning: skills.alwaysOn loads ${name}, whose body uses $ARGUMENTS: an always-on skill is given none, so it is loaded as written`);
+    }
   }
   return { skills: chosen, notices };
 }

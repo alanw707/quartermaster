@@ -308,8 +308,8 @@ test("always-on: a missing, turned-off, command-only or project skill is warned 
 
 test("{{skills}} never lists a skill whose body is already loaded", () => {
   const skills = [found("ponytail"), found("tidy")];
-  expect(skillsText(skills, false, { loaded: ["ponytail"] })).toBe(`\n- tidy: Use tidy (${skills[1]!.path})\n`);
-  expect(skillsText(skills, false, { loaded: ["ponytail", "tidy"] })).toBe("");
+  expect(skillsText(skills, false, { loaded: [skills[0]!.path] })).toBe(`\n- tidy: Use tidy (${skills[1]!.path})\n`);
+  expect(skillsText(skills, false, { loaded: skills.map((skill) => skill.path) })).toBe("");
 });
 
 test("{{skills}} by name only: no paths, and a long description cut to a short trigger", () => {
