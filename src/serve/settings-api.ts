@@ -211,12 +211,13 @@ export function addSettingsRoutes(router: Router): void {
       if (wrong) throw new ApiError(400, `"${key}" cannot be ${JSON.stringify(change.value)}: it ${wrong}`, { key });
       changes.push([key, clear ? undefined : change.value]);
     }
-    const key = changes[0]![0];
+    // A write that fails after every check names its key only when there is one: in a batch, the message says which.
+    const only = changes.length === 1 ? { key: changes[0]![0] } : undefined;
     const file = layer === "user" ? loadSettings().files.user : loadSettings(cwd).files.project!;
     try {
       writeSettings(file, changes);
     } catch (error) {
-      if (error instanceof Error && error.constructor === Error) throw new ApiError(400, error.message, { key });
+      if (error instanceof Error && error.constructor === Error) throw new ApiError(400, error.message, only);
       throw error;
     }
     return json(configView(cwd));
