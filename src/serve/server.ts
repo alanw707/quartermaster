@@ -26,6 +26,8 @@ import { addSuggestionRoutes } from "./suggestions-api.ts";
 import { addEvalRoutes } from "./eval-api.ts";
 import { addUpdateRoutes, Updates } from "./update-api.ts";
 import { json, Router } from "./router.ts";
+import { appearanceAttributeText, DEFAULT_APPEARANCE } from "../appearance.ts";
+import { loadSettings } from "../settings.ts";
 
 /**
  * `qm serve`: the core as a local server for the desktop app (ADR-0009),
@@ -144,7 +146,8 @@ export function startCore(options: ServeOptions = {}): Core {
       if (!url.pathname.startsWith("/api/")) {
         const file = request.method === "GET" ? STATIC[url.pathname] : undefined;
         if (!file) return new Response("Not found", { status: 404 });
-        return new Response(file.body, { headers: { "content-type": file.type, "cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-store" } });
+        const body = file.body === html ? withAppearance(html) : file.body;
+        return new Response(body, { headers: { "content-type": file.type, "cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-store" } });
       }
 
       const authorization = request.headers.get("authorization") ?? "";
@@ -190,4 +193,14 @@ export async function serve(options: ServeOptions): Promise<void> {
     // Input is not used yet; the core only waits for stdin to close.
   }
   await core.stop();
+}
+
+/**
+ * The page as served now: its `<html>` carries the user's appearance (#121),
+ * read on each load so a change in Settings, or by hand, shows on the next.
+ */
+function withAppearance(page: string): string {
+  let appearance = DEFAULT_APPEARANCE;
+  try { appearance = loadSettings().settings.desktop.appearance; } catch { /* A broken file keeps today's look; Settings says what is wrong. */ }
+  return page.replace("<html ", `<html${appearanceAttributeText(appearance)} `);
 }

@@ -13,6 +13,7 @@ import { combinedCall, workerRows, type WorkerRow } from "../state/combined.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { listed, openListed } from "../state/session-list.ts";
 import { openSessions } from "../state/sessions.ts";
+import { showMarks } from "../state/appearance.ts";
 
 /** Open a worker's session with the drawer on its Inspector. */
 function openInspector(row: WorkerRow): void {
@@ -42,7 +43,7 @@ export function DelegateWorkers({ chief, callId }: { chief: string; callId: stri
       {rows.map((row) => (
         <li key={row.id} class={`worker ${row.state}`} data-worker={row.id}>
           {row.running && <Beacon active />}
-          <span class="worker-job">{`Job ${row.job}`}</span>
+          <span class="worker-job">{showMarks.value ? "Worker" : `Job ${row.job}`}</span>
           <span class="worker-model">{row.model}</span>
           <span class="worker-status">{row.words}</span>
           <a href="#" class="worker-open" title={`Open job ${row.job}`} onClick={link(() => openListed(row.entry))}>

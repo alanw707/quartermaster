@@ -38,7 +38,8 @@ test("qm serve sends the font from its own path, as woff2 cached for good, and a
     expect(style.headers.get("cache-control")).toBe("no-store");
     const css = await style.text();
     expect(css).not.toContain("data:font");
-    expect(css.length).toBeLessThan(150_000);
+    // A budget, not the font check: the font inlined as base64 would add about 280 KB.
+    expect(css.length).toBeLessThan(175_000);
     const path = /url\("(\/fonts\/CascadiaMono-[0-9a-f]{12}\.woff2)"\)/.exec(css)?.[1];
     expect(path).toBeDefined();
     const response = await fetch(core.address + path);

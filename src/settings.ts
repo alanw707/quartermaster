@@ -13,6 +13,7 @@ import { autoProblem, DEFAULT_MODELS, fallbacksProblem, pinProblem, rolesProblem
 import { budgetProblem, type Budget, type BudgetSettings } from "./budgets.ts";
 import { originListProblem } from "./browser/origins.ts";
 import { checkListProblem, DEFAULT_CHECK_SETTINGS, filledCheck, mergeChecks, type CheckConfig, type CheckSettings } from "./checks/config.ts";
+import { APPEARANCE_SCHEMA, DEFAULT_APPEARANCE, type Appearance } from "./appearance.ts";
 
 /**
  * The settings, layered (spec: Config). Three layers, the later winning, key
@@ -43,7 +44,7 @@ export type ToolInterface = (typeof TOOL_INTERFACES)[number];
 
 export type Settings = {
   /** User preference for the next desktop launch. */
-  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean };
+  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean; appearance: Appearance };
   /** The provider `qm run` uses when `--provider` is left out; null for none. */
   provider: ProviderName | null;
   /** The model `qm run` uses when `--model` is left out; null for none. */
@@ -173,7 +174,7 @@ export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v 
 export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
-  desktop: { graphics: "smooth", autoCollapseOutput: false },
+  desktop: { graphics: "smooth", autoCollapseOutput: false, appearance: DEFAULT_APPEARANCE },
   provider: null,
   model: null,
   thinking: "medium",
@@ -229,7 +230,7 @@ const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
 const SCHEMA = {
-  desktop: { autoCollapseOutput: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system" },
+  desktop: { autoCollapseOutput: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system", appearance: APPEARANCE_SCHEMA },
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
   adaptiveThinking: boolean,
@@ -431,6 +432,7 @@ const USER_ONLY = new Map([
   ["memory.integrity", "Choose Memory Integrity"],
   ["desktop.autoCollapseOutput", "Choose command output behavior"],
   ["desktop.graphics", "Choose graphics"],
+  ...Object.keys(APPEARANCE_SCHEMA).map((key) => [`desktop.appearance.${key}`, "Choose your appearance"] as [string, string]),
   ["models.auto", "Approve automatic routing"],
 ]);
 
@@ -587,13 +589,34 @@ export function settingProblem(key: SettingKey, value: unknown): string | undefi
  * written), and a `ConfigError` for a file that cannot be used as it is.
  */
 export function writeSetting(file: string, key: SettingKey, value: unknown): void {
-  if (value !== undefined) {
+  writeSettings(file, [[key, value]]);
+}
+
+/**
+ * `writeSetting` for several keys at once: every value is checked before
+ * anything is written, and the file is written once, so it holds all of the
+ * changes or none of them.
+ */
+export function writeSettings(file: string, changes: readonly (readonly [SettingKey, unknown])[]): void {
+  for (const [key, value] of changes) {
+    if (value === undefined) continue;
     const wrong = settingProblem(key, value);
     if (wrong) throw new Error(`"${key}" cannot be ${JSON.stringify(value)}: it ${wrong}`);
   }
   const config = readConfig(file);
-  if (config === undefined && value === undefined) return;
   const json = config ?? {};
+  let changed = false;
+  for (const [key, value] of changes) changed = applySetting(file, json, key, value) || changed;
+  if (!changed) return;
+  mkdirSync(dirname(file), { recursive: true });
+  // Through a temporary file and a rename, so a reader never sees half a file.
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(json, null, 2) + "\n");
+  renameSync(temporary, file);
+}
+
+/** Sets or clears one key in a parsed config; whether anything changed. */
+function applySetting(file: string, json: Json, key: string, value: unknown): boolean {
   const parts = key.split(".");
   const leaf = parts.pop()!;
   // The sections on the way, made when setting; each must be an object.
@@ -602,7 +625,7 @@ export function writeSetting(file: string, key: SettingKey, value: unknown): voi
     const parent = trail.at(-1)!;
     const section = parent[part];
     if (section === undefined) {
-      if (value === undefined) return;
+      if (value === undefined) return false;
       parent[part] = {};
     } else if (typeof section !== "object" || section === null || Array.isArray(section)) {
       throw new ConfigError(file, `has a "${parts.slice(0, i + 1).join(".")}" that is not an object`);
@@ -610,7 +633,7 @@ export function writeSetting(file: string, key: SettingKey, value: unknown): voi
     trail.push(parent[part] as Json);
   }
   if (value === undefined) {
-    if (!Object.hasOwn(trail.at(-1)!, leaf)) return;
+    if (!Object.hasOwn(trail.at(-1)!, leaf)) return false;
     delete trail.at(-1)![leaf];
     // Sections the clear left empty go too, innermost first.
     for (let i = parts.length - 1; i >= 0; i--) {
@@ -618,11 +641,7 @@ export function writeSetting(file: string, key: SettingKey, value: unknown): voi
       delete trail[i]![parts[i]!];
     }
   } else {
-    trail.at(-1)![leaf] = value;
+    trail.at(-1)![leaf] = value as Json[string];
   }
-  mkdirSync(dirname(file), { recursive: true });
-  // Through a temporary file and a rename, so a reader never sees half a file.
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(json, null, 2) + "\n");
-  renameSync(temporary, file);
+  return true;
 }
