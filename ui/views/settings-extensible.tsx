@@ -21,7 +21,7 @@ import { SessionLink } from "../components/common.tsx";
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 
 type Layer = "user" | "project";
-type ListKey = "extensions.off" | "skills.off" | "mcp.off" | "tools.core";
+type ListKey = "extensions.off" | "skills.off" | "skills.alwaysOn" | "mcp.off" | "tools.core";
 
 /**
  * An on/off switch: a button with the `switch` role, so Space and Enter
@@ -158,6 +158,9 @@ export function Extensions({ cwd }: { cwd: string }) {
 
 // ----------------------------------------------------------------- Skills
 
+/** How a new session meets a skill, as `GET /api/settings/skills` gives each one's `use`. */
+const SKILL_USE = { manual: "Command only", discoverable: "Available to model", "always-on": "Always on: loaded in new sessions" } as const;
+
 export function Skills({ cwd }: { cwd: string }) {
   const view = useFresh<any>(`/api/settings/skills${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
@@ -175,6 +178,7 @@ export function Skills({ cwd }: { cwd: string }) {
         <ul>{v.folders.map((f: { path: string }) => <li key={f.path}><code>{f.path}</code></li>)}</ul>
       </details>
       <ListLine name="skills.off" list={v.off} />
+      <ListLine name="skills.alwaysOn" list={v.alwaysOn} />
       {v.notices.map((notice: string) => (
         <p class="notice">{notice}</p>
       ))}
@@ -194,14 +198,22 @@ export function Skills({ cwd }: { cwd: string }) {
                 <td>
                   <Switch on={s.on} label={`Skill ${s.name}`} onChange={(on) => write("skills.off", s.name, !on)} />
                 </td>
+
                 <td>
                   <div class="skill-heading">
                     <code>/{s.name}{s.argumentHint ? " " + s.argumentHint : ""}</code>
                     <Source layer={s.layer} />
-                    <span class="skill-use muted">{s.commandOnly ? "Command only" : "Available to model"}</span>
+                    <span class="skill-use muted">{SKILL_USE[s.use as keyof typeof SKILL_USE] ?? (s.commandOnly ? SKILL_USE.manual : SKILL_USE.discoverable)}</span>
                   </div>
                   <div class="muted">{s.description}</div>
                   <FilePath path={s.path} compact />
+                  {/* Only your own skills the model may use can load into every new session (issue #101). */}
+                  {s.layer === "user" && !s.commandOnly && (
+                    <div class="skill-always-on">
+                      Always on{" "}
+                      <Switch on={(v.alwaysOn.value as string[]).includes(s.name)} label={`Load skill ${s.name} in every new session`} onChange={(on) => write("skills.alwaysOn", s.name, on)} />
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

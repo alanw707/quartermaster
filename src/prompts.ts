@@ -10,6 +10,9 @@ import { discoverSkills, skillsText, type FoundSkills, type Skill } from "./skil
 import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
 import builtinPersona from "../prompts/PERSONA.md" with { type: "text" };
 import builtinSkillsHeading from "../prompts/SKILLS-HEADING.md" with { type: "text" };
+// Issue #101: the heading for `skills.catalogue: "names"`, and the one over always-on skills' bodies.
+import builtinSkillsHeadingNames from "../prompts/SKILLS-HEADING-NAMES.md" with { type: "text" };
+import builtinAlwaysOnHeading from "../prompts/ALWAYS-ON-HEADING.md" with { type: "text" };
 import builtinHandoff from "../prompts/HANDOFF.md" with { type: "text" };
 import builtinHandoffRules from "../prompts/HANDOFF-RULES.md" with { type: "text" };
 import builtinRetro from "../prompts/RETRO.md" with { type: "text" };
@@ -88,6 +91,8 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "SYSTEM.md": builtinSystem,
   "PERSONA.md": builtinPersona,
   "SKILLS-HEADING.md": builtinSkillsHeading,
+  "SKILLS-HEADING-NAMES.md": builtinSkillsHeadingNames,
+  "ALWAYS-ON-HEADING.md": builtinAlwaysOnHeading,
   "HANDOFF.md": builtinHandoff,
   "HANDOFF-RULES.md": builtinHandoffRules,
   // The retrospective's instruction (ticket 10), resolved by the built-in retro extension when a session starts.
@@ -426,6 +431,10 @@ export type SessionPrompts = {
   system: PromptText;
   persona?: PromptText;
   skillsHeading?: PromptText;
+  /** The heading over the always-on skills' bodies, when any were loaded. */
+  alwaysOnHeading?: PromptText;
+  /** The skills whose bodies the system prompt holds (`skills.alwaysOn`, issue #101), in order. */
+  alwaysOn: Skill[];
   appendSystem: PromptText[];
   instructions: InstructionFile[];
   skills: Skill[];
@@ -444,6 +453,10 @@ export type SessionPromptOptions = {
   shell: string;
   tools: readonly string[];
   skills?: FoundSkills;
+  /** Skills whose bodies go into the system prompt, chosen by `alwaysOnSkills` (issue #101). */
+  alwaysOn?: readonly Skill[];
+  /** `skills.catalogue`: `names` advertises skills without their paths. */
+  skillCatalogue?: "paths" | "names";
   catalogue?: string;
   now?: Date;
   memory?: string;
@@ -469,8 +482,26 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const memory = options.memory ?? "";
   const compact = !!options.evidence && !!options.codexPrefixTools;
   // Only the catalogue changes. Keep the original templates, environment, instructions and memory.
-  const heading = builtin ? resolvePrompt("SKILLS-HEADING.md", cwd) : undefined;
-  const sharePaths = compact && heading?.layer === "builtin";
+  // Only the built-in prompt carries the heading that says how to read `skill:<name>`; a custom SYSTEM.md
+  // keeps each skill's path, so the model can still find it.
+  // A SKILLS-HEADING.md of the user's own is kept, with paths, unless they also wrote the names heading.
+  const ownHeading = builtin && options.skillCatalogue === "names"
+    && resolvePrompt("SKILLS-HEADING.md", cwd).layer !== "builtin" && resolvePrompt("SKILLS-HEADING-NAMES.md", cwd).layer === "builtin";
+  const byName = builtin && options.skillCatalogue === "names" && !ownHeading;
+  const heading = builtin ? resolvePrompt(byName ? "SKILLS-HEADING-NAMES.md" : "SKILLS-HEADING.md", cwd) : undefined;
+  const sharePaths = compact && heading?.layer === "builtin" && !byName;
+  // Always-on skills (issue #101): their bodies, fixed at the start, before the catalogue, so a skill refresh
+  // (which changes only the catalogue) leaves the prompt's prefix through them as it was.
+  const alwaysOn = [...(options.alwaysOn ?? [])];
+  const alwaysOnHeading = alwaysOn.length > 0 ? resolvePrompt("ALWAYS-ON-HEADING.md", cwd) : undefined;
+  // `tail` closes the last body with a line break, so the next part's own break leaves a blank line.
+  const addAlwaysOn = (add: (text: string, kind: SystemSpan["kind"], source: string) => void, lead: string, tail = "") => {
+    if (!alwaysOnHeading) return;
+    add(lead + alwaysOnHeading.text.trimEnd(), "always_on_heading", spanSource(alwaysOnHeading));
+    for (const [i, skill] of alwaysOn.entries()) {
+      add(`\n## ${skill.name} (${skill.path})\n${skill.body}${i === alwaysOn.length - 1 ? tail : ""}`, "always_on_skill", skill.path);
+    }
+  };
   const renderCatalogue = (skills: string) => {
     const skillsHeading = skills ? heading : undefined;
     const values = { ...environment, instructions: instructionsText(instructionFiles), skills, memory };
@@ -487,6 +518,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
       const template = environment.gitBranch ? system.text : system.text.replace(" (branch: {{gitBranch}})", "");
       addLine(fillPlaceholders(template, environment), "base_instructions", spanSource(system));
       if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona), "\n\n");
+      addAlwaysOn(add, builder.systemPrompt ? "\n\n" : "", "\n");
       if (skillsHeading) {
         const heading = skillsHeading.text;
         if (heading.trim()) {
@@ -538,11 +570,14 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     };
     if (!builtin) render(system);
     const appendSystem = appends.filter(render);
+    // A custom SYSTEM.md has no place for them, so they follow everything else.
+    if (!builtin) addAlwaysOn(add, builder.systemPrompt ? "\n\n" : "");
     return { ...builder.result(), appendSystem, skillsHeading };
   };
-  const renderSystem = (available: readonly Skill[]) => renderCatalogue(skillsText(available, sharePaths));
+  const catalogueOptions = { loaded: alwaysOn.map((skill) => skill.path), names: byName };
+  const renderSystem = (available: readonly Skill[]) => renderCatalogue(skillsText(available, sharePaths, catalogueOptions));
   const { systemPrompt, systemSpans, appendSystem, skillsHeading } = renderSystem(found.skills);
-  const skillLayout = captureSkillLayout(systemPrompt, renderCatalogue, sharePaths);
+  const skillLayout = captureSkillLayout(systemPrompt, renderCatalogue, sharePaths, catalogueOptions);
   const hasSpan = (kind: SystemSpan["kind"]) => systemSpans.some(span => span.kind === kind);
   const appliedPersona = hasSpan("persona") ? persona : undefined;
   const appliedSkillsHeading = hasSpan("skills_heading") ? skillsHeading : undefined;
@@ -570,7 +605,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
 
-  const used = [system, ...(appliedPersona ? [appliedPersona] : []), ...(appliedSkillsHeading ? [appliedSkillsHeading] : []), handoff, handoffRules, ...Object.values(tools)];
+  const used = [system, ...(appliedPersona ? [appliedPersona] : []), ...(appliedSkillsHeading ? [appliedSkillsHeading] : []), ...(alwaysOnHeading ? [alwaysOnHeading] : []), handoff, handoffRules, ...Object.values(tools)];
   const sources = Object.fromEntries(used.map((prompt) => [prompt.name, prompt.source]));
   const projectFiles = [
     ...used.filter((prompt) => prompt.layer === "project").map((prompt) => projectFileName("prompts", ...prompt.name.split("/"))),
@@ -583,7 +618,8 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
     ...Object.values(tools).map((prompt) => placeholderNotice(prompt, TOOL_PLACEHOLDERS)),
     ...found.notices,
+    ownHeading ? "skills.catalogue \"names\" kept your SKILLS-HEADING.md, with paths: write a SKILLS-HEADING-NAMES.md to list skills by name." : undefined,
   ].filter((notice): notice is string => notice !== undefined);
 
-  return { renderSystem, skillLayout, compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+  return { renderSystem, skillLayout, compactHints: !!options.evidence && !keepHints, systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), ...(appliedSkillsHeading ? { skillsHeading: appliedSkillsHeading } : {}), ...(alwaysOnHeading ? { alwaysOnHeading } : {}), alwaysOn, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
 }

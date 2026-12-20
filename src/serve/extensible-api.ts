@@ -11,7 +11,7 @@ import type { MemoryUse } from "../memory/index.ts";
 import { localDay, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
 import { qmHome } from "../paths.ts";
 import { defaultOf, loadSettings, readConfig, valueAt, writeSetting, type LoadedSettings, type SettingKey } from "../settings.ts";
-import { discoverSkills, skillRoots } from "../skills.ts";
+import { alwaysOnSkills, discoverSkills, skillRoots } from "../skills.ts";
 import { ApiError, json, type Router } from "./router.ts";
 
 /**
@@ -49,7 +49,7 @@ import { ApiError, json, type Router } from "./router.ts";
  */
 
 /** The lists a switch writes. */
-const LISTS = ["extensions.off", "skills.off", "mcp.off", "tools.core"] as const satisfies readonly SettingKey[];
+const LISTS = ["extensions.off", "skills.off", "skills.alwaysOn", "mcp.off", "tools.core"] as const satisfies readonly SettingKey[];
 type ListKey = (typeof LISTS)[number];
 
 type Layer = "user" | "project";
@@ -101,6 +101,10 @@ export function switchList(key: ListKey, name: string, included: boolean, layer:
   const view = listView(loaded, key);
   const seen = layer === "project" ? (view.project ?? view.user) : view.user;
   const base = seen ?? (defaultOf(key) as string[]);
+  // A project may take an always-on skill out of the user's list, never put one in (issue #101).
+  if (key === "skills.alwaysOn" && layer === "project" && included && !(view.user ?? []).includes(name)) {
+    throw new ApiError(400, `Only your own config.json can load ${name} automatically; a project can only narrow that list.`);
+  }
   const next = included ? (base.includes(name) ? base : [...base, name]) : base.filter((entry) => entry !== name);
   writeSetting(file, key, next);
   const after = loadSettings(cwd);
@@ -168,11 +172,14 @@ export function skillsView(cwd: string | undefined) {
   const loaded = loadSettings(cwd);
   const off = loaded.settings.skills.off;
   const found = discoverSkills(folder(cwd));
+  // Chosen as a new session chooses them, so a skill skills.off turns off is never shown as loaded.
+  const alwaysOn = new Set(alwaysOnSkills(discoverSkills(folder(cwd), off).skills, loaded.settings.skills.alwaysOn, off).skills.map((skill) => skill.path));
   return {
     cwd: cwd ?? null,
     folders: skillRoots(folder(cwd)).filter((root) => cwd !== undefined || root.layer === "user"),
     files: loaded.files,
     off: listView(loaded, "skills.off"),
+    alwaysOn: listView(loaded, "skills.alwaysOn"),
     skills: found.skills.map((skill) => ({
       name: skill.name,
       description: skill.description,
@@ -181,6 +188,8 @@ export function skillsView(cwd: string | undefined) {
       commandOnly: skill.commandOnly,
       ...(skill.argumentHint ? { argumentHint: skill.argumentHint } : {}),
       on: !off.includes(skill.name),
+      // How a session meets it (issue #101): run only as a command, advertised in the catalogue, or its body loaded.
+      use: skill.commandOnly ? "manual" : alwaysOn.has(skill.path) ? "always-on" : "discoverable",
     })),
     notices: found.notices,
   };

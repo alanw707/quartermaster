@@ -24,6 +24,8 @@ const CATEGORIES: [key: string, label: string][] = [
   ["instruction_file", partLabel("instruction_file")],
   ["skills_heading", partLabel("skills_heading")],
   ["skills_catalogue", partLabel("skills_catalogue")],
+  ["always_on_heading", partLabel("always_on_heading")],
+  ["always_on_skill", partLabel("always_on_skill")],
   ["startup_memory", partLabel("startup_memory")],
   ["system_prompt", "system prompt (unattributed)"],
   ["tool_definitions", "tool definitions"],

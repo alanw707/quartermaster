@@ -40,7 +40,7 @@ A cost figure worked out from published per-token prices for usage that was not 
 _Avoid_: Estimated cost, equivalent cost
 
 **Skill**:
-A named set of written instructions (a folder with `SKILL.md`, in the Agent Skills format) that a session loads only when it is invoked: by the model, which sees each skill's name and description in its system prompt, or by the developer as a slash command, `/name args`. A skill advises the model; it cannot stop it doing anything. A skill marked command-only is what other agents call a prompt template.
+A named set of written instructions (a folder with `SKILL.md`, in the Agent Skills format) that a session loads only when it is invoked: by the model, which sees each skill's name and description in its system prompt, or by the developer as a slash command, `/name args`. A skill advises the model; it cannot stop it doing anything. A skill marked command-only is what other agents call a prompt template. An **Always-on Skill** is one the user's `skills.alwaysOn` names: its body is loaded into each new session's system prompt instead of being listed.
 _Avoid_: Prompt template, command file, recipe
 
 **Memory**:

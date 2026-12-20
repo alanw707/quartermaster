@@ -16,6 +16,8 @@ export type SlashCommand = {
   whileBusy: boolean;
   /** Running it sends the developer's message (a skill): the page shows what was typed, as Send does. */
   sendsMessage?: boolean;
+  /** A skill whose body the session's system prompt already holds (`skills.alwaysOn`). */
+  alwaysOn?: true;
 };
 
 /**
@@ -66,7 +68,8 @@ export function commandChoices(commands: SlashCommand[], query: string): Choice[
     .filter((c) => c.name.toLowerCase().startsWith(wanted))
     .map((c) => ({
       label: `/${c.name}`,
-      detail: c.argument ? `${c.argument} — ${c.description}` : c.description,
+      // A skill whose body the session already holds says so (issue #101); running it still sends it.
+      detail: `${c.alwaysOn ? "Always on · " : ""}${c.argument ? `${c.argument} — ${c.description}` : c.description}`,
       insert: c.argument ? `/${c.name} ` : `/${c.name}`,
     }));
 }
