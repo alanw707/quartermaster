@@ -14,6 +14,7 @@ import { go } from "../state/route.ts";
 import { messageOf } from "../format.ts";
 import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
 import { Extensions, Mcp, Memory, Skills, Switch } from "./settings-extensible.tsx";
+import { Appearance } from "./settings-appearance.tsx";
 import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
@@ -92,6 +93,7 @@ export function SettingsView() {
   return (
     <div id="settings">
       <h2>Settings</h2>
+      {section === "appearance" ? <p class="facts">Appearance is yours, the same in every project.</p> : <>
       <form
         class="settings-folder"
         aria-busy={loading}
@@ -119,6 +121,7 @@ export function SettingsView() {
       <p class="facts">
         Values marked <Source layer="project" /> override your settings for new sessions in this folder.
       </p>
+      </>}
       <div class="settings-sections" role="group" aria-label="Settings sections">
         {SETTINGS_SECTIONS.map(({ id, label }) => (
           <button type="button" aria-pressed={id === section ? "true" : "false"} onClick={() => { setJump(undefined); settingsSection.value = id; }}>
@@ -136,6 +139,7 @@ export function SettingsView() {
         <button type="submit">Find settings</button>
       </form>}
       {section === "general" && <General key={cwd} cwd={cwd} search={search} setSearch={setSearch} jump={setJump} />}
+      {section === "appearance" && <Appearance />}
       {section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
       {section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
       {section === "extensions" && <Extensions key={cwd} cwd={cwd} />}
@@ -282,7 +286,8 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   if (!config.data) return <p class="muted">Loading…</p>;
   const view = config.data;
   const overrides = (view.settings as SettingRow[]).filter(row => row.source === "project" && fileOnly.test(row.key));
-  const rows = (view.settings as SettingRow[]).filter(row => !fileOnly.test(row.key));
+  // Appearance has its own section.
+  const rows = (view.settings as SettingRow[]).filter(row => !fileOnly.test(row.key) && !row.key.startsWith("desktop.appearance."));
   const words = search.toLowerCase().trim().split(/\s+/);
   // Keep hidden rows mounted so filtering never drops an unfinished edit.
   const matches = new Set(rows.filter(row => {
@@ -300,6 +305,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const count = matches.size;
   // Search static control labels only. Never index loaded prompts, logs, keys or memory text.
   const keywords: Record<Exclude<typeof settingsSection.value, "general">, string> = {
+    appearance: "theme design colour color accent dark light mode watch log prompt book transit layout density compact bubbles time gutter marks",
     extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
     mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
     memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",

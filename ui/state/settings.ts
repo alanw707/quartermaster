@@ -6,10 +6,11 @@
  */
 import { signal } from "@preact/signals";
 
-export type SettingsSection = "general" | "prompts" | "permissions" | "extensions" | "skills" | "mcp" | "memory" | "network";
+export type SettingsSection = "general" | "appearance" | "prompts" | "permissions" | "extensions" | "skills" | "mcp" | "memory" | "network";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "general", label: "General" },
+  { id: "appearance", label: "Appearance" },
   { id: "prompts", label: "Prompts" },
   { id: "permissions", label: "Permissions" },
   // Milestone five (ticket 11).

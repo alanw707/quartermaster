@@ -13,6 +13,7 @@ import { thoughtLine } from "../format.ts";
 import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
 import { autoCollapseOutput } from "../state/details.ts";
+import { showTimes } from "../state/appearance.ts";
 import { useOpen } from "./tool-card.tsx";
 import { memo } from "../memo.ts";
 
@@ -161,16 +162,17 @@ export function Turns({ rows, running, mark, workPosition }: { rows: readonly Ro
   return (
     <>
       {turns.map((turn, n) => {
-        if (turn.apart) return <>{turn.rows.map((row) => row.node)}</>;
+        const after = n > 0 ? lastTime(turns[n - 1]!.rows) : "";
+        if (turn.apart) return <>{turn.rows.map(timer(after))}</>;
         const last = n === turns.length - 1;
         const finished = !last || !running || turn.rows.some((row) => row.ends);
-        return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} workPosition={workPosition} />;
+        return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} workPosition={workPosition} after={after} />;
       })}
     </>
   );
 }
 
-const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosition }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean; workPosition?: WorkPosition }) {
+const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosition, after }: { rows: Row[]; finished: boolean; mark?: TurnMark; recent: boolean; workPosition?: WorkPosition; after?: string }) {
   const [mounted, setMounted] = useState(recent);
   const [expanded, setExpanded] = useState(false);
   const work = useRef<HTMLDivElement>(null);
@@ -202,6 +204,10 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
 
   const finalReply = rows.findLast((row) => row.role === "reply");
   const developers = rows.filter((row) => row.role === "developer");
+  // One gutter through the turn, in the order rows show; steps folded away under "Worked" keep their own,
+  // so a time hidden there never hides the next visible row's.
+  const open = !finished || !!anchor || expanded;
+  const stamp = timer(after), step = open ? stamp : timer();
   // Keep the trailing reply outside the work subtree while it streams. If more
   // work follows, that reply was intermediate and belongs with the work.
   const lastWork = finished ? -1 : rows.findLastIndex(row => row.role === "work" && !row.silent && !row.ends);
@@ -218,9 +224,9 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
   const took = start !== undefined && end !== undefined && end > start ? `Worked for ${elapsed(end - start)}` : "Worked";
   return (
     <section class={`turn${!finished ? " running" : anchor || inspected.current ? " inspected" : ""}`} data-turn={rows[0]!.key}>
-      {developers.map(row => row.node)}
+      {developers.map(stamp)}
       {folded.length > 0 && (
-        <details class={finished ? "worked" : "working-items"} open={!finished || !!anchor || expanded} onToggle={event => {
+        <details class={finished ? "worked" : "working-items"} open={open} onToggle={event => {
           if (!finished) return;
           setExpanded(event.currentTarget.open);
           if (event.currentTarget.open) setMounted(true);
@@ -230,10 +236,10 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
           </summary>
-          {(!finished || mounted || recent || anchor || inspected.current) && <div class="worked-items" ref={work}>{grouped(rows).map(row => outside.has(row) ? null : row.node)}</div>}
+          {(!finished || mounted || recent || anchor || inspected.current) && <div class="worked-items" ref={work}>{grouped(rows).map(row => outside.has(row) ? null : step(row))}</div>}
         </details>
       )}
-      {tail.map(row => row.node)}
+      {tail.map(stamp)}
       {finished && mark?.(rows)}
     </section>
   );
@@ -276,4 +282,37 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
       <Markdown text={text} />
     </details>
   );
+}
+
+/**
+ * Rows with their times in a gutter, in the order they show. A time the
+ * row above already showed is kept for screen readers but not drawn, so the
+ * gutter marks only when something new happened, as a log does.
+ */
+function timer(after = ""): (row: Row) => ComponentChildren {
+  let last = after;
+  return (row) => {
+    if (!showTimes.value || row.time === undefined || row.silent) return row.node;
+    const text = clock(row.time);
+    const at = new Date(row.time);
+    const again = text === last;
+    last = text;
+    return (
+      <div class="timed" key={row.key}>
+        <time dateTime={at.toISOString()} class={again ? "again" : undefined}>{text}</time>
+        {row.node}
+      </div>
+    );
+  };
+}
+
+/** A row's time as the gutter shows it. */
+function clock(time: number): string {
+  return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+}
+
+/** The last time a turn's gutter shows, which the next turn's need not show again. */
+function lastTime(rows: readonly Row[]): string {
+  const row = rows.findLast((r) => r.time !== undefined && !r.silent);
+  return row ? clock(row.time!) : "";
 }

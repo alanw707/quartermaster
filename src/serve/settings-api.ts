@@ -6,9 +6,11 @@ import { findInstructionFiles } from "../prompts.ts";
 import { qmHome } from "../paths.ts";
 import { PERMISSION_LEVELS } from "../permissions.ts";
 import { PROVIDERS } from "../gateway.ts";
+import { DENSITIES, DESIGNS, MARK_STYLES, MESSAGE_STYLES, MODES, STEP_STYLES } from "../appearance.ts";
 import {
   defaultOf,
   isSettingKey,
+  settingProblem,
   loadSettings,
   PROJECT_FOLDER,
   projectSettingProblem,
@@ -18,7 +20,7 @@ import {
   THINKING_LEVELS,
   TOOL_INTERFACES,
   valueAt,
-  writeSetting,
+  writeSettings,
   type SettingKey,
 } from "../settings.ts";
 import { ApiError, json, type Router } from "./router.ts";
@@ -32,7 +34,8 @@ import { ApiError, json, type Router } from "./router.ts";
  *
  *   GET    /api/config[?cwd=]          the settings in effect, each with its source and each layer's own value (`ConfigView`)
  *   POST   /api/config                 { key, layer: "user" | "project", cwd?, value } sets one key at one layer;
- *                                      { key, layer, cwd?, clear: true } removes it. Answers the new `ConfigView`.
+ *                                      { key, layer, cwd?, clear: true } removes it. { changes: [{ key, value | clear }, ...], layer, cwd? }
+ *                                      writes several keys at once, all of them or none. Answers the new `ConfigView`.
  *                                      400 for an unknown key, a value of the wrong kind (saying why) or a broken file.
  *   GET    /api/prompts/preview?cwd=   what a new session in `cwd` would be sent (`PromptPreview`, prompt-preview.ts)
  *   POST   /api/prompts/copy           { name, layer, cwd? } copies a built-in prompt file to the user's or the
@@ -65,6 +68,20 @@ function inputOf(key: SettingKey): Input {
       return { kind: "choice", choices: ["end", "off"] };
     case "desktop.graphics":
       return { kind: "choice", choices: ["smooth", "system"] };
+    case "desktop.appearance.design":
+      return { kind: "choice", choices: [...DESIGNS] };
+    case "desktop.appearance.mode":
+      return { kind: "choice", choices: [...MODES] };
+    case "desktop.appearance.density":
+      return { kind: "choice", choices: [...DENSITIES] };
+    case "desktop.appearance.messages":
+      return { kind: "choice", choices: [...MESSAGE_STYLES] };
+    case "desktop.appearance.steps":
+      return { kind: "choice", choices: [...STEP_STYLES] };
+    case "desktop.appearance.marks":
+      return { kind: "choice", choices: [...MARK_STYLES] };
+    case "desktop.appearance.accent":
+      return { kind: "text" };
     case "contextPolicy":
       return { kind: "choice", choices: ["full", "balanced", "maximum"] };
     case "permissionLevel":
@@ -171,20 +188,33 @@ export function addSettingsRoutes(router: Router): void {
 
   router.post("/api/config", async ({ request }) => {
     const body = await bodyOf(request);
-    const key = body.key;
-    if (typeof key !== "string" || !isSettingKey(key)) throw new ApiError(400, `there is no setting named ${JSON.stringify(key)}`);
     const layer = layerOf(body.layer);
     const cwd = folderOf(body.cwd);
     if (layer === "project" && cwd === undefined) throw new ApiError(400, "a project value needs cwd, the project's folder");
-    const clear = body.clear === true;
-    if (!clear && !Object.hasOwn(body, "value")) throw new ApiError(400, 'give a "value", or "clear": true');
-    if (!clear && layer === "project") {
-      const problem = projectSettingProblem(loadSettings().settings, key, body.value);
-      if (problem) throw new ApiError(400, problem, { key });
+    // One key, or several as `changes`, written together: all of them or none.
+    if (Object.hasOwn(body, "changes") && Object.hasOwn(body, "key")) throw new ApiError(400, 'give either "key" or "changes", not both');
+    if (Object.hasOwn(body, "changes") && !Array.isArray(body.changes)) throw new ApiError(400, "changes must be a list of { key, value } or { key, clear: true }");
+    const asked: Record<string, unknown>[] = Array.isArray(body.changes) ? body.changes : [body];
+    if (asked.length === 0) throw new ApiError(400, "changes is empty");
+    const changes: [SettingKey, unknown][] = [];
+    for (const change of asked) {
+      const key = change?.key;
+      if (typeof key !== "string" || !isSettingKey(key)) throw new ApiError(400, typeof change !== "object" || change === null ? "each change must be { key, value } or { key, clear: true }" : `there is no setting named ${JSON.stringify(key)}`, typeof key === "string" ? { key } : undefined);
+      const clear = change.clear === true;
+      if (!clear && !Object.hasOwn(change, "value")) throw new ApiError(400, `give ${JSON.stringify(key)} a "value", or "clear": true`, { key });
+      if (!clear && layer === "project") {
+        const problem = projectSettingProblem(loadSettings().settings, key, change.value);
+        if (problem) throw new ApiError(400, problem, { key });
+      }
+      // Checked here as well as when written, so the error names the key that is wrong.
+      const wrong = clear ? undefined : settingProblem(key, change.value);
+      if (wrong) throw new ApiError(400, `"${key}" cannot be ${JSON.stringify(change.value)}: it ${wrong}`, { key });
+      changes.push([key, clear ? undefined : change.value]);
     }
+    const key = changes[0]![0];
     const file = layer === "user" ? loadSettings().files.user : loadSettings(cwd).files.project!;
     try {
-      writeSetting(file, key, clear ? undefined : body.value);
+      writeSettings(file, changes);
     } catch (error) {
       if (error instanceof Error && error.constructor === Error) throw new ApiError(400, error.message, { key });
       throw error;

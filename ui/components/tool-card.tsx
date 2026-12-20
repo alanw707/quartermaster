@@ -22,6 +22,7 @@ import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 import { currentSessionId } from "../state/route.ts";
 import { DelegateWorkers } from "./workers.tsx";
+import { showMarks } from "../state/appearance.ts";
 
 /** What a `write`'s file held before it, as the core carries it (src/tools/previous.ts). */
 export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
@@ -240,7 +241,7 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (!result) return running ? "running" : "not run yet";
   if (result.isError) return "error";
   const job = result.backgroundJob;
-  if (job && name === "shell") return `background job #${job.id}`;
+  if (job && name === "shell") return showMarks.value ? "background" : `background job #${job.id}`;
   if (job && name === "job") {
     if (job.exitCode !== undefined) return `exit ${job.exitCode}`;
     if (job.stopRequested) return "stop unconfirmed";
@@ -334,7 +335,10 @@ export function ToolCard({
 }) {
   const a = argsOf(args);
   const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
-  const about = id === undefined ? subject(name, a) : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
+  // With task marks on, the mark names the job, so the subject need not say its number again.
+  const about = id === undefined ? subject(name, a) : showMarks.value ? jobSubject || "background job" : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
+  // The task mark the user chose in Appearance (#121): a background command keeps its job number wherever it shows.
+  const mark = name === "shell" && result?.backgroundJob && !result.isError ? result.backgroundJob.id : id;
   const command = name === "shell" ? str(a.command) : undefined;
   const more = command !== undefined ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running);
@@ -350,6 +354,7 @@ export function ToolCard({
     ? shellOutput(result.text).output : undefined;
   const tail = name === "shell" && (result ? !!retained?.trim() : running || live !== undefined);
   const heading = <>
+    {mark !== undefined && <TaskMark n={mark} />}
     <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
     {(skillName || about !== undefined) && (
       <code class="subject" title={command ?? about}>
@@ -373,3 +378,8 @@ export function ToolCard({
   );
 }
 
+
+/** A background command's mark, styled by the Appearance choice; hidden unless the user chose marks. */
+export function TaskMark({ n }: { n: number }) {
+  return <span class="task-mark" style={{ "--mark": `var(--cat-${((n - 1) % 5 + 5) % 5 + 1})` }}><span class="tm-num">{`#${n}`}</span><span class="tm-cue">{`CUE ${n}`}</span></span>;
+}

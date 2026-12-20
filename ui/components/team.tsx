@@ -4,6 +4,8 @@ import { workerRows } from "../state/combined.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { listed, openListed } from "../state/session-list.ts";
 import { openSessions, type LiveSession } from "../state/sessions.ts";
+import { TaskMark } from "./tool-card.tsx";
+import { showMarks } from "../state/appearance.ts";
 
 export function Beacon({ active }: { active: boolean }) {
   return <svg class={active ? "beacon moving" : "beacon"} width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
@@ -58,7 +60,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   };
   const notice = session.connectionNotice.value;
   const reconnecting = session.awaitingSnapshot.value;
-  const warning = notice && <span class="team-status" role="status">{notice}</span>;
+  const warning = notice && <span class="team-status notice" role="status">{notice}</span>;
   const visible = useRef<string[]>([]);
 
   const last = session.busy.value ? session.entries.value.at(-1) : undefined;
@@ -96,14 +98,16 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     start: a.activity?.started,
     waiting: a.state === "cancelling" || /waiting|blocked|approval/i.test(a.activity?.action ?? ""),
     progress: undefined,
+    mark: undefined as number | undefined,
   }));
   const commands = jobs.map(j => ({
     key: `job-${j.id}`,
     label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
-    detail: wait?.wait && wait.id === j.id ? `Waiting for command #${j.id}` : `Command #${j.id}`,
+    detail: wait?.wait && wait.id === j.id ? (showMarks.value ? "Waiting for this command" : `Waiting for command #${j.id}`) : showMarks.value ? "Command" : `Command #${j.id}`,
     start: j.startedAt,
     waiting: !!wait?.wait && wait.id === j.id,
     progress: j,
+    mark: j.id as number | undefined,
   }));
   const project = checks ? [{
     key: "checks-" + checks.started,
@@ -112,6 +116,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     start: checks.started,
     waiting: false,
     progress: checks,
+    mark: undefined,
   }] : [];
   const active = !reconnecting && !needsInput && !session.ended.value;
   // Keep the two visible tasks until each finishes.
@@ -123,7 +128,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
     <span class="activity-heading"><Beacon active={active} /><strong>Activity · {total} active</strong></span>
     <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}{checks && " · checks"}</span>
     <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
-      <span class="activity-label" title={task.label}>{task.label}</span>
+      <span class="activity-label" title={task.label}>{task.mark !== undefined && <TaskMark n={task.mark} />}{task.label}</span>
       <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>
       {task.progress && <Progress data={task.progress} check={task.progress === checks}/>}
     </span>)}</span>
