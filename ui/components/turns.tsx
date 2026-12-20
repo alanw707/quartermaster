@@ -14,6 +14,7 @@ import { exploredLine, groupExploration } from "../state/exploration.ts";
 import { Markdown } from "./markdown.tsx";
 import { autoCollapseOutput } from "../state/details.ts";
 import { showTimes } from "../state/appearance.ts";
+import { firstOpenTurn } from "../state/turn-chain.ts";
 import { useOpen } from "./tool-card.tsx";
 import { memo } from "../memo.ts";
 
@@ -24,6 +25,7 @@ import { memo } from "../memo.ts";
  * - `work`: shown when the turn is opened: thinking, tools, notes, usage;
  * - `keep`: always shown: a warning, a failure, a dialog, a waiting prompt;
  * - `apart`: between turns, never grouped: the session's end, a continuation.
+ * `steer`: a developer message sent as a steer: it redirects the turn before it rather than following a finished one.
  * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line.
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
@@ -33,7 +35,7 @@ import { memo } from "../memo.ts";
  * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; steer?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
 
 /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
 export const grouped = (rows: readonly Row[]): Row[] =>
@@ -159,13 +161,13 @@ export function Turns({ rows, running, mark, workPosition }: { rows: readonly Ro
     recent--;
     if (!turns[recent]!.apart) count++;
   }
+  const open = firstOpenTurn(turns, running);
   return (
     <>
       {turns.map((turn, n) => {
         const after = n > 0 ? lastTime(turns[n - 1]!.rows) : "";
         if (turn.apart) return <>{turn.rows.map(timer(after))}</>;
-        const last = n === turns.length - 1;
-        const finished = !last || !running || turn.rows.some((row) => row.ends);
+        const finished = n < open;
         return <TurnView key={turn.rows[0]!.key} rows={turn.rows} finished={finished} mark={mark} recent={n >= recent} workPosition={workPosition} after={after} />;
       })}
     </>
