@@ -145,6 +145,8 @@ export type Sandbox = {
   work: string;
   /** Stands for the user's `~/.agents/` (`QM_AGENTS_HOME`), so no test reads the real one. */
   agents: string;
+  /** The default project folder (`QM_PROJECT_HOME`), made only when a session starts in it. */
+  projects: string;
   /** Start `qm` with these arguments; stdin stays open until closed. */
   spawn(args: string[], env?: Record<string, string>): ReturnType<typeof spawnQm>;
   /** Run `qm` to completion with the given stdin text. */
@@ -215,6 +217,7 @@ export function sandbox(): Sandbox {
   const home = join(root, "home");
   const work = join(root, "work");
   const agents = join(root, "agents");
+  const projects = join(root, "projects");
   mkdirSync(work, { recursive: true });
   const recordFiles = () => {
     try {
@@ -228,6 +231,7 @@ export function sandbox(): Sandbox {
     QM_AGENTS_HOME: agents,
     QM_COPILOT_HOME: join(root, "copilot"),
     QM_PI_HOME: join(root, "pi"),
+    QM_PROJECT_HOME: projects,
     ...env,
   });
   /** Why this sandbox's records are not checked at cleanup; undefined when they are. */
@@ -236,6 +240,7 @@ export function sandbox(): Sandbox {
     home,
     work,
     agents,
+    projects,
     spawn,
     async run(args, stdin = "", env = {}) {
       const child = spawn(args, env);

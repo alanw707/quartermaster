@@ -17,7 +17,8 @@ export type Route =
   | { view: "sessions" }
   | { view: "session"; id: string }
   | { view: "live"; id: string }
-  | { view: "new"; chat?: boolean; fromChat?: string; folder?: string; story?: { id: string; projectId: string; revision: number; text: string } }
+  /** A new session in the default project folder, or in `folder`; `choose` leaves the folder to be picked. */
+  | { view: "new"; choose?: boolean; fromChat?: string; folder?: string; story?: { id: string; projectId: string; revision: number; text: string } }
   | { view: "reprice"; id: string }
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }

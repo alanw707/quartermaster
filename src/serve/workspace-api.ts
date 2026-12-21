@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { makesDefaultFolder } from "../project-home.ts";
+import { loadSettings } from "../settings.ts";
 import { readEvents, type SessionEvent } from "../record.ts";
 import { asOp } from "../tools/file-op.ts";
 import {
@@ -31,6 +33,7 @@ import { folderProblem } from "./start-api.ts";
  *                                           changed files (`writers`, their ids), "folder" otherwise; `reason` says why.
  *                                           `exists` is false, with a `problem` to show, when `cwd` is not a full path
  *                                           to a folder that can be opened, so the form tells it from a plain folder.
+ *                                           `creates` is true for the default project folder before it is made.
  *   GET  /api/sessions/:id/worktree        { worktree: null } for a session not started in a worktree; otherwise
  *                                           { worktree: { path, branch, repo, startHead, exists, leftovers, left } }:
  *                                           `leftovers` { commits, uncommitted } (null once the folder is gone),
@@ -45,6 +48,9 @@ export function addWorkspaceRoutes(router: Router, sessions: LiveSessions): void
   router.get("/api/work-in", async ({ url }) => {
     const cwd = url.searchParams.get("cwd") ?? "";
     const problem = folderProblem(cwd);
+    // The default project folder is made at Start, so before that it is ready, not missing.
+    if (problem && isAbsolute(cwd) && makesDefaultFolder(cwd, loadSettings().settings))
+      return json({ git: null, workIn: "folder", reason: "", writers: [], exists: true, creates: true });
     if (problem) return json({ git: null, workIn: "folder", reason: "", writers: [], exists: false, problem });
     return json({ ...(await workInDefault(cwd, sessions)), exists: true });
   });

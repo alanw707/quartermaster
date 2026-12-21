@@ -886,9 +886,10 @@ test("a session's header shows its project files and its permission level; yolo 
   expect(await page.getByLabel("Model").isDisabled()).toBe(true);
   expect(await page.getByLabel("Model").textContent()).toBe("choose a provider first");
   expect(await start.isDisabled()).toBe(true);
-  expect(await page.locator("#start-missing").textContent()).toBe("Choose a provider and a project folder to start.");
+  expect(await page.locator("#start-missing").textContent()).toBe("Choose a provider to start.");
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
+  await page.getByLabel("Project folder").fill("");
   expect(await page.locator("#start-missing").textContent()).toBe("Choose a project folder to start.");
   await page.getByLabel("Project folder").fill(box.work);
   // Start waits for the folder check (#109), then says where the session runs.

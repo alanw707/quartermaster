@@ -593,7 +593,7 @@ export class Session {
         ? { ...inherited, note: "Handoff complete. Review progress and resume when ready." }
         : inherited;
     const recorded = earlier ? recordedSettings(earlier) : undefined;
-    const chat = this.chatOnly = earlier ? earlier[0]?.chatOnly === true : options.chatOnly === true;
+    const chat = this.chatOnly = earlier?.[0]?.chatOnly === true;
     if (chat && (options.extensions.sources.length || options.startedFrom || recorded?.tools.length)) throw new Error("A chat cannot inherit project capabilities");
     // First: a config file that cannot be used stops the session before anything is made.
     const loaded = chat ? loadSettings() : options.settings ?? loadSettings(recorded?.cwd ?? options.cwd);
@@ -645,7 +645,7 @@ export class Session {
       this.readOnlyTools = new Set();
       this.hiddenNames = [];
       this.tools = [];
-      this.systemPrompt = recorded?.systemPrompt ?? "You are Quartermaster in chat-only mode. You have no tools or workspace access. Answer using the conversation only.";
+      this.systemPrompt = recorded!.systemPrompt;
       this.handoffPrompts = {
         handoff: { name: "HANDOFF.md", text: "", source: "builtin", layer: "builtin" },
         handoffRules: { name: "HANDOFF-RULES.md", text: "", source: "builtin", layer: "builtin" },

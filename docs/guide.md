@@ -81,13 +81,21 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 
 `qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
 
-**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `ask`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
+**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `ask`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
 
 **Protected paths.** Below `yolo`, even an always-allow rule cannot approve `write`, `edit` or `rename` automatically for `.quartermaster/permissions.json`, `.quartermaster/config.json`, `.quartermaster/mcp.json`, `.quartermaster/extensions/` or `.git/`. Both the original path and the destination through links count, including every file in a rename plan. Shell commands have their own permissions.
 
 There is no folder trust prompt. Review unfamiliar repositories before starting: project instructions and permission rules can still affect a session. Their effect is recorded instead: each session's `session_start` lists the project files it used (`projectFiles`), and `qm run` prints a `Project files:` line when there are any.
 
 In the app, **App menu → Settings** edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
+
+## Default project folder
+
+In the app, **Start a session** and **New session** open in your default project folder: `Quartermaster` in your Documents. Type a message and send it, or pick another folder first. The folder is made when a session first starts there. It is an ordinary project, so its sessions have every tool and share its files, memory and rules, under your default permissions.
+
+To move it, set **Settings → Default project folder** (`projectFolder` in your `config.json`) to a full path. A project's own config cannot set it.
+
+Earlier versions had a **Chat only** mode without tools. Those chats still open and continue as they were; **Start project work** links one to a new project session.
 
 ## Desktop workspace
 
@@ -104,7 +112,7 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
 
 Keep unrelated Handoff tasks on the list as pending with the prefix `[external] ` (for example, `[external] Publish the previous release`). They stay visible but don't count toward this goal. Remove the prefix for required work, even if someone else must act. In-progress tasks always count.
 
-In an idle project session, send **goal: Fix the failing tests and show the results** or **/goal** followed by your objective. The composer previews the model and limits before you start. An explicit goal uses the configured `models.roles.goal` role (respecting the model pin) or the current session model. The default goal budget is 20,000,000 tokens. Existing spending limits, permissions and checks still apply. Use **Run → Set a goal** for custom limits and criteria. Chat-only sessions and screenshot captions never start a goal.
+In an idle project session, send **goal: Fix the failing tests and show the results** or **/goal** followed by your objective. The composer previews the model and limits before you start. An explicit goal uses the configured `models.roles.goal` role (respecting the model pin) or the current session model. The default goal budget is 20,000,000 tokens. Existing spending limits, permissions and checks still apply. Use **Run → Set a goal** for custom limits and criteria. Screenshot captions never start a goal.
 
 During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
 

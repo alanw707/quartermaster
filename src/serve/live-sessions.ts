@@ -97,7 +97,6 @@ export async function startOptions(
 }
 
 export type StartOptions = {
-  chatOnly?: boolean;
   connection: Connection;
   cwd: string;
   permissionLevel: PermissionLevel;
@@ -1147,7 +1146,7 @@ export class LiveSessions {
     const { connection, cwd, permissionLevel, settings, extensions, thinking, worktree } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, settings, extensions, chatOnly: options.chatOnly, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,

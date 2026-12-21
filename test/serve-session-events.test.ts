@@ -192,6 +192,7 @@ test("the start defaults are the settings' provider, model and permission level,
     model: null,
     permissionLevel: "ask",
     thinking: "medium",
+    projectFolder: box.projects,
     sources: { provider: "default", model: "default", permissionLevel: "default", thinking: "default" },
   });
 
@@ -205,6 +206,7 @@ test("the start defaults are the settings' provider, model and permission level,
     model: "claude-3-haiku-20240307",
     permissionLevel: "allow-edits",
     thinking: "high",
+    projectFolder: box.projects,
     sources: { provider: "user", model: "project", permissionLevel: "user", thinking: "user" },
   });
 

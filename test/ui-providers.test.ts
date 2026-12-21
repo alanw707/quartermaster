@@ -181,8 +181,8 @@ test("a 409 'run qm login' in the app links to the Providers screen, where the l
 test("Home keeps the unsent chat through provider login and returns without sending", async () => {
   page.setDefaultTimeout(6500);
   await page.goto(core!.open);
-  await page.getByRole("button", { name: "Chat without a folder" }).click();
-  const draft = page.getByLabel("Chat message");
+  await page.getByRole("button", { name: "Start a session" }).click();
+  const draft = page.getByLabel("What would you like to work on?");
   await draft.fill("Help me outline the proposal");
   await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
   await page.getByRole("button", {name: "Connect anthropic", exact:true}).click();
@@ -192,15 +192,16 @@ test("Home keeps the unsent chat through provider login and returns without send
   await page.getByRole("button", {name:"Back to new session"}).click();
   expect(await draft.inputValue()).toBe("Help me outline the proposal");
   expect(await page.getByLabel("Provider", {exact:true}).inputValue()).toBe("anthropic");
-  expect(await page.getByRole("button", {name:"Send", exact:true}).isEnabled()).toBe(true);
+  // Once the folder is checked.
+  await page.locator("#new-session-form button[type=submit]:enabled", {hasText:"Send"}).waitFor();
   expect(box.records()).toHaveLength(0);
 }, 30000);
 
 test("failed login returns to an unsent Home question without creating a session", async () => {
   page.setDefaultTimeout(6000);
   await page.goto(core!.open);
-  await page.getByRole("button", {name:"Chat without a folder"}).click();
-  const draft = page.getByLabel("Chat message");
+  await page.getByRole("button", {name:"Start a session"}).click();
+  const draft = page.getByLabel("What would you like to work on?");
   await draft.fill("Keep this question");
   await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
   await page.getByRole("button", {name:"Connect anthropic"}).click();
