@@ -5,7 +5,7 @@ import { contextCharacters, historyCharacters, estimate, fixedCharacters, IMAGE_
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import type { SessionEvent } from "../record.ts";
 import { checkMessages, checkMessagesInBody, checkRecord } from "../rebuild-check.ts";
-import { rebuildRequest, RequestRebuilder, requestEvents } from "../requests.ts";
+import { rebuildRequest, RequestRebuilder, conversationRequests } from "../requests.ts";
 import { DEFAULT_TOOL_OUTPUT_CAP } from "../tools/cap.ts";
 import { compactRecorded, snapshotRead } from "../tools/compact.ts";
 import type { OutputStore } from "./output-store.ts";
@@ -226,7 +226,7 @@ export function replay(events: readonly SessionEvent[], store: OutputStore, opti
   let covered = -1;
   // The record is walked once, in order (`seq`), and each request is worked out from what came before it:
   // its blocks (`RequestRebuilder`), the masks and summary recorded before it, and its messages so far.
-  const requestList = requestEvents(all);
+  const requestList = conversationRequests(all);
   const ordered = events.every((event, i) => i === 0 || events[i - 1]!.seq < event.seq);
   const unique = new Set(requestList.map((request) => request.index)).size === requestList.length;
   const rebuilder = ordered && unique ? new RequestRebuilder() : undefined;

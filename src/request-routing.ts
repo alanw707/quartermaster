@@ -46,5 +46,20 @@ export function withSessionFetch<T>(sessionFetch: Fetch, work: () => T): T {
   return turnFetch.run(sessionFetch, work);
 }
 
+/**
+ * Run `work` with `read` given a copy of each successful response body its requests get, on top of whatever
+ * the session's own fetch does: for what a response says that the provider layer drops (a search's sources).
+ */
+export function tapResponses<T>(read: (body: ReadableStream<Uint8Array>) => void, work: () => T): T {
+  const inner = turnFetch.getStore() ?? unroutedFetch();
+  return withSessionFetch(async (input, init) => {
+    const response = await inner(input, init);
+    if (!response.ok || !response.body) return response;
+    const [forCaller, forReader] = response.body.tee();
+    read(forReader);
+    return new Response(forCaller, { status: response.status, statusText: response.statusText, headers: response.headers });
+  }, work);
+}
+
 /** A local refusal must never be classified as a failed HTTP attempt or retried. */
 export class BudgetRefused extends Error {}

@@ -16,6 +16,7 @@ function context(over: Partial<FamilyContext> = {}): FamilyContext {
     hasTypeScript: () => false,
     hasWorkflows: () => false,
     browserWanted: () => false,
+    canSearch: () => false,
     isCodeTool: (name) => name === "definition",
     ...over,
   };
@@ -23,8 +24,8 @@ function context(over: Partial<FamilyContext> = {}): FamilyContext {
 
 describe("familiesOn", () => {
   test("a new session's families follow its settings and folder", () => {
-    const on = familiesOn(context({ hasTypeScript: () => true, hasWorkflows: () => true, browserWanted: () => true, memoryExists: () => true }));
-    expect(on).toEqual({ memory: true, jobs: true, resultSearch: DEFAULT_SETTINGS.tools.result_search, code: true, browser: true, delegate: true, stageDone: true, compact: false });
+    const on = familiesOn(context({ hasTypeScript: () => true, hasWorkflows: () => true, browserWanted: () => true, canSearch: () => true, memoryExists: () => true }));
+    expect(on).toEqual({ memory: true, jobs: true, resultSearch: DEFAULT_SETTINGS.tools.result_search, code: true, browser: true, web: true, delegate: true, stageDone: true, compact: false });
   });
 
   test("a worker never has delegate or stage_done", () => {
@@ -37,8 +38,8 @@ describe("familiesOn", () => {
     const asked: string[] = [];
     const probe = (name: string) => () => { asked.push(name); return true; };
     const recorded = { tools: [{ name: "definition" }, { name: "stage_done" }, { name: "edit", parameters: { properties: { range: {} } } }] };
-    const on = familiesOn(context({ recorded, memoryExists: probe("memory"), hasTypeScript: probe("ts"), hasWorkflows: probe("workflows"), browserWanted: probe("browser") }));
-    expect(on).toEqual({ memory: true, jobs: false, resultSearch: true, code: true, browser: false, delegate: false, stageDone: true, compact: true });
+    const on = familiesOn(context({ recorded, memoryExists: probe("memory"), hasTypeScript: probe("ts"), hasWorkflows: probe("workflows"), browserWanted: probe("browser"), canSearch: probe("search") }));
+    expect(on).toEqual({ memory: true, jobs: false, resultSearch: true, code: true, browser: false, web: false, delegate: false, stageDone: true, compact: true });
     expect(asked).toEqual([]);
   });
 });

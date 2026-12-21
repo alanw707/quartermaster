@@ -208,7 +208,7 @@ export function contextSavings(events: SessionEvent[], directory: string, reques
       active.set(e.seq, combined);
       add(running, combined);
     } else if (e.type === "request" && (request === undefined || request === e.index)) {
-      if (unsent.has(Number(e.index))) continue;
+      if (unsent.has(Number(e.index)) || e.purpose !== undefined) continue;
       result.requests++;
       overhead += retrieval + schemaCost;
       // Keep the numerator and denominator on the same set of attempts. A

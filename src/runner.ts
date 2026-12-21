@@ -76,6 +76,7 @@ import type { CarriedWorkflow, GateFields, PendingGate, WorkflowState } from "./
 import { SessionBrowser } from "./browser/session-browser.ts";
 import { browserTool, browserWanted, type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
 import { DEFAULT_ORIGINS } from "./browser/origins.ts";
+import { askProvider, canSearch, searchPrompt, sourcesOf, webSearchTool, WEB_SEARCH, type SearchReply } from "./web/search.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
 /** The result given, when a session is recovered, to a tool call qm never recorded a result for. */
@@ -553,6 +554,9 @@ export class Session {
     this.emit({ type: "browser_action", ...fields });
   }
 
+  /** The `purpose` of a request a tool is making of its own, while it makes it. */
+  private aside: string | undefined;
+
   /** What the `browser` tool uses of this session. */
   private browserHost(): BrowserHost {
     return {
@@ -681,6 +685,8 @@ export class Session {
         hasTypeScript: () => hasTypeScript(this.cwd),
         hasWorkflows: () => discoverWorkflows(this.cwd).workflows.length > 0,
         browserWanted: () => browserWanted(settings),
+        // A read-only job's search would be refused (`READ_JOB_REFUSAL`), so it is not offered one.
+        canSearch: () => canSearch(connection) && brief?.access !== "read",
         isCodeTool,
       });
       // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
@@ -764,6 +770,8 @@ export class Session {
       // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
       // has a visual check.
       const browser = on.browser ? [browserTool(() => this.browserHost())] : [];
+      // `web_search` (ADR-0031): resident, right after it, where the provider can search.
+      const web = on.web ? [webSearchTool((toolCallId, query, signal) => this.searchWeb(toolCallId, query, signal))] : [];
       // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
       memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
       // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
@@ -797,6 +805,7 @@ export class Session {
       const residents = (): ToolSpec[] => [
         ...familySpecs("code", code, residentMake),
         ...familySpecs("browser", browser, residentMake),
+        ...familySpecs("web", web, residentMake),
         ...familySpecs("delegate", delegate, residentMake, steerableDelegate ? { wrap: steerableDelegate } : {}),
         ...familySpecs("stage_done", stageTools, residentMake),
       ];
@@ -850,14 +859,14 @@ export class Session {
         this.prompts = sessionPrompts({
           cwd: this.cwd,
           shell: shell.label,
-          tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
+          tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...web.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
           catalogue: catalogueText(sourced(split.hidden), lateNames),
           skills: found,
           alwaysOn: loading?.skills ?? [],
           skillCatalogue: settings.skills.catalogue,
           memory: memoryStart!.text,
           evidence,
-          codexPrefixTools: evidence && connection.provider === "codex" ? [...split.sent, ...code, ...browser, ...delegate, ...stageTools] : undefined,
+          codexPrefixTools: evidence && connection.provider === "codex" ? [...split.sent, ...code, ...browser, ...web, ...delegate, ...stageTools] : undefined,
           shortDescriptions: toolInterface === "short",
         });
         this.handoffPrompts = this.prompts;
@@ -872,7 +881,7 @@ export class Session {
         // A lone `result_search` is sent compact when nothing else would be behind a lookup (`evidencePlacement`).
         const sentAs = (tool: AgentTool<any>) => (placement.compact ? compactSearch(tool) : tool);
         // Sent in full: the built-ins, the extension tools `tools.core` names, the lookup's two, the code tools,
-        // `browser`, `delegate`, then `stage_done` (FAMILY_ORDER).
+        // `browser`, `web_search`, `delegate`, then `stage_done` (FAMILY_ORDER).
         specs = [
           ...familySpecs("builtin", available, (tool) => sentAs(describeTools([tool], describe, compactHints)[0]!),
             { enabled: (tool) => !placement.lists.lookup.includes(tool.name) }),
@@ -1111,7 +1120,7 @@ export class Session {
     // unless the model changed after it, when the cache starts over anyway (ADR-0018).
     const last = earlier ? lastRequest(earlier) : undefined;
     if (last) this.warnings.observeRequest(last);
-    if (earlier && (modelInEffect(earlier).changedAt ?? -1) > (earlier.findLast((event) => event.type === "request")?.seq ?? -1)) this.warnings.modelChanged();
+    if (earlier && (modelInEffect(earlier).changedAt ?? -1) > (earlier.findLast((event) => event.type === "request" && event.purpose === undefined)?.seq ?? -1)) this.warnings.modelChanged();
     // Every request is written to the record, with its hash, before it is sent.
     const requests = new RequestLog(this.record, earlier, { delta: this.settings.settings.record.requestDeltas });
     // Failed attempts and retries are recorded too, each retry as a request of its own.
@@ -1120,8 +1129,9 @@ export class Session {
       watched.watch(
         (request) => {
           // Parsed once: the request log hands the prefix watch the body it parsed.
-          const body = requests.write(request, watched.provider === "copilot" ? watched.model.input.includes("image") : undefined);
-          this.warnings.observeBody(body);
+          const body = requests.write(request, watched.provider === "copilot" ? watched.model.input.includes("image") : undefined, this.aside);
+          // A tool's own request is no turn of the conversation: its prefix says nothing of the cache's.
+          if (this.aside === undefined) this.warnings.observeBody(body);
         },
         this.attempts,
         (scan) => this.meter.noteResponse(scan),
@@ -1265,6 +1275,33 @@ export class Session {
     this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
     if (decision.by === "interrupt" || signal?.aborted || this.options.workerCancelled?.()) return { block: true, reason: INTERRUPTED_REASON };
     return decision.decision === "denied" ? { block: true, reason: deniedReason(asked) } : undefined;
+  }
+
+  /**
+   * One web search (ADR-0031), inside the turn that called it: admitted by the budgets as every request is,
+   * recorded by the session's request path with its `purpose`, and metered, its reply kept as a `web_search`
+   * event. Tools run one at a time, so no other request of the session is made meanwhile.
+   */
+  private async searchWeb(toolCallId: string, query: string, signal: AbortSignal | undefined): Promise<SearchReply> {
+    const connection = this.connection;
+    if (!canSearch(connection)) throw new Error(`Web search is not available with ${connection.provider}. It needs a session on codex or anthropic.`);
+    this.assertWorkerModel(connection);
+    const turn = signal ?? this.current?.signal ?? new AbortController().signal;
+    if (!(await this.admission.admitRequest(turn))) throw new Error("The web search was not sent: a budget is reached.");
+    this.aside = WEB_SEARCH;
+    try {
+      const reply = await askProvider(connection, query, signal);
+      const sentCharacters = searchPrompt().length + query.length;
+      const charge = this.meter.observeAside(sentCharacters, reply.message);
+      this.record.append("web_search", { toolCallId, query, searches: reply.trace.searches, sources: sourcesOf(reply.trace), sentCharacters, message: reply.message });
+      this.admission.replyRecorded(reply.message);
+      if (charge) this.admission.charge(charge);
+      const progress = this.meter.progress();
+      if (progress) this.emit({ type: "usage_progress", ...progress });
+      return reply;
+    } finally {
+      this.aside = undefined;
+    }
   }
 
   /**
@@ -2057,6 +2094,7 @@ export class Session {
     const at = this.messages.length - count;
     this.meter.startTurn(this.messages.slice(0, at));
     for (const message of this.messages.slice(at)) this.meter.observe(message as Message);
+    for (const event of sinceUsage) if (event.type === "web_search") this.meter.observeAside(Number(event.sentCharacters) || 0, event.message as Message);
     this.turns++;
     this.record.append("turn_usage", { ...this.meter.endTurn(), logicalTurn: this.turns, recovered: true });
   }
@@ -2136,7 +2174,7 @@ export class Session {
 
 /** The last request a record holds, rebuilt and verified from it; undefined when there is none or it does not verify. */
 function lastRequest(events: readonly SessionEvent[]): SentRequest | undefined {
-  const request = events.findLast((event) => event.type === "request");
+  const request = events.findLast((event) => event.type === "request" && event.purpose === undefined);
   if (!request || typeof request.index !== "number") return undefined;
   const rebuilt = rebuildRequest(events as SessionEvent[], request.index);
   if (!rebuilt.ok) return undefined;

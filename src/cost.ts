@@ -518,6 +518,30 @@ export class UsageMeter {
   }
 
   /**
+   * The reply to a request a tool made of its own (a web search): its tokens count in the turn, but it
+   * is no part of the context the next request carries. Returns the tokens counted, as `observe` does.
+   */
+  observeAside(sentCharacters: number, message: MeteredMessage): number | undefined {
+    const turn = this.current;
+    if (!turn) return;
+    const reported: Tokens = {
+      input: message.usage?.input ?? 0,
+      output: message.usage?.output ?? 0,
+      cacheRead: message.usage?.cacheRead ?? 0,
+      cacheWrite: message.usage?.cacheWrite ?? 0,
+    };
+    const failed = message.stopReason === "error" || message.stopReason === "aborted";
+    const answered = messageCharacters(message);
+    if (reported.input + reported.output + reported.cacheRead + reported.cacheWrite === 0 && failed && answered === 0) return;
+    const local: Tokens = { input: countTokensLocally(sentCharacters), output: countTokensLocally(answered), cacheRead: 0, cacheWrite: 0 };
+    const { tokens, countedLocally } = fillInUsage(reported, local, failed);
+    if (countedLocally) turn.countedLocally = true;
+    addTokens(turn.tokens, tokens);
+    turn.requests += 1;
+    return tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+  }
+
+  /**
    * The running turn's figures so far: its tokens over every response read, and the
    * context the next request will carry. Undefined outside a turn (milestone six).
    */

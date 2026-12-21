@@ -21,7 +21,7 @@ import { sandbox, type Sandbox } from "./harness.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
-const DEFAULT_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"];
+const DEFAULT_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"];
 const STALE = (path: string) => `${path} changed since you last read it. Read it again before changing it.`;
 
 let fake: FakeProvider;
@@ -87,14 +87,14 @@ test("each arm's session_start.tools: default unchanged, short the same tools de
   expect(JSON.stringify(short.tools).length).toBeLessThan(JSON.stringify(plain.tools).length);
 
   // File: `file` where read was, the other tools as they are.
-  expect(file.tools.map((t: any) => t.name)).toEqual(["file", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
+  expect(file.tools.map((t: any) => t.name)).toEqual(["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"]);
   const tool = byName(file.tools).file;
   expect(tool.description).toBe(BUILTIN_PROMPTS["tools/file.md"]!.trim());
   expect(file.prompts["tools/file.md"]).toBe("builtin");
   expect(tool.parameters.required).toEqual(["op", "path"]);
   expect(tool.parameters.properties.op.anyOf.map((o: any) => o.const)).toEqual(["read", "write", "edit"]);
   expect(Object.keys(tool.parameters.properties)).toEqual(["op", "path", "offset", "limit", "content", "oldText", "newText"]);
-  for (const other of ["shell", "grep", "find", "ls", "job", "tasks", "delegate"]) expect(byName(file.tools)[other]).toEqual(plainTools[other]);
+  for (const other of ["shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"]) expect(byName(file.tools)[other]).toEqual(plainTools[other]);
   // What each request carries is what the record says.
   expect(fake.requests.at(-1)!.json.tools.map((t: any) => t.name)).toEqual(file.tools.map((t: any) => t.name));
 }, 60_000);

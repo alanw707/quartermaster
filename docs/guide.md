@@ -70,7 +70,7 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 ```json
 { "provider": "anthropic", "model": "claude-sonnet-4-5", "permissionLevel": "yolo",
   "shell": "powershell",
-  "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true, "core": [], "lookup": [] },
+  "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true, "web_search": true, "core": [], "lookup": [] },
   "search": { "gitignore": true },
   "warnings": { "turnCost": { "USD": 0.5, "credits": 50 }, "contextShare": 0.8 },
   "contextCap": 0.9,
@@ -283,6 +283,14 @@ Configuring origins or a visual check enables the browser tool in new sessions. 
 Use **Attach screenshot**, paste an image into the message box, or drop it onto the composer. You can send one PNG or JPEG up to 5 MiB, with or without text. Send it once the current turn ends; attachments aren't added to the steer or follow-up queue.
 
 The current model must accept images. Screenshot messages use that model even in Auto mode. Screenshots are sent to the provider and kept in the local session record and captured requests, so redact anything sensitive before sending.
+
+### Web search
+
+In a session on Codex or the Anthropic API, the model can search the web with `web_search`. It asks one question and gets an answer with links to its sources. Copilot sessions don't have this tool.
+
+Your provider does the searching, using the login you already have. The search is a separate request holding only the query, not your conversation or files. It's recorded in the Inspector as **Searched the web**, and its tokens count toward the turn's cost and your budgets. Anthropic also charges a fee for each search, which Quartermaster's cost figures don't include. One call can make up to five searches.
+
+Below `yolo`, Quartermaster shows you the query and asks first, as a query can contain something private. Choose **Always allow** to stop being asked. To remove the tool from new sessions, turn off **Web search** in Settings or set `"tools": { "web_search": false }`.
 
 ### Desktop graphics and settings
 

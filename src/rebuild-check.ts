@@ -310,6 +310,8 @@ export function checkMessagesInBody(events: readonly SessionEvent[], before: num
   // The same model may advertise different modalities on continuation. Use
   // the capability recorded for this request, never the placeholder on the wire.
   const request = events.find(event => event.seq === before && event.type === "request");
+  // A tool's own request (a web search) carries none of the conversation's messages.
+  if (request?.purpose !== undefined) return { ok: true, messages: [] };
   const copilotImages = inEffect.provider === "copilot" && typeof request?.acceptsImages === "boolean" ? request.acceptsImages : undefined;
   const recorded = recordPieces(events, before, target, alignTools, copilotImages);
   const messages = sentMessages(body);
@@ -398,6 +400,7 @@ export function checkRecord(events: readonly SessionEvent[]): CheckFailure[] {
 
 /** The statement `qm request` prints when a request passes the rebuild check. */
 export function rebuiltStatement(index: number, count: number): string {
+  if (count === 0) return `Rebuilt: request ${index} is a tool's own and carries none of the conversation's messages.`;
   return `Rebuilt: each of request ${index}'s ${count} message${count === 1 ? "" : "s"} follows from the record's message events, one by one.`;
 }
 

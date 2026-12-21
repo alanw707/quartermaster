@@ -4,7 +4,7 @@ import { applySummary, isMessageEvent, recordedSummarising, summaryInForce, type
 import { fixedCharacters } from "./size.ts";
 import { cappedLimit } from "../handoff-settings.ts";
 import { modelInEffect } from "../model-switch.ts";
-import { requestEvents } from "../requests.ts";
+import { conversationRequests } from "../requests.ts";
 import type { SessionEvent } from "../record.ts";
 
 /**
@@ -133,7 +133,7 @@ export function recordedPolicy(events: readonly SessionEvent[]): ContextPolicy {
  */
 export function reproducePlan(events: readonly SessionEvent[], policy = recordedPolicy(events)): { recorded: PlanStep[]; reproduced: PlanStep[] } {
   const start = events.find((event) => event.type === "session_start");
-  const requests = requestEvents(events as SessionEvent[]);
+  const requests = conversationRequests(events as SessionEvent[]);
   const recorded: PlanStep[] = [];
   const reproduced: PlanStep[] = [];
   if (!start || (!policy.masking && !policy.summarising && !policy.repeats)) return { recorded, reproduced };

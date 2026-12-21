@@ -109,7 +109,7 @@ test("in a TypeScript folder the four code tools are sent right before delegate;
   expect(await s.turn("where is areaOf, and who calls it?")).toBe(true);
   s.end("user_exit");
   const events = record();
-  expect(toolNames(events).slice(-5)).toEqual([...CODE, "delegate"]);
+  expect(toolNames(events).slice(-6)).toEqual([...CODE, "web_search", "delegate"]);
   // The prompt preview shows them as the session sent them, byte for byte (this session has no extensions, so no `tasks`).
   const codeOf = (tools: { name: string }[]) => JSON.stringify(tools.filter((tool) => CODE.includes(tool.name)));
   expect(codeOf((await previewPrompts(work)).tools)).toBe(codeOf(events.find((e) => e.type === "session_start")!.tools as { name: string }[]));
@@ -279,7 +279,7 @@ test("a continued session keeps its recorded tool set: the code tools with its t
   await continued.turn("two");
   continued.end("user_exit");
   const events = record();
-  expect(toolNames(events).slice(-5)).toEqual([...CODE, "delegate"]);
+  expect(toolNames(events).slice(-6)).toEqual([...CODE, "web_search", "delegate"]);
   expect(resultText(events, "d1")).toEqual({ text: `${NO_LANGUAGE} ${FALLBACK}`, isError: true });
 
   // A session that recorded none gets none, though its folder now holds TypeScript.

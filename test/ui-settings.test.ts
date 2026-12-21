@@ -210,7 +210,7 @@ test("the prompt preview matches the first request of a session then started in 
 
   expect(body.system.map((block: any) => block.text).join("")).toBe(shownPrompt!);
   const tools = shownTools.map((text) => JSON.parse(text));
-  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "find", "ls", "job", "tasks", "delegate", "stage_done"]);
+  expect(tools.map((t) => t.name)).toEqual(["read", "write", "edit", "shell", "find", "ls", "job", "tasks", "web_search", "delegate", "stage_done"]);
   expect(body.tools.map((t: any) => t.description)).toEqual(tools.map((t) => t.description));
   const start = box.records()[0]!.find((e) => e.type === "session_start") as any;
   expect(start.systemPrompt).toBe(shownPrompt!);

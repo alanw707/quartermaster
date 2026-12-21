@@ -27,6 +27,8 @@ export type RequestSummary = {
   interruption?: "steered" | "cancelled" | "interrupted";
   /** The provider refused it, the connection failed, or its reply ended in an error. */
   failed: boolean;
+  /** Set when a tool sent it for itself, not the conversation: `web_search`. */
+  purpose?: string;
   /** It resent the request before it, which had failed. */
   retry: boolean;
   /**

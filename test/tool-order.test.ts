@@ -67,9 +67,9 @@ const sentNames = (s: Session) =>
 const definitions = (s: Session) => readEvents(s.record.path).find((event) => event.type === "session_start")!.tools;
 
 const ORDER: Record<string, string[]> = {
-  default: ["read", "write", "edit", "shell", "grep", "find", "job", "result_search", "stamp", "tool_search", "use_tool", "definition", "references", "diagnostics", "rename", "browser", "delegate", "stage_done"],
-  compact: ["read", "write", "edit", "shell", "grep", "find", "job", "result_search", "stamp", "tool_search", "use_tool", "definition", "references", "diagnostics", "rename", "browser", "delegate", "stage_done"],
-  file: ["file", "shell", "grep", "find", "job", "result_search", "stamp", "tool_search", "use_tool", "definition", "references", "diagnostics", "rename", "browser", "delegate", "stage_done"],
+  default: ["read", "write", "edit", "shell", "grep", "find", "job", "result_search", "stamp", "tool_search", "use_tool", "definition", "references", "diagnostics", "rename", "browser", "web_search", "delegate", "stage_done"],
+  compact: ["read", "write", "edit", "shell", "grep", "find", "job", "result_search", "stamp", "tool_search", "use_tool", "definition", "references", "diagnostics", "rename", "browser", "web_search", "delegate", "stage_done"],
+  file: ["file", "shell", "grep", "find", "job", "result_search", "stamp", "tool_search", "use_tool", "definition", "references", "diagnostics", "rename", "browser", "web_search", "delegate", "stage_done"],
 };
 
 for (const toolInterface of ["default", "compact", "file"] as const) {

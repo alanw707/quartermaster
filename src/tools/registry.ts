@@ -11,7 +11,7 @@ import type { Settings } from "../settings.ts";
 import { compactRecorded } from "./compact.ts";
 
 /** Where a tool comes from. The order is the order families are sent in (ADR-0006): changing it changes every prefix. */
-export const FAMILY_ORDER = ["builtin", "extension", "lookup", "code", "browser", "delegate", "stage_done"] as const;
+export const FAMILY_ORDER = ["builtin", "extension", "lookup", "code", "browser", "web", "delegate", "stage_done"] as const;
 export type ToolFamily = (typeof FAMILY_ORDER)[number];
 
 /** A recorded tool definition, as `session_start.tools` holds it. */
@@ -108,6 +108,8 @@ export type FamilyContext = {
   hasWorkflows(): boolean;
   /** Whether the settings want the browser (ADR-0029). */
   browserWanted(): boolean;
+  /** Whether the session's provider can search the web (ADR-0031). */
+  canSearch(): boolean;
   /** Whether a name is one of the code tools'. */
   isCodeTool(name: string): boolean;
 };
@@ -124,6 +126,8 @@ export type FamiliesOn = {
   code: boolean;
   /** `browser` (milestone fourteen; ADR-0029). */
   browser: boolean;
+  /** `web_search` (ADR-0031). */
+  web: boolean;
   /** `delegate` (milestone ten). */
   delegate: boolean;
   /** `stage_done` (milestone thirteen). */
@@ -147,6 +151,7 @@ export function familiesOn(ctx: FamilyContext): FamiliesOn {
     resultSearch: recorded !== undefined || settings.tools.result_search,
     code: recorded ? has(ctx.isCodeTool) : settings.code.enabled && ctx.hasTypeScript(),
     browser: recorded ? has(named("browser")) : ctx.browserWanted(),
+    web: recorded ? has(named("web_search")) : settings.tools.web_search && ctx.canSearch(),
     delegate: !ctx.worker && (recorded ? has(named("delegate")) : settings.workers.enabled),
     stageDone: !ctx.worker && (recorded ? has(named("stage_done")) : ctx.chief || ctx.hasWorkflows() || ctx.carriesWorkflow),
     compact: recorded
