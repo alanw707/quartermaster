@@ -21,8 +21,8 @@ import { checkRecords, nextSecond } from "./harness.ts";
  */
 
 const MODEL = "claude-sonnet-4-5";
-const DEFAULT_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"];
-const FILE_NAMES = ["file", "shell", "grep", "find", "ls", "job", "tasks", "delegate"];
+const DEFAULT_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"];
+const FILE_NAMES = ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"];
 
 let fake: FakeProvider;
 let root: string;

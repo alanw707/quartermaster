@@ -123,6 +123,8 @@ function verb(name: string, previous: PreviousContent | undefined, done: boolean
       return previous === null ? pick("Created", "Creating") : pick("Wrote", "Writing");
     case "grep":
       return pick("Searched", "Searching");
+    case "web_search":
+      return pick("Searched the web for", "Searching the web for");
     case "find":
       return pick("Looked for", "Looking for");
     case "ls":
@@ -154,6 +156,8 @@ function subject(name: string, args: Args): string | undefined {
       const where = [str(args.path), str(args.glob)].filter(Boolean).join(", ");
       return `/${str(args.pattern) ?? ""}/${where ? ` in ${where}` : ""}`;
     }
+    case "web_search":
+      return str(args.query)?.split("\n")[0];
     case "find":
       return `${str(args.pattern) ?? ""}${str(args.path) ? ` in ${str(args.path)}` : ""}`;
     case "ls":
@@ -223,6 +227,7 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
     case "grep":
     case "find":
     case "ls":
+    case "web_search":
       // The heading says what was looked at; what was found is the full output.
       return null;
     case "tasks": {

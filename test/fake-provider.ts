@@ -34,6 +34,8 @@ export type Script = {
   noCachedCounts?: boolean;
   /** Anthropic messages only: begin the reply with a thinking block of these pieces ("" for one with no summary), signed. */
   thinking?: string[];
+  /** The provider searched the web before its reply (the responses and Anthropic formats): its queries, and the pages it cites. */
+  webSearch?: { queries: string[]; pages: { url: string; title: string }[] };
   /** End the reply with a tool call (stop reason `tool_use`). With no chunks, the reply is the tool call alone. */
   toolUse?: { id?: string; name: string; input: unknown };
   /** Answer with this HTTP error status and an error body in the wire format instead of a reply. See `failure`. */
@@ -191,6 +193,14 @@ export function scriptedProvider(): ScriptedProvider {
           const responseId = `resp_fake_${n}`;
           event({ type: "response.created", response: { id: responseId, status: "in_progress" } });
           let output = 0;
+          for (const [i, query] of (script.webSearch?.queries ?? []).entries()) {
+            const item = { type: "web_search_call", id: `ws_fake_${n}_${i}` };
+            event({ type: "response.output_item.added", output_index: output, item: { ...item, status: "in_progress" } });
+            event({ type: "response.web_search_call.searching", output_index: output, item_id: item.id });
+            event({ type: "response.output_item.done", output_index: output, item: { ...item, status: "completed", action: { type: "search", query } } });
+            output++;
+          }
+          const annotations = (script.webSearch?.pages ?? []).map((page) => ({ type: "url_citation", start_index: 0, end_index: 1, ...page }));
           const hasText = !tool || script.chunks.length > 0;
           if (hasText) {
             const itemId = `msg_fake_${n}`;
@@ -199,7 +209,7 @@ export function scriptedProvider(): ScriptedProvider {
             await chunks((text) => event({ type: "response.output_text.delta", item_id: itemId, output_index: output, content_index: 0, delta: text }));
             if (script.dropMidStream) return dropNow();
             const text = script.chunks.join("");
-            event({ type: "response.output_item.done", output_index: output, item: { type: "message", id: itemId, role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] } });
+            event({ type: "response.output_item.done", output_index: output, item: { type: "message", id: itemId, role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations }] } });
             output++;
           } else {
             await chunks(() => {});
@@ -272,15 +282,25 @@ export function scriptedProvider(): ScriptedProvider {
             usage: usage ? { input_tokens: usage.input, output_tokens: 0, cache_creation_input_tokens: usage.cacheWrite ?? 0, cache_read_input_tokens: usage.cacheRead ?? 0 } : {},
           },
         }));
-        const thought = script.thinking ? 1 : 0;
+        const searched = (script.webSearch?.queries.length ?? 0) * 2;
+        for (const [i, query] of (script.webSearch?.queries ?? []).entries()) {
+          const id = `srvtoolu_fake_${n}_${i}`;
+          send(sse("content_block_start", { type: "content_block_start", index: i * 2, content_block: { type: "server_tool_use", id, name: "web_search", input: {} } }));
+          send(sse("content_block_delta", { type: "content_block_delta", index: i * 2, delta: { type: "input_json_delta", partial_json: JSON.stringify({ query }) } }));
+          send(sse("content_block_stop", { type: "content_block_stop", index: i * 2 }));
+          const found = script.webSearch!.pages.map((page) => ({ type: "web_search_result", ...page, encrypted_content: "fake", page_age: null }));
+          send(sse("content_block_start", { type: "content_block_start", index: i * 2 + 1, content_block: { type: "web_search_tool_result", tool_use_id: id, content: found } }));
+          send(sse("content_block_stop", { type: "content_block_stop", index: i * 2 + 1 }));
+        }
+        const thought = searched + (script.thinking ? 1 : 0);
         if (script.thinking) {
-          send(sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }));
+          send(sse("content_block_start", { type: "content_block_start", index: searched, content_block: { type: "thinking", thinking: "" } }));
           for (const piece of script.thinking) {
-            if (piece) send(sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: piece } }));
+            if (piece) send(sse("content_block_delta", { type: "content_block_delta", index: searched, delta: { type: "thinking_delta", thinking: piece } }));
             await Bun.sleep(5);
           }
-          send(sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "fake-signature" } }));
-          send(sse("content_block_stop", { type: "content_block_stop", index: 0 }));
+          send(sse("content_block_delta", { type: "content_block_delta", index: searched, delta: { type: "signature_delta", signature: "fake-signature" } }));
+          send(sse("content_block_stop", { type: "content_block_stop", index: searched }));
         }
         const hasText = !tool || script.chunks.length > 0;
         if (hasText) send(sse("content_block_start", { type: "content_block_start", index: thought, content_block: { type: "text", text: "" } }));

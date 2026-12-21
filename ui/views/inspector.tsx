@@ -32,6 +32,7 @@ function didWhat(r: any): { line: string; all: string[] } {
   if (r.interruption) return { line: interruptionLabel(r), all: [] };
   if (all.length > 0) return { line: all.length === 1 ? all[0]! : `${all[0]} +${all.length - 1} more`, all };
   if (r.failed) return { line: "Failed", all };
+  if (r.purpose === "web_search" && r.stop !== null) return { line: "Searched the web", all };
   const ended: Record<string, string> = { stop: "Answered", length: "Hit the output limit", aborted: "Stopped", error: "Ended in an error" };
   return { line: r.stop === null ? "No reply" : (ended[r.stop] ?? r.stop), all };
 }

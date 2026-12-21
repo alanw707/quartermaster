@@ -105,7 +105,7 @@ test("default requests include the persona, operating rules and current environm
   // and ls after them, so the provider's cache marker, then
   // on shell, is now on the last tool (the task list's, ticket 07): put it back.
   const tools = request!.json.tools;
-  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"]);
   const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
   oldTools[3].cache_control = { type: "ephemeral" };
   // The shell tool has since gained a timeout, in its parameters and its description, and head and tail (milestone seven): taken out, it is the old one.
@@ -188,6 +188,7 @@ test("a user prompt file replaces the built-in, a project one replaces the user'
     "tools/job.md": "builtin",
     // The task list's (ticket 07), read by its built-in extension.
     "tools/tasks.md": "builtin",
+    "tools/web_search.md": "builtin",
     "TASKS-REMINDER.md": "builtin",
     "TASKS-HANDOFF.md": "builtin",
     // The chief's `delegate` (milestone ten).

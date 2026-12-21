@@ -5,7 +5,7 @@ import { isMessageEvent } from "./context/summary.ts";
 import type { SessionEvent } from "./record.ts";
 import type { RequestCall, RequestSummary, RequestTokens } from "./session-types.ts";
 import { opOf } from "./tools/file-op.ts";
-import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
+import { conversationRequests, failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
 import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type ExplainedMessage, type MessageCheck } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
 import { prefixChangeAt } from "./warnings.ts";
@@ -75,6 +75,11 @@ function placements(events: readonly SessionEvent[]): Placement[] {
       failed.add(Number(event.request));
     } else if (event.type === "request_retry" && event.waitFrom !== "renewed-token") {
       retried.add(Number(event.request));
+    } else if (event.type === "web_search" && current?.event.purpose === "web_search") {
+      // A search's own reply, which is no message of the conversation (ADR-0031).
+      current.response = event.message as Record<string, any>;
+      current.responseTime = event.time;
+      if (current.response?.stopReason === "aborted") current.interruption = "interrupted";
     } else if (event.type === "assistant_message" && current && !current.response) {
       current.response = event.message as Record<string, any>;
       current.responseTime = event.time;
@@ -128,6 +133,7 @@ function summaryOf(p: Placement, before: RequestSummary["tokens"]): RequestSumma
     byteLength: typeof p.event.byteLength === "number" ? p.event.byteLength : null,
     failed: p.failed,
     ...(p.interruption ? { interruption: p.interruption } : {}),
+    ...(typeof p.event.purpose === "string" ? { purpose: p.event.purpose } : {}),
     retry: p.retry,
     tokens,
     stop: typeof p.response?.stopReason === "string" ? p.response.stopReason : null,
@@ -145,6 +151,8 @@ function priorUsage(p: Placement, tokens = reportedTokens(p)) {
 function summarise(placed: Placement[]): RequestSummary[] {
   let before: RequestSummary["tokens"] = null;
   return placed.map((p) => {
+    // A tool's own request (a web search) shares no prefix with the conversation's.
+    if (p.event.purpose !== undefined) return summaryOf(p, null);
     const summary = summaryOf(p, before);
     before = priorUsage(p, summary.tokens) ?? before;
     return summary;
@@ -172,7 +180,7 @@ export function contextRequests(events: SessionEvent[]) {
   const firstMcpEvidence = mcp.size ? events.find(e => e.type === "tool_call" && (e.name === "tool_search" ||
     (e.name === "use_tool" && typeof e.inner === "string" && mcp.has(e.inner)) ||
     (typeof e.name === "string" && mcp.has(e.name))))?.seq ?? Infinity : Infinity;
-  return placements(events).map(place => ({
+  return placements(events).filter(place => place.event.purpose === undefined).map(place => ({
     index: place.index,
     seq: place.event.seq,
     turn: place.turn,
@@ -277,7 +285,7 @@ function subjectOf(args: unknown): string {
  * (ADR-0028), no request carries it. Pure: a function of the record alone.
  */
 export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
-  const requests = requestEvents(events).map((e) => e.seq);
+  const requests = conversationRequests(events).map((e) => e.seq);
   // The requests after `seq` and before `until`: those that carried a result recorded at `seq`.
   // Events are ordered. Two lower bounds avoid allocating a filtered
   // copy of the request list for every tool result.
@@ -1006,7 +1014,10 @@ function lookupBreakdown(text: string, event: SessionEvent | undefined, mcp: Map
  * says why and carries no parts.
  */
 export function inspectRequest(events: SessionEvent[], index: number, overview = false): Inspection | undefined {
-  const all = placements(events);
+  const every = placements(events);
+  // Judged against its own kind: a tool's request (a web search) is no step of the conversation's.
+  const purpose = every.find((p) => p.index === index)?.event.purpose;
+  const all = every.filter((p) => p.event.purpose === purpose);
   const at = all.findIndex((p) => p.index === index);
   const place = all[at];
   if (!place) return undefined;
@@ -1024,7 +1035,7 @@ export function inspectRequest(events: SessionEvent[], index: number, overview =
 
   // Avoid holding both requests' temporary JSON strings during comparison.
   if (overview && Number(place.event.byteLength) > LARGE_REQUEST_BYTES) Bun.gc(true);
-  const beforePlace = all.find((p) => p.index === index - 1);
+  const beforePlace = all[at - 1];
   const before = beforePlace ? analyse(events, beforePlace, true) : undefined;
   const previous = before?.ok ? before.parts : [];
   // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
@@ -1099,7 +1110,7 @@ export function inspectRequest(events: SessionEvent[], index: number, overview =
     let cause: CacheMissCause | undefined;
     if (shorter || summary.cacheMiss) {
       const earlier = all.filter((p) => p.index < index && !p.failed && !p.interruption && p.response).at(-1);
-      const compared = earlier ? (earlier.index === index - 1 ? before : analyse(events, earlier, true)) : undefined;
+      const compared = earlier ? (earlier.index === beforePlace?.index ? before : analyse(events, earlier, true)) : undefined;
       if (earlier && compared?.ok) {
         const idleMs = earlier.responseTime ? Date.parse(String(place.event.time)) - Date.parse(earlier.responseTime) : NaN;
         cause = cacheMissCause(compared.body, analysis.body, earlier.index, analysis.parts, Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : undefined);

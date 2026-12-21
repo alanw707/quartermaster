@@ -16,6 +16,8 @@ import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, GIT_BASH_NOT
 import { discoverWorkflows } from "./workflows/file.ts";
 import { STAGE_DONE, STAGE_DONE_PARAMETERS } from "./workflows/tool.ts";
 import { DELEGATE, delegateParameters } from "./workers/delegate.ts";
+import type { ProviderName } from "./providers.ts";
+import { canSearch, WEB_SEARCH, WEB_SEARCH_PARAMETERS } from "./web/search.ts";
 import { CODE_TOOL_NAMES, CODE_TOOL_PARAMETERS } from "./code/tools.ts";
 import { hasTypeScript } from "./code/typescript.ts";
 import { BROWSER, BROWSER_PARAMETERS, browserWanted } from "./browser/tool.ts";
@@ -143,6 +145,8 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
     // `browser` before `delegate`, when the config approves origins or has a visual check (milestone fourteen).
     const browserNames = browserWanted(settings) ? [BROWSER] : [];
+    const provider = selected?.provider ?? settings.provider;
+    const webNames = settings.tools.web_search && (!provider || canSearch({ provider: provider as ProviderName })) ? [WEB_SEARCH] : [];
     // `delegate` last, as a new chief sends it (milestone ten).
     const stageNames = desktop || discoverWorkflows(cwd).workflows.length ? [STAGE_DONE] : [];
     const delegateNames = settings.workers.enabled ? [DELEGATE] : [];
@@ -152,13 +156,14 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     const extra = [
       ...codeNames.map(name => ({ name, parameters: CODE_TOOL_PARAMETERS[name] })),
       ...browserNames.map(name => ({ name, parameters: BROWSER_PARAMETERS })),
+      ...webNames.map(name => ({ name, parameters: WEB_SEARCH_PARAMETERS })),
       ...delegateNames.map(name => ({ name, parameters: delegateParameters(settings.models.roles) })),
       ...stageNames.map(name => ({ name, parameters: STAGE_DONE_PARAMETERS })),
     ];
     const prompts = sessionPrompts({
       cwd,
       shell: shell.label,
-      tools: [...available.map((tool) => tool.name), ...lookupNames, ...codeNames, ...browserNames, ...delegateNames, ...stageNames],
+      tools: [...available.map((tool) => tool.name), ...lookupNames, ...codeNames, ...browserNames, ...webNames, ...delegateNames, ...stageNames],
       catalogue,
       skills: found,
       alwaysOn: loading.skills,
