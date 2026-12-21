@@ -5,46 +5,57 @@ import { api, post } from "../api.ts";
 import { openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
-import { StartForm, startForm } from "../state/start-settings.ts";
+import { startForm } from "../state/start-settings.ts";
 import { signal, useSignal } from "@preact/signals";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import { ProblemLine, useLoad } from "../components/common.tsx";
 import { StartFields } from "../components/start-fields.tsx";
 
 // In-memory only: keep an unsent question across login, never write it into settings.
-const chatDraft = signal("");
+const firstMessage = signal("");
+
+/**
+ * Send the first message through the session's own composer, so a command or a goal means what it does there.
+ * A session that cannot be opened here keeps the text on this form: it has started, and Start is not repeated.
+ */
+async function sendFirst(id: string, text: string): Promise<void> {
+  try {
+    const session = await openSession(id);
+    session.draft.value = text;
+    if (firstMessage.peek().trim() === text) firstMessage.value = "";
+    void session.submit();
+  } catch {
+    // The live view, shown next, says why.
+  }
+}
 
 export function NewSessionView() {
   const source = route.value.route;
   const project = source.view === "new" ? source : undefined;
-  const [mode, setMode] = useState(project?.chat ?? false);
-  const chat = mode && !project?.fromChat && !project?.folder;
   const created = useSignal<string | undefined>(undefined);
   const starting = useSignal(false);
   const problem = useSignal<string | undefined>(undefined);
-  const forms = useLoad(async () => {
+  const form = useLoad(async () => {
     const result = await startForm(problem);
-    const chatForm = new StartForm(result.providers, problem);
-    for (const name of result.connected) chatForm.connected.add(name);
-    chatForm.provider.value = result.provider.value;
-    chatForm.model.value = result.model.value;
-    chatForm.models.value = result.models.value;
-    chatForm.wantedThinking.value = result.wantedThinking.value;
-    if (project?.folder) await result.chooseFolder(project.folder);
-    return { project: result, chat: chatForm };
+    const folder = project?.folder ?? (project?.choose ? "" : result.defaultFolder.peek());
+    if (folder) await result.chooseFolder(folder);
+    return result;
   });
-  const form = chat ? forms?.chat : forms?.project;
   const cwd = form?.cwd.value;
+  // Ready to type: the message, or the folder when that is what there is to choose.
+  const loaded = form !== undefined;
+  useEffect(() => {
+    if (loaded) document.querySelector<HTMLElement>(`#new-session-form [name=${project?.choose ? "cwd" : "firstMessage"}]`)?.focus();
+  }, [loaded]);
   // Where the session works is offered for a git folder (ticket 07): asked once typing pauses.
   useEffect(() => {
     if (!form || cwd === undefined) return;
-    if (chat) return;
     const timer = setTimeout(() => {
       void form.loadWorkIn(cwd);
       if (form.followsSettings && cwd) void form.applyDefaults(cwd.trim());
     }, 250);
     return () => clearTimeout(timer);
-  }, [form, cwd, chat]);
+  }, [form, cwd]);
   if (!form) return null;
   // Never repeat Start once we have an ID, even if fetching the draft's session failed.
   async function finishStory(id: string, action: "attach" | "retry" | "open") {
@@ -94,23 +105,18 @@ export function NewSessionView() {
   // What is still to choose before Start can start anything: said beside it, as it stays disabled.
   const missing = [
     ...(form.provider.value ? (form.model.value ? [] : ["a model"]) : ["a provider"]),
-    ...(chat && form.provider.value && !form.connected.has(form.provider.value) ? ["a connected provider"] : []),
-    ...(chat ? (chatDraft.value.trim() ? [] : ["a message"]) : form.cwd.value.trim() ? [] : ["a project folder"]),
+    ...(form.cwd.value.trim() ? [] : ["a project folder"]),
   ];
   // Start waits for the folder in the field to be checked, so what it starts is what the form says.
   // A missing folder leaves Start on: it checks again, as a drive that was offline may be back.
-  const place = chat ? undefined : form.place.value?.state;
+  const place = form.place.value?.state;
   const waiting = missing.length > 0 ? `Choose ${missing.join(" and ")} to start.`
     : place === "checking" ? "Checking the folder…" : "";
   return (
     <>
       <h2>New session</h2>
       {project?.story && <details><summary>Story · added as an unsent draft</summary><p class="story-text">{project.story.text}</p></details>}
-      {project?.fromChat ? <p class="facts">New project session from {project.fromChat}. Only the link carries over, not chat contents or permissions.</p> : !project?.folder && <div class="start-modes" role="group" aria-label="Session type">
-        <button disabled={starting.value} aria-pressed={!chat} onClick={() => { setMode(false); }}>Project</button>
-        <button disabled={starting.value} aria-pressed={chat} onClick={() => { setMode(true); }}>Chat only</button>
-        <span class="muted">{chat ? "No folder, tools or memory" : "Choose a folder and its access"}</span>
-      </div>}
+      {project?.fromChat && <p class="facts">New project session from {project.fromChat}. Only the link carries over, not chat contents or permissions.</p>}
       <form
         id="new-session-form"
         onSubmit={async (event) => {
@@ -119,7 +125,7 @@ export function NewSessionView() {
           starting.value = true;
           problem.value = undefined;
           try {
-            if (!chat && form.place.peek()?.state === "missing") {
+            if (form.place.peek()?.state === "missing") {
               const asked = form.cwd.peek().trim();
               await form.loadWorkIn(asked);
               const again = form.place.peek();
@@ -130,12 +136,10 @@ export function NewSessionView() {
                 return;
               }
             }
-            const { provider, model, thinking, contextWindow } = form.values();
-            const started = await post("/api/sessions", chat
-              ? { provider, model, thinking, contextWindow, chatOnly: true, firstMessage: chatDraft.value.trim() }
-              : { ...form.values(), fromChat: project?.fromChat });
-            if (chat) { chatDraft.value = ""; setMode(false); }
+            const text = project?.story ? "" : firstMessage.peek().trim();
+            const started = await post("/api/sessions", { ...form.values(), fromChat: project?.fromChat });
             if (project?.story) return finishStory(started.id, "attach");
+            if (text) await sendFirst(started.id, text);
             if (route.peek().route === source) go({ view: "live", id: started.id });
           } catch (error) {
             problem.value = messageOf(error);
@@ -143,15 +147,15 @@ export function NewSessionView() {
           }
         }}
       >
-        {chat && <textarea class="home-question" aria-label="Chat message" placeholder="What would you like to work on?" rows={4} value={chatDraft.value} disabled={starting.value}
-          onInput={e => chatDraft.value = e.currentTarget.value}
+        {!project?.story && <textarea class="home-question" name="firstMessage" aria-label="What would you like to work on?" placeholder="What would you like to work on?" rows={4} value={firstMessage.value} disabled={starting.value}
+          onInput={e => firstMessage.value = e.currentTarget.value}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}
-        {chat && <SavedDraft id="home" draft={chatDraft} />}
-        <StartFields form={form} workIn chat={chat} />
-        {form.provider.value && !form.connected.has(form.provider.value) && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", chat } }); }}>Connect {form.provider.value}</button>}
+        {!project?.story && <SavedDraft id="home" draft={firstMessage} />}
+        <StartFields form={form} workIn />
+        {form.provider.value && !form.connected.has(form.provider.value) && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", folder: form.cwd.peek().trim() || undefined } }); }}>Connect {form.provider.value}</button>}
         <p class="start-row">
           <button type="submit" aria-busy={starting.value} disabled={starting.value || !!waiting} aria-describedby={waiting ? "start-missing" : undefined}>
-            {starting.value ? "Starting…" : chat ? "Send" : "Start"}
+            {starting.value ? "Starting…" : !project?.story && firstMessage.value.trim() ? "Send" : "Start"}
           </button>
           {waiting && (
             <span id="start-missing" class="muted">

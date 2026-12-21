@@ -3,11 +3,13 @@ import { chromium } from "playwright-core";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 import { openSettingsPage } from "./settings-navigation.ts";
+import { addOldChat, OLD_CHAT } from "./old-chat.ts";
 
-test("switch modes without losing the folder or draft; send once and promote explicitly", async () => {
+test("a new session starts in the default folder with its first message; an old chat still opens and links to project work", async () => {
   const box = sandbox();
   const fake = startFakeProvider();
   await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+  addOldChat(box);
   let core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   const browser = await chromium.launch({ channel: "msedge" });
   try {
@@ -16,19 +18,29 @@ test("switch modes without losing the folder or draft; send once and promote exp
     await page.goto(core.open);
     await page.getByRole("link", { name: "New session" }).click();
     const folder = page.getByLabel("Project folder", { exact: true });
-    await folder.fill(box.work);
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    await button("Chat only").click();
-    const input = page.getByLabel("Chat message");
-    await input.fill("private idea");
-    await button("Project").click();
-    expect(await folder.inputValue()).toBe(box.work);
-    await button("Chat only").click();
-    expect(await input.inputValue()).toBe("private idea");
-    fake.script({ chunks: ["Let's plan."] });
+    await folder.waitFor();
+    expect(await folder.inputValue()).toBe(box.projects);
+    await page.locator("#work-place", { hasText: `Creates ${box.projects}` }).waitFor();
+    expect(await button("Chat only").count()).toBe(0);
+    const input = page.getByLabel("What would you like to work on?");
+    await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
+    await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
+    await input.fill("first question");
+    fake.script({ chunks: ["Working on it."] });
+    await button("Send").waitFor();
     await input.press("Enter");
-    await page.getByText("Let's plan.", { exact: true }).waitFor();
+    await page.getByText("Working on it.", { exact: true }).waitFor();
     expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.json.tools.length).toBeGreaterThan(0);
+    await button("Hand off").waitFor();
+    // The message was sent, not kept: the next new session starts empty.
+    await page.getByRole("link", { name: "New session" }).click();
+    expect(await input.inputValue()).toBe("");
+
+    await page.locator(`#sidebar [data-session="${OLD_CHAT}"]`).getByRole("link").click();
+    await page.getByText("Let's plan.", { exact: true }).waitFor();
+    await button("Continue this session").click();
     await page.setViewportSize({width:320,height:640});
     const toggle = button("Saved draft");
     await toggle.focus();

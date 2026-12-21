@@ -14,7 +14,7 @@ export type StartSettings = { provider: string; model: string; cwd: string; perm
 export type WorkIn = "folder" | "worktree";
 
 /** What `GET /api/work-in` says of a folder: its git facts (null outside git), the default place to work and why. */
-export type WorkInOffer = { git: { root: string; branch: string | null; head: string | null; worktreeOf?: string } | null; workIn: WorkIn; reason: string; writers: string[] };
+export type WorkInOffer = { git: { root: string; branch: string | null; head: string | null; worktreeOf?: string } | null; workIn: WorkIn; reason: string; writers: string[]; creates?: boolean };
 
 /**
  * A folder's check before Start (`GET /api/work-in`): under way, done (`offer`), not there or not a full path
@@ -53,6 +53,8 @@ export class StartForm {
   readonly models = signal<ModelOption[]>([]);
   readonly model = signal("");
   readonly cwd = signal("");
+  /** Where a session works when no project is chosen (`GET /api/start-defaults`); empty until the core says. */
+  readonly defaultFolder = signal("");
   readonly permissionLevel = signal("ask");
   /**
    * The thinking level asked for: the settings', or the one picked by hand. Kept apart from the level in
@@ -116,13 +118,14 @@ export class StartForm {
    */
   async applyDefaults(cwd?: string): Promise<void> {
     const request = ++this.defaultsRequest;
-    let defaults: { provider: string | null; model: string | null; permissionLevel: string; thinking?: string };
+    let defaults: { provider: string | null; model: string | null; permissionLevel: string; thinking?: string; projectFolder?: string };
     try {
       defaults = await api(`/api/start-defaults${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
     } catch (error) {
       if (request === this.defaultsRequest) this.problem.value = messageOf(error);
       return;
     }
+    if (defaults.projectFolder) this.defaultFolder.value = defaults.projectFolder;
     if (request !== this.defaultsRequest || (cwd ?? "") !== this.cwd.value.trim()) return;
     if (!this.touched.permissionLevel && PERMISSION_LEVELS.includes(defaults.permissionLevel)) this.permissionLevel.value = defaults.permissionLevel;
     if (!this.touched.thinking) this.wantedThinking.value = defaults.thinking && THINKING_ORDER.includes(defaults.thinking) ? defaults.thinking : "medium";

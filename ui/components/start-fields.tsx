@@ -11,7 +11,7 @@ import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { Field } from "./common.tsx";
 
-export function StartFields({ form, workIn = false, chat = false }: { form: StartForm; workIn?: boolean; chat?: boolean }) {
+export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
   return (
     <>
       <Field label="Provider">
@@ -49,7 +49,6 @@ export function StartFields({ form, workIn = false, chat = false }: { form: Star
       </Field>
       <ThinkingChoice form={form} />
       <ContextChoice form={form} />
-      {!chat && <>
       <Field label="Project folder">
         <input
           name="cwd"
@@ -78,7 +77,6 @@ export function StartFields({ form, workIn = false, chat = false }: { form: Star
           <option value="yolo">Every write, edit and command runs without asking (yolo)</option>
         </select>
       </Field>
-      </>}
     </>
   );
 }
@@ -207,7 +205,8 @@ function WorkPlace({ form }: { form: StartForm }) {
   else if (place?.state === "unchecked") line = `Could not check ${place.folder} (${place.problem}). Start checks it again.`;
   else if (place?.state === "ready") {
     const git = place.offer?.git;
-    line = !git ? `Runs in ${place.folder}.`
+    line = place.offer?.creates ? `Creates ${place.folder} and runs there.`
+      : !git ? `Runs in ${place.folder}.`
       : form.workIn.value === "worktree" ? `Runs in a new worktree of ${git.root}.`
       : `Runs in ${place.folder} ${git.branch ? `on ${git.branch}` : "with a detached HEAD"}.`;
   }

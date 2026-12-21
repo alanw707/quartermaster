@@ -90,6 +90,7 @@ function inputOf(key: SettingKey): Input {
       return { kind: "choice", choices: [...SHELLS] };
     case "model":
     case "models.pin":
+    case "projectFolder":
       return { kind: "text" };
   }
   return typeof defaultOf(key) === "boolean" ? { kind: "choice", choices: [true, false] } : { kind: "json" };

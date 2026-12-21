@@ -18,7 +18,6 @@ import type { CarriedWorkflow } from "./workflows/state.ts";
 import type { SessionWorktree } from "./workspace.ts";
 
 export type SessionOptions = {
-  chatOnly?: boolean;
   /** Latched by the parent across worker setup, baseline and generation. */
   workerCancelled?: () => boolean;
   /** The provider and model, from the gateway's `connect`. The runner never asks which provider it is. */

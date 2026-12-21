@@ -5,6 +5,7 @@ import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { recentFolders } from "../recent-folders.ts";
 import { loadSettings } from "../settings.ts";
+import { defaultProjectFolder } from "../project-home.ts";
 import { defaultModel } from "../model-roles.ts";
 import { json, type Router } from "./router.ts";
 
@@ -16,11 +17,12 @@ import { json, type Router } from "./router.ts";
  *   GET /api/folders/check?cwd=       { exists: true } or { exists: false, problem }: whether `cwd` is a full path to a
  *                                     folder that can be opened (`folderProblem`). Settings' Load asks it; a broken
  *                                     config file there is the sections' to report, not a reason to refuse the folder.
- *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, thinking, sources: { provider, model, permissionLevel, thinking } }:
+ *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, thinking, projectFolder, sources: { provider, model, permissionLevel, thinking } }:
  *                                     the settings' defaults (`loadSettings`); with `cwd`, a full path to an existing
  *                                     folder, that project's `.quartermaster/config.json` applies too. `provider` and
  *                                     `model` are null when no layer sets them; `models.pin`, else the `implement` role
- *                                     (`models.roles`), comes before them (milestone twelve). A broken config file answers 400
+ *                                     (`models.roles`), comes before them (milestone twelve). `projectFolder` is
+ *                                     where a session works when no project is chosen (`src/project-home.ts`). A broken config file answers 400
  *                                     `{ error, file }`.
  */
 /**
@@ -58,6 +60,7 @@ export function addStartRoutes(router: Router): void {
       model: routed?.model ?? settings.model,
       permissionLevel: settings.permissionLevel,
       thinking: settings.thinking,
+      projectFolder: defaultProjectFolder(settings),
       sources: { provider: sources.provider, model: sources.model, permissionLevel: sources.permissionLevel, thinking: sources.thinking },
     });
   });

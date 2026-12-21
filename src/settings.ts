@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
 import { DEFAULT_HISTORY_SETTINGS, type HistorySettings } from "./context/summary.ts";
@@ -58,6 +58,8 @@ export type Settings = {
   adaptiveThinking: boolean;
   /** The permission level a session starts with when none is chosen. */
   permissionLevel: PermissionLevel;
+  /** The folder a session works in when no project is chosen, a full path; null for `Quartermaster` in Documents (project-home.ts). */
+  projectFolder: string | null;
   /** The shell the shell tool runs commands in. */
   shell: ShellName;
   /**
@@ -180,6 +182,7 @@ export const DEFAULT_SETTINGS: Settings = {
   thinking: "medium",
   adaptiveThinking: false,
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
+  projectFolder: null,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
   tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, interface: "default", core: ["tasks"], lookup: [] },
@@ -236,6 +239,7 @@ const SCHEMA = {
   adaptiveThinking: boolean,
   thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
+  projectFolder: (v) => (v === null || (typeof v === "string" && isAbsolute(v)) ? undefined : "is not the full path of a folder, or null for Quartermaster in your Documents"),
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
   tools: {
     ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
@@ -434,6 +438,7 @@ const USER_ONLY = new Map([
   ["desktop.graphics", "Choose graphics"],
   ...Object.keys(APPEARANCE_SCHEMA).map((key) => [`desktop.appearance.${key}`, "Choose your appearance"] as [string, string]),
   ["models.auto", "Approve automatic routing"],
+  ["projectFolder", "Choose the default project folder"],
 ]);
 
 /** One policy for project config on disk (notice) and Settings saves (refusal). */

@@ -56,14 +56,14 @@ test("a saved Home draft survives restart, never sends and cannot overwrite new 
       const page = await browser.newPage();
       page.setDefaultTimeout(6000);
       await page.goto(core.open);
-      await page.getByRole("button", {name:"Chat without a folder"}).click();
+      await page.getByRole("button", {name:"Start a session"}).click();
       await page.locator(".saved-draft summary").click();
       return page;
     };
     const first = await open();
     const url = "/api/drafts/home";
     const original = await core.json(url);
-    await first.getByLabel("Chat message").fill("/workflow do not run");
+    await first.getByLabel("What would you like to work on?").fill("/workflow do not run");
     expect((await core.json(url)).text).toBe("");
     await first.getByRole("button", {name:"Save draft locally"}).click();
     await first.locator(".saved-draft pre").waitFor();
@@ -73,7 +73,7 @@ test("a saved Home draft survives restart, never sends and cannot overwrite new 
     await core.stop();
     core = await serve(box, env);
     const page = await open();
-    const input = page.getByLabel("Chat message");
+    const input = page.getByLabel("What would you like to work on?");
     const restore = page.getByRole("button", {name:"Restore into empty message"});
     await input.fill("a newer message");
     expect(await restore.isDisabled()).toBe(true);
