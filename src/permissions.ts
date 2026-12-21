@@ -229,5 +229,8 @@ export function describeCall(calledName: string, calledArgs: unknown): string {
   if (toolName === "shell") {
     return `Permission needed to run a command${longRun(a.timeout)}:\n${indent(String(a.command))}`;
   }
+  if (toolName === "web_search") {
+    return `Permission needed to search the web for:\n${indent(String(a.query))}`;
+  }
   return `Permission needed to call ${toolName}:\n${indent(JSON.stringify(args, null, 2))}`;
 }

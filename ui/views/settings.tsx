@@ -171,7 +171,7 @@ const settingNames: Record<string, string> = {
   "history.summarise": "Deep context compression", "record.requestDeltas": "Smaller session records",
   "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
   "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",
-  "projectFolder": "Default project folder",
+  "projectFolder": "Default project folder", "tools.web_search": "Web search",
 };
 function settingName(key: string) {
   if (settingNames[key]) return settingNames[key]!;

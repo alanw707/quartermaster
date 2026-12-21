@@ -243,7 +243,7 @@ test("a real session with tools.result_search on: a shortened read is searched b
     const events = box.records()[0]! as any[];
     const start = events.find((event) => event.type === "session_start");
     const names = start.tools.map((tool: any) => tool.name);
-    expect(names).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "result_search", "tasks", "delegate"]);
+    expect(names).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "result_search", "tasks", "web_search", "delegate"]);
     expect(fake.requests[0]!.json.tools.map((tool: any) => tool.name)).toEqual(names);
     const definition = start.tools.find((tool: any) => tool.name === "result_search");
     expect(definition.description).toStartWith("Search or read part of a tool output that was shortened or not resent");

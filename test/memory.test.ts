@@ -144,7 +144,7 @@ test("an explicit {{memory}} template lists the memories, the project's first, t
     pinned: [ref("project", "quartermaster-is-a-bun-coding-agent-c1c2c3"), ref("user", "answers-in-british-english-b2e4f6")],
   });
   // The memory tools are core: sent after the built-ins, never asked about.
-  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "memory_search", "memory_get", "tasks", "delegate"]);
+  expect(fake.requests[0]!.json.tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "memory_search", "memory_get", "tasks", "web_search", "delegate"]);
   expectRecordPassesBothChecks(events);
 });
 

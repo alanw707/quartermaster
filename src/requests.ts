@@ -13,7 +13,8 @@ import { BudgetRefused, type Fetch } from "./request-routing.ts";
  *                           prompt, or the tool definitions), stored once.
  *                           `id` is a prefix of the SHA-256 of the value's JSON.
  *   request  { index, method, url, headers, hash, byteLength, encoding, body }
- *                           One request, written before it is sent. `hash` is
+ *                           One request, written before it is sent. `purpose`, when there, says it
+ *                           is not one of the conversation's (`web_search`). `hash` is
  *                           the SHA-256 of the body bytes actually sent.
  *                           With encoding "refs", `body` is the JSON body with
  *                           `system`, `tools` and each of `messages` replaced
@@ -327,9 +328,9 @@ export class RequestLog {
    * Returns the body parsed when it is a JSON object or array, so the prefix
    * watch (`TurnWarnings.observeBody`) need not parse it again; undefined otherwise.
    */
-  write(request: SentRequest, acceptsImages?: boolean): Json | undefined {
+  write(request: SentRequest, acceptsImages?: boolean, purpose?: string): Json | undefined {
     const { bytes, ...rest } = request;
-    const base = { index: ++this.count, ...rest, ...(acceptsImages === undefined ? {} : { acceptsImages }) };
+    const base = { index: ++this.count, ...rest, ...(acceptsImages === undefined ? {} : { acceptsImages }), ...(purpose === undefined ? {} : { purpose }) };
     if (!bytes) {
       this.record.append("request", { ...base, hash: null, byteLength: null, encoding: "none", body: null });
       return undefined;
@@ -525,6 +526,11 @@ export function failedStatement(index: number, sessionId: string, reason: string
 
 export function requestEvents(events: SessionEvent[]): SessionEvent[] {
   return events.filter((event) => event.type === "request");
+}
+
+/** The requests that carried the conversation: not those a tool made of its own (`purpose`), such as a web search. */
+export function conversationRequests(events: SessionEvent[]): SessionEvent[] {
+  return events.filter((event) => event.type === "request" && event.purpose === undefined);
 }
 
 /** Rebuild request `index` (from 1) from a session's events alone, and check it against the recorded hash. */

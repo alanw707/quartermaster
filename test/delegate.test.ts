@@ -90,7 +90,7 @@ test("a chief delegates one read-only job: the worker starts from a brief, witho
 
   // The chief: `delegate` last, after `tasks`; its result is the worker's reply under the job's heading.
   const chiefRecord = recordOf(s.record.sessionId);
-  expect(toolNames(chiefRecord)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "delegate"]);
+  expect(toolNames(chiefRecord)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"]);
   expect((startOf(chiefRecord).prompts as Record<string, string>)["tools/delegate.md"]).toBe("builtin");
   const result = delegateResult(events);
   expect(result.isError).toBe(false);
@@ -120,7 +120,7 @@ test("a chief delegates one read-only job: the worker starts from a brief, witho
   expect(firstText).toContain("This is a read-only job");
   expect(worker![1]!.text).toBe(firstText);
   // Its tools are the chief's minus `delegate`.
-  expect(toolNames(worker!)).toEqual(toolNames(chiefRecord).filter((name) => name !== "delegate"));
+  expect(toolNames(worker!)).toEqual(toolNames(chiefRecord).filter((name) => name !== "delegate" && name !== "web_search"));
   expect(worker!.find((e) => e.type === "turn_usage")).toMatchObject({ tokens: { input: 30, output: 6 } });
   expect(worker!.at(-1)).toMatchObject({ type: "session_end", reason: "reported" });
   // The worker's request carried no delegate tool.

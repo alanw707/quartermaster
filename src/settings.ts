@@ -68,11 +68,12 @@ export type Settings = {
    * `lookup`: built-in tools put behind the lookup. Each list replaces the one before it whole.
    * `result_search`: send the `result_search` tool (milestone 7B); off by default. Not one of `TOOL_NAMES`,
    * so the default tool set is unchanged until the tool earns its place on measured evidence.
+   * `web_search`: send the `web_search` tool (ADR-0031), where the session's provider can search; on by default.
    * `interface`: the tool interface a new session gets (milestone 7B, ticket 05): `default`, today's tools; `short`,
    * the same tools with shortened descriptions; `file`, one `file` tool in place of read, write and edit. A continued
    * session keeps the definitions it recorded (ADR-0006).
    */
-  tools: Record<ToolName, boolean> & { result_search: boolean; interface: ToolInterface; core: string[]; lookup: string[] };
+  tools: Record<ToolName, boolean> & { result_search: boolean; web_search: boolean; interface: ToolInterface; core: string[]; lookup: string[] };
   /** The search tools (`grep`, `find`, `ls`). `gitignore`: skip what `.gitignore` files ignore. `.git/` is skipped either way. */
   search: { gitignore: boolean };
   warnings: WarningSettings;
@@ -185,7 +186,7 @@ export const DEFAULT_SETTINGS: Settings = {
   projectFolder: null,
   shell: "powershell",
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
-  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, interface: "default", core: ["tasks"], lookup: [] },
+  tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, web_search: true, interface: "default", core: ["tasks"], lookup: [] },
   search: { gitignore: true },
   warnings: DEFAULT_WARNINGS,
   contextCap: DEFAULT_CONTEXT_CAP,
@@ -244,6 +245,7 @@ const SCHEMA = {
   tools: {
     ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
     result_search: boolean,
+    web_search: boolean,
     interface: (v) => (typeof v === "string" && (TOOL_INTERFACES as readonly string[]).includes(v) ? undefined : `is not a tool interface (${TOOL_INTERFACES.join(", ")})`),
     core: names("tool names", '["memory_search"]'),
     lookup: names("built-in tool names", '["ls"]'),
